@@ -246,3 +246,18 @@ interface PageAnnotation {
 ### D. App Updates & Data Migrations (Gig-Safe)
 - **PWA updates:** Configure `vite-plugin-pwa` with `registerType: 'prompt'` (never silent reload mid-gig). Show a non-intrusive *"Update available — Reload"* banner in Library/Settings (suppressed in Stage Reader).
 - **Schema migrations:** Use Dexie numbered versions (`db.version(N).upgrade(...)`) for forward-only local DB migrations, and a pure `migrateBundle(raw)` pipeline on import so older backups/bundles always upgrade cleanly.
+
+---
+
+## 7. Known PWA Limitations, Mitigations & Escape Hatches
+
+| Area | Platform Limitation | Planned Mitigation / Escape Hatch |
+| :--- | :--- | :--- |
+| **Share / "Open With..."** | iPadOS PWAs cannot appear in Mail/Messages *"Share → Open in..."* (Android PWAs *do* support Web Share Target). | On iPad: Save to Files (1 tap) → Import from PWA (opens *Recents*). On Android: register `share_target` in `manifest.webmanifest`. |
+| **External Folder Sync** | Browsers cannot watch iCloud Drive / Google Drive folders in the background. | **Project Book Batch Re-Import** (folder/ZIP drop → SHA-256 diff summary → 1-click Apply), plus optional Phase 3 cloud sync. |
+| **Storage Eviction** | Home Screen PWAs bypass Safari's 7-day cap, but extreme low-disk pressure can still cause iPadOS to reclaim browser storage. | Request `navigator.storage.persist()`, show *"Offline Ready ✓"* status, and provide 1-tap `.gigbundle` / `.json` backups (plus optional Phase 3 cloud sync). |
+| **Canvas GPU Memory** | iPadOS Safari caps total canvas backing memory (~256–384 MB); leaking canvases crashes/reloads tabs. | Cap render scale at `2x`, maintain a small LRU cache (3–4 pages), and explicitly zero-out evicted canvases (`width = 0; height = 0`). |
+| **Cold-Page PDF Speed** | `pdf.js` can be slower than native `PDFKit` on huge 500-page scanned fakebooks. | Web Worker rendering + background pre-render of `[page-1, page, page+1]` & next-tune page 1. Keep all rendering behind a pluggable **`PdfRenderer`** interface so we can swap to **PDFium-WASM** in-browser or native **`PDFKit` / Android `PdfRenderer`** if ever wrapped in a thin Capacitor/WKWebView shell. |
+| **Bluetooth / MIDI** | No Web MIDI or proprietary BLE (e.g. AirTurn *AirDirect*) on iPadOS Safari; HID pedals may hide the virtual keyboard. | Support standard Bluetooth/USB **HID keyboard** pedals via `keydown` + "Learn Pedal" mapping. |
+| **Orientation Lock** | iPadOS Safari ignores `screen.orientation.lock()`. | Respect physical rotation + show an optional non-blocking *"Rotate for 2-page spread"* cue on 2+ page charts. |
+| **Apple Pencil Feel** | Pointer Events + `perfect-freehand` won't match native `PencilKit` sub-frame ink prediction. | Primary annotation UX is finger-first (stamps, highlights, typed notes); freehand ink is a clean Phase 2 addition. |
