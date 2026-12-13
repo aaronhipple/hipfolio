@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <rect width="32" height="32" rx="8" fill="#0b0d11"/>
+  <!-- Music stand / open book -->
+  <path d="M7 8C7 7.44772 7.44772 7 8 7H15V22H8C7.44772 22 7 21.5523 7 21V8Z" fill="#38bdf8" fill-opacity="0.85"/>
+  <path d="M17 7H24C24.5523 7 25 7.44772 25 8V21C25 21.5523 24.5523 22 24 22H17V7Z" fill="#38bdf8"/>
+  <line x1="16" y1="6" x2="16" y2="23" stroke="#0b0d11" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Stand stem and base -->
+  <path d="M16 23V27M12 27H20" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+  <!-- Sheet notation hints -->
+  <path d="M9.5 11H13M9.5 14H13M9.5 17H12" stroke="#0b0d11" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M19 11H22.5M19 14H22.5M19 17H21.5" stroke="#0b0d11" stroke-width="1.2" stroke-linecap="round"/>
+</svg>
