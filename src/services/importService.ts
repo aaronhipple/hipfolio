@@ -1,0 +1,765 @@
+import { parseIgbset } from '../engine/igbsetParser';
+import { parseTextSetlist } from '../engine/textSetlistParser';
+import {
+  normalizeFilenameKey,
+  normalizeTitle,
+  stripFilenameNoise,
+  titleSimilarity,
+} from '../engine/titleMatch';
+import type { Chart, MusicalKey, PdfFile, Setlist, SetlistItem, Song } from '../model/types';
+import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
+import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import {
+  type StandBookDb,
+  db as defaultDb,
+  putChart,
+  putPdfFile,
+  putSetlist,
+  putSong,
+} from '../storage/db';
+import { sha256Hex } from '../storage/hash';
+
+/**
+ * Extracts the page count from a PDF byte array.
+ * Uses `pdfjs-dist` via `pdfJsRenderer` by default, or an optional custom `getPageCount`
+ * callback (e.g. fast stubs for unit tests).
+ */
+export async function extractPdfPageCount(
+  bytes: Uint8Array,
+  getPageCount?: (bytes: Uint8Array) => Promise<number>,
+): Promise<number> {
+  if (getPageCount) {
+    return await getPageCount(bytes);
+  }
+  const handle = await pdfJsRenderer.openDocument(bytes);
+  try {
+    return handle.pageCount;
+  } finally {
+    await handle.dispose();
+  }
+}
+
+export interface ImportIgbsetParams {
+  igbsetText: string;
+  igbsetFilename: string;
+  pdfFiles: Array<{ name: string; bytes: Uint8Array }>;
+  projectId?: string;
+  setlistName?: string;
+  db?: StandBookDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
+}
+
+export interface ImportIgbsetResult {
+  setlist: Setlist;
+  importedPdfs: number;
+  reusedPdfs: number;
+  createdCharts: number;
+  createdSongs: number;
+  unmatchedEntries: string[];
+}
+
+/**
+ * Imports an iGigBook setlist (.igbset) along with accompanying PDF files.
+ *
+ * - Deduplicates incoming PDFs by SHA-256 against `db.pdfFiles`.
+ * - Reuses existing PDF files (and appends new filenames as aliases).
+ * - Matches .igbset entries to PDFs via `normalizeFilenameKey`.
+ * - Auto-groups charts under canonical Songs by `normalizeTitle(entry.title)`.
+ * - Creates Charts and a Setlist, recording unmatched entries as stage placeholders.
+ */
+export async function importIgbsetWithPdfs({
+  igbsetText,
+  igbsetFilename,
+  pdfFiles,
+  projectId,
+  setlistName,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getPageCount,
+}: ImportIgbsetParams): Promise<ImportIgbsetResult> {
+  const parsedEntries = parseIgbset(igbsetText);
+
+  let importedPdfs = 0;
+  let reusedPdfs = 0;
+  let createdCharts = 0;
+  let createdSongs = 0;
+  const unmatchedEntries: string[] = [];
+
+  // 1. Process provided PDF files outside transaction: hash, extract page counts, and store blobs
+  const pdfMetadata = new Map<string, { hash: string; pageCount: number }>();
+  for (const file of pdfFiles) {
+    const hash = await sha256Hex(file.bytes);
+    if (!(await blobStore.has(hash))) {
+      await blobStore.put(hash, file.bytes);
+    }
+    const pageCount = await extractPdfPageCount(file.bytes, getPageCount);
+    pdfMetadata.set(file.name, { hash, pageCount });
+  }
+
+  let setlist!: Setlist;
+
+  // 2. Wrap all Dexie metadata reads and writes inside a single transaction
+  await db.transaction('rw', [db.pdfFiles, db.songs, db.charts, db.setlists], async () => {
+    for (const file of pdfFiles) {
+      const meta = pdfMetadata.get(file.name);
+      if (!meta) continue;
+      const { hash, pageCount } = meta;
+      let existingPdf = await db.pdfFiles.get(hash);
+
+      if (existingPdf) {
+        reusedPdfs++;
+        let modified = false;
+        const aliases = [...existingPdf.aliases];
+        if (existingPdf.filename !== file.name && !aliases.includes(file.name)) {
+          aliases.push(file.name);
+          modified = true;
+        }
+        const projectIds = [...existingPdf.projectIds];
+        if (projectId && !projectIds.includes(projectId)) {
+          projectIds.push(projectId);
+          modified = true;
+        }
+        if (modified) {
+          existingPdf = {
+            ...existingPdf,
+            aliases,
+            projectIds,
+          };
+          await putPdfFile(existingPdf, db);
+        }
+      } else {
+        importedPdfs++;
+        const newPdf: PdfFile = {
+          id: hash,
+          filename: file.name,
+          aliases: [],
+          pageCount,
+          byteSize: file.bytes.byteLength,
+          writtenFor: 'C',
+          projectIds: projectId ? [projectId] : [],
+          pageAnchors: [],
+          createdAt: Date.now(),
+        };
+        await putPdfFile(newPdf, db);
+      }
+    }
+
+    // Cache all available PDFs for filename matching
+    const allPdfFiles = await db.pdfFiles.toArray();
+
+    function findMatchedPdf(pdfFilename: string): PdfFile | undefined {
+      const targetKey = normalizeFilenameKey(pdfFilename);
+      const targetLower = pdfFilename.toLowerCase();
+
+      // Priority 1: Exact filename match
+      const exactMatch = allPdfFiles.find(
+        (p) =>
+          p.filename.toLowerCase() === targetLower ||
+          p.aliases.some((a) => a.toLowerCase() === targetLower),
+      );
+      if (exactMatch) return exactMatch;
+
+      // Priority 2: Normalized filename key match
+      return allPdfFiles.find((p) => {
+        if (normalizeFilenameKey(p.filename) === targetKey) return true;
+        return p.aliases.some((a) => normalizeFilenameKey(a) === targetKey);
+      });
+    }
+
+    // Cache existing songs and charts
+    const existingSongs = await db.songs.toArray();
+    const songCache = new Map<string, Song>();
+    for (const song of existingSongs) {
+      songCache.set(song.normalizedTitle, song);
+    }
+
+    const existingCharts = await db.charts.toArray();
+
+    const setlistItems: SetlistItem[] = [];
+
+    // Map each entry to a Song and Chart (or Placeholder)
+    for (const entry of parsedEntries) {
+      const normTitle = normalizeTitle(entry.title);
+      let song = songCache.get(normTitle);
+
+      if (!song) {
+        song = {
+          id: crypto.randomUUID(),
+          title: entry.title,
+          normalizedTitle: normTitle,
+          aliases: entry.subtitle ? [entry.rawTitle] : [],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putSong(song, db);
+        songCache.set(normTitle, song);
+        createdSongs++;
+      }
+
+      const matchedPdf = findMatchedPdf(entry.pdfFilename);
+
+      if (matchedPdf) {
+        // Reuse existing Chart if one already exists for (songId, pdfId, pdfStartPage)
+        let chart = existingCharts.find(
+          (c) =>
+            c.songId === song.id &&
+            c.pdfId === matchedPdf.id &&
+            (c.pdfStartPage ?? 1) === entry.startPage,
+        );
+
+        if (chart) {
+          if (projectId && !chart.projectIds.includes(projectId)) {
+            chart = {
+              ...chart,
+              projectIds: [...chart.projectIds, projectId],
+              updatedAt: Date.now(),
+            };
+            await putChart(chart, db);
+          }
+        } else {
+          chart = {
+            id: crypto.randomUUID(),
+            songId: song.id,
+            pdfId: matchedPdf.id,
+            label: entry.subtitle,
+            pdfStartPage: entry.startPage,
+            pageCount: entry.pageCount,
+            supersededPdfHashes: [],
+            projectIds: projectId ? [projectId] : [],
+            tags: [],
+            updatedAt: Date.now(),
+          };
+          await putChart(chart, db);
+          existingCharts.push(chart);
+          createdCharts++;
+        }
+
+        setlistItems.push({
+          id: crypto.randomUUID(),
+          kind: 'chart',
+          chartId: chart.id,
+        });
+      } else {
+        unmatchedEntries.push(entry.title);
+        setlistItems.push({
+          id: crypto.randomUUID(),
+          kind: 'placeholder',
+          title: entry.title,
+          songId: song.id,
+          note: entry.subtitle,
+        });
+      }
+    }
+
+    // Build and save the Setlist
+    const finalSetlistName =
+      setlistName ??
+      (igbsetFilename ? igbsetFilename.replace(/\.igbset$/i, '') : 'Imported Setlist');
+
+    setlist = {
+      id: crypto.randomUUID(),
+      name: finalSetlistName,
+      projectId,
+      items: setlistItems,
+      updatedAt: Date.now(),
+    };
+    await putSetlist(setlist, db);
+  });
+
+  return {
+    setlist,
+    importedPdfs,
+    reusedPdfs,
+    createdCharts,
+    createdSongs,
+    unmatchedEntries,
+  };
+}
+
+export interface ProjectBookDiffCandidate {
+  existingChartId: string;
+  existingTitle: string;
+  similarity: number;
+}
+
+export interface ProjectBookDiffEntry {
+  filename: string;
+  hash: string;
+  status: 'unchanged' | 'stale' | 'updated' | 'new';
+  candidate?: ProjectBookDiffCandidate;
+  existingChartId?: string;
+  existingTitle?: string;
+  similarity?: number;
+  file: { name: string; bytes: Uint8Array };
+}
+
+export interface ProjectBookDiffPlan {
+  entries: ProjectBookDiffEntry[];
+  summary: {
+    unchanged: number;
+    stale: number;
+    updated: number;
+    new: number;
+  };
+}
+
+/**
+ * Analyzes incoming PDF files dropped into a Project, classifying each file into:
+ * - `unchanged`: exact SHA-256 match in `db.pdfFiles`
+ * - `stale`: SHA-256 found in an existing chart's `supersededPdfHashes`
+ * - `updated`: fuzzy match (similarity >= 0.72 or exact normalized title) against an existing standalone chart in the project
+ * - `new`: no match found
+ */
+export async function analyzeProjectBookImport({
+  files,
+  projectId,
+  db = defaultDb,
+}: {
+  files: Array<{ name: string; bytes: Uint8Array }>;
+  projectId: string;
+  db?: StandBookDb;
+}): Promise<ProjectBookDiffPlan> {
+  const entries: ProjectBookDiffEntry[] = [];
+  const summary = { unchanged: 0, stale: 0, updated: 0, new: 0 };
+
+  const allCharts = await db.charts.toArray();
+  const projectStandaloneCharts = allCharts.filter(
+    (c) => c.projectIds.includes(projectId) && c.pdfId && !c.bookId,
+  );
+
+  const songIds = Array.from(new Set(projectStandaloneCharts.map((c) => c.songId)));
+  const songs = songIds.length > 0 ? await db.songs.where('id').anyOf(songIds).toArray() : [];
+  const songMap = new Map(songs.map((s) => [s.id, s]));
+
+  // Build a set of stale hashes from supersededPdfHashes
+  const staleHashSet = new Set<string>();
+  for (const c of allCharts) {
+    if (c.supersededPdfHashes) {
+      for (const h of c.supersededPdfHashes) {
+        staleHashSet.add(h);
+      }
+    }
+  }
+
+  for (const file of files) {
+    const hash = await sha256Hex(file.bytes);
+
+    // 1. Stale: SHA-256 found in an existing chart's supersededPdfHashes
+    if (staleHashSet.has(hash)) {
+      entries.push({
+        filename: file.name,
+        hash,
+        status: 'stale',
+        file,
+      });
+      summary.stale++;
+      continue;
+    }
+
+    // 2. Unchanged / New for exact SHA-256 match in db.pdfFiles
+    const existingPdf = await db.pdfFiles.get(hash);
+    if (existingPdf) {
+      const hasChartInProject = allCharts.some(
+        (c) => c.projectIds.includes(projectId) && c.pdfId === hash,
+      );
+      if (existingPdf.projectIds.includes(projectId) || hasChartInProject) {
+        entries.push({
+          filename: file.name,
+          hash,
+          status: 'unchanged',
+          file,
+        });
+        summary.unchanged++;
+        continue;
+      }
+      entries.push({
+        filename: file.name,
+        hash,
+        status: 'new',
+        file,
+      });
+      summary.new++;
+      continue;
+    }
+
+    // 3. Updated: fuzzy match (similarity >= 0.72 or exact normalized title)
+    // against an existing standalone chart in the project
+    const fileNorm = normalizeTitle(file.name);
+    const fileKey = normalizeFilenameKey(file.name);
+
+    let bestCandidate: ProjectBookDiffCandidate | undefined;
+
+    for (const chart of projectStandaloneCharts) {
+      const song = songMap.get(chart.songId);
+      if (!song) continue;
+
+      const isExact =
+        fileNorm === song.normalizedTitle ||
+        fileKey === song.normalizedTitle ||
+        fileNorm === normalizeTitle(song.title);
+
+      const sim = isExact ? 1.0 : titleSimilarity(file.name, song.title);
+
+      if (sim >= 0.72) {
+        if (!bestCandidate || sim > bestCandidate.similarity) {
+          bestCandidate = {
+            existingChartId: chart.id,
+            existingTitle: song.title,
+            similarity: sim,
+          };
+        }
+      }
+    }
+
+    if (bestCandidate) {
+      entries.push({
+        filename: file.name,
+        hash,
+        status: 'updated',
+        candidate: bestCandidate,
+        existingChartId: bestCandidate.existingChartId,
+        existingTitle: bestCandidate.existingTitle,
+        similarity: bestCandidate.similarity,
+        file,
+      });
+      summary.updated++;
+      continue;
+    }
+
+    // 4. New: no match found
+    entries.push({
+      filename: file.name,
+      hash,
+      status: 'new',
+      file,
+    });
+    summary.new++;
+  }
+
+  return { entries, summary };
+}
+
+/**
+ * Applies the decisions from a project book import plan.
+ *
+ * For `'replace'`: stores new `PdfFile` + blob, updates existing `Chart.pdfId`,
+ * pushes old `pdfId` to `Chart.supersededPdfHashes`, updates `pageCount` and `updatedAt`.
+ */
+export async function applyProjectBookImport({
+  plan,
+  decisions = {},
+  projectId,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getPageCount,
+}: {
+  plan: ProjectBookDiffPlan;
+  decisions?: Record<string, 'replace' | 'separate' | 'new' | 'skip'>;
+  projectId: string;
+  db?: StandBookDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
+}): Promise<{ added: number; replaced: number; skipped: number }> {
+  let added = 0;
+  let replaced = 0;
+  let skipped = 0;
+
+  // 1. Write blobs to blobStore and extract page counts outside transaction
+  const pageCounts = new Map<string, number>();
+  for (const entry of plan.entries) {
+    const decision =
+      decisions[entry.hash] ??
+      decisions[entry.filename] ??
+      (entry.status === 'unchanged' || entry.status === 'stale'
+        ? 'skip'
+        : entry.status === 'updated'
+          ? 'replace'
+          : 'new');
+
+    if (decision === 'skip') {
+      continue;
+    }
+
+    if (!(await blobStore.has(entry.hash))) {
+      await blobStore.put(entry.hash, entry.file.bytes);
+    }
+    const pc = await extractPdfPageCount(entry.file.bytes, getPageCount);
+    pageCounts.set(entry.hash, pc);
+  }
+
+  // 2. Wrap all Dexie metadata writes inside a single transaction
+  await db.transaction('rw', [db.pdfFiles, db.songs, db.charts], async () => {
+    for (const entry of plan.entries) {
+      const decision =
+        decisions[entry.hash] ??
+        decisions[entry.filename] ??
+        (entry.status === 'unchanged' || entry.status === 'stale'
+          ? 'skip'
+          : entry.status === 'updated'
+            ? 'replace'
+            : 'new');
+
+      if (decision === 'skip') {
+        skipped++;
+        continue;
+      }
+
+      const pageCount = pageCounts.get(entry.hash) ?? entry.file.bytes.byteLength;
+      const candidateChartId = entry.candidate?.existingChartId ?? entry.existingChartId;
+
+      if (decision === 'replace' && candidateChartId) {
+        const existingChart = await db.charts.get(candidateChartId);
+        if (existingChart) {
+          let pdfFile = await db.pdfFiles.get(entry.hash);
+          if (!pdfFile) {
+            pdfFile = {
+              id: entry.hash,
+              filename: entry.filename,
+              aliases: [],
+              pageCount,
+              byteSize: entry.file.bytes.byteLength,
+              writtenFor: existingChart.writtenFor ?? 'C',
+              projectIds: [projectId],
+              pageAnchors: [],
+              createdAt: Date.now(),
+            };
+            await putPdfFile(pdfFile, db);
+          } else if (!pdfFile.projectIds.includes(projectId)) {
+            pdfFile.projectIds.push(projectId);
+            await putPdfFile(pdfFile, db);
+          }
+
+          const superseded = [...existingChart.supersededPdfHashes];
+          if (
+            existingChart.pdfId &&
+            existingChart.pdfId !== entry.hash &&
+            !superseded.includes(existingChart.pdfId)
+          ) {
+            superseded.push(existingChart.pdfId);
+          }
+
+          const updatedChart: Chart = {
+            ...existingChart,
+            pdfId: entry.hash,
+            supersededPdfHashes: superseded,
+            pageCount,
+            pdfStartPage: 1,
+            pdfPages: undefined,
+            updatedAt: Date.now(),
+          };
+          await putChart(updatedChart, db);
+          replaced++;
+          continue;
+        }
+      }
+
+      if (decision === 'separate' && candidateChartId) {
+        const existingChart = await db.charts.get(candidateChartId);
+        if (existingChart) {
+          let pdfFile = await db.pdfFiles.get(entry.hash);
+          if (!pdfFile) {
+            pdfFile = {
+              id: entry.hash,
+              filename: entry.filename,
+              aliases: [],
+              pageCount,
+              byteSize: entry.file.bytes.byteLength,
+              writtenFor: existingChart.writtenFor ?? 'C',
+              projectIds: [projectId],
+              pageAnchors: [],
+              createdAt: Date.now(),
+            };
+            await putPdfFile(pdfFile, db);
+          } else if (!pdfFile.projectIds.includes(projectId)) {
+            pdfFile.projectIds.push(projectId);
+            await putPdfFile(pdfFile, db);
+          }
+
+          const newChart: Chart = {
+            id: crypto.randomUUID(),
+            songId: existingChart.songId,
+            pdfId: entry.hash,
+            label: stripFilenameNoise(entry.filename),
+            pdfStartPage: 1,
+            pageCount,
+            supersededPdfHashes: [],
+            projectIds: [projectId],
+            tags: [],
+            updatedAt: Date.now(),
+          };
+          await putChart(newChart, db);
+          added++;
+          continue;
+        }
+      }
+
+      // Default 'new' handling
+      let pdfFile = await db.pdfFiles.get(entry.hash);
+      if (!pdfFile) {
+        pdfFile = {
+          id: entry.hash,
+          filename: entry.filename,
+          aliases: [],
+          pageCount,
+          byteSize: entry.file.bytes.byteLength,
+          writtenFor: 'C',
+          projectIds: [projectId],
+          pageAnchors: [],
+          createdAt: Date.now(),
+        };
+        await putPdfFile(pdfFile, db);
+      } else if (!pdfFile.projectIds.includes(projectId)) {
+        pdfFile.projectIds.push(projectId);
+        await putPdfFile(pdfFile, db);
+      }
+
+      const cleanTitle = stripFilenameNoise(entry.filename);
+      const normTitle = normalizeTitle(cleanTitle);
+
+      let song = await db.songs.where('normalizedTitle').equals(normTitle).first();
+      if (!song) {
+        song = {
+          id: crypto.randomUUID(),
+          title: cleanTitle || entry.filename,
+          normalizedTitle: normTitle,
+          aliases: [],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putSong(song, db);
+      }
+
+      const newChart: Chart = {
+        id: crypto.randomUUID(),
+        songId: song.id,
+        pdfId: entry.hash,
+        pdfStartPage: 1,
+        pageCount,
+        supersededPdfHashes: [],
+        projectIds: [projectId],
+        tags: [],
+        updatedAt: Date.now(),
+      };
+      await putChart(newChart, db);
+      added++;
+    }
+  });
+
+  return { added, replaced, skipped };
+}
+
+/**
+ * Creates a Setlist by parsing plain-text setlist lines (e.g. pasted from email / docs).
+ *
+ * - Recognizes sections ('Set 1', 'Encore') -> `kind: 'section'`
+ * - Fuzzy matches tunes against charts in `projectId` (fallback to all charts)
+ * - Unmatched tunes become `kind: 'placeholder'` items (preserving key and note)
+ */
+export async function createSetlistFromText({
+  name,
+  text,
+  projectId,
+  db = defaultDb,
+}: {
+  name: string;
+  text: string;
+  projectId?: string;
+  db?: StandBookDb;
+}): Promise<{
+  setlist: Setlist;
+  matchedCount: number;
+  placeholderCount: number;
+  sectionCount: number;
+}> {
+  const parsed = parseTextSetlist(text);
+  let matchedCount = 0;
+  let placeholderCount = 0;
+  let sectionCount = 0;
+
+  const allCharts = await db.charts.toArray();
+  const allSongs = await db.songs.toArray();
+  const songMap = new Map(allSongs.map((s) => [s.id, s]));
+
+  const projectCharts = projectId
+    ? allCharts.filter((c) => c.projectIds.includes(projectId))
+    : allCharts;
+  const otherCharts = projectId ? allCharts.filter((c) => !c.projectIds.includes(projectId)) : [];
+
+  function matchInCharts(title: string, candidates: Chart[]): Chart | null {
+    const norm = normalizeTitle(title);
+
+    // 1. Exact normalized title match
+    for (const c of candidates) {
+      const s = songMap.get(c.songId);
+      if (s && (s.normalizedTitle === norm || normalizeTitle(s.title) === norm)) {
+        return c;
+      }
+    }
+
+    // 2. Fuzzy title similarity >= 0.72
+    let bestChart: Chart | null = null;
+    let bestSim = 0;
+    for (const c of candidates) {
+      const s = songMap.get(c.songId);
+      if (!s) continue;
+      const sim = titleSimilarity(title, s.title);
+      if (sim >= 0.72 && sim > bestSim) {
+        bestSim = sim;
+        bestChart = c;
+      }
+    }
+    return bestChart;
+  }
+
+  const items: SetlistItem[] = [];
+
+  for (const line of parsed) {
+    if (line.type === 'section') {
+      sectionCount++;
+      items.push({
+        id: crypto.randomUUID(),
+        kind: 'section',
+        title: line.title,
+      });
+      continue;
+    }
+
+    let matched = matchInCharts(line.title, projectCharts);
+    if (!matched && otherCharts.length > 0) {
+      matched = matchInCharts(line.title, otherCharts);
+    }
+
+    if (matched) {
+      matchedCount++;
+      items.push({
+        id: crypto.randomUUID(),
+        kind: 'chart',
+        chartId: matched.id,
+        ...(line.key ? { targetKey: line.key as MusicalKey } : {}),
+        ...(line.note ? { note: line.note } : {}),
+      });
+    } else {
+      placeholderCount++;
+      items.push({
+        id: crypto.randomUUID(),
+        kind: 'placeholder',
+        title: line.title,
+        ...(line.key ? { key: line.key as MusicalKey } : {}),
+        ...(line.note ? { note: line.note } : {}),
+      });
+    }
+  }
+
+  const setlist: Setlist = {
+    id: crypto.randomUUID(),
+    name,
+    projectId,
+    items,
+    updatedAt: Date.now(),
+  };
+
+  await putSetlist(setlist, db);
+
+  return { setlist, matchedCount, placeholderCount, sectionCount };
+}

@@ -51,7 +51,7 @@ export const PdfFileSchema = z.object({
   pageCount: z.number().int().nonnegative(),
   byteSize: z.number().int().nonnegative(),
   bookId: z.string().optional(),
-  writtenFor: InstrumentTranspositionSchema,
+  writtenFor: InstrumentTranspositionSchema.default('C'),
   twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
   projectIds: z.array(z.string()).default([]),
   pageAnchors: z.array(PageAnchorSchema).default([]),
@@ -94,7 +94,7 @@ export const ChartSchema = z.object({
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
-  color: z.string(),
+  color: z.string().default('#3b82f6'),
   updatedAt: z.number().optional(),
 });
 

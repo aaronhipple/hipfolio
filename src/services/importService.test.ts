@@ -1,0 +1,274 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { IdbBlobStore } from '../storage/blobStore';
+import { type StandBookDb, createDb } from '../storage/db';
+import {
+  analyzeProjectBookImport,
+  applyProjectBookImport,
+  createSetlistFromText,
+  importIgbsetWithPdfs,
+} from './importService';
+
+describe('importService', () => {
+  let testDb: StandBookDb;
+  let blobStore: IdbBlobStore;
+
+  beforeEach(async () => {
+    testDb = createDb(`test-import-db-${Math.random()}`);
+    await testDb.open();
+    blobStore = new IdbBlobStore(testDb);
+  });
+
+  it('imports set-dec-2026_flat.igbset with PDF normalization and deduplication', async () => {
+    const fixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
+    const igbsetText = fs.readFileSync(fixturePath, 'utf-8');
+
+    const pdfBytes = new Uint8Array([10, 20, 30, 40]);
+    // The fixture has pdfFilename: "set_dec 2026.pdf"
+    const pdfFiles = [{ name: 'set_dec 2026.pdf', bytes: pdfBytes }];
+
+    const result = await importIgbsetWithPdfs({
+      igbsetText,
+      igbsetFilename: 'set-dec-2026_flat.igbset',
+      pdfFiles,
+      projectId: 'proj-1',
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 31,
+    });
+
+    expect(result.setlist.items).toHaveLength(29);
+    expect(result.importedPdfs).toBe(1);
+    expect(result.reusedPdfs).toBe(0);
+    expect(result.createdCharts).toBe(29);
+
+    const totalChartsBeforeReimport = (await testDb.charts.toArray()).length;
+
+    // Re-import the same PDF bytes with a normalized filename variant to test reuse
+    const result2 = await importIgbsetWithPdfs({
+      igbsetText,
+      igbsetFilename: 'set-dec-2026_flat.igbset',
+      pdfFiles: [{ name: 'set-dec-2026.pdf', bytes: pdfBytes }],
+      projectId: 'proj-1',
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 31,
+    });
+
+    expect(result2.importedPdfs).toBe(0);
+    expect(result2.reusedPdfs).toBe(1);
+    expect(result2.createdCharts).toBe(0); // Reuses existing charts without duplicates!
+
+    const totalChartsAfterReimport = (await testDb.charts.toArray()).length;
+    expect(totalChartsAfterReimport).toBe(totalChartsBeforeReimport);
+
+    // Verify Pensativa grouping into 1 Song with multiple charts
+    const songs = await testDb.songs.toArray();
+    const pensativaSong = songs.find((s) => s.title.toLowerCase() === 'pensativa');
+    expect(pensativaSong).toBeDefined();
+
+    const charts = await testDb.charts
+      .where('songId')
+      .equals(pensativaSong?.id ?? '')
+      .toArray();
+    expect(charts.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('handles project book import lifecycle: unchanged, updated, replace, and stale', async () => {
+    const projectId = 'proj-book-1';
+    const v1Bytes = new Uint8Array([1, 1, 1]);
+    const v2Bytes = new Uint8Array([2, 2, 2]);
+
+    // Initial import of v1
+    const initialPlan = await analyzeProjectBookImport({
+      files: [{ name: 'Along Came Betty.pdf', bytes: v1Bytes }],
+      projectId,
+      db: testDb,
+    });
+    expect(initialPlan.summary.new).toBe(1);
+
+    const initialResult = await applyProjectBookImport({
+      plan: initialPlan,
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 2,
+    });
+    expect(initialResult.added).toBe(1);
+
+    const chartsBefore = await testDb.charts.toArray();
+    expect(chartsBefore).toHaveLength(1);
+    const chartId = chartsBefore[0].id;
+    const v1Hash = chartsBefore[0].pdfId;
+
+    // Re-import identical v1 -> unchanged
+    const unchangedPlan = await analyzeProjectBookImport({
+      files: [{ name: 'Along Came Betty.pdf', bytes: v1Bytes }],
+      projectId,
+      db: testDb,
+    });
+    expect(unchangedPlan.summary.unchanged).toBe(1);
+
+    // Import v2 (updated -> replace)
+    const v2Plan = await analyzeProjectBookImport({
+      files: [{ name: 'Along Came Betty.pdf', bytes: v2Bytes }],
+      projectId,
+      db: testDb,
+    });
+    expect(v2Plan.summary.updated).toBe(1);
+    expect(v2Plan.entries[0].existingChartId).toBe(chartId);
+
+    // Simulate chart having custom pdfPages before replacement
+    await testDb.charts.update(chartId, { pdfPages: [1, 2] });
+
+    const applyReplaceResult = await applyProjectBookImport({
+      plan: v2Plan,
+      decisions: { [v2Plan.entries[0].hash]: 'replace' },
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 3,
+    });
+    expect(applyReplaceResult.replaced).toBe(1);
+
+    const chartAfterReplace = await testDb.charts.get(chartId);
+    expect(chartAfterReplace?.pageCount).toBe(3);
+    expect(chartAfterReplace?.supersededPdfHashes).toContain(v1Hash);
+    expect(chartAfterReplace?.pdfPages).toBeUndefined(); // Stale pdfPages cleared!
+
+    // Re-import old v1 -> stale!
+    const stalePlan = await analyzeProjectBookImport({
+      files: [{ name: 'Along Came Betty.pdf', bytes: v1Bytes }],
+      projectId,
+      db: testDb,
+    });
+    expect(stalePlan.summary.stale).toBe(1);
+  });
+
+  it('classifies existing SHA-256 PDF as new when importing into a different project, and unchanged once added', async () => {
+    const projectA = 'proj-A';
+    const projectB = 'proj-B';
+    const sharedBytes = new Uint8Array([8, 8, 8]);
+
+    // Import into Project A
+    const planA = await analyzeProjectBookImport({
+      files: [{ name: 'Donna Lee.pdf', bytes: sharedBytes }],
+      projectId: projectA,
+      db: testDb,
+    });
+    expect(planA.summary.new).toBe(1);
+
+    await applyProjectBookImport({
+      plan: planA,
+      projectId: projectA,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 1,
+    });
+
+    // Analyze for Project B (PDF exists in db, but not yet in Project B) -> must be 'new'
+    const planB1 = await analyzeProjectBookImport({
+      files: [{ name: 'Donna Lee.pdf', bytes: sharedBytes }],
+      projectId: projectB,
+      db: testDb,
+    });
+    expect(planB1.summary.new).toBe(1);
+    expect(planB1.summary.unchanged).toBe(0);
+
+    // Apply for Project B
+    await applyProjectBookImport({
+      plan: planB1,
+      projectId: projectB,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 1,
+    });
+
+    // Analyze for Project B again -> now it is in Project B -> 'unchanged'
+    const planB2 = await analyzeProjectBookImport({
+      files: [{ name: 'Donna Lee.pdf', bytes: sharedBytes }],
+      projectId: projectB,
+      db: testDb,
+    });
+    expect(planB2.summary.unchanged).toBe(1);
+    expect(planB2.summary.new).toBe(0);
+  });
+
+  it('creates setlist from text with sections, matched charts, and placeholders with keys/notes', async () => {
+    const projectId = 'proj-text-1';
+    // Seed a song and chart so matching succeeds for one item
+    const songId = 'song-test-1';
+    const chartId = 'chart-test-1';
+    const now = Date.now();
+
+    await testDb.songs.put({
+      id: songId,
+      title: 'Along Came Betty',
+      normalizedTitle: 'along came betty',
+      aliases: [],
+      tags: [],
+      updatedAt: now,
+    });
+    await testDb.charts.put({
+      id: chartId,
+      songId,
+      pageCount: 2,
+      projectIds: [projectId],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: now,
+    });
+
+    const text = `
+      Set 1:
+      Along Came Betty (C) - swing feel
+      Unmatched Tune X (F maj) - optional note
+      Set 2:
+      Ruby, My Dear (Bb min)
+    `;
+
+    const result = await createSetlistFromText({
+      name: 'Pasted Gig',
+      text,
+      projectId,
+      db: testDb,
+    });
+
+    expect(result.sectionCount).toBe(2);
+    expect(result.matchedCount).toBe(1);
+    expect(result.placeholderCount).toBe(2);
+
+    const items = result.setlist.items;
+    expect(items[0].kind).toBe('section');
+    if (items[0].kind === 'section') {
+      expect(items[0].title).toBe('Set 1');
+    }
+
+    expect(items[1].kind).toBe('chart');
+    if (items[1].kind === 'chart') {
+      expect(items[1].chartId).toBe(chartId);
+      expect(items[1].note).toBe('swing feel');
+      expect(items[1].targetKey?.display).toBe('C');
+    }
+
+    expect(items[2].kind).toBe('placeholder');
+    if (items[2].kind === 'placeholder') {
+      expect(items[2].title).toBe('Unmatched Tune X');
+      expect(items[2].key?.display).toBe('F');
+      expect(items[2].note).toBe('optional note');
+    }
+
+    expect(items[3].kind).toBe('section');
+    if (items[3].kind === 'section') {
+      expect(items[3].title).toBe('Set 2');
+    }
+
+    expect(items[4].kind).toBe('placeholder');
+    if (items[4].kind === 'placeholder') {
+      expect(items[4].title).toBe('Ruby, My Dear');
+      expect(items[4].key?.display).toBe('Bbm');
+      expect(items[4].key?.quality).toBe('min');
+    }
+  });
+});

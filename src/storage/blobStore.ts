@@ -56,11 +56,24 @@ export class OpfsBlobStore implements BlobStore {
     const dir = await this.getBlobsDir();
     const fileHandle = await dir.getFileHandle(hash, { create: true });
     if (typeof fileHandle.createWritable !== 'function') {
+      await dir.removeEntry(hash).catch(() => {});
       throw new Error('FileSystemFileHandle.createWritable is not supported');
     }
-    const writable = await fileHandle.createWritable();
-    await writable.write(bytes as Uint8Array<ArrayBuffer>);
-    await writable.close();
+    let writable: FileSystemWritableFileStream;
+    try {
+      writable = await fileHandle.createWritable();
+    } catch (err) {
+      await dir.removeEntry(hash).catch(() => {});
+      throw err;
+    }
+    try {
+      await writable.write(bytes as Uint8Array<ArrayBuffer>);
+      await writable.close();
+    } catch (err) {
+      await writable.abort().catch(() => {});
+      await dir.removeEntry(hash).catch(() => {});
+      throw err;
+    }
   }
 
   async get(hash: string): Promise<Uint8Array | null> {
@@ -68,6 +81,9 @@ export class OpfsBlobStore implements BlobStore {
       const dir = await this.getBlobsDir();
       const fileHandle = await dir.getFileHandle(hash);
       const file = await fileHandle.getFile();
+      if (file.size === 0) {
+        return null;
+      }
       const buffer = await file.arrayBuffer();
       return new Uint8Array(buffer);
     } catch {
@@ -78,8 +94,9 @@ export class OpfsBlobStore implements BlobStore {
   async has(hash: string): Promise<boolean> {
     try {
       const dir = await this.getBlobsDir();
-      await dir.getFileHandle(hash);
-      return true;
+      const fileHandle = await dir.getFileHandle(hash);
+      const file = await fileHandle.getFile();
+      return file.size > 0;
     } catch {
       return false;
     }
@@ -143,49 +160,73 @@ export class IdbBlobStore implements BlobStore {
 }
 
 export class AutoBlobStore implements BlobStore {
-  private delegatePromise: Promise<BlobStore> | null = null;
-  private dbInstance?: StandBookDb;
+  private opfsStore: OpfsBlobStore | null = null;
+  private idbStore: IdbBlobStore;
+  private isOpfsPromise: Promise<boolean> | null = null;
 
   constructor(dbInstance?: StandBookDb) {
-    this.dbInstance = dbInstance;
+    this.idbStore = new IdbBlobStore(dbInstance);
   }
 
-  private async getDelegate(): Promise<BlobStore> {
-    if (!this.delegatePromise) {
-      this.delegatePromise = (async () => {
-        const supported = await isOpfsSupported();
-        if (supported) {
-          return new OpfsBlobStore();
-        }
-        return new IdbBlobStore(this.dbInstance);
-      })();
+  private async isOpfs(): Promise<boolean> {
+    if (!this.isOpfsPromise) {
+      this.isOpfsPromise = isOpfsSupported();
     }
-    return this.delegatePromise;
+    return this.isOpfsPromise;
+  }
+
+  private getOpfs(): OpfsBlobStore {
+    if (!this.opfsStore) {
+      this.opfsStore = new OpfsBlobStore();
+    }
+    return this.opfsStore;
   }
 
   async put(hash: string, bytes: Uint8Array): Promise<void> {
-    const delegate = await this.getDelegate();
-    return delegate.put(hash, bytes);
+    if (await this.isOpfs()) {
+      return this.getOpfs().put(hash, bytes);
+    }
+    return this.idbStore.put(hash, bytes);
   }
 
   async get(hash: string): Promise<Uint8Array | null> {
-    const delegate = await this.getDelegate();
-    return delegate.get(hash);
+    if (await this.isOpfs()) {
+      const result = await this.getOpfs().get(hash);
+      if (result !== null) {
+        return result;
+      }
+      return this.idbStore.get(hash);
+    }
+    return this.idbStore.get(hash);
   }
 
   async has(hash: string): Promise<boolean> {
-    const delegate = await this.getDelegate();
-    return delegate.has(hash);
+    if (await this.isOpfs()) {
+      const exists = await this.getOpfs().has(hash);
+      if (exists) {
+        return true;
+      }
+      return this.idbStore.has(hash);
+    }
+    return this.idbStore.has(hash);
   }
 
   async delete(hash: string): Promise<void> {
-    const delegate = await this.getDelegate();
-    return delegate.delete(hash);
+    if (await this.isOpfs()) {
+      await this.getOpfs().delete(hash);
+      await this.idbStore.delete(hash);
+      return;
+    }
+    return this.idbStore.delete(hash);
   }
 
   async listHashes(): Promise<string[]> {
-    const delegate = await this.getDelegate();
-    return delegate.listHashes();
+    if (await this.isOpfs()) {
+      const opfsHashes = await this.getOpfs().listHashes();
+      const idbHashes = await this.idbStore.listHashes();
+      return Array.from(new Set([...opfsHashes, ...idbHashes]));
+    }
+    return this.idbStore.listHashes();
   }
 }
 

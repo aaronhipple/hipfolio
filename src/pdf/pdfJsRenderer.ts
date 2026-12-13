@@ -86,6 +86,8 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
       page.cleanup();
       throw new Error('Failed to acquire 2D rendering context for canvas');
     }
@@ -106,6 +108,8 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     try {
       await renderTask.promise;
     } catch (err: unknown) {
+      canvas.width = 0;
+      canvas.height = 0;
       if (options.signal?.aborted) {
         throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
       }
@@ -159,43 +163,41 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     doc: PDFDocumentProxy,
     rawItems: readonly RawOutlineItem[],
   ): Promise<PdfOutlineItem[]> {
-    const items: PdfOutlineItem[] = [];
-
-    for (const rawItem of rawItems) {
-      let pageNumber: number | null = null;
-      try {
-        let dest = rawItem.dest;
-        if (typeof dest === 'string') {
-          dest = await doc.getDestination(dest);
-        }
-        if (Array.isArray(dest) && dest.length > 0) {
-          const destRef = dest[0];
-          if (typeof destRef === 'object' && destRef !== null) {
-            const pageIndex = await doc.getPageIndex(destRef as DocumentRef);
-            if (typeof pageIndex === 'number' && !Number.isNaN(pageIndex) && pageIndex >= 0) {
-              pageNumber = pageIndex + 1;
-            }
-          } else if (typeof destRef === 'number' && !Number.isNaN(destRef) && destRef >= 0) {
-            pageNumber = destRef + 1;
+    return Promise.all(
+      rawItems.map(async (rawItem) => {
+        let pageNumber: number | null = null;
+        try {
+          let dest = rawItem.dest;
+          if (typeof dest === 'string') {
+            dest = await doc.getDestination(dest);
           }
+          if (Array.isArray(dest) && dest.length > 0) {
+            const destRef = dest[0];
+            if (typeof destRef === 'object' && destRef !== null) {
+              const pageIndex = await doc.getPageIndex(destRef as DocumentRef);
+              if (typeof pageIndex === 'number' && !Number.isNaN(pageIndex) && pageIndex >= 0) {
+                pageNumber = pageIndex + 1;
+              }
+            } else if (typeof destRef === 'number' && !Number.isNaN(destRef) && destRef >= 0) {
+              pageNumber = destRef + 1;
+            }
+          }
+        } catch {
+          pageNumber = null;
         }
-      } catch {
-        pageNumber = null;
-      }
 
-      const childItems =
-        Array.isArray(rawItem.items) && rawItem.items.length > 0
-          ? await this.parseOutlineItems(doc, rawItem.items)
-          : [];
+        const childItems =
+          Array.isArray(rawItem.items) && rawItem.items.length > 0
+            ? await this.parseOutlineItems(doc, rawItem.items)
+            : [];
 
-      items.push({
-        title: typeof rawItem.title === 'string' ? rawItem.title : '',
-        pageNumber,
-        items: childItems,
-      });
-    }
-
-    return items;
+        return {
+          title: typeof rawItem.title === 'string' ? rawItem.title : '',
+          pageNumber,
+          items: childItems,
+        };
+      }),
+    );
   }
 }
 
@@ -206,8 +208,13 @@ export class PdfJsRenderer implements PdfRenderer {
     // Copy bytes slice so worker transfer does not detach caller's Uint8Array
     const data = bytes.slice();
     const loadingTask = getDocument({ data });
-    const doc = await loadingTask.promise;
-    return new PdfJsDocumentHandle(doc);
+    try {
+      const doc = await loadingTask.promise;
+      return new PdfJsDocumentHandle(doc);
+    } catch (err) {
+      await loadingTask.destroy().catch(() => {});
+      throw err;
+    }
   }
 }
 
