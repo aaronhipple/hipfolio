@@ -1,0 +1,238 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { type Page, expect, test } from '@playwright/test';
+
+const igbsetPath = path.resolve('set-dec-2026_flat.igbset');
+const pdfPath = path.resolve('set-dec-2026.pdf');
+
+// Helper to perform the initial dual-file import
+async function performImport(page: Page) {
+  await page.goto('/');
+  await page.getByTestId('import-open-btn').click();
+  const fileInput = page.getByTestId('import-file-input');
+  await fileInput.setInputFiles([igbsetPath, pdfPath]);
+  await expect(page.getByText('set-dec-2026_flat.igbset')).toBeVisible();
+  await page.getByTestId('import-submit-btn').click();
+  await expect(page.getByText('Setlist Imported Successfully')).toBeVisible({ timeout: 15000 });
+}
+
+// Helper to verify non-blank canvas pixels
+async function verifyCanvasHasPixels(page: Page) {
+  return await expect
+    .poll(
+      async () => {
+        return await page.evaluate(() => {
+          const canvas = document.querySelector(
+            '[data-testid="pdf-page-canvas"]',
+          ) as HTMLCanvasElement | null;
+          if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return false;
+          const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          let darkPixels = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const a = data[i + 3];
+            // Black/dark music notation on light canvas
+            if (a > 0 && (r < 180 || g < 180 || b < 180)) {
+              darkPixels++;
+              if (darkPixels > 100) return true;
+            }
+          }
+          return false;
+        });
+      },
+      { timeout: 15000 },
+    )
+    .toBe(true);
+}
+
+test.describe('StandBook Phase 1 E2E Suite', () => {
+  test.beforeAll(() => {
+    fs.mkdirSync(path.resolve('test-results/qa'), { recursive: true });
+  });
+
+  test('1. Real .igbset + PDF Import & Deduplication', async ({ page }) => {
+    await performImport(page);
+
+    // Verify summary stats: 29 items, 1 PDF imported, 0 reused, 29 charts
+    const statValues = await page.locator('div[class*="statValue"]').allInnerTexts();
+    expect(statValues[0]).toBe('29'); // Setlist items
+    expect(statValues[1]).toBe('1'); // PDFs imported
+    expect(statValues[3]).toBe('29'); // Charts created
+
+    // Close import modal to inspect LibraryView deduplication
+    await page.getByLabel('Close', { exact: true }).click();
+
+    // Verify Pensativa is grouped under 1 Song with 2 distinct chart editions
+    const pensativaSong = page.locator('[data-testid="song-row"]', { hasText: 'Pensativa' });
+    await expect(pensativaSong).toHaveCount(1);
+    const pensativaCharts = pensativaSong.locator('div[class*="chartRow"]');
+    await expect(pensativaCharts).toHaveCount(2);
+
+    // Capture Visual QA screenshot of Library View
+    await page.screenshot({
+      path: 'test-results/qa/library-view.png',
+      fullPage: false,
+    });
+
+    // Navigate to imported setlist via sidebar
+    const setlistNavItem = page.getByTestId('setlist-nav-item');
+    await expect(setlistNavItem).toBeVisible();
+    await setlistNavItem.click();
+
+    // Verify exactly 29 setlist items appear
+    await expect(page.getByTestId('setlist-item-row')).toHaveCount(29);
+  });
+
+  test('2. Stage Reader PDF Rendering & Navigation & HUD', async ({ page }) => {
+    await performImport(page);
+
+    // Open the imported setlist
+    await page.getByRole('button', { name: 'Open Setlist' }).click();
+    await expect(page.getByTestId('setlist-item-row')).toHaveCount(29);
+
+    // Launch Stage Reader via play-setlist-btn
+    await page.getByTestId('play-setlist-btn').click();
+    await expect(page.getByTestId('stage-hud')).toBeVisible();
+
+    // Verify PDF canvas renders non-blank pixels
+    await verifyCanvasHasPixels(page);
+
+    // Navigate to "Along Came Betty" (item index 4, a 2-page chart)
+    for (let i = 0; i < 4; i++) {
+      await page.getByTestId('next-tune-button').click();
+    }
+    await expect(page.getByText('Along Came Betty').first()).toBeVisible();
+
+    // Verify PDF canvas renders Along Came Betty pixels
+    await verifyCanvasHasPixels(page);
+    // Wait for the transient tune toast notification to dismiss
+    await expect(page.locator('output[class*="toastBanner"]')).toBeHidden({ timeout: 3000 });
+
+    const vp = page.viewportSize();
+    const isLandscape = vp ? vp.width >= vp.height : false;
+
+    if (!isLandscape) {
+      // iPad portrait (820x1180): verify rotate cue appears!
+      await expect(page.getByTestId('rotate-cue')).toBeVisible();
+      // Capture Visual QA screenshot of Stage Reader in Portrait with HUD
+      await page.screenshot({
+        path: 'test-results/qa/stage-reader-portrait-hud.png',
+      });
+    } else {
+      // iPad landscape (1180x820) / Desktop: verify landscape spread renders 2 pages
+      await expect(page.getByTestId('landscape-spread')).toBeVisible();
+      const canvases = page.locator('[data-testid="landscape-spread"] canvas');
+      await expect(canvases).toHaveCount(2);
+      await expect(canvases.nth(0)).toBeVisible();
+      await expect(canvases.nth(1)).toBeVisible();
+
+      // Capture Visual QA screenshot of 2-page spread
+      await page.screenshot({
+        path: 'test-results/qa/stage-reader-ipad-landscape-spread.png',
+      });
+    }
+
+    // Toggle HUD by tapping center of screen
+    const stageContainer = page.getByTestId('stage-reader-container');
+    const box = await stageContainer.boundingBox();
+    expect(box).not.toBeNull();
+    const cx = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+    const cy = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+
+    // Click center -> HUD hides
+    await page.mouse.click(cx, cy);
+    await expect(page.getByTestId('stage-hud')).toBeHidden();
+
+    // Click center -> HUD reappears
+    await page.mouse.click(cx, cy);
+    await expect(page.getByTestId('stage-hud')).toBeVisible();
+
+    // Verify all visible HUD buttons meet >= 52px height touch target requirement
+    const hudButtons = page.locator('[data-testid="stage-hud"] button');
+    const buttonCount = await hudButtons.count();
+    expect(buttonCount).toBeGreaterThan(0);
+    for (let i = 0; i < buttonCount; i++) {
+      const btn = hudButtons.nth(i);
+      if (await btn.isVisible()) {
+        const btnBox = await btn.boundingBox();
+        expect(btnBox).not.toBeNull();
+        if (btnBox) {
+          expect(btnBox.height).toBeGreaterThanOrEqual(52);
+        }
+      }
+    }
+
+    // Open Setlist Drawer
+    await page.getByTestId('setlist-button').click();
+    await expect(page.getByTestId('setlist-drawer')).toBeVisible();
+
+    // Test quick search audible in drawer
+    const drawerSearch = page.locator('[data-testid="setlist-drawer"] input[type="search"]');
+    await drawerSearch.fill('Blackbird');
+    const audibleItem = page.locator('[data-testid="setlist-drawer"] button', {
+      hasText: 'Blackbird',
+    });
+    await expect(audibleItem).toBeVisible();
+    await audibleItem.click();
+
+    // Audible mode loaded: verify [data-testid="return-to-setlist"] appears!
+    const returnBtn = page.getByTestId('return-to-setlist');
+    await expect(returnBtn).toBeVisible();
+    const returnBox = await returnBtn.boundingBox();
+    expect(returnBox).not.toBeNull();
+    expect(returnBox?.height).toBeGreaterThanOrEqual(52);
+
+    // Return to Setlist
+    await returnBtn.click();
+    await expect(page.getByText('Along Came Betty').first()).toBeVisible();
+    await expect(page.getByTestId('return-to-setlist')).toBeHidden();
+  });
+
+  test('3. Chartless Placeholder Stage Card (Never Skipped)', async ({ page }) => {
+    await performImport(page);
+    await page.getByRole('button', { name: 'Open Setlist' }).click();
+    await expect(page.getByTestId('setlist-item-row')).toHaveCount(29);
+
+    // Add a Section ("Set 1")
+    await page.getByTestId('add-section-btn').click();
+    await expect(page.getByTestId('setlist-item-row')).toHaveCount(30);
+
+    // Add a Chartless Placeholder ("Autumn Leaves", key "Gm", note "Bass intro")
+    await page.getByTestId('add-placeholder-btn').click();
+    await page.getByPlaceholder('Title (e.g. Autumn Leaves)').fill('Autumn Leaves');
+    await page.getByPlaceholder('Key (e.g. Gm or Bb)').fill('Gm');
+    await page.getByPlaceholder('Stage Note (e.g. Drum intro)').fill('Bass intro');
+    await page.getByRole('button', { name: 'Add to Setlist' }).click();
+
+    await expect(page.getByTestId('setlist-item-row')).toHaveCount(31);
+
+    // Launch reader from the item right before the section (Trane's Blues at index 28)
+    const itemRows = page.getByTestId('setlist-item-row');
+    const beforeSectionRow = itemRows.nth(28);
+    await beforeSectionRow.locator('button[title*="Open in Stage Reader"]').click();
+
+    await expect(page.getByTestId('stage-hud')).toBeVisible();
+    await expect(page.getByText("Trane's Blues").first()).toBeVisible();
+
+    // Step to next tune: skips the section header and displays the placeholder stage card
+    await page.getByTestId('next-tune-button').click();
+
+    const placeholderCard = page.getByTestId('placeholder-stage-card');
+    await expect(placeholderCard).toBeVisible();
+    await expect(placeholderCard.getByText('Autumn Leaves')).toBeVisible();
+    await expect(placeholderCard.getByText('Bass intro')).toBeVisible();
+    await expect(placeholderCard.getByText('Key: Gm')).toBeVisible();
+
+    // Wait for transient toast to dismiss
+    await expect(page.locator('output[class*="toastBanner"]')).toBeHidden({ timeout: 3000 });
+
+    // Capture Visual QA screenshot of Placeholder Stage Card
+    await page.screenshot({
+      path: 'test-results/qa/placeholder-stage-card.png',
+    });
+  });
+});

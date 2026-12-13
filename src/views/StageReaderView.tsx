@@ -941,7 +941,7 @@ export function StageReaderView(): JSX.Element {
         !rotateCueDismissed && (
           <button
             type="button"
-            className={styles.rotateCue}
+            className={`${styles.rotateCue} ${isHudVisible ? styles.rotateCueWithHud : ''}`}
             data-testid="rotate-cue"
             onClick={() => setRotateCueDismissed(true)}
           >
@@ -954,7 +954,9 @@ export function StageReaderView(): JSX.Element {
 
       {/* 3. Toast Banner (1.5s tune advance or section header notification) */}
       {toast && (
-        <output className={styles.toastBanner}>
+        <output
+          className={`${styles.toastBanner} ${isHudVisible ? styles.toastBannerWithHud : ''}`}
+        >
           <span className={styles.toastTitle}>{toast.title}</span>
           {toast.subtitle && <span className={styles.toastSubtitle}> — {toast.subtitle}</span>}
         </output>

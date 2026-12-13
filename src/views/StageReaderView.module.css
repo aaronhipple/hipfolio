@@ -237,6 +237,12 @@
   -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
   cursor: pointer;
+  transition: top var(--transition-fast) ease-out;
+}
+
+.rotateCueWithHud {
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  z-index: var(--z-stage-hud);
 }
 
 .rotateCueDismiss {
@@ -273,6 +279,11 @@
   z-index: var(--z-toast);
   pointer-events: none;
   animation: fadeIn 150ms ease-out;
+  transition: top var(--transition-fast) ease-out;
+}
+
+.toastBannerWithHud {
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
 }
 
 .toastTitle {

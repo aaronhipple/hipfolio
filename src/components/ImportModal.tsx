@@ -206,7 +206,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       e.stopPropagation();
       setIsDragging(false);
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        processFileList(e.dataTransfer.files);
+        processFileList(Array.from(e.dataTransfer.files));
       }
     },
     [processFileList],
@@ -225,8 +225,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   };
 
   const handleFileInputChange = (e: JSX.TargetedEvent<HTMLInputElement>) => {
-    const files = e.currentTarget.files;
-    if (files && files.length > 0) {
+    const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
+    if (files.length > 0) {
       processFileList(files);
     }
     e.currentTarget.value = '';
