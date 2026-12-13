@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.vite/
+
+# Testing & Playwright
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Environment & local
+.env
+.env.*
+!.env.example
+*.local
+
+# Local test fixtures (copyrighted sheet music)
+set-dec-2026.pdf
+set-dec-2026_flat.igbset
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
