@@ -1,48 +1,72 @@
-import { useSignal } from '@preact/signals';
+import type { JSX } from 'preact';
+import { useEffect } from 'preact/hooks';
 import styles from './App.module.css';
+import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
+import { type AppView, activeView, startAppStateSync } from './state/appState';
+import { LibraryView } from './views/LibraryView';
+import { SetlistView } from './views/SetlistView';
+import { SettingsView } from './views/SettingsView';
+import { StageReaderView } from './views/StageReaderView';
 
-export function App() {
-  const isLight = useSignal(false);
+function renderActiveView(view: AppView): JSX.Element {
+  switch (view) {
+    case 'library':
+      return <LibraryView />;
+    case 'setlist':
+      return <SetlistView />;
+    case 'reader':
+      return <StageReaderView />;
+    case 'settings':
+      return (
+        <SettingsView
+          onBack={() => {
+            activeView.value = 'library';
+          }}
+        />
+      );
+    default:
+      return <LibraryView />;
+  }
+}
 
-  const toggleTheme = () => {
-    isLight.value = !isLight.value;
-    if (isLight.value) {
-      document.documentElement.setAttribute('data-theme', 'light');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
-    }
-  };
+export function App(): JSX.Element {
+  const currentView = activeView.value;
+  const { needRefresh, applyUpdate, dismissUpdate } = usePwaUpdate();
+
+  useEffect(() => {
+    initPwaUpdateListener();
+    const cleanup = startAppStateSync();
+    return cleanup;
+  }, []);
+
+  const showUpdateBanner = needRefresh && currentView !== 'reader';
 
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <div className={styles.brand}>
-          <img src="/favicon.svg" alt="StandBook logo" className={styles.brandIcon} />
-          <span>StandBook</span>
-        </div>
-        <div className={styles.actions}>
-          <button
-            type="button"
-            className={styles.themeToggle}
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-          >
-            {isLight.value ? 'Stage Dark' : 'Daylight'}
-          </button>
-        </div>
-      </header>
-      <main className={styles.main}>
-        <div className={styles.card}>
-          <span className={styles.badge}>
-            <span className={styles.pulse} />
-            Phase 1 Foundation
-          </span>
-          <h1 className={styles.title}>StandBook</h1>
-          <p className={styles.subtitle}>
-            Offline-first, finger-friendly sheet music and fakebook app for stage and desktop.
-          </p>
-        </div>
-      </main>
+    <div className={styles.appShell}>
+      {showUpdateBanner && (
+        <aside className={styles.updateBanner} aria-label="Update notification">
+          <span className={styles.updateText}>Update available</span>
+          <div className={styles.updateActions}>
+            <button
+              type="button"
+              className={styles.updateReloadBtn}
+              onClick={applyUpdate}
+              aria-label="Reload to update"
+            >
+              Reload
+            </button>
+            <button
+              type="button"
+              className={styles.updateDismissBtn}
+              onClick={dismissUpdate}
+              aria-label="Dismiss update for later"
+            >
+              Later
+            </button>
+          </div>
+        </aside>
+      )}
+      <div className={styles.viewContainer}>{renderActiveView(currentView)}</div>
     </div>
   );
 }

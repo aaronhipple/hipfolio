@@ -108,11 +108,11 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     try {
       await renderTask.promise;
     } catch (err: unknown) {
-      canvas.width = 0;
-      canvas.height = 0;
       if (options.signal?.aborted) {
         throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
       }
+      canvas.width = 0;
+      canvas.height = 0;
       throw err;
     } finally {
       if (options.signal && onAbort) {

@@ -1,11 +1,128 @@
 import { render } from 'preact';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { activeView, dbReadySignal, selectedSetlistId } from './state/appState';
+
+const mockApplyUpdate = vi.fn();
+const mockDismissUpdate = vi.fn();
+
+let mockPwaState = {
+  needRefresh: false,
+  offlineReady: false,
+  applyUpdate: mockApplyUpdate,
+  dismissUpdate: mockDismissUpdate,
+};
+
+vi.mock('./hooks/usePwaUpdate', () => ({
+  usePwaUpdate: () => mockPwaState,
+  initPwaUpdateListener: vi.fn(),
+  pwaNeedRefreshSignal: { value: false },
+  pwaOfflineReadySignal: { value: false },
+}));
 
 describe('App', () => {
-  it('renders StandBook title', () => {
-    const container = document.createElement('div');
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    activeView.value = 'library';
+    selectedSetlistId.value = null;
+    mockPwaState = {
+      needRefresh: false,
+      offlineReady: false,
+      applyUpdate: mockApplyUpdate,
+      dismissUpdate: mockDismissUpdate,
+    };
+    mockApplyUpdate.mockClear();
+    mockDismissUpdate.mockClear();
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+  });
+
+  it('renders StandBook title and Import button in LibraryView by default', () => {
     render(<App />, container);
     expect(container.textContent).toContain('StandBook');
+    const importBtn = container.querySelector('[data-testid="import-open-btn"]');
+    expect(importBtn).not.toBeNull();
+    expect(importBtn?.textContent).toContain('Import');
+  });
+
+  it('starts app state sync on mount and cleans up on unmount', async () => {
+    expect(dbReadySignal.value).toBe(false);
+
+    render(<App />, container);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(dbReadySignal.value).toBe(true);
+
+    // Unmount
+    render(null, container);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(dbReadySignal.value).toBe(false);
+  });
+
+  it('switches views according to activeView signal', () => {
+    render(<App />, container);
+    expect(container.textContent).toContain('StandBook');
+
+    // Switch to Setlist view
+    activeView.value = 'setlist';
+    render(<App />, container);
+    expect(container.textContent).toContain('No Setlist Selected');
+
+    // Switch to Settings view
+    activeView.value = 'settings';
+    render(<App />, container);
+    expect(container.textContent).toContain('Settings & Backup');
+
+    // Switch to Stage Reader view
+    activeView.value = 'reader';
+    render(<App />, container);
+    const stageContainer = container.querySelector('[data-testid="stage-reader-container"]');
+    expect(stageContainer).not.toBeNull();
+  });
+
+  it('renders PWA update banner when needRefresh is true in non-reader views', () => {
+    mockPwaState = {
+      ...mockPwaState,
+      needRefresh: true,
+    };
+    activeView.value = 'library';
+
+    render(<App />, container);
+
+    const banner = container.querySelector('[aria-label="Update notification"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('Update available');
+
+    // Reload button
+    const reloadBtn = banner?.querySelector('button:nth-of-type(1)') as HTMLButtonElement | null;
+    expect(reloadBtn).not.toBeNull();
+    expect(reloadBtn?.textContent?.trim()).toBe('Reload');
+    reloadBtn?.click();
+    expect(mockApplyUpdate).toHaveBeenCalledTimes(1);
+
+    // Later button
+    const laterBtn = banner?.querySelector('button:nth-of-type(2)') as HTMLButtonElement | null;
+    expect(laterBtn).not.toBeNull();
+    expect(laterBtn?.textContent?.trim()).toBe('Later');
+    laterBtn?.click();
+    expect(mockDismissUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('never renders PWA update banner in StageReaderView even when needRefresh is true', () => {
+    mockPwaState = {
+      ...mockPwaState,
+      needRefresh: true,
+    };
+    activeView.value = 'reader';
+
+    render(<App />, container);
+
+    const banner = container.querySelector('[aria-label="Update notification"]');
+    expect(banner).toBeNull();
   });
 });

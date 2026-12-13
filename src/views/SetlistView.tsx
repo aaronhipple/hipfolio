@@ -1,0 +1,777 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { parseTextSetlist } from '../engine/textSetlistParser';
+import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
+import { parseMusicalKey } from '../engine/transposition';
+import type {
+  Chart,
+  Setlist,
+  SetlistChartItem,
+  SetlistItem,
+  SetlistPlaceholderItem,
+  SetlistSectionItem,
+  Song,
+} from '../model/types';
+import {
+  activeView,
+  chartsSignal,
+  openSetlistInReader,
+  projectsSignal,
+  selectedSetlistId,
+  setlistsSignal,
+  songsSignal,
+} from '../state/appState';
+import { putSetlist } from '../storage/db';
+import styles from './SetlistView.module.css';
+
+export function SetlistView() {
+  const selectedId = selectedSetlistId.value;
+  const setlists = setlistsSignal.value;
+  const setlist = selectedId ? setlists.find((s) => s.id === selectedId) : undefined;
+
+  const [mobileTab, setMobileTab] = useState<'setlist' | 'add-charts'>('setlist');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+
+  // Placeholder form fields
+  const [placeholderTitle, setPlaceholderTitle] = useState('');
+  const [placeholderKey, setPlaceholderKey] = useState('');
+  const [placeholderTempo, setPlaceholderTempo] = useState('');
+  const [placeholderNote, setPlaceholderNote] = useState('');
+
+  // Drag and drop state
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
+  // Local state for setlist name editing
+  const [nameInput, setNameInput] = useState(setlist?.name ?? '');
+  const setlistName = setlist?.name;
+
+  useEffect(() => {
+    if (setlistName) {
+      setNameInput(setlistName);
+    }
+  }, [setlistName]);
+
+  // Lookup maps for songs and charts
+  const songs = songsSignal.value;
+  const charts = chartsSignal.value;
+  const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
+  const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
+
+  if (!setlist) {
+    return (
+      <div className={styles.container}>
+        <div className={styles.emptyState}>
+          <h2 className={styles.emptyStateTitle}>No Setlist Selected</h2>
+          <p className={styles.emptyStateText}>
+            Select an existing setlist from the library or create a new setlist to begin.
+          </p>
+          <button
+            type="button"
+            className={styles.backBtn}
+            onClick={() => {
+              activeView.value = 'library';
+            }}
+          >
+            ← Return to Library
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const saveSetlist = async (updated: Setlist) => {
+    await putSetlist(updated);
+  };
+
+  const handleNameBlur = async () => {
+    const trimmed = nameInput.trim();
+    if (trimmed && trimmed !== setlist.name) {
+      await saveSetlist({
+        ...setlist,
+        name: trimmed,
+        updatedAt: Date.now(),
+      });
+    } else {
+      setNameInput(setlist.name);
+    }
+  };
+
+  const handleProjectChange = async (projectId: string | undefined) => {
+    await saveSetlist({
+      ...setlist,
+      projectId,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleAddSection = async () => {
+    const sectionCount = setlist.items.filter((it) => it.kind === 'section').length;
+    const newSection: SetlistSectionItem = {
+      id: crypto.randomUUID(),
+      kind: 'section',
+      title: `Set ${sectionCount + 1}`,
+    };
+    await saveSetlist({
+      ...setlist,
+      items: [...setlist.items, newSection],
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleAddPlaceholder = async (e: Event) => {
+    e.preventDefault();
+    if (!placeholderTitle.trim()) return;
+
+    const parsedKey = placeholderKey.trim() ? parseMusicalKey(placeholderKey.trim()) : null;
+    const newPlaceholder: SetlistPlaceholderItem = {
+      id: crypto.randomUUID(),
+      kind: 'placeholder',
+      title: placeholderTitle.trim(),
+      key: parsedKey ?? undefined,
+      tempo: placeholderTempo.trim() || undefined,
+      note: placeholderNote.trim() || undefined,
+    };
+
+    await saveSetlist({
+      ...setlist,
+      items: [...setlist.items, newPlaceholder],
+      updatedAt: Date.now(),
+    });
+
+    setPlaceholderTitle('');
+    setPlaceholderKey('');
+    setPlaceholderTempo('');
+    setPlaceholderNote('');
+    setShowPlaceholderForm(false);
+  };
+
+  const handlePasteSubmit = async () => {
+    if (!pasteText.trim()) {
+      setShowPasteModal(false);
+      return;
+    }
+
+    const parsedLines = parseTextSetlist(pasteText);
+    const allCharts = chartsSignal.value;
+    const allSongs = songsSignal.value;
+    const localSongMap = new Map(allSongs.map((s) => [s.id, s]));
+
+    const setlistProjectId = setlist.projectId;
+    const projectCharts = setlistProjectId
+      ? allCharts.filter((c) => c.projectIds.includes(setlistProjectId))
+      : allCharts;
+    const otherCharts = setlistProjectId
+      ? allCharts.filter((c) => !c.projectIds.includes(setlistProjectId))
+      : [];
+
+    function matchInCharts(tuneTitle: string, candidates: Chart[]): Chart | null {
+      const norm = normalizeTitle(tuneTitle);
+      for (const c of candidates) {
+        const s = localSongMap.get(c.songId);
+        if (s && (s.normalizedTitle === norm || normalizeTitle(s.title) === norm)) {
+          return c;
+        }
+      }
+      let bestChart: Chart | null = null;
+      let bestSim = 0;
+      for (const c of candidates) {
+        const s = localSongMap.get(c.songId);
+        if (!s) continue;
+        const sim = titleSimilarity(tuneTitle, s.title);
+        if (sim >= 0.72 && sim > bestSim) {
+          bestSim = sim;
+          bestChart = c;
+        }
+      }
+      return bestChart;
+    }
+
+    const newItems: SetlistItem[] = parsedLines.map((line) => {
+      if (line.type === 'section') {
+        return {
+          id: crypto.randomUUID(),
+          kind: 'section',
+          title: line.title,
+        };
+      }
+
+      let matched = matchInCharts(line.title, projectCharts);
+      if (!matched && otherCharts.length > 0) {
+        matched = matchInCharts(line.title, otherCharts);
+      }
+
+      if (matched) {
+        return {
+          id: crypto.randomUUID(),
+          kind: 'chart',
+          chartId: matched.id,
+          ...(line.key ? { targetKey: line.key } : {}),
+          ...(line.note ? { note: line.note } : {}),
+        };
+      }
+
+      return {
+        id: crypto.randomUUID(),
+        kind: 'placeholder',
+        title: line.title,
+        ...(line.key ? { key: line.key } : {}),
+        ...(line.note ? { note: line.note } : {}),
+      };
+    });
+
+    await saveSetlist({
+      ...setlist,
+      items: [...setlist.items, ...newItems],
+      updatedAt: Date.now(),
+    });
+
+    setPasteText('');
+    setShowPasteModal(false);
+  };
+
+  const handleAddChartToSetlist = async (chartId: string) => {
+    const newItem: SetlistChartItem = {
+      id: crypto.randomUUID(),
+      kind: 'chart',
+      chartId,
+    };
+    await saveSetlist({
+      ...setlist,
+      items: [...setlist.items, newItem],
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleMove = async (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= setlist.items.length) return;
+    const newItems = [...setlist.items];
+    const [moved] = newItems.splice(fromIndex, 1);
+    newItems.splice(toIndex, 0, moved);
+    await saveSetlist({
+      ...setlist,
+      items: newItems,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleRemove = async (index: number) => {
+    const newItems = setlist.items.filter((_, i) => i !== index);
+    await saveSetlist({
+      ...setlist,
+      items: newItems,
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleUpdateItem = async (index: number, patch: Partial<SetlistItem>) => {
+    const newItems = [...setlist.items];
+    newItems[index] = { ...newItems[index], ...patch } as SetlistItem;
+    await saveSetlist({
+      ...setlist,
+      items: newItems,
+      updatedAt: Date.now(),
+    });
+  };
+
+  // Drag and drop handlers
+  const handleDragStart = (e: DragEvent, idx: number) => {
+    if (e.dataTransfer) {
+      e.dataTransfer.setData('text/plain', String(idx));
+      e.dataTransfer.effectAllowed = 'move';
+    }
+    setDraggedIndex(idx);
+  };
+
+  const handleDragOver = (e: DragEvent, idx: number) => {
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'move';
+    }
+    setDragOverIndex(idx);
+  };
+
+  const handleDrop = (e: DragEvent, targetIdx: number) => {
+    e.preventDefault();
+    setDragOverIndex(null);
+    if (draggedIndex === null || draggedIndex === targetIdx) return;
+    handleMove(draggedIndex, targetIdx);
+    setDraggedIndex(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIndex(null);
+    setDragOverIndex(null);
+  };
+
+  // Filter library charts for chart picker
+  const filteredCharts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return charts.filter((chart) => {
+      const song = songsMap.get(chart.songId);
+      if (!song) return false;
+      if (!q) return true;
+      const titleMatch = song.title.toLowerCase().includes(q);
+      const aliasMatch = song.aliases?.some((a) => a.toLowerCase().includes(q));
+      const tagMatch =
+        song.tags?.some((t) => t.toLowerCase().includes(q)) ||
+        chart.tags?.some((t) => t.toLowerCase().includes(q));
+      const labelMatch = chart.label?.toLowerCase().includes(q);
+      return Boolean(titleMatch || aliasMatch || tagMatch || labelMatch);
+    });
+  }, [searchQuery, charts, songsMap]);
+
+  return (
+    <div className={styles.container}>
+      {/* Header */}
+      <header className={styles.header}>
+        <div className={styles.headerLeft}>
+          <button
+            type="button"
+            className={styles.backBtn}
+            onClick={() => {
+              activeView.value = 'library';
+            }}
+            aria-label="Back to Library"
+          >
+            ← Library
+          </button>
+          <input
+            type="text"
+            className={styles.nameInput}
+            value={nameInput}
+            onInput={(e) => setNameInput(e.currentTarget.value)}
+            onBlur={handleNameBlur}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+            }}
+            aria-label="Setlist Name"
+            placeholder="Setlist Name"
+          />
+        </div>
+
+        <div className={styles.headerRight}>
+          <select
+            className={styles.projectSelect}
+            value={setlist.projectId ?? ''}
+            onChange={(e) => handleProjectChange(e.currentTarget.value || undefined)}
+            aria-label="Assign to Project"
+          >
+            <option value="">No Project</option>
+            {projectsSignal.value.map((proj) => (
+              <option key={proj.id} value={proj.id}>
+                {proj.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className={styles.playGigBtn}
+            data-testid="play-setlist-btn"
+            onClick={() => openSetlistInReader(setlist.id, 0)}
+          >
+            Play Gig ▶
+          </button>
+        </div>
+      </header>
+
+      {/* Action Toolbar */}
+      <div className={styles.toolbar}>
+        <button
+          type="button"
+          className={styles.toolbarBtn}
+          data-testid="add-section-btn"
+          onClick={handleAddSection}
+        >
+          + Section
+        </button>
+        <button
+          type="button"
+          className={styles.toolbarBtn}
+          data-testid="add-placeholder-btn"
+          onClick={() => setShowPlaceholderForm(!showPlaceholderForm)}
+        >
+          + Placeholder
+        </button>
+        <button
+          type="button"
+          className={styles.toolbarBtn}
+          data-testid="paste-setlist-btn"
+          onClick={() => setShowPasteModal(true)}
+        >
+          Paste Setlist
+        </button>
+      </div>
+
+      {/* Mobile Tab Toggle */}
+      <nav className={styles.mobileTabBar} aria-label="View Switcher">
+        <button
+          type="button"
+          className={`${styles.mobileTabBtn} ${mobileTab === 'setlist' ? styles.mobileTabActive : ''}`}
+          onClick={() => setMobileTab('setlist')}
+        >
+          Setlist ({setlist.items.length})
+        </button>
+        <button
+          type="button"
+          className={`${styles.mobileTabBtn} ${mobileTab === 'add-charts' ? styles.mobileTabActive : ''}`}
+          onClick={() => setMobileTab('add-charts')}
+        >
+          + Add Charts
+        </button>
+      </nav>
+
+      {/* Inline Placeholder Form */}
+      {showPlaceholderForm && (
+        <form className={styles.inlineForm} onSubmit={handleAddPlaceholder}>
+          <span className={styles.formTitle}>Add Chartless Placeholder</span>
+          <div className={styles.formGrid}>
+            <input
+              type="text"
+              className={styles.formInput}
+              placeholder="Title (e.g. Autumn Leaves)"
+              value={placeholderTitle}
+              onInput={(e) => setPlaceholderTitle(e.currentTarget.value)}
+              required
+              aria-label="Placeholder Title"
+            />
+            <input
+              type="text"
+              className={styles.formInput}
+              placeholder="Key (e.g. Gm or Bb)"
+              value={placeholderKey}
+              onInput={(e) => setPlaceholderKey(e.currentTarget.value)}
+              aria-label="Placeholder Key"
+            />
+            <input
+              type="text"
+              className={styles.formInput}
+              placeholder="Tempo (e.g. 140 / Med Swing)"
+              value={placeholderTempo}
+              onInput={(e) => setPlaceholderTempo(e.currentTarget.value)}
+              aria-label="Placeholder Tempo"
+            />
+            <input
+              type="text"
+              className={styles.formInput}
+              placeholder="Stage Note (e.g. Drum intro)"
+              value={placeholderNote}
+              onInput={(e) => setPlaceholderNote(e.currentTarget.value)}
+              aria-label="Placeholder Stage Note"
+            />
+          </div>
+          <div className={styles.formActions}>
+            <button
+              type="button"
+              className={styles.cancelBtn}
+              onClick={() => setShowPlaceholderForm(false)}
+            >
+              Cancel
+            </button>
+            <button type="submit" className={styles.submitBtn}>
+              Add to Setlist
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Responsive Split-Pane */}
+      <div className={styles.splitPane}>
+        {/* Left Pane: Library Chart Picker */}
+        <section
+          className={`${styles.libraryPane} ${mobileTab !== 'add-charts' ? styles.libraryPaneMobileHidden : ''}`}
+          aria-label="Library Charts"
+        >
+          <div className={styles.libraryHeader}>
+            <span className={styles.libraryTitle}>Library Charts</span>
+            <input
+              type="search"
+              className={styles.librarySearchInput}
+              placeholder="Search charts by title, tags..."
+              value={searchQuery}
+              onInput={(e) => setSearchQuery(e.currentTarget.value)}
+              aria-label="Search charts"
+            />
+          </div>
+          <div className={styles.libraryList}>
+            {filteredCharts.length === 0 ? (
+              <p className={styles.emptyList}>No charts found.</p>
+            ) : (
+              filteredCharts.map((chart) => {
+                const song = songsMap.get(chart.songId);
+                const title = song?.title ?? 'Untitled Chart';
+                const keyDisplay = chart.key?.display;
+                return (
+                  <div key={chart.id} className={styles.chartCard}>
+                    <div className={styles.chartInfo}>
+                      <span className={styles.chartTitle}>{title}</span>
+                      <div className={styles.chartMeta}>
+                        {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
+                        {chart.writtenFor && <span>{chart.writtenFor}</span>}
+                        {chart.label && <span className={styles.editionLabel}>{chart.label}</span>}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.addChartBtn}
+                      onClick={() => handleAddChartToSetlist(chart.id)}
+                      aria-label={`Add ${title} to setlist`}
+                      title="Add to setlist"
+                    >
+                      +
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* Right Pane: Ordered Setlist Items */}
+        <section
+          className={`${styles.setlistPane} ${mobileTab !== 'setlist' ? styles.setlistPaneMobileHidden : ''}`}
+          aria-label="Ordered Setlist Items"
+        >
+          <div className={styles.itemsList}>
+            {setlist.items.length === 0 ? (
+              <div className={styles.emptyList}>
+                <p>This setlist is empty.</p>
+                <p>
+                  Add charts from the library, create sections or placeholders, or paste plain text.
+                </p>
+              </div>
+            ) : (
+              setlist.items.map((item, idx) => {
+                const isSection = item.kind === 'section';
+                const isPlaceholder = item.kind === 'placeholder';
+                const isChart = item.kind === 'chart';
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''}`}
+                    data-testid="setlist-item-row"
+                    draggable
+                    onDragStart={(e) => handleDragStart(e, idx)}
+                    onDragOver={(e) => handleDragOver(e, idx)}
+                    onDrop={(e) => handleDrop(e, idx)}
+                    onDragEnd={handleDragEnd}
+                  >
+                    <span className={styles.dragHandle} title="Drag to reorder" aria-hidden="true">
+                      ⋮⋮
+                    </span>
+
+                    {/* Section Item */}
+                    {isSection && (
+                      <div className={styles.itemContent}>
+                        <input
+                          type="text"
+                          className={styles.sectionTitleInput}
+                          value={item.title}
+                          onChange={(e) => handleUpdateItem(idx, { title: e.currentTarget.value })}
+                          aria-label="Section title"
+                          placeholder="Section Title"
+                        />
+                      </div>
+                    )}
+
+                    {/* Chart Item */}
+                    {isChart && (
+                      <div className={styles.itemContent}>
+                        <div className={styles.chartRowHeader}>
+                          <span className={styles.chartRowTitle}>
+                            {songsMap.get(chartsMap.get(item.chartId)?.songId ?? '')?.title ??
+                              'Unknown Chart'}
+                          </span>
+                          {(item.targetKey?.display ||
+                            chartsMap.get(item.chartId)?.key?.display) && (
+                            <span className={styles.keyBadge}>
+                              {item.targetKey?.display || chartsMap.get(item.chartId)?.key?.display}
+                            </span>
+                          )}
+                          {chartsMap.get(item.chartId)?.label && (
+                            <span className={styles.editionLabel}>
+                              {chartsMap.get(item.chartId)?.label}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          className={styles.noteInput}
+                          value={item.note ?? ''}
+                          placeholder="Stage note (e.g. Bass intro, skip solo 2)"
+                          onChange={(e) =>
+                            handleUpdateItem(idx, {
+                              note: e.currentTarget.value || undefined,
+                            })
+                          }
+                          aria-label="Stage note"
+                        />
+                      </div>
+                    )}
+
+                    {/* Placeholder Item */}
+                    {isPlaceholder && (
+                      <div className={styles.itemContent}>
+                        <div className={styles.placeholderHeader}>
+                          <span className={styles.chartlessBadge}>Chartless</span>
+                          <input
+                            type="text"
+                            className={styles.placeholderTitleInput}
+                            value={item.title}
+                            placeholder="Title"
+                            onChange={(e) =>
+                              handleUpdateItem(idx, { title: e.currentTarget.value })
+                            }
+                            aria-label="Placeholder title"
+                          />
+                        </div>
+                        <div className={styles.placeholderDetails}>
+                          <input
+                            type="text"
+                            className={styles.placeholderInput}
+                            value={item.key?.display ?? ''}
+                            placeholder="Key (e.g. Eb)"
+                            onChange={(e) => {
+                              const parsed = parseMusicalKey(e.currentTarget.value.trim());
+                              handleUpdateItem(idx, { key: parsed ?? undefined });
+                            }}
+                            aria-label="Placeholder key"
+                          />
+                          <input
+                            type="text"
+                            className={styles.placeholderInput}
+                            value={item.tempo ?? ''}
+                            placeholder="Tempo"
+                            onChange={(e) =>
+                              handleUpdateItem(idx, {
+                                tempo: e.currentTarget.value || undefined,
+                              })
+                            }
+                            aria-label="Placeholder tempo"
+                          />
+                          <input
+                            type="text"
+                            className={styles.placeholderInput}
+                            value={item.note ?? ''}
+                            placeholder="Stage note"
+                            onChange={(e) =>
+                              handleUpdateItem(idx, {
+                                note: e.currentTarget.value || undefined,
+                              })
+                            }
+                            aria-label="Placeholder stage note"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className={styles.rowActions}>
+                      <button
+                        type="button"
+                        className={styles.actionBtn}
+                        disabled={idx === 0}
+                        onClick={() => handleMove(idx, idx - 1)}
+                        aria-label="Move item up"
+                        title="Move item up"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.actionBtn}
+                        disabled={idx === setlist.items.length - 1}
+                        onClick={() => handleMove(idx, idx + 1)}
+                        aria-label="Move item down"
+                        title="Move item down"
+                      >
+                        ▼
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.readerBtn}
+                        onClick={() => openSetlistInReader(setlist.id, idx)}
+                        aria-label="Open in Stage Reader"
+                        title="Open in Stage Reader"
+                      >
+                        ▶
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.removeBtn}
+                        onClick={() => handleRemove(idx)}
+                        aria-label="Remove item"
+                        title="Remove item"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Paste Setlist Modal */}
+      {showPasteModal && (
+        <div
+          className={styles.modalBackdrop}
+          onClick={() => setShowPasteModal(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShowPasteModal(false);
+          }}
+        >
+          <div
+            className={styles.modalDialog}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <h2 className={styles.modalTitle}>Paste Setlist</h2>
+              <button
+                type="button"
+                className={styles.actionBtn}
+                onClick={() => setShowPasteModal(false)}
+                aria-label="Close modal"
+              >
+                ✕
+              </button>
+            </div>
+            <p className={styles.modalDesc}>
+              Paste plain-text setlist lines (e.g. from email or Google Docs). Titles, keys like
+              &ldquo;(Eb)&rdquo;, sections like &ldquo;Set 1&rdquo;, and stage notes will be
+              automatically recognized.
+            </p>
+            <textarea
+              className={styles.modalTextarea}
+              placeholder={
+                'Set 1:\n1. Autumn Leaves (Gm) - Med Swing\n2. Blue Bossa (Cm)\n\nSet 2:\n1. All of Me (C)\n2. Cantaloupe Island'
+              }
+              value={pasteText}
+              onInput={(e) => setPasteText(e.currentTarget.value)}
+              aria-label="Plain-text setlist content"
+            />
+            <div className={styles.modalFooter}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => setShowPasteModal(false)}
+              >
+                Cancel
+              </button>
+              <button type="button" className={styles.submitBtn} onClick={handlePasteSubmit}>
+                Add to Setlist
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
