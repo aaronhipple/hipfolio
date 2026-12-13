@@ -1,0 +1,185 @@
+import { z } from 'zod';
+
+export const InstrumentTranspositionSchema = z.enum(['C', 'Bb', 'Eb', 'Bass']);
+
+export const PitchClassSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+  z.literal(7),
+  z.literal(8),
+  z.literal(9),
+  z.literal(10),
+  z.literal(11),
+]);
+
+export const MusicalKeySchema = z.object({
+  pitchClass: PitchClassSchema,
+  display: z.string(),
+  quality: z.enum(['maj', 'min']),
+});
+
+export const TwelveKeyLayoutSchema = z.object({
+  order: z.array(PitchClassSchema),
+  pagesPerKey: z.number().int().positive(),
+  baseKey: PitchClassSchema,
+});
+
+export const PageAnchorSchema = z.object({
+  bookPage: z.number().int(),
+  pdfPage: z.number().int().positive(),
+  note: z.string().optional(),
+});
+
+export const BookSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  igbBookCode: z.string().optional(),
+  twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
+  projectIds: z.array(z.string()).default([]),
+  updatedAt: z.number(),
+});
+
+export const PdfFileSchema = z.object({
+  id: z.string(),
+  filename: z.string(),
+  aliases: z.array(z.string()).default([]),
+  pageCount: z.number().int().nonnegative(),
+  byteSize: z.number().int().nonnegative(),
+  bookId: z.string().optional(),
+  writtenFor: InstrumentTranspositionSchema,
+  twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
+  projectIds: z.array(z.string()).default([]),
+  pageAnchors: z.array(PageAnchorSchema).default([]),
+  createdAt: z.number(),
+});
+
+export const SongCopyrightStatusSchema = z.enum(['public-domain', 'copyrighted', 'unknown']);
+
+export const SongSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  normalizedTitle: z.string(),
+  composer: z.string().optional(),
+  lyricist: z.string().optional(),
+  year: z.number().int().optional(),
+  copyrightStatus: SongCopyrightStatusSchema.optional(),
+  aliases: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  updatedAt: z.number(),
+});
+
+export const ChartSchema = z.object({
+  id: z.string(),
+  songId: z.string(),
+  bookId: z.string().optional(),
+  pdfId: z.string().optional(),
+  label: z.string().optional(),
+  key: MusicalKeySchema.optional(),
+  writtenFor: InstrumentTranspositionSchema.optional(),
+  bookPage: z.number().int().optional(),
+  pdfStartPage: z.number().int().positive().optional(),
+  pdfPages: z.array(z.number().int().positive()).optional(),
+  pageCount: z.number().int().positive(),
+  supersededPdfHashes: z.array(z.string()).default([]),
+  projectIds: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  updatedAt: z.number(),
+});
+
+export const ProjectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: z.string(),
+  updatedAt: z.number().optional(),
+});
+
+export const SetlistSectionItemSchema = z.object({
+  id: z.string(),
+  kind: z.literal('section'),
+  title: z.string(),
+});
+
+export const SetlistChartItemSchema = z.object({
+  id: z.string(),
+  kind: z.literal('chart'),
+  chartId: z.string(),
+  targetKey: MusicalKeySchema.optional(),
+  note: z.string().optional(),
+});
+
+export const SetlistPlaceholderItemSchema = z.object({
+  id: z.string(),
+  kind: z.literal('placeholder'),
+  title: z.string(),
+  songId: z.string().optional(),
+  key: MusicalKeySchema.optional(),
+  tempo: z.string().optional(),
+  note: z.string().optional(),
+});
+
+export const SetlistItemSchema = z.discriminatedUnion('kind', [
+  SetlistSectionItemSchema,
+  SetlistChartItemSchema,
+  SetlistPlaceholderItemSchema,
+]);
+
+export const SetlistSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  projectId: z.string().optional(),
+  items: z.array(SetlistItemSchema).default([]),
+  updatedAt: z.number(),
+});
+
+export const AudioTrackSchema = z.object({
+  id: z.string(),
+  songId: z.string().optional(),
+  chartId: z.string().optional(),
+  projectIds: z.array(z.string()).default([]),
+  filename: z.string(),
+  title: z.string(),
+  mimeType: z.string(),
+  durationSec: z.number().optional(),
+  createdAt: z.number(),
+});
+
+export const PageAnnotationKindSchema = z.enum(['stroke', 'highlight', 'text', 'stamp']);
+
+export const PageAnnotationSchema = z.object({
+  id: z.string(),
+  chartId: z.string(),
+  pageIndex: z.number().int().nonnegative(),
+  kind: PageAnnotationKindSchema,
+  data: z.record(z.string(), z.unknown()),
+  updatedAt: z.number(),
+});
+
+export const AppSettingsSchema = z.object({
+  id: z.string().default('app'),
+  theme: z.enum(['stage', 'light']).default('stage'),
+  activeInstrument: InstrumentTranspositionSchema.default('C'),
+  cueRotateForMultiPage: z.boolean().default(true),
+  landscapeSpreadStep: z.union([z.literal(1), z.literal(2)]).default(2),
+});
+
+export const BundleScopeSchema = z.enum(['full', 'project', 'setlist', 'books']);
+
+export const PortableBundleV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  exportedAt: z.number(),
+  scope: BundleScopeSchema,
+  books: z.array(BookSchema).default([]),
+  pdfFiles: z.array(PdfFileSchema).default([]),
+  songs: z.array(SongSchema).default([]),
+  charts: z.array(ChartSchema).default([]),
+  projects: z.array(ProjectSchema).default([]),
+  setlists: z.array(SetlistSchema).default([]),
+  audioTracks: z.array(AudioTrackSchema).default([]),
+  annotations: z.array(PageAnnotationSchema).default([]),
+  settings: AppSettingsSchema.optional(),
+});

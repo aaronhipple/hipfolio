@@ -1,0 +1,48 @@
+import type { z } from 'zod';
+import type {
+  AppSettingsSchema,
+  AudioTrackSchema,
+  BookSchema,
+  BundleScopeSchema,
+  ChartSchema,
+  InstrumentTranspositionSchema,
+  MusicalKeySchema,
+  PageAnchorSchema,
+  PageAnnotationKindSchema,
+  PageAnnotationSchema,
+  PdfFileSchema,
+  PitchClassSchema,
+  PortableBundleV1Schema,
+  ProjectSchema,
+  SetlistChartItemSchema,
+  SetlistItemSchema,
+  SetlistPlaceholderItemSchema,
+  SetlistSchema,
+  SetlistSectionItemSchema,
+  SongCopyrightStatusSchema,
+  SongSchema,
+  TwelveKeyLayoutSchema,
+} from './schemas';
+
+export type InstrumentTransposition = z.infer<typeof InstrumentTranspositionSchema>;
+export type PitchClass = z.infer<typeof PitchClassSchema>;
+export type MusicalKey = z.infer<typeof MusicalKeySchema>;
+export type TwelveKeyLayout = z.infer<typeof TwelveKeyLayoutSchema>;
+export type PageAnchor = z.infer<typeof PageAnchorSchema>;
+export type Book = z.infer<typeof BookSchema>;
+export type PdfFile = z.infer<typeof PdfFileSchema>;
+export type SongCopyrightStatus = z.infer<typeof SongCopyrightStatusSchema>;
+export type Song = z.infer<typeof SongSchema>;
+export type Chart = z.infer<typeof ChartSchema>;
+export type Project = z.infer<typeof ProjectSchema>;
+export type SetlistSectionItem = z.infer<typeof SetlistSectionItemSchema>;
+export type SetlistChartItem = z.infer<typeof SetlistChartItemSchema>;
+export type SetlistPlaceholderItem = z.infer<typeof SetlistPlaceholderItemSchema>;
+export type SetlistItem = z.infer<typeof SetlistItemSchema>;
+export type Setlist = z.infer<typeof SetlistSchema>;
+export type AudioTrack = z.infer<typeof AudioTrackSchema>;
+export type PageAnnotationKind = z.infer<typeof PageAnnotationKindSchema>;
+export type PageAnnotation = z.infer<typeof PageAnnotationSchema>;
+export type AppSettings = z.infer<typeof AppSettingsSchema>;
+export type BundleScope = z.infer<typeof BundleScopeSchema>;
+export type PortableBundleV1 = z.infer<typeof PortableBundleV1Schema>;

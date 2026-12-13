@@ -1,0 +1,218 @@
+import { GlobalWorkerOptions, type PDFDocumentProxy, getDocument } from 'pdfjs-dist';
+import type {
+  PdfDocumentHandle,
+  PdfOutlineItem,
+  PdfPageDimensions,
+  PdfRenderer,
+  RenderPageOptions,
+} from './types';
+
+// Ensure the PDF.js worker is configured cleanly for Vite bundling.
+if (!GlobalWorkerOptions.workerSrc) {
+  GlobalWorkerOptions.workerSrc = new URL(
+    'pdfjs-dist/build/pdf.worker.mjs',
+    import.meta.url,
+  ).toString();
+}
+
+type DocumentRef = Parameters<PDFDocumentProxy['getPageIndex']>[0];
+
+/**
+ * Raw outline node returned by pdfjs-dist's doc.getOutline().
+ */
+interface RawOutlineItem {
+  title?: string;
+  dest?: string | unknown[] | null;
+  items?: RawOutlineItem[];
+  [key: string]: unknown;
+}
+
+export class PdfJsDocumentHandle implements PdfDocumentHandle {
+  private doc: PDFDocumentProxy | null;
+  private isDisposed = false;
+
+  constructor(doc: PDFDocumentProxy) {
+    this.doc = doc;
+  }
+
+  get pageCount(): number {
+    return this.getActiveDoc().numPages;
+  }
+
+  async getPageDimensions(pageNumber: number): Promise<PdfPageDimensions> {
+    const doc = this.getActiveDoc();
+    this.assertValidPageNumber(pageNumber);
+
+    const page = await doc.getPage(pageNumber);
+    try {
+      const viewport = page.getViewport({ scale: 1.0 });
+      return {
+        width: viewport.width,
+        height: viewport.height,
+      };
+    } finally {
+      page.cleanup();
+    }
+  }
+
+  async renderPage(
+    pageNumber: number,
+    canvas: HTMLCanvasElement,
+    options: RenderPageOptions,
+  ): Promise<void> {
+    const doc = this.getActiveDoc();
+    if (options.signal?.aborted) {
+      throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
+    }
+
+    this.assertValidPageNumber(pageNumber);
+
+    const page = await doc.getPage(pageNumber);
+
+    if (options.signal?.aborted) {
+      page.cleanup();
+      throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
+    }
+
+    // iPadOS Safari memory rule: Cap devicePixelRatio at options.maxDpr ?? 2
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const maxDpr = options.maxDpr ?? 2;
+    const effectiveDpr = Math.min(dpr, maxDpr);
+
+    const viewport = page.getViewport({ scale: options.scale * effectiveDpr });
+
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      page.cleanup();
+      throw new Error('Failed to acquire 2D rendering context for canvas');
+    }
+
+    const renderTask = page.render({
+      canvasContext: ctx,
+      viewport,
+    });
+
+    let onAbort: (() => void) | undefined;
+    if (options.signal) {
+      onAbort = () => {
+        renderTask.cancel();
+      };
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    try {
+      await renderTask.promise;
+    } catch (err: unknown) {
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
+      }
+      throw err;
+    } finally {
+      if (options.signal && onAbort) {
+        options.signal.removeEventListener('abort', onAbort);
+      }
+      page.cleanup();
+    }
+  }
+
+  async getOutline(): Promise<PdfOutlineItem[]> {
+    const doc = this.getActiveDoc();
+    const rawOutline = (await doc.getOutline()) as RawOutlineItem[] | null;
+    if (!rawOutline || !Array.isArray(rawOutline) || rawOutline.length === 0) {
+      return [];
+    }
+    return this.parseOutlineItems(doc, rawOutline);
+  }
+
+  async dispose(): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
+    this.isDisposed = true;
+    if (this.doc) {
+      const docToDestroy = this.doc;
+      this.doc = null;
+      await docToDestroy.destroy();
+    }
+  }
+
+  private getActiveDoc(): PDFDocumentProxy {
+    if (this.isDisposed || !this.doc) {
+      throw new Error('PdfDocumentHandle has been disposed');
+    }
+    return this.doc;
+  }
+
+  private assertValidPageNumber(pageNumber: number): void {
+    const doc = this.getActiveDoc();
+    if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > doc.numPages) {
+      throw new RangeError(
+        `Page number ${pageNumber} is out of bounds (valid range: 1..${doc.numPages})`,
+      );
+    }
+  }
+
+  private async parseOutlineItems(
+    doc: PDFDocumentProxy,
+    rawItems: readonly RawOutlineItem[],
+  ): Promise<PdfOutlineItem[]> {
+    const items: PdfOutlineItem[] = [];
+
+    for (const rawItem of rawItems) {
+      let pageNumber: number | null = null;
+      try {
+        let dest = rawItem.dest;
+        if (typeof dest === 'string') {
+          dest = await doc.getDestination(dest);
+        }
+        if (Array.isArray(dest) && dest.length > 0) {
+          const destRef = dest[0];
+          if (typeof destRef === 'object' && destRef !== null) {
+            const pageIndex = await doc.getPageIndex(destRef as DocumentRef);
+            if (typeof pageIndex === 'number' && !Number.isNaN(pageIndex) && pageIndex >= 0) {
+              pageNumber = pageIndex + 1;
+            }
+          } else if (typeof destRef === 'number' && !Number.isNaN(destRef) && destRef >= 0) {
+            pageNumber = destRef + 1;
+          }
+        }
+      } catch {
+        pageNumber = null;
+      }
+
+      const childItems =
+        Array.isArray(rawItem.items) && rawItem.items.length > 0
+          ? await this.parseOutlineItems(doc, rawItem.items)
+          : [];
+
+      items.push({
+        title: typeof rawItem.title === 'string' ? rawItem.title : '',
+        pageNumber,
+        items: childItems,
+      });
+    }
+
+    return items;
+  }
+}
+
+export class PdfJsRenderer implements PdfRenderer {
+  readonly name = 'pdfjs';
+
+  async openDocument(bytes: Uint8Array): Promise<PdfDocumentHandle> {
+    // Copy bytes slice so worker transfer does not detach caller's Uint8Array
+    const data = bytes.slice();
+    const loadingTask = getDocument({ data });
+    const doc = await loadingTask.promise;
+    return new PdfJsDocumentHandle(doc);
+  }
+}
+
+export function createPdfJsRenderer(): PdfRenderer {
+  return new PdfJsRenderer();
+}
+
+export const pdfJsRenderer: PdfRenderer = createPdfJsRenderer();
