@@ -95,21 +95,92 @@ export function StageReaderView(): JSX.Element {
   const [canvas1Ready, setCanvas1Ready] = useState(false);
   const [canvas2Ready, setCanvas2Ready] = useState(false);
 
-  // Viewport orientation
+  // Viewport orientation & container sizing
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
     height: typeof window !== 'undefined' ? window.innerHeight : 768,
   }));
 
   useEffect(() => {
-    const handleResize = () => {
-      setViewportSize({
-        width: window.innerWidth,
-        height: window.innerHeight,
+    let rafId: number | null = null;
+    let orientationTimeoutId: number | null = null;
+
+    const updateViewportSize = () => {
+      const el = containerRef.current;
+      const width =
+        el && el.clientWidth > 0
+          ? el.clientWidth
+          : typeof window !== 'undefined'
+            ? window.innerWidth
+            : 1024;
+      const height =
+        el && el.clientHeight > 0
+          ? el.clientHeight
+          : typeof window !== 'undefined'
+            ? window.innerHeight
+            : 768;
+
+      setViewportSize((prev) => {
+        if (prev.width === width && prev.height === height) {
+          return prev;
+        }
+        return { width, height };
       });
     };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        updateViewportSize();
+      });
+    };
+
+    const handleResize = () => {
+      scheduleUpdate();
+    };
+
+    const handleOrientationChange = () => {
+      scheduleUpdate();
+      if (orientationTimeoutId !== null) {
+        clearTimeout(orientationTimeoutId);
+      }
+      orientationTimeoutId = window.setTimeout(() => {
+        orientationTimeoutId = null;
+        updateViewportSize();
+      }, 150);
+    };
+
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleOrientationChange);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleUpdate();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
+    updateViewportSize();
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      if (orientationTimeoutId !== null) {
+        clearTimeout(orientationTimeoutId);
+      }
+    };
   }, []);
 
   // Fullscreen support & tracking
@@ -153,7 +224,6 @@ export function StageReaderView(): JSX.Element {
   const continuousCanvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const continuousContainerRef = useRef<HTMLDivElement | null>(null);
   const [continuousReady, setContinuousReady] = useState<boolean[]>([]);
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -875,7 +945,11 @@ export function StageReaderView(): JSX.Element {
         const availH = Math.max(100, containerH - 16);
         const targetPageW = isLandscapeSpread ? Math.max(100, (availW - 16) / 2) : availW;
         const targetPageH = availH;
-        const bucket = Math.round(targetPageW);
+        const effectiveDpr = Math.min(
+          typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+          2,
+        );
+        const bucket = `${Math.round(targetPageW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
 
         // Check for instant cache hits before doing async doc open
         let page1Blitted = false;
@@ -1048,7 +1122,7 @@ export function StageReaderView(): JSX.Element {
                     if (nextPagesList.length > 0) {
                       const nextIsSpread = isLandscape && nextPagesList.length >= 2;
                       const nextTargetW = nextIsSpread ? Math.max(100, (availW - 16) / 2) : availW;
-                      const nextBucket = Math.round(nextTargetW);
+                      const nextBucket = `${Math.round(nextTargetW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
                       const pagesToPreRender =
                         nextIsSpread && nextPagesList.length >= 2
                           ? [nextPagesList[0], nextPagesList[1]]
