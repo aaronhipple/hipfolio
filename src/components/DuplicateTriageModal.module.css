@@ -35,8 +35,8 @@
 
   @media (max-width: 640px) {
     max-width: 100%;
-    max-height: 92dvh;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    max-height: 88dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     border-bottom: none;
     border-left: none;
     border-right: none;
@@ -188,10 +188,19 @@
   padding: var(--row-pad-y) var(--space-1);
   border-radius: var(--radius-xs);
   cursor: pointer;
-  transition: background-color var(--transition-fast);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    background-color var(--transition-fast),
+    transform var(--transition-fast);
 
   &:hover {
     background-color: var(--bg-surface-hover);
+  }
+
+  &:active {
+    transform: scale(0.99);
   }
 }
 
@@ -264,6 +273,10 @@
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;
+
+  @media (max-width: 640px) {
+    width: 100%;
+  }
 }
 
 .canonicalInput {
@@ -285,6 +298,12 @@
     outline: none;
     border-color: var(--accent-primary);
     box-shadow: 0 0 0 2px var(--focus-ring);
+  }
+
+  @media (max-width: 640px) {
+    flex: none;
+    width: 100%;
+    min-width: 0;
   }
 }
 

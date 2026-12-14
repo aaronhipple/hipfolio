@@ -3,6 +3,8 @@ import {
   IconChevronDown,
   IconChevronLeft,
   IconChevronUp,
+  IconGripVertical,
+  IconMoreVertical,
   IconPencil,
   IconPlay,
   IconX,
@@ -966,15 +968,17 @@ export function SetlistView() {
               Delete
             </button>
           )}
-          <button
-            type="button"
-            className={styles.playGigBtn}
-            data-testid="play-setlist-btn"
-            onClick={() => openSetlistInReader(setlist.id, 0)}
-          >
-            <span>Play Gig</span>
-            <IconPlay size={14} />
-          </button>
+          {!confirmingDelete && (
+            <button
+              type="button"
+              className={styles.playGigBtn}
+              data-testid="play-setlist-btn"
+              onClick={() => openSetlistInReader(setlist.id, 0)}
+            >
+              <span>Play Gig</span>
+              <IconPlay size={14} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -1242,7 +1246,7 @@ export function SetlistView() {
                           title="Drag to reorder"
                           aria-hidden="true"
                         >
-                          ⋮⋮
+                          <IconGripVertical size={14} />
                         </span>
                         {itemNumber !== null && (
                           <span className={styles.itemNumber}>{itemNumber}</span>
@@ -1396,7 +1400,7 @@ export function SetlistView() {
                               aria-expanded={openMenuIndex === idx}
                               title="Item options"
                             >
-                              ⋮
+                              <IconMoreVertical size={16} />
                             </button>
                             {openMenuIndex === idx && (
                               <div className={styles.itemMenuPopover} role="menu">

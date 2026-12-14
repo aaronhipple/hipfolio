@@ -12,6 +12,7 @@ import {
   IconMenu,
   IconPencil,
   IconSettings,
+  IconX,
 } from '../components/Icons';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
@@ -1390,7 +1391,11 @@ export function LibraryView() {
                 data-testid="sidebar-toggle-projects"
               >
                 <span className={styles.sectionChevron} aria-hidden="true">
-                  {collapsedSections.projects ? '▸' : '▾'}
+                  {collapsedSections.projects ? (
+                    <IconChevronRight size={14} />
+                  ) : (
+                    <IconChevronDown size={14} />
+                  )}
                 </span>
                 <span className={styles.sectionLabel}>Projects</span>
                 <span className={styles.sectionCount}>({projects.length})</span>
@@ -1495,7 +1500,11 @@ export function LibraryView() {
                 data-testid="sidebar-toggle-setlists"
               >
                 <span className={styles.sectionChevron} aria-hidden="true">
-                  {collapsedSections.setlists ? '▸' : '▾'}
+                  {collapsedSections.setlists ? (
+                    <IconChevronRight size={14} />
+                  ) : (
+                    <IconChevronDown size={14} />
+                  )}
                 </span>
                 <span className={styles.sectionLabel}>Setlists</span>
                 <span className={styles.sectionCount}>({setlists.length})</span>
@@ -1590,7 +1599,11 @@ export function LibraryView() {
                 data-testid="sidebar-toggle-books"
               >
                 <span className={styles.sectionChevron} aria-hidden="true">
-                  {collapsedSections.books ? '▸' : '▾'}
+                  {collapsedSections.books ? (
+                    <IconChevronRight size={14} />
+                  ) : (
+                    <IconChevronDown size={14} />
+                  )}
                 </span>
                 <span className={styles.sectionLabel}>Books</span>
                 <span className={styles.sectionCount}>({books.length})</span>
@@ -1981,7 +1994,7 @@ export function LibraryView() {
                               disabled={isSavingOffset}
                               aria-label={`Remove anchor at book page ${anchor.bookPage}`}
                             >
-                              ×
+                              <IconX size={12} />
                             </button>
                           </li>
                         );
@@ -2048,7 +2061,7 @@ export function LibraryView() {
                             title={`Restore book page ${page}`}
                             aria-label={`Restore missing book page ${page}`}
                           >
-                            p. {page} ×
+                            p. {page} <IconX size={12} />
                           </button>
                         ))}
                       </div>
@@ -2297,7 +2310,7 @@ export function LibraryView() {
                         aria-label={`Remove ${song.title} from merge`}
                         title={`Remove ${song.title} from merge`}
                       >
-                        ×
+                        <IconX size={12} />
                       </button>
                     </div>
                   );

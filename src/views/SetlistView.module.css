@@ -373,7 +373,7 @@
 }
 
 .linkingCancelBtn {
-  min-height: 32px;
+  min-height: var(--control-height);
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
   background-color: var(--bg-surface);
@@ -878,6 +878,11 @@
   &:active {
     transform: scale(0.97);
   }
+
+  @media (pointer: coarse) {
+    min-height: var(--control-height);
+    padding: var(--space-1) var(--space-2);
+  }
 }
 
 /* On-demand inline details editor drawer */
@@ -945,7 +950,7 @@
 }
 
 .detailsDoneBtn {
-  min-height: 36px;
+  min-height: var(--control-height);
   padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   background-color: var(--accent-primary);

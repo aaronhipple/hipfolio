@@ -2837,12 +2837,12 @@ export function StageReaderView(): JSX.Element {
                   {isFullscreen ? (
                     <>
                       <IconMinimize size={16} />
-                      Exit
+                      <span className={styles.fullscreenBtnLabel}>Exit</span>
                     </>
                   ) : (
                     <>
                       <IconMaximize size={16} />
-                      Fullscreen
+                      <span className={styles.fullscreenBtnLabel}>Fullscreen</span>
                     </>
                   )}
                 </button>

@@ -233,6 +233,11 @@
     color: var(--text-primary);
     background-color: var(--bg-surface-hover);
   }
+
+  @media (pointer: coarse) {
+    min-height: var(--control-height);
+    min-width: var(--control-height);
+  }
 }
 
 .groupRenameContainer {
@@ -262,7 +267,7 @@
 
 .groupRenameSaveBtn,
 .groupRenameCancelBtn {
-  min-height: 32px;
+  min-height: var(--control-height);
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-medium);

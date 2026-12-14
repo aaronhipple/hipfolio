@@ -601,6 +601,10 @@
   gap: var(--space-2);
 }
 
+.hudLeftGroup {
+  min-width: 0;
+}
+
 .hudButton {
   min-height: var(--touch-min);
   min-width: var(--touch-min);
@@ -620,6 +624,28 @@
     background-color var(--transition-fast),
     border-color var(--transition-fast);
   box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .hudTop {
+    padding: calc(var(--space-2) + env(safe-area-inset-top, 0px))
+      calc(var(--space-2) + env(safe-area-inset-right, 0px)) var(--space-2)
+      calc(var(--space-2) + env(safe-area-inset-left, 0px));
+    gap: var(--space-2);
+  }
+
+  .hudLeftGroup {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .hudTop .hudButton {
+    padding: 0 var(--space-2);
+  }
+
+  .fullscreenBtnLabel {
+    display: none;
+  }
 }
 
 .hudButton:active {
@@ -1408,7 +1434,7 @@
 
 .searchSubNote {
   font-size: var(--font-size-xs);
-  color: var(--text-tertiary);
+  color: var(--text-muted);
   padding: 0 var(--space-2) var(--space-2);
   font-style: italic;
 }
