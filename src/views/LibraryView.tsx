@@ -507,9 +507,24 @@ export function LibraryView() {
         {isExpanded &&
           group.charts.map((chart, idx) => {
             const chartSource = getChartSource(chart);
+            const book = chart.bookId ? bookMap.get(chart.bookId) : undefined;
             const editionTitle =
               chart.label ||
-              (chart.pdfStartPage ? `Page ${chart.pdfStartPage}` : `Edition ${idx + 1}`);
+              book?.title ||
+              (chartSource && chartSource !== 'Standalone' ? chartSource : undefined) ||
+              (chart.bookPage
+                ? `Page ${chart.bookPage}`
+                : chart.pdfStartPage
+                  ? `Page ${chart.pdfStartPage}`
+                  : `Edition ${idx + 1}`);
+            const transKeys = chart.instrumentTranspositions
+              ? Object.keys(chart.instrumentTranspositions)
+              : [];
+            const detailParts: string[] = [];
+            if (chart.bookPage) detailParts.push(`p. ${chart.bookPage}`);
+            if (transKeys.length > 0) detailParts.push(transKeys.join(' / '));
+            const subRowSource =
+              editionTitle === chartSource ? detailParts.join(' · ') || '—' : chartSource;
             const isSelected = selectedChartIds.has(chart.id);
 
             return (
@@ -540,8 +555,8 @@ export function LibraryView() {
                   <span className={styles.pagesText}>{chart.pageCount}p</span>
                 </div>
                 <div className={styles.sourceCell}>
-                  <span className={styles.sourceText} title={chartSource}>
-                    {chartSource}
+                  <span className={styles.sourceText} title={subRowSource}>
+                    {subRowSource}
                   </span>
                 </div>
                 <div className={styles.actionCell}>
