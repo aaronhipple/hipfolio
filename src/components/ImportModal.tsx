@@ -669,7 +669,6 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.igbset,.zip,.csv"
                 multiple
                 data-testid="import-file-input"
                 className={styles.fileInput}

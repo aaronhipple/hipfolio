@@ -420,7 +420,6 @@ export function TransferView({ onBack }: TransferViewProps) {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".gigbundle,.json,application/json"
                 className={styles.hiddenFileInput}
                 onChange={handleFileChange}
                 data-testid="transfer-import-input"
