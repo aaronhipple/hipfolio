@@ -56,7 +56,7 @@ export function parseMusicalKey(input: string): MusicalKey | null {
   // 1: Root letter (A-G)
   // 2: Accidental (#, b, ♯, ♭)
   // 3: Quality indicator (min, minor, m, -, maj, major, M, or empty)
-  const keyRegex = /^\s*([A-Ga-g])([#b♯♭]?)\s*(min(?:or)?|maj(?:or)?|[mM\-]|)\s*$/;
+  const keyRegex = /^\s*([A-Ga-g])([#b♯♭]?)\s*(min(?:or)?|maj(?:or)?|[mM-]|)\s*$/;
   const match = trimmed.match(keyRegex);
   if (!match) return null;
 

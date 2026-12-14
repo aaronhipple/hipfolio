@@ -20,7 +20,9 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-lg);
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    0 20px 25px -5px rgba(0, 0, 0, 0.5),
+    0 8px 10px -6px rgba(0, 0, 0, 0.5);
   color: var(--text-primary);
   overflow: hidden;
 }
@@ -54,7 +56,9 @@
   color: var(--text-secondary);
   font-size: var(--font-size-xl);
   cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
 
   &:hover {
     background-color: var(--bg-surface-hover);
@@ -83,7 +87,9 @@
   gap: var(--space-3);
   cursor: pointer;
   background-color: var(--bg-surface-elevated);
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast);
 
   &:hover {
     border-color: var(--accent-primary);

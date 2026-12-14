@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Page, expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 const igbsetPath = path.resolve('set-dec-2026_flat.igbset');
 const pdfPath = path.resolve('set-dec-2026.pdf');

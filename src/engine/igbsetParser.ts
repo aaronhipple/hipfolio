@@ -13,7 +13,7 @@ import type { ParsedIgbsetEntry } from './types';
  * rawTitle can optionally contain '||' separating title from subtitle / book edition label.
  */
 export function parseIgbset(xmlText: string): ParsedIgbsetEntry[] {
-  if (!xmlText || !xmlText.trim()) {
+  if (!xmlText?.trim()) {
     throw new Error('Empty .igbset content');
   }
 

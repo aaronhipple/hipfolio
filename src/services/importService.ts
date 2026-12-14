@@ -10,12 +10,12 @@ import type { Chart, MusicalKey, PdfFile, Setlist, SetlistItem, Song } from '../
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
-  type StandBookDb,
   db as defaultDb,
   putChart,
   putPdfFile,
   putSetlist,
   putSong,
+  type StandBookDb,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 

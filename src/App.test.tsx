@@ -55,13 +55,11 @@ describe('App', () => {
     expect(dbReadySignal.value).toBe(false);
 
     render(<App />, container);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(dbReadySignal.value).toBe(true);
+    await vi.waitFor(() => expect(dbReadySignal.value).toBe(true));
 
     // Unmount
     render(null, container);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(dbReadySignal.value).toBe(false);
+    await vi.waitFor(() => expect(dbReadySignal.value).toBe(false));
   });
 
   it('switches views according to activeView signal', () => {

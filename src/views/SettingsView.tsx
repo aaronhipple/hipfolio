@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { BundleScope, InstrumentTransposition } from '../model/types';
-import { type ImportBundleResult, exportBundle, importBundle } from '../services/bundleService';
+import { exportBundle, type ImportBundleResult, importBundle } from '../services/bundleService';
 import {
   activeView,
   booksSignal,

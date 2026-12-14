@@ -1,4 +1,4 @@
-import { type AsyncZippable, type Unzipped, strFromU8, strToU8, unzip, zip } from 'fflate';
+import { type AsyncZippable, strFromU8, strToU8, type Unzipped, unzip, zip } from 'fflate';
 import { PortableBundleV1Schema } from '../model/schemas';
 import type {
   AppSettings,
@@ -15,7 +15,6 @@ import type {
 } from '../model/types';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
-  type StandBookDb,
   db as defaultDb,
   putAnnotation,
   putAppSettings,
@@ -26,6 +25,7 @@ import {
   putProject,
   putSetlist,
   putSong,
+  type StandBookDb,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 

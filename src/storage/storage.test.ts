@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PdfFileSchema, ProjectSchema } from '../model/schemas';
 import { AutoBlobStore, IdbBlobStore } from './blobStore';
 import {
-  type StandBookDb,
   createDb,
   putBook,
   putChart,
   putPdfFile,
   putSetlist,
   putSong,
+  type StandBookDb,
 } from './db';
 import { sha256Hex } from './hash';
 

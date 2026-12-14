@@ -1,4 +1,4 @@
-import { GlobalWorkerOptions, type PDFDocumentProxy, getDocument } from 'pdfjs-dist';
+import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
 import type {
   PdfDocumentHandle,
   PdfOutlineItem,
@@ -93,6 +93,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     }
 
     const renderTask = page.render({
+      canvas,
       canvasContext: ctx,
       viewport,
     });
@@ -139,7 +140,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     if (this.doc) {
       const docToDestroy = this.doc;
       this.doc = null;
-      await docToDestroy.destroy();
+      await docToDestroy.loadingTask.destroy();
     }
   }
 

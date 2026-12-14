@@ -374,7 +374,9 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
   box-sizing: border-box;
 }
 
@@ -556,7 +558,9 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .keyGridButton:active {
@@ -804,7 +808,9 @@
   cursor: pointer;
   text-align: left;
   box-sizing: border-box;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .drawerItem:active {

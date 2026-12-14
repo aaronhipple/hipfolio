@@ -25,10 +25,10 @@ function tryParseSectionHeader(line: string): string | null {
 
   // Section keyword patterns: Set 1, Set 2:, Set A, Encore, Encore:, Alternates, Alternates:, etc.
   const sectionKeywordsRegex =
-    /^(?:set\s+\d+|set\s+[a-z]|encore[s]?|alternates?|warm[\s-]?up|soundcheck|intermission|break|dinner\s+set|dance\s+set|first\s+set|second\s+set|third\s+set)(?:[:\s\-].*|)$/i;
+    /^(?:set\s+\d+|set\s+[a-z]|encore[s]?|alternates?|warm[\s-]?up|soundcheck|intermission|break|dinner\s+set|dance\s+set|first\s+set|second\s+set|third\s+set)(?:[:\s-].*|)$/i;
 
   if (sectionKeywordsRegex.test(trimmed)) {
-    return trimmed.replace(/[:\s\-]+$/, '').trim();
+    return trimmed.replace(/[:\s-]+$/, '').trim();
   }
 
   return null;
@@ -44,7 +44,7 @@ function tryParseSectionHeader(line: string): string | null {
  * - Optional stage notes after separators (' — ', ' – ', ' // ', ' - ')
  */
 export function parseTextSetlist(text: string): ParsedTextSetlistLine[] {
-  if (!text || !text.trim()) {
+  if (!text?.trim()) {
     return [];
   }
 
@@ -80,13 +80,13 @@ export function parseTextSetlist(text: string): ParsedTextSetlistLine[] {
     }
 
     // Strip leading list numbering, bullets, dashes (e.g. '1. ', '1) ', '- ', '* ', '+ ')
-    content = content.replace(/^\s*(?:\d+[\.\)\-:]|\*+|\-|\+)\s*/, '').trim();
+    content = content.replace(/^\s*(?:\d+[.)\-:]|\*+|-|\+)\s*/, '').trim();
 
     // Extract optional musical key from parentheses or brackets (e.g. '(Eb)', '[Cm]', '(Key: F#)')
     let key: MusicalKey | undefined;
     let keyRaw: string | undefined;
 
-    const parenRegex = /[\(\[]([^\(\)\[\]]+)[\)\]]/g;
+    const parenRegex = /[([]([^()[\]]+)[)\]]/g;
     let match: RegExpExecArray | null;
     const candidates: { full: string; inner: string; key: MusicalKey }[] = [];
 

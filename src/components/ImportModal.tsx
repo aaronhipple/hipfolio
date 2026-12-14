@@ -1,5 +1,5 @@
 import { type Unzipped, unzip } from 'fflate';
-import type { JSX } from 'preact';
+import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { ImportIgbsetResult, ProjectBookDiffPlan } from '../services/importService';
 import {
@@ -201,38 +201,38 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   );
 
   const handleDrop = useCallback(
-    (e: JSX.TargetedDragEvent<HTMLDivElement>) => {
+    (e: TargetedDragEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        processFileList(Array.from(e.dataTransfer.files));
+        processFileList(Array.from<File>(e.dataTransfer.files));
       }
     },
     [processFileList],
   );
 
-  const handleDragOver = (e: JSX.TargetedDragEvent<HTMLDivElement>) => {
+  const handleDragOver = (e: TargetedDragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(true);
   };
 
-  const handleDragLeave = (e: JSX.TargetedDragEvent<HTMLDivElement>) => {
+  const handleDragLeave = (e: TargetedDragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
   };
 
-  const handleFileInputChange = (e: JSX.TargetedEvent<HTMLInputElement>) => {
-    const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
+  const handleFileInputChange = (e: TargetedEvent<HTMLInputElement>) => {
+    const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
     if (files.length > 0) {
       processFileList(files);
     }
     e.currentTarget.value = '';
   };
 
-  const handleProjectChange = async (e: JSX.TargetedEvent<HTMLSelectElement>) => {
+  const handleProjectChange = async (e: TargetedEvent<HTMLSelectElement>) => {
     const newProjId = e.currentTarget.value;
     setTargetProjectId(newProjId);
     if (mode === 'project-book' && projectBookPdfs.length > 0 && newProjId) {

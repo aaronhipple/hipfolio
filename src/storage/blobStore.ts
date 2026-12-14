@@ -1,4 +1,4 @@
-import { type StandBookDb, db as defaultDb } from './db';
+import { db as defaultDb, type StandBookDb } from './db';
 
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array): Promise<void>;

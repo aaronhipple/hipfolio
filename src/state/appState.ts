@@ -1,7 +1,7 @@
 import { effect, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
-import { type StandBookDb, db, putAppSettings } from '../storage/db';
+import { db, putAppSettings, type StandBookDb } from '../storage/db';
 
 export const projectsSignal = signal<Project[]>([]);
 export const booksSignal = signal<Book[]>([]);

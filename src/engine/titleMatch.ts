@@ -55,8 +55,8 @@ export function stripFilenameNoise(filename: string): string {
   // 3. Repeatedly strip version suffixes or duplicate counters from the end
   // Matches: (1), [2], v2, v1.2, rev, revised, final, fixed, new
   const versionSuffixRegex =
-    /(?:[-_\s]+|\s*[\(\[])(?:v(?:er(?:sion)?)?\.?\s*\d+(?:\.\d+)*|rev(?:ised)?|final|fixed|new)[\)\]]?\s*$/i;
-  const duplicateCounterRegex = /\s*[\(\[]\s*\d+\s*[\)\]]\s*$/;
+    /(?:[-_\s]+|\s*[([])(?:v(?:er(?:sion)?)?\.?\s*\d+(?:\.\d+)*|rev(?:ised)?|final|fixed|new)[)\]]?\s*$/i;
+  const duplicateCounterRegex = /\s*[([]\s*\d+\s*[)\]]\s*$/;
 
   let changed = true;
   while (changed) {
