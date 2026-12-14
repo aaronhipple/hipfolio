@@ -43,15 +43,15 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   const [manifestLoading, setManifestLoading] = useState(false);
   const [manifestError, setManifestError] = useState<string | null>(null);
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const [installFeedback, setInstallFeedback] = useState<Record<string, string>>({});
+  const [installErrors, setInstallErrors] = useState<Record<string, string>>({});
 
   // My Books state
-  const [selectedTranspositions, setSelectedTranspositions] = useState<
-    Record<string, InstrumentTransposition>
-  >({});
-  const [targetBookIdForFile, setTargetBookIdForFile] = useState<string | null>(null);
-  const [linkingBookId, setLinkingBookId] = useState<string | null>(null);
-  const [bookLinkFeedback, setBookLinkFeedback] = useState<Record<string, string>>({});
+  const [targetSlotForFile, setTargetSlotForFile] = useState<{
+    bookId: string;
+    writtenFor: InstrumentTransposition;
+  } | null>(null);
+  const [linkingSlotKey, setLinkingSlotKey] = useState<string | null>(null);
+  const [bookLinkErrors, setBookLinkErrors] = useState<Record<string, string>>({});
 
   // Auto-Match state
   const [isAutoMatching, setIsAutoMatching] = useState(false);
@@ -92,12 +92,14 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   useEffect(() => {
     if (!open) {
       setInstallingId(null);
-      setLinkingBookId(null);
-      setTargetBookIdForFile(null);
+      setLinkingSlotKey(null);
+      setTargetSlotForFile(null);
       setAutoMatchSummaries([]);
       setIsDraggingAutoMatch(false);
       setUnmatchedPdfs([]);
       setProcessingActionId(null);
+      setBookLinkErrors({});
+      setInstallErrors({});
     }
   }, [open]);
 
@@ -334,57 +336,60 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
 
   const handleInstallIndex = async (item: CuratedIndexManifest['indexes'][number]) => {
     setInstallingId(item.bookId);
+    setInstallErrors((prev) => {
+      const next = { ...prev };
+      delete next[item.bookId];
+      return next;
+    });
     try {
       const indexFile = await fetchCuratedBookIndexFile(item.filename);
-      const res = await installOrUpdateCuratedIndex(indexFile);
-      setInstallFeedback((prev) => ({
-        ...prev,
-        [item.bookId]: `✓ Installed "${res.book.title}": ${res.installedCharts} new charts, ${res.updatedCharts} updated, ${res.createdSongs} songs created.`,
-      }));
+      await installOrUpdateCuratedIndex(indexFile);
     } catch (err) {
       console.error('Install index error:', err);
-      setInstallFeedback((prev) => ({
+      setInstallErrors((prev) => ({
         ...prev,
-        [item.bookId]: `Error: ${err instanceof Error ? err.message : 'Failed to install index'}`,
+        [item.bookId]: err instanceof Error ? err.message : 'Failed to install index',
       }));
     } finally {
       setInstallingId(null);
     }
   };
 
-  const handleTriggerFileInput = (bookId: string) => {
-    setTargetBookIdForFile(bookId);
+  const handleTriggerFileInput = (bookId: string, writtenFor: InstrumentTransposition) => {
+    setTargetSlotForFile({ bookId, writtenFor });
     fileInputRef.current?.click();
   };
 
   const handleFileChange = async (e: TargetedEvent<HTMLInputElement>) => {
     const file = e.currentTarget.files?.[0];
-    const bookId = targetBookIdForFile;
-    if (file && bookId && file.name.toLowerCase().endsWith('.pdf')) {
-      const writtenFor = selectedTranspositions[bookId] ?? 'C';
-      setLinkingBookId(bookId);
+    const target = targetSlotForFile;
+    if (file && target && file.name.toLowerCase().endsWith('.pdf')) {
+      const { bookId, writtenFor } = target;
+      const slotKey = `${bookId}:${writtenFor}`;
+      setLinkingSlotKey(slotKey);
+      setBookLinkErrors((prev) => {
+        const next = { ...prev };
+        delete next[bookId];
+        return next;
+      });
       try {
         const buffer = await file.arrayBuffer();
         const pdfBytes = new Uint8Array(buffer);
-        const res = await linkPdfToBook({
+        await linkPdfToBook({
           bookId,
           pdfBytes,
           pdfFilename: file.name,
           writtenFor,
           replaceExistingForInstrument: true,
         });
-        setBookLinkFeedback((prev) => ({
-          ...prev,
-          [bookId]: `✓ Linked "${res.pdfFile.filename}" (${res.pdfFile.pageCount} pgs) for ${writtenFor}. ${res.updatedCharts} charts updated.`,
-        }));
       } catch (err) {
         console.error('Link PDF error:', err);
-        setBookLinkFeedback((prev) => ({
+        setBookLinkErrors((prev) => ({
           ...prev,
-          [bookId]: `Error: ${err instanceof Error ? err.message : 'Failed to link PDF scan'}`,
+          [bookId]: err instanceof Error ? err.message : 'Failed to link PDF scan',
         }));
       } finally {
-        setLinkingBookId(null);
+        setLinkingSlotKey(null);
       }
     }
     e.currentTarget.value = '';
@@ -494,25 +499,54 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                   }}
                 />
                 <div className={styles.autoMatchDropzoneContent}>
-                  <div className={styles.autoMatchIcon}>📚</div>
                   <div className={styles.autoMatchTextGroup}>
                     <div className={styles.autoMatchTitle}>Auto-Match Fakebook PDFs</div>
                     <div className={styles.autoMatchHint}>
-                      Drop PDF scans here or pick files to automatically detect book codes and
-                      attach indexes
+                      Drop PDFs here or pick files — click any key slot below to link or replace a
+                      scan
                     </div>
                   </div>
                   <button
                     type="button"
                     className={styles.primaryButton}
-                    style={{ minHeight: '52px' }}
                     onClick={() => autoMatchInputRef.current?.click()}
                     disabled={isAutoMatching}
                   >
                     {isAutoMatching ? <span className={styles.spinner} /> : null}
-                    Drop / Pick Fakebook PDFs (Auto-Match)
+                    Pick PDFs
                   </button>
                 </div>
+                {autoMatchSummaries.length > 0 &&
+                  (() => {
+                    const errors = autoMatchSummaries.filter((s) => s.status !== 'success');
+                    const successes = autoMatchSummaries.filter((s) => s.status === 'success');
+                    const latestSuccess = successes[successes.length - 1];
+                    return (
+                      <div className={styles.compactStatusRow} data-testid="book-automatch-results">
+                        <div className={styles.compactStatusMessages}>
+                          {errors.map((err, idx) => (
+                            <span key={`err-${idx}`} className={styles.inlineErrorText}>
+                              {err.message}
+                            </span>
+                          ))}
+                          {latestSuccess && (
+                            <span className={styles.inlineSuccessText}>
+                              ✓ {latestSuccess.message}
+                              {successes.length > 1 ? ` (+${successes.length - 1} more)` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={styles.statusDismissBtn}
+                          onClick={() => setAutoMatchSummaries([])}
+                          aria-label="Dismiss status"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    );
+                  })()}
               </div>
 
               {unmatchedPdfs.length > 0 && (
@@ -696,38 +730,18 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                 </div>
               )}
 
-              {autoMatchSummaries.length > 0 && (
-                <div className={styles.autoMatchResults} data-testid="book-automatch-results">
-                  {autoMatchSummaries.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className={
-                        item.status === 'success'
-                          ? styles.feedbackSuccess
-                          : item.status === 'warning'
-                            ? styles.feedbackWarning
-                            : styles.feedbackError
-                      }
-                    >
-                      {item.message}
-                    </div>
-                  ))}
-                </div>
-              )}
-
               {books.length === 0 ? (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIcon}>📖</div>
                   <h3 className={styles.emptyTitle}>No Fakebooks in Library</h3>
                   <p className={styles.emptyHint}>
-                    Install a curated index from the <strong>Shared Indexes</strong> tab, drop a
-                    known PDF scan above to auto-match, or import an index CSV or PDF with bookmarks
-                    from the library.
+                    Install a curated index from the <strong>Shared Indexes</strong> tab or drop a
+                    PDF scan above to auto-match.
                   </p>
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    style={{ minHeight: '52px' }}
+                    style={{ minHeight: '44px' }}
                     onClick={() => setActiveTab('shared-indexes')}
                   >
                     Browse Shared Indexes
@@ -738,103 +752,63 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                   {books.map((book) => {
                     const bookCharts = charts.filter((c) => c.bookId === book.id);
                     const bookPdfs = pdfFiles.filter((p) => p.bookId === book.id);
-                    const currentWrittenFor = selectedTranspositions[book.id] ?? 'C';
-                    const isLinking = linkingBookId === book.id;
 
                     return (
-                      <div key={book.id} className={styles.bookCard}>
-                        <div className={styles.bookCardHeader}>
+                      <div key={book.id} className={styles.bookRow}>
+                        <div className={styles.bookRowHeader}>
                           <div className={styles.bookTitleGroup}>
                             <h3 className={styles.bookTitle}>{book.title}</h3>
-                            {book.igbBookCode && (
-                              <span className={`${styles.badge} ${styles.badgeCode}`}>
-                                [{book.igbBookCode}]
-                              </span>
-                            )}
-                            {book.indexVersion && (
-                              <span className={`${styles.badge} ${styles.badgeVersion}`}>
-                                v{book.indexVersion}
-                              </span>
-                            )}
+                            <span className={styles.bookMeta}>
+                              {[
+                                book.igbBookCode,
+                                book.indexVersion ? `v${book.indexVersion}` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
                           </div>
-                          <div className={styles.bookStats}>
-                            <strong>{bookCharts.length}</strong> indexed charts
-                          </div>
+                          <span className={styles.bookStats}>{bookCharts.length} charts</span>
                         </div>
 
-                        <div className={styles.scansSection}>
-                          <div className={styles.scansLabel}>Linked Physical PDF Scans</div>
-                          <div className={styles.scansGrid}>
-                            {TRANSPOSITIONS.map((inst) => {
-                              const linked = bookPdfs.find((p) => p.writtenFor === inst);
-                              return (
-                                <div
-                                  key={inst}
-                                  className={`${styles.scanItem} ${linked ? styles.scanItemLinked : ''}`}
-                                >
-                                  <div className={styles.scanInst}>
-                                    {inst} ({TRANSPOSITION_LABELS[inst].split(' ')[0]})
-                                  </div>
-                                  <div className={styles.scanFile}>
-                                    {linked
-                                      ? `${linked.filename} (${linked.pageCount} pgs)`
-                                      : 'Not linked'}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                        <div className={styles.slotStrip}>
+                          {TRANSPOSITIONS.map((inst) => {
+                            const linked = bookPdfs.find((p) => p.writtenFor === inst);
+                            const slotKey = `${book.id}:${inst}`;
+                            const isBusy = linkingSlotKey === slotKey;
+                            return (
+                              <button
+                                key={inst}
+                                type="button"
+                                className={`${styles.slotBtn} ${linked ? styles.slotBtnLinked : ''}`}
+                                onClick={() => handleTriggerFileInput(book.id, inst)}
+                                disabled={linkingSlotKey !== null}
+                                title={
+                                  linked
+                                    ? `${linked.filename} (${linked.pageCount} pgs) — click to replace`
+                                    : `Link ${TRANSPOSITION_LABELS[inst]} PDF scan`
+                                }
+                              >
+                                {isBusy ? (
+                                  <span className={styles.spinnerSmall} />
+                                ) : (
+                                  <span className={styles.slotIcon} aria-hidden="true">
+                                    {linked ? '✓' : '+'}
+                                  </span>
+                                )}
+                                <span className={styles.slotKey}>{inst}</span>
+                                {linked && (
+                                  <span className={styles.slotFile}>
+                                    {linked.filename} ({linked.pageCount}p)
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
 
-                        <div className={styles.linkForm}>
-                          <p className={styles.linkExplainer}>
-                            💡 Linking or upgrading a physical scan preserves all existing chart
-                            IDs, setlists, and stage annotations intact.
-                          </p>
-
-                          <div className={styles.linkControlsRow}>
-                            <select
-                              className={styles.select}
-                              value={currentWrittenFor}
-                              aria-label={`Transposition for ${book.title}`}
-                              onChange={(e) =>
-                                setSelectedTranspositions((prev) => ({
-                                  ...prev,
-                                  [book.id]: e.currentTarget.value as InstrumentTransposition,
-                                }))
-                              }
-                            >
-                              {TRANSPOSITIONS.map((inst) => (
-                                <option key={inst} value={inst}>
-                                  {TRANSPOSITION_LABELS[inst]}
-                                </option>
-                              ))}
-                            </select>
-
-                            <button
-                              type="button"
-                              className={styles.secondaryButton}
-                              style={{ minHeight: '52px' }}
-                              onClick={() => handleTriggerFileInput(book.id)}
-                              disabled={isLinking}
-                            >
-                              {isLinking ? <span className={styles.spinner} /> : null}
-                              Link / Upgrade PDF
-                            </button>
-                          </div>
-
-                          {bookLinkFeedback[book.id] && (
-                            <div
-                              className={
-                                bookLinkFeedback[book.id].startsWith('✓')
-                                  ? styles.feedbackSuccess
-                                  : styles.feedbackError
-                              }
-                            >
-                              {bookLinkFeedback[book.id]}
-                            </div>
-                          )}
-                        </div>
+                        {bookLinkErrors[book.id] && (
+                          <div className={styles.inlineErrorText}>{bookLinkErrors[book.id]}</div>
+                        )}
                       </div>
                     );
                   })}
@@ -878,70 +852,53 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                     const isInstalled = Boolean(existingBook);
                     const isInstalling = installingId === item.bookId;
 
-                    let buttonLabel = 'Install Index';
-                    if (isInstalled && existingBook) {
-                      const currentVer = existingBook.indexVersion ?? 1;
-                      buttonLabel =
-                        item.indexVersion > currentVer
-                          ? `Upgrade to v${item.indexVersion}`
-                          : 'Reinstall / Update';
-                    }
+                    const hasUpgrade =
+                      isInstalled &&
+                      existingBook &&
+                      item.indexVersion > (existingBook.indexVersion ?? 1);
+                    const buttonLabel = !isInstalled
+                      ? 'Install'
+                      : hasUpgrade
+                        ? `Update v${item.indexVersion}`
+                        : '✓ Installed';
 
                     return (
-                      <div key={item.bookId} className={styles.manifestCard}>
+                      <div key={item.bookId} className={styles.manifestRow}>
                         <div className={styles.manifestInfo}>
-                          <div className={styles.manifestTitleRow}>
+                          <div className={styles.bookTitleGroup}>
                             <h3 className={styles.bookTitle}>{item.title}</h3>
-                            {item.igbBookCode && (
-                              <span className={`${styles.badge} ${styles.badgeCode}`}>
-                                [{item.igbBookCode}]
-                              </span>
-                            )}
-                            <span className={`${styles.badge} ${styles.badgeVersion}`}>
-                              v{item.indexVersion}
+                            <span className={styles.bookMeta}>
+                              {[
+                                item.igbBookCode,
+                                `v${item.indexVersion}`,
+                                item.entryCount !== undefined ? `${item.entryCount} songs` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </span>
-                            {isInstalled && (
-                              <span className={`${styles.badge} ${styles.badgeInstalled}`}>
-                                ✓ Installed
-                              </span>
-                            )}
                           </div>
                           {item.description && (
                             <p className={styles.manifestDescription}>{item.description}</p>
                           )}
-                          <div className={styles.manifestMetaBar}>
-                            <span>
-                              {item.entryCount !== undefined
-                                ? `${item.entryCount} songs indexed`
-                                : 'Catalog Index'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className={styles.manifestActions}>
-                          <button
-                            type="button"
-                            className={isInstalled ? styles.secondaryButton : styles.primaryButton}
-                            style={{ minHeight: '52px' }}
-                            onClick={() => handleInstallIndex(item)}
-                            disabled={isInstalling}
-                          >
-                            {isInstalling ? <span className={styles.spinner} /> : null}
-                            {buttonLabel}
-                          </button>
-
-                          {installFeedback[item.bookId] && (
-                            <div
-                              className={
-                                installFeedback[item.bookId].startsWith('✓')
-                                  ? styles.feedbackSuccess
-                                  : styles.feedbackError
-                              }
-                            >
-                              {installFeedback[item.bookId]}
+                          {installErrors[item.bookId] && (
+                            <div className={styles.inlineErrorText}>
+                              {installErrors[item.bookId]}
                             </div>
                           )}
                         </div>
+
+                        <button
+                          type="button"
+                          className={
+                            isInstalled && !hasUpgrade ? styles.installedBtn : styles.primaryButton
+                          }
+                          onClick={() => handleInstallIndex(item)}
+                          disabled={isInstalling}
+                          title={isInstalled && !hasUpgrade ? 'Click to re-sync index' : undefined}
+                        >
+                          {isInstalling ? <span className={styles.spinnerSmall} /> : null}
+                          {buttonLabel}
+                        </button>
                       </div>
                     );
                   })}

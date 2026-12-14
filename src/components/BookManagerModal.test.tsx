@@ -187,7 +187,7 @@ describe('BookManagerModal & Pilot Index', () => {
       expect(input.accept).toBe('.pdf');
 
       const autoMatchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('Drop / Pick Fakebook PDFs (Auto-Match)'),
+        b.textContent?.includes('Pick PDFs'),
       );
       expect(autoMatchBtn).toBeDefined();
     });
