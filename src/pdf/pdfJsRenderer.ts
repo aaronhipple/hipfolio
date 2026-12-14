@@ -97,6 +97,9 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
       throw new Error('Failed to acquire 2D rendering context for canvas');
     }
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
     const renderTask = page.render({
       canvas,
       canvasContext: ctx,

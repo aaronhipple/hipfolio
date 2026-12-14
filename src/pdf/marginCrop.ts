@@ -219,6 +219,8 @@ export function blitCroppedCanvas(
     temp.height = source.height;
     const tempCtx = temp.getContext('2d');
     if (tempCtx) {
+      tempCtx.imageSmoothingEnabled = true;
+      tempCtx.imageSmoothingQuality = 'high';
       tempCtx.drawImage(source, 0, 0);
     }
     srcCanvas = temp;
@@ -229,6 +231,8 @@ export function blitCroppedCanvas(
     target.height = srcCanvas.height;
     const ctx = target.getContext('2d');
     if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(srcCanvas, 0, 0);
     }
     return;
@@ -247,6 +251,8 @@ export function blitCroppedCanvas(
   if (sw > 0 && sh > 0) {
     const ctx = target.getContext('2d');
     if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
     }
   }

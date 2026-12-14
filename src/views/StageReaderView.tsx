@@ -34,6 +34,20 @@ interface ToastMessage {
 
 const contentBoundsCache = new Map<string, ContentBounds | null>();
 
+function applyCanvasSizing(canvas: HTMLCanvasElement): void {
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const effectiveDpr = Math.min(dpr, 2);
+  canvas.style.width = `${Math.round(canvas.width / effectiveDpr)}px`;
+  canvas.style.height = `${Math.round(canvas.height / effectiveDpr)}px`;
+}
+
+function clearCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+  canvas.style.width = '';
+  canvas.style.height = '';
+}
+
 function getOrDetectContentBounds(
   pdfId: string,
   pageNum: number,
@@ -671,17 +685,14 @@ export function StageReaderView(): JSX.Element {
       isSectionLanding
     ) {
       if (canvas1Ref.current) {
-        canvas1Ref.current.width = 0;
-        canvas1Ref.current.height = 0;
+        clearCanvas(canvas1Ref.current);
       }
       if (canvas2Ref.current) {
-        canvas2Ref.current.width = 0;
-        canvas2Ref.current.height = 0;
+        clearCanvas(canvas2Ref.current);
       }
       for (const canvas of continuousCanvasRefs.current) {
         if (canvas) {
-          canvas.width = 0;
-          canvas.height = 0;
+          clearCanvas(canvas);
         }
       }
       setCanvas1Ready(false);
@@ -705,12 +716,10 @@ export function StageReaderView(): JSX.Element {
 
         if (isContinuous) {
           if (canvas1Ref.current) {
-            canvas1Ref.current.width = 0;
-            canvas1Ref.current.height = 0;
+            clearCanvas(canvas1Ref.current);
           }
           if (canvas2Ref.current) {
-            canvas2Ref.current.width = 0;
-            canvas2Ref.current.height = 0;
+            clearCanvas(canvas2Ref.current);
           }
           setCanvas1Ready(false);
           setCanvas2Ready(false);
@@ -732,14 +741,14 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(cached, canvas, bounds);
+              applyCanvasSizing(canvas);
               setContinuousReady((prev) => {
                 const next = [...prev];
                 next[idx] = true;
                 return next;
               });
             } else {
-              canvas.width = 0;
-              canvas.height = 0;
+              clearCanvas(canvas);
             }
           });
 
@@ -766,6 +775,7 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(cached, canvas, bounds);
+              applyCanvasSizing(canvas);
               setContinuousReady((prev) => {
                 const next = [...prev];
                 next[i] = true;
@@ -792,6 +802,7 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(offscreen, canvas, bounds);
+              applyCanvasSizing(canvas);
               setContinuousReady((prev) => {
                 const next = [...prev];
                 next[i] = true;
@@ -844,8 +855,7 @@ export function StageReaderView(): JSX.Element {
         // Paged mode rendering
         for (const canvas of continuousCanvasRefs.current) {
           if (canvas) {
-            canvas.width = 0;
-            canvas.height = 0;
+            clearCanvas(canvas);
           }
         }
 
@@ -870,11 +880,11 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(cached1, canvas1Ref.current, bounds1);
+            applyCanvasSizing(canvas1Ref.current);
             setCanvas1Ready(true);
             page1Blitted = true;
           } else {
-            canvas1Ref.current.width = 0;
-            canvas1Ref.current.height = 0;
+            clearCanvas(canvas1Ref.current);
             setCanvas1Ready(false);
           }
         }
@@ -891,16 +901,15 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(cached2, canvas2Ref.current, bounds2);
+            applyCanvasSizing(canvas2Ref.current);
             setCanvas2Ready(true);
             page2Blitted = true;
           } else {
-            canvas2Ref.current.width = 0;
-            canvas2Ref.current.height = 0;
+            clearCanvas(canvas2Ref.current);
             setCanvas2Ready(false);
           }
         } else if (canvas2Ref.current) {
-          canvas2Ref.current.width = 0;
-          canvas2Ref.current.height = 0;
+          clearCanvas(canvas2Ref.current);
           setCanvas2Ready(false);
         }
 
@@ -931,6 +940,7 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(cached, canvas, bounds);
+            applyCanvasSizing(canvas);
             setReady(true);
             return;
           }
@@ -953,6 +963,7 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(offscreen, canvas, bounds);
+            applyCanvasSizing(canvas);
             setReady(true);
           }
         };
@@ -1023,14 +1034,17 @@ export function StageReaderView(): JSX.Element {
                       activeInstrument: settings.activeInstrument,
                     });
                     if (nextPagesList.length > 0) {
+                      const nextIsSpread = isLandscape && nextPagesList.length >= 2;
+                      const nextTargetW = nextIsSpread ? containerW / 2 : containerW;
+                      const nextBucket = Math.round(nextTargetW);
                       const p1 = nextPagesList[0];
-                      const p1Key = PageCache.createKey(currentPdfFile.id, p1, bucket);
+                      const p1Key = PageCache.createKey(currentPdfFile.id, p1, nextBucket);
                       if (!sharedPageCache.has(p1Key)) {
                         try {
                           const dims = await handle.getPageDimensions(p1);
                           if (signal.aborted) break;
                           const scale = Math.min(
-                            targetPageW / dims.width,
+                            nextTargetW / dims.width,
                             targetPageH / dims.height,
                           );
                           const offscreen = document.createElement('canvas');
@@ -1091,17 +1105,14 @@ export function StageReaderView(): JSX.Element {
     return () => {
       abortControllerRef.current?.abort();
       if (canvas1Ref.current) {
-        canvas1Ref.current.width = 0;
-        canvas1Ref.current.height = 0;
+        clearCanvas(canvas1Ref.current);
       }
       if (canvas2Ref.current) {
-        canvas2Ref.current.width = 0;
-        canvas2Ref.current.height = 0;
+        clearCanvas(canvas2Ref.current);
       }
       for (const canvas of continuousCanvasRefs.current) {
         if (canvas) {
-          canvas.width = 0;
-          canvas.height = 0;
+          clearCanvas(canvas);
         }
       }
       if (toastTimerRef.current !== null) {
@@ -1275,9 +1286,9 @@ export function StageReaderView(): JSX.Element {
                 data-testid="pdf-page-canvas"
                 className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
                 style={
-                  resolvedPages.length >= 2 && chartPageIndex + 1 < resolvedPages.length
-                    ? undefined
-                    : { visibility: 'hidden' }
+                  resolvedPages.length < 2 || chartPageIndex + 1 >= resolvedPages.length
+                    ? { display: 'none' }
+                    : undefined
                 }
               />
             </div>

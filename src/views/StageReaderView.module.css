@@ -102,7 +102,6 @@
   background-color: transparent;
   opacity: 0;
   box-shadow: none;
-  transition: opacity 120ms ease-out;
   border-radius: var(--radius-xs);
   z-index: var(--z-pdf-canvas);
 }
