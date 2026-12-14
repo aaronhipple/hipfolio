@@ -152,6 +152,24 @@
       "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
       "entryCount": 400,
       "igbBookCode": "realbk4h"
+    },
+    {
+      "bookId": "book:juststanrb",
+      "title": "Just Standards Real Book",
+      "filename": "juststanrb.json",
+      "indexVersion": 1,
+      "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
+      "entryCount": 250,
+      "igbBookCode": "juststanrb"
+    },
+    {
+      "bookId": "book:befakebk",
+      "title": "The Bill Evans Fake Book",
+      "filename": "befakebk.json",
+      "indexVersion": 1,
+      "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
+      "entryCount": 57,
+      "igbBookCode": "befakebk"
     }
   ]
 }

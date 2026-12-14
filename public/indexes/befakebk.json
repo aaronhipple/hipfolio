@@ -1,0 +1,465 @@
+{
+  "bookId": "book:befakebk",
+  "title": "The Bill Evans Fake Book",
+  "indexVersion": 1,
+  "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
+  "igbBookCode": "befakebk",
+  "entries": [
+    {
+      "title": "B Minor Waltz",
+      "bookPage": 2,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bill's Belle",
+      "bookPage": 3,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bill's Hit Tune",
+      "bookPage": 4,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue In Green",
+      "bookPage": 6,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "C Minor Blues Chase",
+      "bookPage": 7,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Carnival",
+      "bookPage": 8,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Catch The Wind",
+      "bookPage": 10,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Chromatic Tune",
+      "bookPage": 11,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Children's Play Song",
+      "bookPage": 12,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Comrade Conrad",
+      "bookPage": 14,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Displacement",
+      "bookPage": 15,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Epilogue",
+      "bookPage": 16,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Five",
+      "bookPage": 17,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "In April",
+      "bookPage": 20,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "For Nenette",
+      "bookPage": 22,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Fudgesicle Built For Four",
+      "bookPage": 23,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Fun Ride",
+      "bookPage": 26,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Funkallero",
+      "bookPage": 28,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Funny Man",
+      "bookPage": 29,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "G Waltz",
+      "bookPage": 30,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Interplay",
+      "bookPage": 32,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It's Love - It's Christmas",
+      "bookPage": 33,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Knit For Mary F.",
+      "bookPage": 34,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Laurie (The Dream)",
+      "bookPage": 36,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Letter To Evan",
+      "bookPage": 39,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Maxine",
+      "bookPage": 42,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "My Bells",
+      "bookPage": 44,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "N.Y.C.'S No Lark",
+      "bookPage": 46,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "One For Helen",
+      "bookPage": 47,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Only Child",
+      "bookPage": 48,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Opener (The)",
+      "bookPage": 50,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Orbit (Unless It's You)",
+      "bookPage": 51,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Peace Piece",
+      "bookPage": 52,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Perils Scope",
+      "bookPage": 53,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Prologue",
+      "bookPage": 54,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Quiet Now",
+      "bookPage": 56,
+      "pageCount": 4,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Re: Person I Knew",
+      "bookPage": 60,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Show-Type Tune",
+      "bookPage": 62,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Simple Matter Of Convictio",
+      "bookPage": 64,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Song For Helen",
+      "bookPage": 65,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Since We Met",
+      "bookPage": 66,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Story Line",
+      "bookPage": 68,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Theme (What You Gave)",
+      "bookPage": 70,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Then Came You",
+      "bookPage": 71,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "These Things Called Chang",
+      "bookPage": 72,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tiffany",
+      "bookPage": 74,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Time Remembered",
+      "bookPage": 76,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Turn Out The Stars",
+      "bookPage": 78,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Twelve Tone Tune (T.T.T.)",
+      "bookPage": 81,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Two Lonely People (The)",
+      "bookPage": 84,
+      "pageCount": 4,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Very Early",
+      "bookPage": 88,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Walkin' Up",
+      "bookPage": 90,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Waltz For Debby",
+      "bookPage": 91,
+      "pageCount": 5,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Waltz In Eb",
+      "bookPage": 96,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "We Will Meet Again",
+      "bookPage": 97,
+      "pageCount": 1,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Yet Ne'er Broken",
+      "bookPage": 98,
+      "pageCount": 2,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Your Story",
+      "bookPage": 100,
+      "pageCount": 3,
+      "composer": "Bill Evans",
+      "aliases": [],
+      "tags": []
+    }
+  ]
+}
