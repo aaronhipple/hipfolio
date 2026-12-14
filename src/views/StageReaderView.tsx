@@ -8,9 +8,8 @@ import {
 import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
 import type { Chart, MusicalKey, PdfFile, Song } from '../model/types';
+import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import { PageCache } from '../pdf/pageCache';
-import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
-import type { PdfDocumentHandle } from '../pdf/types';
 import {
   booksSignal,
   chartsSignal,
@@ -58,6 +57,8 @@ export function StageReaderView(): JSX.Element {
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [canvas1Ready, setCanvas1Ready] = useState(false);
+  const [canvas2Ready, setCanvas2Ready] = useState(false);
 
   // Viewport orientation
   const [viewportSize, setViewportSize] = useState(() => ({
@@ -78,13 +79,10 @@ export function StageReaderView(): JSX.Element {
 
   const isLandscape = viewportSize.width >= viewportSize.height;
 
-  // Refs for rendering and cache
+  // Refs for rendering
   const canvas1Ref = useRef<HTMLCanvasElement | null>(null);
   const canvas2Ref = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const pageCacheRef = useRef<PageCache>(new PageCache(4));
-  const docHandleRef = useRef<PdfDocumentHandle | null>(null);
-  const loadedPdfIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -563,6 +561,8 @@ export function StageReaderView(): JSX.Element {
         canvas2Ref.current.width = 0;
         canvas2Ref.current.height = 0;
       }
+      setCanvas1Ready(false);
+      setCanvas2Ready(false);
       return;
     }
 
@@ -571,30 +571,6 @@ export function StageReaderView(): JSX.Element {
     const renderDocument = async () => {
       try {
         setErrorMsg(null);
-
-        // Open or reuse PDF Document Handle
-        if (loadedPdfIdRef.current !== currentPdfFile.id || !docHandleRef.current) {
-          if (docHandleRef.current) {
-            docHandleRef.current.dispose();
-            docHandleRef.current = null;
-          }
-          const bytes = await blobStore.get(currentPdfFile.id);
-          if (!isEffectActive || signal.aborted) return;
-          if (!bytes) {
-            setErrorMsg('PDF scan file not found in storage');
-            return;
-          }
-          const handle = await pdfJsRenderer.openDocument(bytes);
-          if (!isEffectActive || signal.aborted) {
-            handle.dispose();
-            return;
-          }
-          docHandleRef.current = handle;
-          loadedPdfIdRef.current = currentPdfFile.id;
-        }
-
-        const handle = docHandleRef.current;
-        if (!handle || signal.aborted) return;
 
         // Determine available container dimensions
         const container = containerRef.current;
@@ -606,18 +582,73 @@ export function StageReaderView(): JSX.Element {
         const targetPageH = containerH;
         const bucket = Math.round(targetPageW);
 
+        const page1Num = resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)];
+        const page2Num = isLandscapeSpread ? resolvedPages[chartPageIndex + 1] : undefined;
+
+        // Check for instant cache hits before doing async doc open
+        let page1Blitted = false;
+        if (page1Num !== undefined && canvas1Ref.current) {
+          const cacheKey1 = PageCache.createKey(currentPdfFile.id, page1Num, bucket);
+          const cached1 = sharedPageCache.get(cacheKey1);
+          if (cached1 && cached1.width > 0 && cached1.height > 0) {
+            canvas1Ref.current.width = cached1.width;
+            canvas1Ref.current.height = cached1.height;
+            const ctx = canvas1Ref.current.getContext('2d');
+            ctx?.drawImage(cached1, 0, 0);
+            setCanvas1Ready(true);
+            page1Blitted = true;
+          } else {
+            canvas1Ref.current.width = 0;
+            canvas1Ref.current.height = 0;
+            setCanvas1Ready(false);
+          }
+        }
+
+        let page2Blitted = false;
+        if (page2Num !== undefined && canvas2Ref.current) {
+          const cacheKey2 = PageCache.createKey(currentPdfFile.id, page2Num, bucket);
+          const cached2 = sharedPageCache.get(cacheKey2);
+          if (cached2 && cached2.width > 0 && cached2.height > 0) {
+            canvas2Ref.current.width = cached2.width;
+            canvas2Ref.current.height = cached2.height;
+            const ctx = canvas2Ref.current.getContext('2d');
+            ctx?.drawImage(cached2, 0, 0);
+            setCanvas2Ready(true);
+            page2Blitted = true;
+          } else {
+            canvas2Ref.current.width = 0;
+            canvas2Ref.current.height = 0;
+            setCanvas2Ready(false);
+          }
+        } else if (canvas2Ref.current) {
+          canvas2Ref.current.width = 0;
+          canvas2Ref.current.height = 0;
+          setCanvas2Ready(false);
+        }
+
+        // Open or reuse PDF Document Handle via sharedDocCache
+        const handle = await sharedDocCache.getOrOpen(currentPdfFile.id, () =>
+          blobStore.get(currentPdfFile.id),
+        );
+        if (!isEffectActive || signal.aborted) return;
+
         // Helper to render one page to a target canvas
-        const renderToCanvas = async (pageNum: number, canvas: HTMLCanvasElement) => {
+        const renderToCanvas = async (
+          pageNum: number,
+          canvas: HTMLCanvasElement,
+          setReady: (ready: boolean) => void,
+        ) => {
           if (signal.aborted) return;
           const cacheKey = PageCache.createKey(currentPdfFile.id, pageNum, bucket);
 
-          const cached = pageCacheRef.current.get(cacheKey);
+          const cached = sharedPageCache.get(cacheKey);
           if (cached && cached.width > 0 && cached.height > 0) {
             if (signal.aborted) return;
             canvas.width = cached.width;
             canvas.height = cached.height;
             const ctx = canvas.getContext('2d');
             ctx?.drawImage(cached, 0, 0);
+            setReady(true);
             return;
           }
 
@@ -629,34 +660,25 @@ export function StageReaderView(): JSX.Element {
           await handle.renderPage(pageNum, offscreen, { scale, signal, maxDpr: 2 });
           if (signal.aborted) return;
 
-          pageCacheRef.current.set(cacheKey, offscreen);
+          sharedPageCache.set(cacheKey, offscreen);
 
           if (!signal.aborted) {
             canvas.width = offscreen.width;
             canvas.height = offscreen.height;
             const ctx = canvas.getContext('2d');
             ctx?.drawImage(offscreen, 0, 0);
+            setReady(true);
           }
         };
 
-        // Render Page 1
-        const page1Num = resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)];
-        if (canvas1Ref.current && page1Num !== undefined) {
-          await renderToCanvas(page1Num, canvas1Ref.current);
+        // Render Page 1 if not already blitted from cache
+        if (!page1Blitted && page1Num !== undefined && canvas1Ref.current) {
+          await renderToCanvas(page1Num, canvas1Ref.current, setCanvas1Ready);
         }
 
         // Render Page 2 (if landscape spread)
-        if (isLandscapeSpread && canvas2Ref.current) {
-          const page2Num = resolvedPages[chartPageIndex + 1];
-          if (page2Num !== undefined) {
-            await renderToCanvas(page2Num, canvas2Ref.current);
-          } else {
-            canvas2Ref.current.width = 0;
-            canvas2Ref.current.height = 0;
-          }
-        } else if (canvas2Ref.current) {
-          canvas2Ref.current.width = 0;
-          canvas2Ref.current.height = 0;
+        if (!page2Blitted && isLandscapeSpread && canvas2Ref.current && page2Num !== undefined) {
+          await renderToCanvas(page2Num, canvas2Ref.current, setCanvas2Ready);
         }
 
         // Background pre-render next page(s)
@@ -681,7 +703,7 @@ export function StageReaderView(): JSX.Element {
           for (const np of nextPages) {
             if (signal.aborted) break;
             const npKey = PageCache.createKey(currentPdfFile.id, np, bucket);
-            if (!pageCacheRef.current.has(npKey)) {
+            if (!sharedPageCache.has(npKey)) {
               try {
                 const dims = await handle.getPageDimensions(np);
                 if (signal.aborted) break;
@@ -689,7 +711,7 @@ export function StageReaderView(): JSX.Element {
                 const offscreen = document.createElement('canvas');
                 await handle.renderPage(np, offscreen, { scale, signal, maxDpr: 2 });
                 if (!signal.aborted) {
-                  pageCacheRef.current.set(npKey, offscreen);
+                  sharedPageCache.set(npKey, offscreen);
                 }
               } catch {
                 // Non-fatal pre-render error
@@ -717,7 +739,7 @@ export function StageReaderView(): JSX.Element {
                     if (nextPagesList.length > 0) {
                       const p1 = nextPagesList[0];
                       const p1Key = PageCache.createKey(currentPdfFile.id, p1, bucket);
-                      if (!pageCacheRef.current.has(p1Key)) {
+                      if (!sharedPageCache.has(p1Key)) {
                         try {
                           const dims = await handle.getPageDimensions(p1);
                           if (signal.aborted) break;
@@ -728,7 +750,7 @@ export function StageReaderView(): JSX.Element {
                           const offscreen = document.createElement('canvas');
                           await handle.renderPage(p1, offscreen, { scale, signal, maxDpr: 2 });
                           if (!signal.aborted) {
-                            pageCacheRef.current.set(p1Key, offscreen);
+                            sharedPageCache.set(p1Key, offscreen);
                           }
                         } catch {
                           // Ignore
@@ -779,11 +801,6 @@ export function StageReaderView(): JSX.Element {
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
-      pageCacheRef.current.clear();
-      if (docHandleRef.current) {
-        docHandleRef.current.dispose();
-        docHandleRef.current = null;
-      }
       if (canvas1Ref.current) {
         canvas1Ref.current.width = 0;
         canvas1Ref.current.height = 0;
@@ -928,13 +945,17 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.landscapeSpread} data-testid="landscape-spread">
               <canvas
                 ref={canvas1Ref}
+                width={0}
+                height={0}
                 data-testid="pdf-page-canvas"
-                className={styles.pageCanvas}
+                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />
               <canvas
                 ref={canvas2Ref}
+                width={0}
+                height={0}
                 data-testid="pdf-page-canvas"
-                className={styles.pageCanvas}
+                className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
                 style={
                   resolvedPages.length >= 2 && chartPageIndex + 1 < resolvedPages.length
                     ? undefined
@@ -946,8 +967,10 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.singlePageContainer}>
               <canvas
                 ref={canvas1Ref}
+                width={0}
+                height={0}
                 data-testid="pdf-page-canvas"
-                className={styles.pageCanvas}
+                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />
             </div>
           ))}

@@ -136,3 +136,9 @@ export class PageCache {
     canvas.height = 0;
   }
 }
+
+/**
+ * Shared iPad-safe LRU page cache holding up to 6 rendered offscreen canvases.
+ * Explicitly zeroes canvas.width = 0 and canvas.height = 0 on eviction.
+ */
+export const sharedPageCache = new PageCache(6);

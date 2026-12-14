@@ -41,7 +41,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --port 4173',
+    command: 'npm run dev -- --port 4173 --bypass-lock',
     port: 4173,
     reuseExistingServer: !process.env.CI,
   },

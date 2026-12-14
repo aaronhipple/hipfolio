@@ -67,7 +67,7 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
     fs.mkdirSync(path.resolve('test-results/qa'), { recursive: true });
   });
 
-  test('1. Real .igbset + PDF Import & Deduplication', async ({ page }) => {
+  test('1. Real .igbset + PDF Import & Deduplication', async ({ page }, testInfo) => {
     await performImport(page);
 
     // Verify summary stats: 29 items, 1 PDF imported, 0 reused, 29 charts
@@ -93,6 +93,19 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
       path: 'test-results/qa/library-view.png',
       fullPage: false,
     });
+
+    // Verify library table scrolling on desktop-chromium (1280x800)
+    const listContainer = page.locator('div[class*="listContainer"]');
+    await expect(listContainer).toBeVisible();
+
+    if (testInfo.project.name === 'desktop-chromium') {
+      const isScrollable = await listContainer.evaluate((el) => el.scrollHeight > el.clientHeight);
+      expect(isScrollable).toBe(true);
+
+      const lastSong = page.locator('[data-testid="song-row"]', { hasText: "Trane's Blues" });
+      await lastSong.scrollIntoViewIfNeeded();
+      await expect(lastSong).toBeInViewport();
+    }
 
     // Navigate to imported setlist via sidebar
     const setlistNavItem = page.getByTestId('setlist-nav-item');
