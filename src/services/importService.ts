@@ -428,7 +428,6 @@ export async function analyzeProjectBookImport({
     const matchedSong = allSongs.find(
       (s) => s.normalizedTitle === normTitle || normalizeTitle(s.title) === normTitle,
     );
-    const matchedExistingSongId = matchedSong?.id;
 
     if (defaultTransposition && defaultTransposition !== 'auto') {
       detectedTransposition = defaultTransposition;
@@ -459,6 +458,50 @@ export async function analyzeProjectBookImport({
       }
     }
 
+    // 3. Match against existing standalone charts in the project
+    const fileNorm = normTitle;
+    const fileKey = normalizeFilenameKey(file.name);
+
+    let bestChart: Chart | undefined;
+    let bestChartSong: Song | undefined;
+    let bestChartSim = 0;
+
+    for (const chart of projectStandaloneCharts) {
+      const song = songMap.get(chart.songId);
+      if (!song) continue;
+
+      const isExact =
+        fileNorm === song.normalizedTitle ||
+        fileKey === song.normalizedTitle ||
+        fileNorm === normalizeTitle(song.title);
+
+      const sim = isExact ? 1.0 : titleSimilarity(file.name, song.title);
+
+      if (sim >= 0.72 && sim > bestChartSim) {
+        bestChartSim = sim;
+        bestChart = chart;
+        bestChartSong = song;
+      }
+    }
+
+    // Resolved matched song (exact match on allSongs or best matching chart)
+    const effectiveMatchedSong = matchedSong ?? bestChartSong;
+    const effectiveMatchedSongId = effectiveMatchedSong?.id;
+
+    // Check if the chart ALREADY has a different PDF for that SAME transposition
+    let hasDifferentPdfForSameTrans = false;
+    if (bestChart && detectedTransposition !== 'edition') {
+      const existingTransHash =
+        bestChart.instrumentTranspositions?.[detectedTransposition] ??
+        ((bestChart.writtenFor ?? 'C') === detectedTransposition
+          ? (bestChart.pdfId ?? bestChart.pdfFileId)
+          : undefined);
+
+      if (existingTransHash && existingTransHash !== hash) {
+        hasDifferentPdfForSameTrans = true;
+      }
+    }
+
     const baseEntryFields = {
       filename: file.name,
       hash,
@@ -466,7 +509,9 @@ export async function analyzeProjectBookImport({
       cleanTitle,
       transposition: detectedTransposition,
       detectedBy,
-      matchedExistingSongId,
+      matchedExistingSongId: effectiveMatchedSongId,
+      existingChartId: bestChart?.id,
+      existingTitle: effectiveMatchedSong?.title,
     };
 
     // 1. Stale: SHA-256 found in an existing chart's supersededPdfHashes
@@ -501,63 +546,37 @@ export async function analyzeProjectBookImport({
       continue;
     }
 
-    // 3. Updated: fuzzy match (similarity >= 0.72 or exact normalized title)
-    // against an existing standalone chart in the project
-    // NOTE: A chart is only an 'updated' candidate if it already contains the SAME transposition.
-    const fileNorm = normTitle;
-    const fileKey = normalizeFilenameKey(file.name);
-
-    let bestCandidate: ProjectBookDiffCandidate | undefined;
-
-    if (detectedTransposition !== 'edition') {
-      for (const chart of projectStandaloneCharts) {
-        const chartHasTransposition =
-          chart.instrumentTranspositions?.[detectedTransposition] !== undefined ||
-          (chart.writtenFor ?? 'C') === detectedTransposition;
-
-        if (!chartHasTransposition) {
-          continue;
-        }
-
-        const song = songMap.get(chart.songId);
-        if (!song) continue;
-
-        const isExact =
-          fileNorm === song.normalizedTitle ||
-          fileKey === song.normalizedTitle ||
-          fileNorm === normalizeTitle(song.title);
-
-        const sim = isExact ? 1.0 : titleSimilarity(file.name, song.title);
-
-        if (sim >= 0.72) {
-          if (!bestCandidate || sim > bestCandidate.similarity) {
-            bestCandidate = {
-              existingChartId: chart.id,
-              existingTitle: song.title,
-              similarity: sim,
-            };
-          }
-        }
-      }
-    }
-
-    if (bestCandidate) {
+    // 3. Updated: ONLY when existing chart ALREADY has a different PDF for that SAME transposition
+    if (hasDifferentPdfForSameTrans && bestChart && effectiveMatchedSong) {
       entries.push({
         ...baseEntryFields,
         status: 'updated',
-        candidate: bestCandidate,
-        existingChartId: bestCandidate.existingChartId,
-        existingTitle: bestCandidate.existingTitle,
-        similarity: bestCandidate.similarity,
+        candidate: {
+          existingChartId: bestChart.id,
+          existingTitle: effectiveMatchedSong.title,
+          similarity: bestChartSim,
+        },
+        similarity: bestChartSim,
       });
       summary.updated++;
       continue;
     }
 
-    // 4. New: no match found
+    // 4. New: either attaching a new transposition (if effectiveMatchedSongId is set)
+    // or brand new song
     entries.push({
       ...baseEntryFields,
       status: 'new',
+      ...(bestChart && effectiveMatchedSong
+        ? {
+            candidate: {
+              existingChartId: bestChart.id,
+              existingTitle: effectiveMatchedSong.title,
+              similarity: bestChartSim,
+            },
+            similarity: bestChartSim,
+          }
+        : {}),
     });
     summary.new++;
   }
@@ -844,6 +863,9 @@ export async function applyProjectBookImport({
 
       // trans is 'C' | 'Bb' | 'Eb' | 'Bass'
       let targetChart = batchChartsBySongId.get(song.id);
+      if (!targetChart && entry.existingChartId) {
+        targetChart = await db.charts.get(entry.existingChartId);
+      }
       if (!targetChart) {
         const existingCharts = await db.charts.where('songId').equals(song.id).toArray();
         targetChart =

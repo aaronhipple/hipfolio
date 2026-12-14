@@ -1,8 +1,11 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import * as bookIndexService from '../services/bookIndexService';
 import * as importService from '../services/importService';
 import { projectsSignal, songsSignal } from '../state/appState';
+import { db, putChart, putPdfFile, putSong } from '../storage/db';
+import { sha256Hex } from '../storage/hash';
 import { ImportModal } from './ImportModal';
 
 describe('ImportModal - Fakebooks outside Projects', () => {
@@ -237,5 +240,130 @@ describe('ImportModal - Fakebooks outside Projects', () => {
 
     const appliedEntries = applySpy.mock.calls[0][0].plan.entries;
     expect(appliedEntries[1].transposition).toBe('Eb');
+  });
+
+  it('updates staged transposition to Bb on pill switch, merges into existing song without UPDATED/Replace, and commits Bb preserving C PDF', async () => {
+    vi.spyOn(pdfJsRenderer, 'openDocument').mockResolvedValue({
+      pageCount: 1,
+      getPage: vi.fn(),
+      renderPage: vi.fn(),
+      getPageText: vi.fn().mockResolvedValue(''),
+      getOutline: vi.fn().mockResolvedValue([]),
+      dispose: vi.fn().mockResolvedValue(undefined),
+    } as unknown as Awaited<ReturnType<typeof pdfJsRenderer.openDocument>>);
+
+    await db.songs.clear();
+    await db.charts.clear();
+    await db.pdfFiles.clear();
+
+    const cPdfBytes = new Uint8Array([10, 20, 30]);
+    const cHash = await sha256Hex(cPdfBytes);
+
+    const song = {
+      id: 'budo-song-1',
+      title: 'Budo',
+      normalizedTitle: 'budo',
+      aliases: [],
+      tags: [],
+      updatedAt: Date.now(),
+    };
+    await putSong(song);
+    songsSignal.value = [song];
+
+    await putPdfFile({
+      id: cHash,
+      filename: 'Budo_C.pdf',
+      aliases: [],
+      pageCount: 1,
+      byteSize: cPdfBytes.byteLength,
+      kind: 'standalone',
+      writtenFor: 'C',
+      projectIds: ['proj-1'],
+      pageAnchors: [],
+      createdAt: Date.now(),
+    });
+
+    const chart = {
+      id: 'budo-chart-1',
+      songId: song.id,
+      pdfId: cHash,
+      pdfFileId: cHash,
+      writtenFor: 'C' as const,
+      instrumentTranspositions: {
+        C: cHash,
+      },
+      pdfStartPage: 1,
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: ['proj-1'],
+      tags: [],
+      updatedAt: Date.now(),
+    };
+    await putChart(chart);
+
+    render(<ImportModal open={true} onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+
+    const fileInput = container.querySelector(
+      '[data-testid="import-file-input"]',
+    ) as HTMLInputElement;
+
+    const newBbBytes = new Uint8Array([70, 80, 90]);
+    const newBbHash = await sha256Hex(newBbBytes);
+
+    const budoPdf = new File([newBbBytes], 'Budo.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', {
+      value: [budoPdf],
+      writable: true,
+    });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Initially with 'auto' it falls back to C and detects as updated
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Budo');
+      expect(container.textContent).toContain('UPDATED');
+    });
+
+    // Click the Bb pill
+    const bbPill = container.querySelector(
+      '[data-testid="transposition-pill-Bb"]',
+    ) as HTMLButtonElement;
+    expect(bbPill).not.toBeNull();
+    bbPill.click();
+
+    // Staging preview should now show:
+    // - Group title "Budo" with "Merges into existing song"
+    // - Transposition updated to "+ Bb" (NOT "UPDATED" and NOT "Replace")
+    // - Action select dropdown is hidden!
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Merges into existing song');
+      expect(container.textContent).toContain('+ Bb');
+      expect(container.textContent).not.toContain('UPDATED');
+      expect(container.textContent).not.toContain('Replace');
+    });
+
+    // Commit import
+    const submitBtn = container.querySelector(
+      '[data-testid="import-submit-btn"]',
+    ) as HTMLButtonElement;
+    expect(submitBtn).not.toBeNull();
+    expect(submitBtn.disabled).toBe(false);
+    submitBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Batch Import Applied');
+    });
+
+    // Check Dexie DB:
+    // 1. Still only 1 chart for Budo
+    // 2. Chart's pdfId is preserved as C (cHash)
+    // 3. Bb hash is added to instrumentTranspositions
+    const updatedChart = await db.charts.get('budo-chart-1');
+    expect(updatedChart).toBeDefined();
+    expect(updatedChart?.pdfId).toBe(cHash);
+    expect(updatedChart?.writtenFor).toBe('C');
+    expect(updatedChart?.instrumentTranspositions).toEqual({
+      C: cHash,
+      Bb: newBbHash,
+    });
   });
 });

@@ -23,7 +23,7 @@ import {
   importIgbsetWithPdfs,
 } from '../services/importService';
 import { openSetlist, projectsSignal, songsSignal } from '../state/appState';
-import { putProject } from '../storage/db';
+import { db, putProject } from '../storage/db';
 import styles from './ImportModal.module.css';
 
 export interface ImportModalProps {
@@ -94,6 +94,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const [igbsetResult, setIgbsetResult] = useState<ImportIgbsetResult | null>(null);
 
   // Project Book state
+  const projectBookFilesRef = useRef<LoadedFile[]>([]);
   const [projectBookPdfs, setProjectBookPdfs] = useState<LoadedFile[]>([]);
   const [diffPlan, setDiffPlan] = useState<ProjectBookDiffPlan | null>(null);
   const [entries, setEntries] = useState<ProjectBookDiffEntry[]>([]);
@@ -109,6 +110,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     skipped: number;
   } | null>(null);
   const [outlineResult, setOutlineResult] = useState<ImportFakebookFromOutlineResult | null>(null);
+  const [editingGroupNorm, setEditingGroupNorm] = useState<string | null>(null);
+  const [renameGroupTitle, setRenameGroupTitle] = useState<string>('');
 
   // CSV Fakebook state
   const [csvFile, setCsvFile] = useState<LoadedFile | null>(null);
@@ -122,14 +125,19 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const folderInputRef = useRef<HTMLInputElement>(null);
   const companionPdfInputRef = useRef<HTMLInputElement>(null);
 
-  // Synchronize targetProjectId if defaultProjectId changes
+  const activeTargetProjectId =
+    targetProjectId ||
+    defaultProjectId ||
+    (projectsSignal.value.length > 0 ? projectsSignal.value[0].id : '');
+
+  // Synchronize targetProjectId if defaultProjectId changes or projects signal loads
   useEffect(() => {
     if (defaultProjectId) {
       setTargetProjectId(defaultProjectId);
     } else if (!targetProjectId && projectsSignal.value.length > 0) {
       setTargetProjectId(projectsSignal.value[0].id);
     }
-  }, [defaultProjectId, targetProjectId]);
+  }, [defaultProjectId, targetProjectId, projectsSignal.value]);
 
   // Reset state on open / close
   useEffect(() => {
@@ -142,6 +150,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setCompanionPdfs([]);
       setSetlistName('');
       setIgbsetResult(null);
+      projectBookFilesRef.current = [];
       setProjectBookPdfs([]);
       setDiffPlan(null);
       setEntries([]);
@@ -149,6 +158,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setDecisions({});
       setApplyResult(null);
       setOutlineResult(null);
+      setEditingGroupNorm(null);
+      setRenameGroupTitle('');
       setCsvFile(null);
       setCsvCompanionPdf(null);
       setCsvBookTitle('');
@@ -198,37 +209,101 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
 
   const handleTranspositionPillChange = async (trans: 'auto' | InstrumentTransposition) => {
     setDefaultTransposition(trans);
-    if (mode === 'project-book' && projectBookPdfs.length > 0 && targetProjectId) {
-      await analyzePdfsForProject(projectBookPdfs, targetProjectId, trans);
+    const projId = activeTargetProjectId;
+    if (!targetProjectId && projId) {
+      setTargetProjectId(projId);
+    }
+    const rawFiles =
+      projectBookFilesRef.current.length > 0 ? projectBookFilesRef.current : projectBookPdfs;
+    if (rawFiles.length > 0 && projId) {
+      await analyzePdfsForProject(rawFiles, projId, trans);
     }
   };
 
-  const handleEntryTitleChange = (index: number, newTitle: string) => {
+  const handleCommitGroupRename = (
+    group: { items: Array<{ entry: ProjectBookDiffEntry; originalIndex: number }> },
+    newTitle: string,
+  ) => {
+    const trimmed = newTitle.trim();
+    if (!trimmed) {
+      setEditingGroupNorm(null);
+      return;
+    }
+    const norm = normalizeTitle(trimmed);
+    const matched = songsSignal.value.find(
+      (s) => s.normalizedTitle === norm || normalizeTitle(s.title) === norm,
+    );
     setEntries((prev) => {
       const next = [...prev];
-      const norm = normalizeTitle(newTitle);
-      const matched = songsSignal.value.find(
-        (s) => s.normalizedTitle === norm || normalizeTitle(s.title) === norm,
-      );
-      next[index] = {
-        ...next[index],
-        cleanTitle: newTitle,
-        matchedExistingSongId: matched?.id,
-      };
+      for (const item of group.items) {
+        next[item.originalIndex] = {
+          ...next[item.originalIndex],
+          cleanTitle: trimmed,
+          matchedExistingSongId: matched?.id,
+        };
+      }
       return next;
     });
+    setEditingGroupNorm(null);
   };
 
-  const handleEntryTranspositionChange = (index: number, newTrans: LoosePdfTranspositionChoice) => {
+  const handleEntryTranspositionChange = async (
+    index: number,
+    newTrans: LoosePdfTranspositionChoice,
+  ) => {
+    const entry = entries[index];
+    if (!entry) return;
+
+    let newStatus: ProjectBookDiffEntry['status'] = entry.status;
+    if (newTrans === 'edition') {
+      newStatus = 'new';
+    } else if (entry.existingChartId) {
+      const existingChart = await db.charts.get(entry.existingChartId);
+      if (existingChart) {
+        const existingTransHash =
+          existingChart.instrumentTranspositions?.[newTrans] ??
+          ((existingChart.writtenFor ?? 'C') === newTrans
+            ? (existingChart.pdfId ?? existingChart.pdfFileId)
+            : undefined);
+        if (existingTransHash && existingTransHash !== entry.hash) {
+          newStatus = 'updated';
+        } else {
+          newStatus = 'new';
+        }
+      }
+    }
+
     setEntries((prev) => {
       const next = [...prev];
-      next[index] = {
-        ...next[index],
-        transposition: newTrans,
-      };
+      if (next[index]) {
+        next[index] = {
+          ...next[index],
+          transposition: newTrans,
+          status: newStatus,
+        };
+      }
       return next;
     });
+
+    setDecisions((prev) => ({
+      ...prev,
+      [entry.hash]: newStatus === 'updated' ? 'replace' : 'new',
+    }));
   };
+
+  const summaryCounts = useMemo(() => {
+    let unchanged = 0;
+    let updated = 0;
+    let newCount = 0;
+    let stale = 0;
+    for (const entry of entries) {
+      if (entry.status === 'unchanged') unchanged++;
+      else if (entry.status === 'stale') stale++;
+      else if (entry.status === 'updated') updated++;
+      else newCount++;
+    }
+    return { unchanged, updated, new: newCount, stale };
+  }, [entries]);
 
   const groupedEntries = useMemo(() => {
     const groups: Array<{
@@ -248,7 +323,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       if (!group) {
         group = {
           normTitle: norm,
-          displayTitle: cleanTitle,
+          displayTitle: entry.existingTitle || cleanTitle,
           hasExistingMatch: Boolean(entry.matchedExistingSongId),
           transpositions: [],
           items: [],
@@ -335,9 +410,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           setIsLoading(false);
         } else if (pdfs.length > 0) {
           setMode('project-book');
+          projectBookFilesRef.current = pdfs;
           setProjectBookPdfs(pdfs);
 
-          let activeProjId = targetProjectId;
+          let activeProjId = targetProjectId || activeTargetProjectId;
           if (!activeProjId) {
             if (projectsSignal.value.length > 0) {
               activeProjId = projectsSignal.value[0].id;
@@ -441,7 +517,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   };
 
   const handleApplyProjectBook = async () => {
-    if (!diffPlan || !targetProjectId) return;
+    const activeProjId = activeTargetProjectId;
+    if (!diffPlan || !activeProjId) return;
     setIsLoading(true);
     setError(null);
     try {
@@ -452,7 +529,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       const res = await applyProjectBookImport({
         plan: planToApply,
         decisions,
-        projectId: targetProjectId,
+        projectId: activeProjId,
       });
       setApplyResult(res);
     } catch (err) {
@@ -942,31 +1019,86 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   <>
                     <div className={styles.diffSummaryBar}>
                       <span className={`${styles.diffChip} ${styles.diffChipUnchanged}`}>
-                        {diffPlan.summary.unchanged} Unchanged
+                        {summaryCounts.unchanged} Unchanged
                       </span>
                       <span className={`${styles.diffChip} ${styles.diffChipUpdated}`}>
-                        {diffPlan.summary.updated} Updated
+                        {summaryCounts.updated} Updated
                       </span>
                       <span className={`${styles.diffChip} ${styles.diffChipNew}`}>
-                        {diffPlan.summary.new} New
+                        {summaryCounts.new} New
                       </span>
-                      <span className={`${styles.diffChip} ${styles.diffChipStale}`}>
-                        {diffPlan.summary.stale} Stale
-                      </span>
+                      {summaryCounts.stale > 0 && (
+                        <span className={`${styles.diffChip} ${styles.diffChipStale}`}>
+                          {summaryCounts.stale} Stale
+                        </span>
+                      )}
                     </div>
 
                     <div className={styles.diffList}>
                       {groupedEntries.map((group) => (
                         <div key={group.normTitle} className={styles.stagingGroup}>
                           <div className={styles.stagingGroupHeader}>
-                            <div className={styles.stagingGroupTitleRow}>
-                              <span className={styles.stagingGroupTitle}>{group.displayTitle}</span>
-                              {group.hasExistingMatch && (
-                                <span className={styles.mergesBadge}>
-                                  Merges into existing song
+                            {editingGroupNorm === group.normTitle ? (
+                              <div className={styles.groupRenameContainer}>
+                                <input
+                                  type="text"
+                                  className={styles.groupRenameInput}
+                                  value={renameGroupTitle}
+                                  aria-label="Rename song"
+                                  autoFocus
+                                  onInput={(e) => setRenameGroupTitle(e.currentTarget.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleCommitGroupRename(group, renameGroupTitle);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingGroupNorm(null);
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.groupRenameSaveBtn}
+                                  onClick={() => handleCommitGroupRename(group, renameGroupTitle)}
+                                  title="Save song title"
+                                  aria-label="Save song title"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.groupRenameCancelBtn}
+                                  onClick={() => setEditingGroupNorm(null)}
+                                  title="Cancel renaming"
+                                  aria-label="Cancel renaming"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ) : (
+                              <div className={styles.stagingGroupTitleRow}>
+                                <span className={styles.stagingGroupTitle}>
+                                  {group.displayTitle}
                                 </span>
-                              )}
-                            </div>
+                                <button
+                                  type="button"
+                                  className={styles.renameBtn}
+                                  onClick={() => {
+                                    setEditingGroupNorm(group.normTitle);
+                                    setRenameGroupTitle(group.displayTitle);
+                                  }}
+                                  title="Rename song"
+                                  aria-label={`Rename ${group.displayTitle}`}
+                                >
+                                  ✎
+                                </button>
+                                {group.hasExistingMatch && (
+                                  <span className={styles.mergesBadge}>
+                                    Merges into existing song
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             <div className={styles.transChips}>
                               {group.transpositions.map((trans) => (
                                 <span key={trans} className={styles.transChip}>
@@ -978,6 +1110,11 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
 
                           <div className={styles.stagingGroupItems}>
                             {group.items.map(({ entry, originalIndex }) => {
+                              const transLabel =
+                                entry.transposition === 'edition'
+                                  ? 'Edition'
+                                  : (entry.transposition ?? 'C');
+
                               const currentDecision =
                                 decisions[entry.hash] ??
                                 (entry.status === 'unchanged' || entry.status === 'stale'
@@ -986,49 +1123,30 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                                     ? 'replace'
                                     : 'new');
 
-                              const statusBadgeClass =
-                                entry.status === 'unchanged'
-                                  ? styles.diffChipUnchanged
-                                  : entry.status === 'updated'
-                                    ? styles.diffChipUpdated
-                                    : entry.status === 'new'
-                                      ? styles.diffChipNew
-                                      : styles.diffChipStale;
-
                               const rowKey = `${entry.hash}-${entry.file.relativePath || entry.filename}`;
 
                               return (
                                 <div key={rowKey} className={styles.stagingRow}>
                                   <div className={styles.stagingRowMain}>
-                                    <input
-                                      type="text"
-                                      className={styles.inlineTitleInput}
-                                      value={entry.cleanTitle ?? ''}
-                                      placeholder="Song Title"
-                                      aria-label={`Title for ${entry.filename}`}
-                                      onInput={(e) =>
-                                        handleEntryTitleChange(originalIndex, e.currentTarget.value)
-                                      }
-                                    />
-                                    <div className={styles.stagingRowFilename}>
+                                    <div
+                                      className={styles.stagingRowFilename}
+                                      title={entry.file.relativePath || entry.filename}
+                                    >
                                       {entry.file.relativePath || entry.filename}
-                                      {entry.candidate && (
-                                        <span>
-                                          {' '}
-                                          · Match: "{entry.candidate.existingTitle}" (
-                                          {Math.round(entry.candidate.similarity * 100)}%)
-                                        </span>
-                                      )}
                                     </div>
                                   </div>
 
                                   <div className={styles.stagingRowControls}>
-                                    <span
-                                      className={styles.detectedByBadge}
-                                      title={`Detected via ${formatDetectedBy(entry.detectedBy)}`}
-                                    >
-                                      {formatDetectedBy(entry.detectedBy)}
-                                    </span>
+                                    {(entry.detectedBy === 'folder' ||
+                                      entry.detectedBy === 'filename' ||
+                                      entry.detectedBy === 'pdf-text') && (
+                                      <span
+                                        className={styles.detectedByBadge}
+                                        title={`Detected via ${formatDetectedBy(entry.detectedBy)}`}
+                                      >
+                                        {formatDetectedBy(entry.detectedBy)}
+                                      </span>
+                                    )}
 
                                     <select
                                       className={styles.transSelect}
@@ -1048,31 +1166,57 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                                       <option value="edition">Separate Edition</option>
                                     </select>
 
-                                    <span className={`${styles.diffChip} ${statusBadgeClass}`}>
-                                      {entry.status}
-                                    </span>
-
-                                    <select
-                                      className={styles.actionSelect}
-                                      value={currentDecision}
-                                      aria-label={`Action for ${entry.filename}`}
-                                      onChange={(e) => {
-                                        const val = e.currentTarget.value as
-                                          | 'replace'
-                                          | 'separate'
-                                          | 'new'
-                                          | 'skip';
-                                        setDecisions((prev) => ({
-                                          ...prev,
-                                          [entry.hash]: val,
-                                        }));
-                                      }}
-                                    >
-                                      <option value="replace">Replace</option>
-                                      <option value="separate">Keep as separate</option>
-                                      <option value="new">New Song</option>
-                                      <option value="skip">Skip</option>
-                                    </select>
+                                    {entry.status === 'unchanged' ? (
+                                      <span
+                                        className={`${styles.diffChip} ${styles.diffChipUnchanged}`}
+                                      >
+                                        UNCHANGED
+                                      </span>
+                                    ) : entry.status === 'stale' ? (
+                                      <span
+                                        className={`${styles.diffChip} ${styles.diffChipStale}`}
+                                      >
+                                        STALE
+                                      </span>
+                                    ) : entry.status === 'updated' ? (
+                                      <>
+                                        <span
+                                          className={`${styles.diffChip} ${styles.diffChipUpdated}`}
+                                        >
+                                          UPDATED
+                                        </span>
+                                        <select
+                                          className={styles.actionSelect}
+                                          value={currentDecision}
+                                          aria-label={`Action for ${entry.filename}`}
+                                          onChange={(e) => {
+                                            const val = e.currentTarget.value as
+                                              | 'replace'
+                                              | 'separate'
+                                              | 'skip';
+                                            setDecisions((prev) => ({
+                                              ...prev,
+                                              [entry.hash]: val,
+                                            }));
+                                          }}
+                                        >
+                                          <option value="replace">Replace</option>
+                                          <option value="separate">Keep Both</option>
+                                          <option value="skip">Skip</option>
+                                        </select>
+                                      </>
+                                    ) : entry.matchedExistingSongId ? (
+                                      <span
+                                        className={`${styles.diffChip} ${styles.diffChipMerge}`}
+                                        title="Attaching new transposition to existing song"
+                                      >
+                                        + {transLabel}
+                                      </span>
+                                    ) : (
+                                      <span className={`${styles.diffChip} ${styles.diffChipNew}`}>
+                                        NEW
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               );
