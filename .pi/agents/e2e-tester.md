@@ -1,7 +1,7 @@
 ---
 name: e2e-tester
 description: Writes and runs Playwright E2E and visual QA tests across desktop and iPad portrait/landscape viewports
-model: google/gemini-flash-latest
+model: google/gemini-flash-latest:medium
 tools: read, write, edit, bash
 ---
 

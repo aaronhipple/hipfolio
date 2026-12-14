@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements focused TypeScript/Preact/CSS Modules features according to PLAN.md and task specs
-model: google/gemini-4-neon
+model: google/gemini-4-neon:medium
 tools: read, write, edit, bash
 ---
 

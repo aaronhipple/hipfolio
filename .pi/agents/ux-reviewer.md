@@ -1,7 +1,7 @@
 ---
 name: ux-reviewer
 description: Read-only UX reviewer auditing finger-first iPad stage ergonomics, PC/iPad/Android parity, CSS Modules, and Playwright screenshots
-model: google/gemini-flash-latest
+model: google/gemini-flash-latest:medium
 tools: read, bash
 ---
 

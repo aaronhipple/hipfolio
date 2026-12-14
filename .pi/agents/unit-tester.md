@@ -1,7 +1,7 @@
 ---
 name: unit-tester
 description: Writes and runs Vitest unit and integration tests for core logic, parsers, and storage
-model: google/gemini-flash-lite-latest
+model: google/gemini-flash-lite-latest:medium
 tools: read, write, edit, bash
 ---
 
