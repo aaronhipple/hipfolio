@@ -103,18 +103,18 @@
       "bookId": "book:newreal3",
       "title": "The New Real Book — Volume 3",
       "filename": "newreal3.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
-      "entryCount": 192,
+      "entryCount": 191,
       "igbBookCode": "nrealbk3"
     },
     {
       "bookId": "book:jazzltd",
       "title": "Jazz LTD",
       "filename": "jazzltd.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
-      "entryCount": 533,
+      "entryCount": 520,
       "igbBookCode": "jazzltd"
     },
     {

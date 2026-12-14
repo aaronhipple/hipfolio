@@ -1,7 +1,7 @@
 {
   "bookId": "book:jazzltd",
   "title": "Jazz LTD",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
   "igbBookCode": "jazzltd",
   "entries": [
@@ -1645,17 +1645,9 @@
       "composer": "McHugh Field"
     },
     {
-      "title": "I Get Along Without You (1)",
+      "title": "I Get Along Without You",
       "bookPage": 167,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Hoagie Carmichael"
-    },
-    {
-      "title": "I Get Along Without You (2)",
-      "bookPage": 168,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Hoagie Carmichael"
@@ -1693,9 +1685,9 @@
       "composer": "Ornette Coleman"
     },
     {
-      "title": "It Could Only Happen With You (1)",
+      "title": "It Could Only Happen With You",
       "bookPage": 171,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Antonio Carlos Jobim"
@@ -1706,14 +1698,6 @@
       "pageCount": 1,
       "aliases": [],
       "tags": []
-    },
-    {
-      "title": "It Could Only Happen With You (2)",
-      "bookPage": 172,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Introspection",
@@ -1892,9 +1876,9 @@
       "composer": "James Spaulding"
     },
     {
-      "title": "Little Linda (1)",
+      "title": "Little Linda",
       "bookPage": 193,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Spyro Gyra"
@@ -1906,14 +1890,6 @@
       "aliases": [],
       "tags": [],
       "composer": "Dave Grusin"
-    },
-    {
-      "title": "Little Linda (2)",
-      "bookPage": 194,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Spyro Gyra"
     },
     {
       "title": "Lady Day",
@@ -1940,17 +1916,9 @@
       "composer": "Kenny Dorham"
     },
     {
-      "title": "Lady J (1)",
+      "title": "Lady J",
       "bookPage": 197,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Phil Woods"
-    },
-    {
-      "title": "Lady J (2)",
-      "bookPage": 198,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Phil Woods"
@@ -2286,17 +2254,9 @@
       "composer": "Pepper Adams"
     },
     {
-      "title": "Marilia (1)",
+      "title": "Marilia",
       "bookPage": 231,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Warren Bernhardt"
-    },
-    {
-      "title": "Marilia (2)",
-      "bookPage": 232,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Warren Bernhardt"
@@ -2382,9 +2342,9 @@
       "composer": "Drew Salperto"
     },
     {
-      "title": "Monking Business (1)",
+      "title": "Monking Business",
       "bookPage": 239,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Mike Mellilo"
@@ -2398,25 +2358,9 @@
       "composer": "Thelonious Monk"
     },
     {
-      "title": "Monking Business (2)",
-      "bookPage": 240,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Mike Mellilo"
-    },
-    {
-      "title": "Morning Dance (1)",
+      "title": "Morning Dance",
       "bookPage": 241,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Jay Beckenstein"
-    },
-    {
-      "title": "Morning Dance (2)",
-      "bookPage": 242,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Jay Beckenstein"
@@ -2531,17 +2475,9 @@
       "composer": "Don Pullen"
     },
     {
-      "title": "Nica's Tempo (1)",
+      "title": "Nica's Tempo",
       "bookPage": 251,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Gigi Gryce"
-    },
-    {
-      "title": "Nica's Tempo (2)",
-      "bookPage": 252,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Gigi Gryce"
@@ -2594,9 +2530,9 @@
       "composer": "Larry Young"
     },
     {
-      "title": "One For My Baby (1)",
+      "title": "One For My Baby",
       "bookPage": 257,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Harold Arlen"
@@ -2608,14 +2544,6 @@
       "aliases": [],
       "tags": [],
       "composer": "Burke Van Heusen"
-    },
-    {
-      "title": "One For My Baby (2)",
-      "bookPage": 258,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
     },
     {
       "title": "Oh No",
@@ -3087,17 +3015,9 @@
       "composer": "Carter"
     },
     {
-      "title": "Rocker (1)",
+      "title": "Rocker",
       "bookPage": 301,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Gerry Mulligan"
-    },
-    {
-      "title": "Rocker (2)",
-      "bookPage": 302,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Gerry Mulligan"
@@ -3175,17 +3095,9 @@
       "composer": "George Coleman"
     },
     {
-      "title": "Safari (1)",
+      "title": "Safari",
       "bookPage": 307,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Michael Brecker"
-    },
-    {
-      "title": "Safari (2)",
-      "bookPage": 308,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Michael Brecker"
@@ -4144,17 +4056,9 @@
       "composer": "Ferreira/Feather"
     },
     {
-      "title": "Young And Fine (1)",
+      "title": "Young And Fine",
       "bookPage": 393,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Josef Zawinul"
-    },
-    {
-      "title": "Young And Fine (2)",
-      "bookPage": 394,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Josef Zawinul"
@@ -4183,17 +4087,9 @@
       "tags": []
     },
     {
-      "title": "Young One For Debra (1)",
+      "title": "Young One For Debra",
       "bookPage": 397,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Jim Hall"
-    },
-    {
-      "title": "Young One For Debra (2)",
-      "bookPage": 398,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Jim Hall"

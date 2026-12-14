@@ -1,7 +1,7 @@
 {
   "bookId": "book:newreal3",
   "title": "The New Real Book — Volume 3",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
   "igbBookCode": "nrealbk3",
   "entries": [
@@ -180,14 +180,6 @@
       "aliases": [],
       "tags": [],
       "composer": "Freddie Hubbard"
-    },
-    {
-      "title": "Mr. P.C.",
-      "bookPage": 52,
-      "pageCount": 2,
-      "aliases": [],
-      "tags": [],
-      "composer": "John Coltrane"
     },
     {
       "title": "Mr. P.C.",
