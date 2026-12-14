@@ -111,15 +111,16 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     expect(container.querySelector('[data-testid="metadata-modal"]')).not.toBeNull();
   });
 
-  it('shows Merge Songs button in bulk bar when selected charts span 2+ songs', async () => {
-    const mergeSpy = vi
-      .spyOn(metadataService, 'mergeSongs')
-      .mockResolvedValue({ targetSong: mockSongPD, movedCharts: 1, deletedSongs: 1 });
-    window.confirm = vi.fn().mockReturnValue(true);
+  it('opens Merge Songs confirmation modal and calls mergeSongs when confirmed', async () => {
+    const mergeSpy = vi.spyOn(metadataService, 'mergeSongs').mockResolvedValue({
+      survivingSong: mockSongPD,
+      movedChartsCount: 1,
+      deletedSongsCount: 1,
+    });
 
     render(<LibraryView />, container);
 
-    // Select first chart
+    // Select both charts (spanning 2 distinct songs)
     const checkboxes = container.querySelectorAll(
       'input[type="checkbox"][aria-label^="Select chart"]',
     );
@@ -129,16 +130,43 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     (checkboxes[1] as HTMLInputElement).click();
     await new Promise((r) => setTimeout(r, 20));
 
-    // Merge Songs button should appear
+    // Merge into 1 Song button should appear
     const mergeBtn = container.querySelector(
-      '[data-testid="bulk-merge-songs-btn"]',
+      '[data-testid="merge-songs-btn"]',
     ) as HTMLButtonElement;
     expect(mergeBtn).not.toBeNull();
+    expect(mergeBtn.textContent).toBe('Merge into 1 Song');
 
-    // Click merge
+    // Click merge button -> opens confirmation modal
     mergeBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const modal = container.querySelector('[data-testid="merge-songs-modal"]');
+    expect(modal).not.toBeNull();
+
+    const titleInput = container.querySelector(
+      '[data-testid="merge-canonical-title-input"]',
+    ) as HTMLInputElement;
+    expect(titleInput).not.toBeNull();
+    expect(titleInput.value).toBe('Public Domain Tune');
+
+    // Confirm merge
+    const confirmBtn = container.querySelector(
+      '[data-testid="merge-confirm-btn"]',
+    ) as HTMLButtonElement;
+    expect(confirmBtn).not.toBeNull();
+    confirmBtn.click();
+
     await vi.waitFor(() => {
-      expect(mergeSpy).toHaveBeenCalled();
+      expect(mergeSpy).toHaveBeenCalledWith('song-pd', ['song-cr'], {
+        canonicalTitle: 'Public Domain Tune',
+      });
+    });
+
+    // Toast notification should appear
+    await vi.waitFor(() => {
+      const toast = container.querySelector('[data-testid="library-toast"]');
+      expect(toast?.textContent).toBe('Merged 2 songs into "Public Domain Tune"');
     });
   });
 

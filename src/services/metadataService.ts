@@ -1,6 +1,7 @@
 import { normalizeTitle } from '../engine/titleMatch';
 import { ChartSchema, SetlistSchema, SongSchema } from '../model/schemas';
 import type { Chart, MusicalKey, Setlist, Song } from '../model/types';
+import { chartsSignal, setlistsSignal, songsSignal } from '../state/appState';
 import { db, type HipFolioDb, putChart, putSetlist, putSong } from '../storage/db';
 
 /**
@@ -89,20 +90,27 @@ export async function updateChartMetadata(
   return validated;
 }
 
+function isKnownCopyrightStatus(
+  status: Song['copyrightStatus'],
+): status is 'public-domain' | 'copyrighted' {
+  return status === 'public-domain' || status === 'copyrighted';
+}
+
 /**
  * Atomically merges one or more source songs into a target song.
- * - Moves all charts belonging to `sourceSongIds` to `targetSongId`.
- * - Unions `aliases` (including old source titles if different from target title) and `tags` onto `targetSong`,
- *   filling in missing `composer`/`lyricist`/`year` from sources if target lacks them.
- * - Updates any `SetlistItem` with `kind === 'placeholder'` whose `songId` was in `sourceSongIds` to point to `targetSongId`.
+ * - Moves all charts belonging to `sourceSongIds` to `targetSongId`, preserving helpful variant labels.
+ * - Merges metadata onto the surviving song (canonical title, composer, lyricist, year, copyrightStatus,
+ *   unioned aliases including distinct source titles, and unioned tags).
+ * - Updates any `SetlistItem` whose `songId` was in `sourceSongIds` to point to `targetSongId`.
  * - Deletes all `sourceSongIds` from `targetDb.songs`.
  */
 export async function mergeSongs(
   targetSongId: string,
   sourceSongIds: string[],
+  options?: { canonicalTitle?: string },
   targetDb: HipFolioDb = db,
-): Promise<{ targetSong: Song; movedCharts: number; deletedSongs: number }> {
-  return await targetDb.transaction(
+): Promise<{ survivingSong: Song; movedChartsCount: number; deletedSongsCount: number }> {
+  const result = await targetDb.transaction(
     'rw',
     [targetDb.songs, targetDb.charts, targetDb.setlists],
     async () => {
@@ -115,38 +123,34 @@ export async function mergeSongs(
         new Set(sourceSongIds.filter((id) => id !== targetSongId)),
       );
 
-      if (uniqueSourceIds.length === 0) {
-        return { targetSong, movedCharts: 0, deletedSongs: 0 };
-      }
-
       const sourceSongs: Song[] = [];
+      const sourceSongMap = new Map<string, Song>();
       for (const id of uniqueSourceIds) {
         const song = await targetDb.songs.get(id);
         if (song) {
           sourceSongs.push(song);
+          sourceSongMap.set(song.id, song);
         }
+      }
+
+      const trimmedCanonicalTitle = options?.canonicalTitle?.trim();
+      const survivingTitle = trimmedCanonicalTitle || targetSong.title;
+      const survivingNormalizedTitle = normalizeTitle(survivingTitle);
+
+      if (uniqueSourceIds.length === 0 && survivingTitle === targetSong.title) {
+        return { survivingSong: targetSong, movedChartsCount: 0, deletedSongsCount: 0 };
       }
 
       const now = Date.now();
 
-      // 1. Move all charts belonging to sourceSongIds to targetSongId
-      const chartsToMove = await targetDb.charts.where('songId').anyOf(uniqueSourceIds).toArray();
-
-      for (const chart of chartsToMove) {
-        const updatedChart: Chart = {
-          ...chart,
-          songId: targetSongId,
-          updatedAt: now,
-        };
-        const validatedChart = ChartSchema.parse(updatedChart);
-        await putChart(validatedChart, targetDb);
-      }
-
-      // 2. Union aliases and tags, filling in missing composer/lyricist/year/copyrightStatus
+      // 1. Merge metadata onto survivingSong
       const aliasSet = new Set<string>();
+      if (targetSong.title.trim() && targetSong.title.trim() !== survivingTitle) {
+        aliasSet.add(targetSong.title.trim());
+      }
       for (const alias of targetSong.aliases ?? []) {
         const trimmed = alias.trim();
-        if (trimmed && trimmed !== targetSong.title) {
+        if (trimmed && trimmed !== survivingTitle) {
           aliasSet.add(trimmed);
         }
       }
@@ -159,21 +163,19 @@ export async function mergeSongs(
         }
       }
 
-      let composer = targetSong.composer;
-      let lyricist = targetSong.lyricist;
+      let composer = targetSong.composer?.trim() ? targetSong.composer : undefined;
+      let lyricist = targetSong.lyricist?.trim() ? targetSong.lyricist : undefined;
       let year = targetSong.year;
       let copyrightStatus = targetSong.copyrightStatus;
 
       for (const src of sourceSongs) {
-        if (src.title) {
-          const trimmedTitle = src.title.trim();
-          if (trimmedTitle && trimmedTitle !== targetSong.title) {
-            aliasSet.add(trimmedTitle);
-          }
+        const trimmedSrcTitle = src.title.trim();
+        if (trimmedSrcTitle && trimmedSrcTitle !== survivingTitle) {
+          aliasSet.add(trimmedSrcTitle);
         }
         for (const alias of src.aliases ?? []) {
           const trimmed = alias.trim();
-          if (trimmed && trimmed !== targetSong.title) {
+          if (trimmed && trimmed !== survivingTitle) {
             aliasSet.add(trimmed);
           }
         }
@@ -183,24 +185,30 @@ export async function mergeSongs(
             tagSet.add(trimmed);
           }
         }
-        if (!composer && src.composer) {
+        if (!composer && src.composer?.trim()) {
           composer = src.composer;
         }
-        if (!lyricist && src.lyricist) {
+        if (!lyricist && src.lyricist?.trim()) {
           lyricist = src.lyricist;
         }
         if (year === undefined && src.year !== undefined) {
           year = src.year;
         }
-        if (!copyrightStatus && src.copyrightStatus) {
-          copyrightStatus = src.copyrightStatus;
+        if (!isKnownCopyrightStatus(copyrightStatus)) {
+          if (isKnownCopyrightStatus(src.copyrightStatus)) {
+            copyrightStatus = src.copyrightStatus;
+          } else if (!copyrightStatus && src.copyrightStatus) {
+            copyrightStatus = src.copyrightStatus;
+          }
         }
       }
 
-      aliasSet.delete(targetSong.title);
+      aliasSet.delete(survivingTitle);
 
       const updatedTargetSong: Song = {
         ...targetSong,
+        title: survivingTitle,
+        normalizedTitle: survivingNormalizedTitle,
         aliases: Array.from(aliasSet),
         tags: Array.from(tagSet),
         composer,
@@ -213,50 +221,96 @@ export async function mergeSongs(
       const validatedTargetSong = SongSchema.parse(updatedTargetSong);
       await putSong(validatedTargetSong, targetDb);
 
-      // 3. Update any SetlistItem with kind === 'placeholder' pointing to any sourceSongId
-      const sourceIdSet = new Set(uniqueSourceIds);
-      const setlists = await targetDb.setlists.toArray();
-      for (const setlist of setlists) {
-        let setlistModified = false;
-        const updatedItems = setlist.items.map((item) => {
-          if (item.kind === 'placeholder' && item.songId && sourceIdSet.has(item.songId)) {
-            setlistModified = true;
-            return {
-              ...item,
-              songId: targetSongId,
-            };
-          }
-          return item;
-        });
+      // 2. Move all charts belonging to sourceSongIds to targetSongId
+      const chartsToMove =
+        uniqueSourceIds.length > 0
+          ? await targetDb.charts.where('songId').anyOf(uniqueSourceIds).toArray()
+          : [];
 
-        if (setlistModified) {
-          const updatedSetlist: Setlist = {
-            ...setlist,
-            items: updatedItems,
-            updatedAt: now,
-          };
-          const validatedSetlist = SetlistSchema.parse(updatedSetlist);
-          await putSetlist(validatedSetlist, targetDb);
+      for (const chart of chartsToMove) {
+        let nextLabel = chart.label;
+        if (!nextLabel?.trim()) {
+          const sourceSong = sourceSongMap.get(chart.songId);
+          if (sourceSong) {
+            const sourceNormalized = normalizeTitle(sourceSong.title);
+            if (sourceNormalized !== survivingNormalizedTitle) {
+              const hasParenthetical = /\([^)]+\)/.test(sourceSong.title);
+              if (!chart.bookId || hasParenthetical) {
+                nextLabel = sourceSong.title;
+              }
+            }
+          }
+        }
+
+        const updatedChart: Chart = {
+          ...chart,
+          songId: targetSongId,
+          label: nextLabel,
+          updatedAt: now,
+        };
+        const validatedChart = ChartSchema.parse(updatedChart);
+        await putChart(validatedChart, targetDb);
+      }
+
+      // 3. Update any SetlistItem pointing to any sourceSongId
+      if (uniqueSourceIds.length > 0) {
+        const sourceIdSet = new Set(uniqueSourceIds);
+        const setlists = await targetDb.setlists.toArray();
+        for (const setlist of setlists) {
+          let setlistModified = false;
+          const updatedItems = setlist.items.map((item) => {
+            if (item.kind === 'placeholder' && item.songId && sourceIdSet.has(item.songId)) {
+              setlistModified = true;
+              return {
+                ...item,
+                songId: targetSongId,
+              };
+            }
+            return item;
+          });
+
+          if (setlistModified) {
+            const updatedSetlist: Setlist = {
+              ...setlist,
+              items: updatedItems,
+              updatedAt: now,
+            };
+            const validatedSetlist = SetlistSchema.parse(updatedSetlist);
+            await putSetlist(validatedSetlist, targetDb);
+          }
         }
       }
 
       // 4. Delete all sourceSongIds from targetDb.songs
-      let deletedSongs = 0;
+      let deletedSongsCount = 0;
       for (const id of uniqueSourceIds) {
         const exists = await targetDb.songs.get(id);
         if (exists) {
           await targetDb.songs.delete(id);
-          deletedSongs++;
+          deletedSongsCount++;
         }
       }
 
       return {
-        targetSong: validatedTargetSong,
-        movedCharts: chartsToMove.length,
-        deletedSongs,
+        survivingSong: validatedTargetSong,
+        movedChartsCount: chartsToMove.length,
+        deletedSongsCount,
       };
     },
   );
+
+  if (targetDb === db) {
+    const [songs, charts, setlists] = await Promise.all([
+      targetDb.songs.toArray(),
+      targetDb.charts.toArray(),
+      targetDb.setlists.toArray(),
+    ]);
+    songsSignal.value = songs;
+    chartsSignal.value = charts;
+    setlistsSignal.value = setlists;
+  }
+
+  return result;
 }
 
 /**

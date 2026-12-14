@@ -105,7 +105,7 @@ describe('metadataService', () => {
   });
 
   describe('mergeSongs', () => {
-    it('moves charts, unions aliases/tags, fills missing metadata, repoints placeholders, and deletes source songs', async () => {
+    it('moves charts, unions aliases/tags, preserves best metadata, repoints setlists, and deletes source songs', async () => {
       const targetId = 'target-song';
       const source1Id = 'source-song-1';
       const source2Id = 'source-song-2';
@@ -115,6 +115,7 @@ describe('metadataService', () => {
         title: 'All of Me',
         normalizedTitle: 'all of me',
         composer: 'Gerald Marks',
+        copyrightStatus: 'unknown',
         aliases: ['Old Alias'],
         tags: ['jazz'],
         updatedAt: Date.now(),
@@ -126,6 +127,7 @@ describe('metadataService', () => {
         normalizedTitle: 'all of me alt',
         lyricist: 'Seymour Simons',
         year: 1931,
+        copyrightStatus: 'public-domain',
         aliases: ['Source Alias 1'],
         tags: ['swing', 'jazz'],
         updatedAt: Date.now(),
@@ -135,17 +137,30 @@ describe('metadataService', () => {
         id: source2Id,
         title: 'All of Me (Live)',
         normalizedTitle: 'all of me live',
+        copyrightStatus: 'copyrighted',
         aliases: [],
         tags: [],
         updatedAt: Date.now(),
       });
 
-      // Chart for source 1
+      // Chart for source 1 (has bookId and parenthetical in source title -> label preserved)
       await db.charts.put({
         id: 'chart-src-1',
         songId: source1Id,
         bookId: 'book-1',
         pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: Date.now(),
+      });
+
+      // Chart for source 2 (already has explicit label -> preserved as-is)
+      await db.charts.put({
+        id: 'chart-src-2',
+        songId: source2Id,
+        label: 'Live Bootleg',
+        pageCount: 2,
         supersededPdfHashes: [],
         projectIds: [],
         tags: [],
@@ -160,25 +175,39 @@ describe('metadataService', () => {
         updatedAt: Date.now(),
       });
 
-      const result = await mergeSongs(targetId, [source1Id, source2Id], db);
+      // Pass duplicate source IDs and targetId in sourceSongIds to verify deduplication/exclusion
+      const result = await mergeSongs(
+        targetId,
+        [targetId, source1Id, source2Id, source1Id],
+        undefined,
+        db,
+      );
 
-      expect(result.movedCharts).toBe(1);
-      expect(result.deletedSongs).toBe(2);
+      expect(result.movedChartsCount).toBe(2);
+      expect(result.deletedSongsCount).toBe(2);
 
-      // Verify target song
-      expect(result.targetSong.composer).toBe('Gerald Marks');
-      expect(result.targetSong.lyricist).toBe('Seymour Simons');
-      expect(result.targetSong.year).toBe(1931);
-      expect(result.targetSong.aliases).toContain('All of Me (Alt)');
-      expect(result.targetSong.aliases).toContain('All of Me (Live)');
-      expect(result.targetSong.aliases).toContain('Source Alias 1');
-      expect(result.targetSong.aliases).not.toContain('All of Me'); // excludes target title
-      expect(result.targetSong.tags).toContain('jazz');
-      expect(result.targetSong.tags).toContain('swing');
+      // Verify surviving song metadata
+      expect(result.survivingSong.title).toBe('All of Me');
+      expect(result.survivingSong.normalizedTitle).toBe('all of me');
+      expect(result.survivingSong.composer).toBe('Gerald Marks');
+      expect(result.survivingSong.lyricist).toBe('Seymour Simons');
+      expect(result.survivingSong.year).toBe(1931);
+      expect(result.survivingSong.copyrightStatus).toBe('public-domain');
+      expect(result.survivingSong.aliases).toContain('Old Alias');
+      expect(result.survivingSong.aliases).toContain('All of Me (Alt)');
+      expect(result.survivingSong.aliases).toContain('All of Me (Live)');
+      expect(result.survivingSong.aliases).toContain('Source Alias 1');
+      expect(result.survivingSong.aliases).not.toContain('All of Me');
+      expect(result.survivingSong.tags).toEqual(expect.arrayContaining(['jazz', 'swing']));
 
-      // Verify chart moved to target
-      const movedChart = await db.charts.get('chart-src-1');
-      expect(movedChart?.songId).toBe(targetId);
+      // Verify charts moved to target and labels handled gracefully
+      const movedChart1 = await db.charts.get('chart-src-1');
+      expect(movedChart1?.songId).toBe(targetId);
+      expect(movedChart1?.label).toBe('All of Me (Alt)');
+
+      const movedChart2 = await db.charts.get('chart-src-2');
+      expect(movedChart2?.songId).toBe(targetId);
+      expect(movedChart2?.label).toBe('Live Bootleg');
 
       // Verify setlist placeholder repointed to target
       const setlist = await db.setlists.get('set-1');
@@ -190,6 +219,62 @@ describe('metadataService', () => {
       // Verify source songs deleted
       expect(await db.songs.get(source1Id)).toBeUndefined();
       expect(await db.songs.get(source2Id)).toBeUndefined();
+    });
+
+    it('applies canonicalTitle option, recomputes normalizedTitle, and preserves old target title as alias', async () => {
+      const targetId = 'target-bs';
+      const sourceId = 'source-bs';
+
+      await db.songs.put({
+        id: targetId,
+        title: 'Body And Soul (Old)',
+        normalizedTitle: 'body and soul old',
+        composer: 'Johnny Green',
+        year: 1930,
+        copyrightStatus: 'copyrighted',
+        aliases: [],
+        tags: ['ballad'],
+        updatedAt: Date.now(),
+      });
+
+      await db.songs.put({
+        id: sourceId,
+        title: 'Body And Soul (Trane)',
+        normalizedTitle: 'body and soul trane',
+        copyrightStatus: 'public-domain',
+        aliases: [],
+        tags: ['reharm'],
+        updatedAt: Date.now(),
+      });
+
+      await db.charts.put({
+        id: 'chart-trane',
+        songId: sourceId,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: Date.now(),
+      });
+
+      const result = await mergeSongs(
+        targetId,
+        [sourceId],
+        { canonicalTitle: '  Body and Soul  ' },
+        db,
+      );
+
+      expect(result.survivingSong.title).toBe('Body and Soul');
+      expect(result.survivingSong.normalizedTitle).toBe('body and soul');
+      // Keeps target's non-unknown copyrightStatus
+      expect(result.survivingSong.copyrightStatus).toBe('copyrighted');
+      expect(result.survivingSong.aliases).toContain('Body And Soul (Old)');
+      expect(result.survivingSong.aliases).toContain('Body And Soul (Trane)');
+      expect(result.survivingSong.aliases).not.toContain('Body and Soul');
+
+      const movedChart = await db.charts.get('chart-trane');
+      expect(movedChart?.songId).toBe(targetId);
+      expect(movedChart?.label).toBe('Body And Soul (Trane)');
     });
   });
 

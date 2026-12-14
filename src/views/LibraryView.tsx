@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BookManagerModal } from '../components/BookManagerModal';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
@@ -37,6 +37,29 @@ interface SongGroup {
   charts: Chart[];
 }
 
+function scoreSongMetadata(song: Song): number {
+  let score = 0;
+  if (song.composer?.trim()) score += 3;
+  if (song.lyricist?.trim()) score += 2;
+  if (song.year !== undefined) score += 2;
+  if (song.copyrightStatus && song.copyrightStatus !== 'unknown') score += 2;
+  if (song.tags.length > 0) score += 1;
+  if (song.aliases.length > 0) score += 1;
+  if (!/\([^)]*\)/.test(song.title)) score += 1;
+  return score;
+}
+
+function pickBestTargetSong(selectedSongs: Song[]): Song {
+  const sorted = [...selectedSongs].sort((a, b) => {
+    const scoreDiff = scoreSongMetadata(b) - scoreSongMetadata(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    const lenDiff = a.title.trim().length - b.title.trim().length;
+    if (lenDiff !== 0) return lenDiff;
+    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+  });
+  return sorted[0];
+}
+
 export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
@@ -49,6 +72,35 @@ export function LibraryView() {
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(new Set());
+
+  // Merge Songs modal state
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
+  const [mergeTargetSongId, setMergeTargetSongId] = useState<string | null>(null);
+  const [mergeCanonicalTitle, setMergeCanonicalTitle] = useState('');
+  const [isMerging, setIsMerging] = useState(false);
+
+  // Toast notification state
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Inline project creator
   const [isCreatingProject, setIsCreatingProject] = useState(false);
@@ -235,10 +287,13 @@ export function LibraryView() {
     setSelectedChartIds(new Set());
   };
 
-  const selectedSongIds = useMemo(() => {
+  const selectedDistinctSongIds = useMemo(() => {
+    const chartMap = new Map<string, Chart>();
+    for (const c of charts) chartMap.set(c.id, c);
+
     const ids = new Set<string>();
     for (const cid of selectedChartIds) {
-      const chart = charts.find((c) => c.id === cid);
+      const chart = chartMap.get(cid);
       if (chart?.songId) {
         ids.add(chart.songId);
       }
@@ -246,23 +301,55 @@ export function LibraryView() {
     return Array.from(ids);
   }, [selectedChartIds, charts]);
 
-  const handleMergeSelectedSongs = async () => {
-    if (selectedSongIds.length < 2) return;
-    const [firstId, ...otherIds] = selectedSongIds;
-    const firstSong = songMap.get(firstId);
-    const otherTitles = otherIds.map((id) => songMap.get(id)?.title ?? 'Unknown').join(', ');
-
-    if (
-      !window.confirm(
-        `Merge ${selectedSongIds.length} songs into "${firstSong?.title ?? 'Target Song'}"?\n` +
-          `All charts from ${otherTitles} will be moved into "${firstSong?.title ?? 'Target Song'}".`,
-      )
-    ) {
-      return;
+  const selectedSongsForMerge = useMemo(() => {
+    const result: Song[] = [];
+    for (const id of selectedDistinctSongIds) {
+      const song = songMap.get(id);
+      if (song) result.push(song);
     }
+    return result;
+  }, [selectedDistinctSongIds, songMap]);
 
-    await mergeSongs(firstId, otherIds);
-    setSelectedChartIds(new Set());
+  const handleOpenMergeModal = () => {
+    if (selectedSongsForMerge.length < 2) return;
+    const best = pickBestTargetSong(selectedSongsForMerge);
+    setMergeTargetSongId(best.id);
+    setMergeCanonicalTitle(best.title);
+    setIsMergeModalOpen(true);
+  };
+
+  const handleCloseMergeModal = () => {
+    if (isMerging) return;
+    setIsMergeModalOpen(false);
+  };
+
+  const handleConfirmMerge = async () => {
+    if (isMerging || selectedSongsForMerge.length < 2) return;
+    const trimmedTitle = mergeCanonicalTitle.trim();
+    if (!trimmedTitle) return;
+
+    const targetId =
+      mergeTargetSongId && selectedDistinctSongIds.includes(mergeTargetSongId)
+        ? mergeTargetSongId
+        : selectedSongsForMerge[0].id;
+    const sourceIds = selectedDistinctSongIds.filter((id) => id !== targetId);
+    const totalCount = selectedDistinctSongIds.length;
+
+    setIsMerging(true);
+    try {
+      const result = await mergeSongs(targetId, sourceIds, { canonicalTitle: trimmedTitle });
+      setIsMergeModalOpen(false);
+      setSelectedChartIds(new Set());
+      setCollapsedSongIds((prev) => {
+        if (!prev.has(result.survivingSong.id)) return prev;
+        const next = new Set(prev);
+        next.delete(result.survivingSong.id);
+        return next;
+      });
+      showToast(`Merged ${totalCount} songs into "${result.survivingSong.title}"`);
+    } finally {
+      setIsMerging(false);
+    }
   };
 
   const handleAddToSetlist = async (setlistId: string) => {
@@ -890,14 +977,14 @@ export function LibraryView() {
             </div>
 
             <div className={styles.bulkActions}>
-              {selectedSongIds.length >= 2 && (
+              {selectedDistinctSongIds.length >= 2 && (
                 <button
                   type="button"
-                  data-testid="bulk-merge-songs-btn"
+                  data-testid="merge-songs-btn"
                   className={styles.mergeBtn}
-                  onClick={handleMergeSelectedSongs}
+                  onClick={handleOpenMergeModal}
                 >
-                  Merge Songs
+                  Merge into 1 Song
                 </button>
               )}
 
@@ -1037,6 +1124,123 @@ export function LibraryView() {
 
       {/* Book Manager Modal */}
       <BookManagerModal open={isBookManagerOpen} onClose={() => setIsBookManagerOpen(false)} />
+
+      {/* Merge Songs Confirmation Modal */}
+      {isMergeModalOpen && (
+        <div
+          className={styles.modalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="merge-songs-modal-title"
+          data-testid="merge-songs-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleCloseMergeModal();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') handleCloseMergeModal();
+          }}
+        >
+          <div className={styles.mergeDialog}>
+            <header className={styles.mergeHeader}>
+              <h2 id="merge-songs-modal-title" className={styles.mergeTitle}>
+                Merge {selectedSongsForMerge.length} Songs
+              </h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={handleCloseMergeModal}
+                aria-label="Close merge dialog"
+              >
+                &times;
+              </button>
+            </header>
+
+            <div className={styles.mergeBody}>
+              <p className={styles.mergeDescription}>
+                Combine these songs into one canonical song. All editions and setlist references
+                will be preserved.
+              </p>
+
+              <div className={styles.mergeSongList} role="radiogroup" aria-label="Songs to merge">
+                {selectedSongsForMerge.map((song) => {
+                  const isTarget = song.id === mergeTargetSongId;
+                  const editionCount = charts.filter((c) => c.songId === song.id).length;
+                  const details = [
+                    song.composer,
+                    song.year ? String(song.year) : undefined,
+                    `${editionCount} ${editionCount === 1 ? 'edition' : 'editions'}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <button
+                      key={song.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isTarget}
+                      className={`${styles.mergeSongOption} ${
+                        isTarget ? styles.mergeSongOptionSelected : ''
+                      }`}
+                      onClick={() => {
+                        setMergeTargetSongId(song.id);
+                        setMergeCanonicalTitle(song.title);
+                      }}
+                    >
+                      <span className={styles.mergeSongOptionTitle}>{song.title}</span>
+                      {details && <span className={styles.mergeSongOptionMeta}>{details}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <label className={styles.mergeField}>
+                <span className={styles.mergeFieldLabel}>Canonical Song Title</span>
+                <input
+                  type="text"
+                  data-testid="merge-canonical-title-input"
+                  className={styles.mergeTitleInput}
+                  value={mergeCanonicalTitle}
+                  onInput={(e) => setMergeCanonicalTitle(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmMerge();
+                    if (e.key === 'Escape') handleCloseMergeModal();
+                  }}
+                  placeholder="Enter canonical song title..."
+                />
+              </label>
+            </div>
+
+            <footer className={styles.mergeFooter}>
+              <button
+                type="button"
+                data-testid="merge-cancel-btn"
+                className={styles.mergeCancelBtn}
+                onClick={handleCloseMergeModal}
+                disabled={isMerging}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="merge-confirm-btn"
+                className={styles.mergeConfirmBtn}
+                onClick={handleConfirmMerge}
+                disabled={isMerging || !mergeCanonicalTitle.trim()}
+              >
+                {isMerging ? 'Merging...' : 'Merge Songs'}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <output className={styles.toastBanner} data-testid="library-toast" aria-live="polite">
+          {toastMessage}
+        </output>
+      )}
     </div>
   );
 }
