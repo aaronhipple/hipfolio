@@ -7,6 +7,7 @@ import {
   updateSongMetadata,
 } from '../services/metadataService';
 import { chartsSignal, songsSignal } from '../state/appState';
+import { IconScissors, IconX } from './Icons';
 import styles from './MetadataModal.module.css';
 
 export interface MetadataModalProps {
@@ -164,7 +165,7 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
             onClick={onClose}
             aria-label="Close dialog"
           >
-            &times;
+            <IconX size={18} />
           </button>
         </header>
 
@@ -366,7 +367,8 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
                   }}
                   disabled={isSaving}
                 >
-                  ✂ Split into Separate Song
+                  <IconScissors size={14} />
+                  Split into Separate Song
                 </button>
               ) : (
                 <div className={styles.splitInlineBox}>

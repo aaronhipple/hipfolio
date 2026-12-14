@@ -81,7 +81,7 @@
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-4);
   padding-bottom: max(var(--space-8), env(safe-area-inset-bottom, 0px));
 }
 
@@ -94,9 +94,9 @@
 .section {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: var(--space-6);
-  margin-bottom: var(--space-6);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
 
   &:last-child {
     margin-bottom: 0;
@@ -104,11 +104,11 @@
 }
 
 .sectionHeader {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .sectionTitle {
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
   margin: 0 0 var(--space-1);
   display: flex;
@@ -118,7 +118,7 @@
 
 .sectionDesc {
   color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   margin: 0;
   line-height: 1.4;
 }
@@ -127,8 +127,8 @@
 .settingRow {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) 0;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border-subtle);
 
   &:last-child {
@@ -137,7 +137,7 @@
   }
 
   &:first-of-type {
-    padding-top: var(--space-2);
+    padding-top: var(--space-1);
   }
 
   @media (min-width: 640px) {
@@ -149,13 +149,16 @@
 }
 
 .settingMeta {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
 .settingLabel {
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
 }
@@ -173,13 +176,18 @@
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
-  padding: var(--space-1);
-  gap: var(--space-1);
+  padding: 2px;
+  gap: 2px;
+
+  @media (min-width: 640px) {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+  }
 }
 
 .segmentedBtn {
-  min-height: var(--touch-min);
-  padding: 0 var(--space-4);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -189,6 +197,7 @@
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -221,10 +230,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  min-height: var(--touch-min);
+  text-align: left;
+  min-height: var(--control-height);
   cursor: pointer;
   user-select: none;
-  gap: var(--space-4);
+  gap: var(--space-3);
   width: 100%;
   background: transparent;
   border: none;
@@ -232,6 +242,8 @@
 
   @media (min-width: 640px) {
     width: auto;
+    flex-shrink: 0;
+    justify-content: flex-end;
   }
 }
 
@@ -267,18 +279,19 @@
 
 /* Form Controls */
 .selectInput {
-  min-height: var(--touch-min);
-  padding: 0 var(--space-4);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   background-color: var(--bg-surface-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-family: var(--font-sans);
   cursor: pointer;
   width: 100%;
-  max-width: 320px;
+  max-width: 280px;
   box-sizing: border-box;
+  flex-shrink: 0;
 
   &:focus {
     outline: none;
@@ -370,9 +383,9 @@
 /* Dropzone */
 .dropzone {
   border: 2px dashed var(--border-medium);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background-color: var(--bg-surface-elevated);
-  padding: var(--space-8) var(--space-4);
+  padding: var(--space-5) var(--space-4);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -383,7 +396,7 @@
     border-color var(--transition-fast),
     background-color var(--transition-fast);
   outline: none;
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
 
   &:hover {
     border-color: var(--accent-primary);
@@ -402,12 +415,15 @@
 }
 
 .dropzoneIcon {
-  font-size: var(--font-size-3xl);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
   margin-bottom: var(--space-2);
 }
 
 .dropzoneTitle {
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
   margin: 0;
@@ -421,12 +437,15 @@
 
 /* Callouts / Alerts */
 .callout {
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
   font-size: var(--font-size-sm);
   line-height: 1.4;
   border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .calloutSuccess {
@@ -518,35 +537,38 @@
   transition: width var(--transition-normal);
 }
 
-/* Stats Grid */
-.statsGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-.statCard {
+/* Compact Metric Ribbon */
+.metricRibbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  text-align: center;
-}
-
-.statNumber {
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-}
-
-.statTitle {
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
-  margin-top: var(--space-1);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+}
+
+.metricItem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+
+  & strong {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-bold);
+    color: var(--text-primary);
+  }
+}
+
+.metricSep {
+  color: var(--text-muted);
 }
 
 /* Danger Zone */

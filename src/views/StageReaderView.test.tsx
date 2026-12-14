@@ -846,7 +846,7 @@ describe('StageReaderView - Search UX & iPadOS First-Rotate Blurry-Page-2 Fix', 
         '[data-testid="return-to-setlist"]',
       ) as HTMLButtonElement;
       expect(returnBtn).not.toBeNull();
-      expect(returnBtn.textContent).toContain('Library Jump · Return to Setlist');
+      expect(returnBtn.textContent).toContain('Return to Setlist');
       returnBtn.click();
       expect(readerState.value.audibleChartId).toBeNull();
     });

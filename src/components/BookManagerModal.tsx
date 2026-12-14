@@ -12,6 +12,7 @@ import {
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
 import { db } from '../storage/db';
 import styles from './BookManagerModal.module.css';
+import { IconBookOpen, IconCheck, IconFileText, IconX } from './Icons';
 
 export interface BookManagerModalProps {
   open: boolean;
@@ -452,12 +453,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
             <h2 id="book-manager-title" className={styles.title}>
               Fakebook Manager
             </h2>
-            <p className={styles.subtitle}>
-              Manage book index catalogs, transpositions, and physical PDF scans
-            </p>
           </div>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
-            &times;
+            <IconX size={18} />
           </button>
         </header>
 
@@ -556,8 +554,11 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                           ))}
                           {latestSuccess && (
                             <span className={styles.inlineSuccessText}>
-                              ✓ {latestSuccess.message}
-                              {successes.length > 1 ? ` (+${successes.length - 1} more)` : ''}
+                              <IconCheck size={13} />
+                              <span>
+                                {latestSuccess.message}
+                                {successes.length > 1 ? ` (+${successes.length - 1} more)` : ''}
+                              </span>
                             </span>
                           )}
                         </div>
@@ -567,7 +568,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                           onClick={() => setAutoMatchSummaries([])}
                           aria-label="Dismiss status"
                         >
-                          ✕
+                          <IconX size={13} />
                         </button>
                       </div>
                     );
@@ -600,7 +601,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                         >
                           <div className={styles.unmatchedCardHeader}>
                             <div className={styles.unmatchedFileName}>
-                              <span>📄</span>
+                              <IconFileText size={15} />
                               <strong>{item.file.name}</strong>
                               <span className={styles.unmatchedFileSize}>
                                 ({(item.file.size / (1024 * 1024)).toFixed(2)} MB)
@@ -614,7 +615,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                               data-testid="unmatched-dismiss-button"
                               title="Dismiss"
                             >
-                              ✕
+                              <IconX size={14} />
                             </button>
                           </div>
 
@@ -688,7 +689,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                               <button
                                 type="button"
                                 className={styles.primaryButton}
-                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                style={{ marginTop: 'auto' }}
                                 data-testid="unmatched-link-button"
                                 onClick={() => handleManualLink(item)}
                                 disabled={
@@ -710,13 +711,12 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                 <strong>PDF Bookmarks</strong>
                               </div>
                               <p className={styles.unmatchedActionDesc}>
-                                Extract document table of contents / bookmarks embedded inside the
-                                PDF
+                                Extract embedded PDF table of contents
                               </p>
                               <button
                                 type="button"
                                 className={styles.secondaryButton}
-                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                style={{ marginTop: 'auto' }}
                                 data-testid="unmatched-bookmarks-button"
                                 onClick={() => handleIndexFromBookmarks(item)}
                                 disabled={isBusy}
@@ -733,12 +733,12 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                 <strong>Unindexed Book</strong>
                               </div>
                               <p className={styles.unmatchedActionDesc}>
-                                Import as readable full-book scan; link or index charts later
+                                Import full-book scan without an index
                               </p>
                               <button
                                 type="button"
                                 className={styles.secondaryButton}
-                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                style={{ marginTop: 'auto' }}
                                 data-testid="unmatched-unindexed-button"
                                 onClick={() => handleImportUnindexed(item)}
                                 disabled={isBusy}
@@ -757,7 +757,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
 
               {books.length === 0 ? (
                 <div className={styles.emptyState}>
-                  <div className={styles.emptyIcon}>📖</div>
+                  <div className={styles.emptyIcon} aria-hidden="true">
+                    <IconBookOpen size={32} />
+                  </div>
                   <h3 className={styles.emptyTitle}>No Fakebooks in Library</h3>
                   <p className={styles.emptyHint}>
                     Install a curated index from the <strong>Shared Indexes</strong> tab or drop a
@@ -817,7 +819,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                   <span className={styles.spinnerSmall} />
                                 ) : (
                                   <span className={styles.slotIcon} aria-hidden="true">
-                                    {linked ? '✓' : '+'}
+                                    {linked ? <IconCheck size={12} /> : '+'}
                                   </span>
                                 )}
                                 <span className={styles.slotKey}>{inst}</span>
@@ -885,7 +887,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                       ? 'Install'
                       : hasUpgrade
                         ? `Update v${item.indexVersion}`
-                        : '✓ Installed';
+                        : 'Installed';
 
                     return (
                       <div key={item.bookId} className={styles.manifestRow}>
@@ -921,7 +923,11 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                           disabled={isInstalling}
                           title={isInstalled && !hasUpgrade ? 'Click to re-sync index' : undefined}
                         >
-                          {isInstalling ? <span className={styles.spinnerSmall} /> : null}
+                          {isInstalling ? (
+                            <span className={styles.spinnerSmall} />
+                          ) : isInstalled && !hasUpgrade ? (
+                            <IconCheck size={14} />
+                          ) : null}
                           {buttonLabel}
                         </button>
                       </div>

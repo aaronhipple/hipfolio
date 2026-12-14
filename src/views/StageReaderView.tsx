@@ -1,5 +1,13 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconMaximize,
+  IconMinimize,
+  IconX,
+} from '../components/Icons';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { useWakeLock } from '../hooks/useWakeLock';
@@ -2295,7 +2303,8 @@ export function StageReaderView(): JSX.Element {
                 data-testid="intermission-prev"
                 aria-label="Previous item"
               >
-                ◄ Previous
+                <IconChevronLeft size={18} />
+                Previous
               </button>
               <button
                 type="button"
@@ -2305,7 +2314,8 @@ export function StageReaderView(): JSX.Element {
                 data-testid="intermission-continue"
                 aria-label="Continue to next item"
               >
-                Continue ►
+                Continue
+                <IconChevronRight size={18} />
               </button>
             </div>
           </div>
@@ -2489,7 +2499,8 @@ export function StageReaderView(): JSX.Element {
                 onClick={closeReader}
                 data-testid="close-reader-button"
               >
-                ← Back
+                <IconChevronLeft size={18} />
+                Back
               </button>
 
               {isAudible && (
@@ -2499,7 +2510,8 @@ export function StageReaderView(): JSX.Element {
                   onClick={returnToSetlist}
                   data-testid="return-to-setlist"
                 >
-                  ↩ Library Jump · Return to Setlist
+                  <IconChevronLeft size={16} />
+                  Return to Setlist
                 </button>
               )}
             </div>
@@ -2514,7 +2526,7 @@ export function StageReaderView(): JSX.Element {
                   data-testid="edition-picker-button"
                 >
                   <span className={styles.titleEditionText}>{topBarTitle}</span>
-                  <span className={styles.dropdownArrow}>▾</span>
+                  <IconChevronDown size={14} className={styles.dropdownArrow} />
                 </button>
               ) : (
                 <div className={styles.titleDisplay}>{topBarTitle}</div>
@@ -2587,7 +2599,17 @@ export function StageReaderView(): JSX.Element {
                   title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                   aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                 >
-                  {isFullscreen ? '⛶ Exit' : '⛶ Fullscreen'}
+                  {isFullscreen ? (
+                    <>
+                      <IconMinimize size={16} />
+                      Exit
+                    </>
+                  ) : (
+                    <>
+                      <IconMaximize size={16} />
+                      Fullscreen
+                    </>
+                  )}
                 </button>
               )}
             </div>
@@ -2602,7 +2624,8 @@ export function StageReaderView(): JSX.Element {
               data-testid="prev-tune-button"
               disabled={!canGoPrevTune}
             >
-              ◄ Prev Tune
+              <IconChevronLeft size={18} />
+              Prev Tune
             </button>
 
             <button
@@ -2623,7 +2646,8 @@ export function StageReaderView(): JSX.Element {
               data-testid="next-tune-button"
               disabled={!canGoNextTune}
             >
-              Next Tune ►
+              Next Tune
+              <IconChevronRight size={18} />
             </button>
           </div>
         </div>
@@ -2658,7 +2682,7 @@ export function StageReaderView(): JSX.Element {
                 onClick={() => setIsEditionPickerOpen(false)}
                 aria-label="Close"
               >
-                ✕
+                <IconX size={18} />
               </button>
             </div>
 
@@ -2888,7 +2912,7 @@ export function StageReaderView(): JSX.Element {
                 onClick={() => setIsDrawerOpen(false)}
                 aria-label="Close setlist drawer"
               >
-                ✕
+                <IconX size={18} />
               </button>
             </div>
 
@@ -2946,7 +2970,8 @@ export function StageReaderView(): JSX.Element {
                             className={styles.showMoreButton}
                             onClick={() => setShowAllLibraryMatches(true)}
                           >
-                            Show {libraryMatches.length} more in Full Library ▼
+                            Show {libraryMatches.length} more in Full Library
+                            <IconChevronDown size={15} />
                           </button>
                         ) : (
                           <>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import { IconCheck, IconChevronLeft, IconX } from '../components/Icons';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
 import {
@@ -190,13 +191,11 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             onClick={handleBack}
             aria-label="Back to Library"
           >
-            ← Back to Library
+            <IconChevronLeft size={16} />
+            Back to Library
           </button>
           <div className={styles.headerTitleWrapper}>
             <h1 className={styles.viewTitle}>Settings</h1>
-            <p className={styles.viewSubtitle}>
-              Stage &amp; reader preferences, gig-safety status, and PWA updates
-            </p>
           </div>
         </div>
       </header>
@@ -229,19 +228,12 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <h2 id="section-stage-reader" className={styles.sectionTitle}>
                 Stage &amp; Reader Preferences
               </h2>
-              <p className={styles.sectionDesc}>
-                Tailor visual contrast, key transpositions, and page turning for stage performance.
-              </p>
             </div>
 
             {/* Theme Toggle */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Display Theme</span>
-                <span className={styles.settingHelp}>
-                  Stage Dark preserves night vision under stage lights; Daylight offers high ambient
-                  clarity.
-                </span>
               </div>
               <div className={styles.segmentedGroup} aria-label="Display Theme">
                 <button
@@ -272,8 +264,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Active Instrument Transposition</span>
                 <span className={styles.settingHelp}>
-                  Automatically transposes 12-key fakebooks and charts to your instrument's written
-                  key.
+                  Default written key for 12-key fakebooks and multi-part charts.
                 </span>
               </div>
               <div className={styles.segmentedGroup} aria-label="Active Instrument">
@@ -298,8 +289,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Cue to rotate iPad for 2+ page charts</span>
                 <span className={styles.settingHelp}>
-                  Displays a non-blocking prompt when opening multi-page charts in portrait
-                  orientation.
+                  Shows a subtle rotate icon for multi-page charts in portrait.
                 </span>
               </div>
               <button
@@ -335,8 +325,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>White-Margin Auto-Crop</span>
                 <span className={styles.settingHelp}>
-                  Automatically trims blank scanner borders and margins to maximize sheet music size
-                  on stage.
+                  Trims blank scanner borders to maximize chart size.
                 </span>
               </div>
               <button
@@ -373,8 +362,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Multi-Page Charts (&gt;2 pages)</span>
                 <span className={styles.settingHelp}>
-                  Choose between standard paged turns (portrait 1-page / landscape 2-page spread) or
-                  a continuous vertical scroll.
+                  Paged turns or continuous vertical scroll.
                 </span>
               </div>
               <div
@@ -411,10 +399,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Landscape 2-page spread step</span>
-                <span className={styles.settingHelp}>
-                  Controls whether advancing pages in landscape spread advances by 1 page or 2 pages
-                  at once.
-                </span>
               </div>
               <div className={styles.segmentedGroup} aria-label="Landscape 2-page spread step">
                 <button
@@ -449,11 +433,10 @@ export function SettingsView({ onBack }: SettingsViewProps) {
           >
             <div className={styles.sectionHeader}>
               <h2 id="section-pedal-mapping" className={styles.sectionTitle}>
-                Bluetooth / USB Pedal Mapping ("Learn Mode")
+                Bluetooth / USB Pedal Mapping
               </h2>
               <p className={styles.sectionDesc}>
-                Configure foot pedals or wireless remotes (PageFlip, AirTurn, Coda Stomp, Bluetooth
-                keyboards).
+                Map PageFlip, AirTurn, Coda Stomp, or keyboard keys to turn pages.
               </p>
             </div>
 
@@ -509,7 +492,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                       aria-label={`Remove ${key} from Next Page`}
                       title={`Remove ${key}`}
                     >
-                      ×
+                      <IconX size={12} />
                     </button>
                   </span>
                 ))}
@@ -551,7 +534,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                       aria-label={`Remove ${key} from Previous Page`}
                       title={`Remove ${key}`}
                     >
-                      ×
+                      <IconX size={12} />
                     </button>
                   </span>
                 ))}
@@ -589,25 +572,18 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <h2 id="section-gig-safety" className={styles.sectionTitle}>
                 Gig-Safety &amp; Offline Status
               </h2>
-              <p className={styles.sectionDesc}>
-                Verify offline readiness, persistent local storage protection, and inspect library
-                statistics.
-              </p>
             </div>
 
             {/* Offline Ready Status */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Stage Offline Readiness</span>
-                <span className={styles.settingHelp}>
-                  Checks whether the Service Worker and Web Worker assets are primed for offline
-                  use.
-                </span>
               </div>
-              <div>
+              <div className={styles.rowControl}>
                 {isOfflineReady ? (
                   <span className={`${styles.statusBadge} ${styles.statusSuccess}`}>
-                    Offline Ready ✓
+                    <IconCheck size={14} />
+                    Offline Ready
                   </span>
                 ) : hasServiceWorker ? (
                   <span className={`${styles.statusBadge} ${styles.statusWarning}`}>
@@ -626,17 +602,17 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Persistent Storage Status</span>
                 <span className={styles.settingHelp}>
-                  Protects OPFS PDF blobs and IndexedDB metadata against eviction by iPadOS / Chrome
-                  under low disk pressure.
+                  Protects OPFS PDFs and IndexedDB from browser eviction.
                 </span>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              <div className={styles.rowControlStack}>
                 {isPersisted === true ? (
                   <span className={`${styles.statusBadge} ${styles.statusSuccess}`}>
-                    Persisted (Protected against eviction) ✓
+                    <IconCheck size={14} />
+                    Persisted (Protected against eviction)
                   </span>
                 ) : isPersisted === false ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                  <>
                     <span className={`${styles.statusBadge} ${styles.statusWarning}`}>
                       Not Persisted (May be evicted)
                     </span>
@@ -648,7 +624,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                     >
                       {isRequestingPersist ? 'Requesting...' : 'Request Persistent Storage'}
                     </button>
-                  </div>
+                  </>
                 ) : (
                   <span className={`${styles.statusBadge} ${styles.statusInfo}`}>
                     Checking Status...
@@ -661,18 +637,10 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Device Storage Quota</span>
-                <span className={styles.settingHelp}>
-                  Current storage footprint used by HipFolio PDFs and IndexedDB.
-                </span>
               </div>
-              <div>
+              <div className={styles.rowControl}>
                 {storageEstimate ? (
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontWeight: 'var(--font-weight-bold)',
-                    }}
-                  >
+                  <span className={styles.monoReadout}>
                     {formatBytes(storageEstimate.usage)} used / {formatBytes(storageEstimate.quota)}{' '}
                     available
                   </span>
@@ -686,9 +654,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Library Statistics</span>
-                <span className={styles.settingHelp}>
-                  Total entity counts across local projects, fakebooks, tunes, and setlists.
-                </span>
               </div>
             </div>
 

@@ -24,6 +24,7 @@ import {
 } from '../services/importService';
 import { openSetlist, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
+import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
 
 export interface ImportModalProps {
@@ -651,7 +652,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   : 'Import Music'}
           </h2>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
-            &times;
+            <IconX size={18} />
           </button>
         </header>
 
@@ -683,7 +684,9 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 className={styles.fileInput}
                 onChange={handleFileInputChange}
               />
-              <div className={styles.dropzoneIcon}>📂</div>
+              <div className={styles.dropzoneIcon} aria-hidden="true">
+                <IconUpload size={28} />
+              </div>
               <h3 className={styles.dropzoneTitle}>
                 Drop PDF files, .igbset, .csv, or .zip archive here
               </h3>
@@ -715,7 +718,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
             igbsetFile &&
             (igbsetResult ? (
               <div className={styles.summaryCard}>
-                <h3 className={styles.summaryTitle}>✓ Setlist Imported Successfully</h3>
+                <h3 className={styles.summaryTitle}>
+                  <IconCheck size={16} />
+                  Setlist Imported Successfully
+                </h3>
                 <div className={styles.summaryStats}>
                   <div className={styles.statBox}>
                     <div className={styles.statValue}>{igbsetResult.setlist.items.length}</div>
@@ -791,7 +797,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
             csvFile &&
             (csvResult ? (
               <div className={styles.summaryCard}>
-                <h3 className={styles.summaryTitle}>✓ Fakebook Index Imported</h3>
+                <h3 className={styles.summaryTitle}>
+                  <IconCheck size={16} />
+                  Fakebook Index Imported
+                </h3>
                 <div className={styles.summaryStats}>
                   <div className={styles.statBox}>
                     <div className={styles.statValue}>{csvResult.createdCharts}</div>
@@ -930,7 +939,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           {mode === 'project-book' &&
             (outlineResult ? (
               <div className={styles.summaryCard}>
-                <h3 className={styles.summaryTitle}>✓ Fakebook Created from PDF Bookmarks</h3>
+                <h3 className={styles.summaryTitle}>
+                  <IconCheck size={16} />
+                  Fakebook Created from PDF Bookmarks
+                </h3>
                 <div className={styles.summaryStats}>
                   <div className={styles.statBox}>
                     <div className={styles.statValue}>{outlineResult.createdCharts}</div>
@@ -956,7 +968,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               </div>
             ) : applyResult ? (
               <div className={styles.summaryCard}>
-                <h3 className={styles.summaryTitle}>✓ Batch Import Applied</h3>
+                <h3 className={styles.summaryTitle}>
+                  <IconCheck size={16} />
+                  Batch Import Applied
+                </h3>
                 <div className={styles.summaryStats}>
                   <div className={styles.statBox}>
                     <div className={styles.statValue}>{applyResult.added}</div>
@@ -1029,9 +1044,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 {projectBookPdfs.length === 1 && (
                   <div className={styles.bookmarkHintBox}>
                     <span>
-                      💡 <strong>Single PDF scan detected:</strong> Sync as a standard song chart,
-                      or use <strong>Import as Fakebook (from PDF Bookmarks)</strong> below to index
-                      every chapter/tune bookmark.
+                      <strong>Single PDF:</strong> Sync as a chart, or use{' '}
+                      <strong>Import as Fakebook (from PDF Bookmarks)</strong> below.
                     </span>
                   </div>
                 )}
@@ -1084,7 +1098,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                                   title="Save song title"
                                   aria-label="Save song title"
                                 >
-                                  ✓
+                                  <IconCheck size={14} />
                                 </button>
                                 <button
                                   type="button"
@@ -1093,7 +1107,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                                   title="Cancel renaming"
                                   aria-label="Cancel renaming"
                                 >
-                                  ✕
+                                  <IconX size={14} />
                                 </button>
                               </div>
                             ) : (
@@ -1111,7 +1125,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                                   title="Rename song"
                                   aria-label={`Rename ${group.displayTitle}`}
                                 >
-                                  ✎
+                                  <IconPencil size={13} />
                                 </button>
                                 {group.hasExistingMatch && (
                                   <span className={styles.mergesBadge}>

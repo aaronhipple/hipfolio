@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { IconCheck, IconChevronLeft, IconPackage } from '../components/Icons';
 import type { BundleScope } from '../model/types';
 import { exportBundle, type ImportBundleResult, importBundle } from '../services/bundleService';
 import { resetLocalAppData } from '../services/resetService';
@@ -217,13 +218,11 @@ export function TransferView({ onBack }: TransferViewProps) {
             onClick={handleBack}
             aria-label="Back to Library"
           >
-            ← Back to Library
+            <IconChevronLeft size={16} />
+            Back to Library
           </button>
           <div className={styles.headerTitleWrapper}>
             <h1 className={styles.viewTitle}>Transfer &amp; Backup</h1>
-            <p className={styles.viewSubtitle}>
-              Cross-platform export, restore, and storage utilization
-            </p>
           </div>
         </div>
       </header>
@@ -237,8 +236,7 @@ export function TransferView({ onBack }: TransferViewProps) {
                 Export Backup &amp; Transfer
               </h2>
               <p className={styles.sectionDesc}>
-                Export your library, project, or setlist to a standalone .gigbundle ZIP (with PDF
-                scans and audio) or lightweight .json metadata file.
+                Export to a standalone .gigbundle ZIP or lightweight .json metadata file.
               </p>
             </div>
 
@@ -246,10 +244,6 @@ export function TransferView({ onBack }: TransferViewProps) {
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Export Scope</span>
-                <span className={styles.settingHelp}>
-                  Choose whether to export the entire library, a single project, a setlist, or book
-                  index definitions.
-                </span>
               </div>
               <div className={styles.segmentedGroup} aria-label="Export Scope">
                 {SCOPE_OPTIONS.map((opt) => (
@@ -275,9 +269,6 @@ export function TransferView({ onBack }: TransferViewProps) {
                   <label htmlFor="export-project-select" className={styles.settingLabel}>
                     Target Project
                   </label>
-                  <span className={styles.settingHelp}>
-                    Select which project to include in this backup bundle.
-                  </span>
                 </div>
                 {projects.length > 0 ? (
                   <select
@@ -305,9 +296,6 @@ export function TransferView({ onBack }: TransferViewProps) {
                   <label htmlFor="export-setlist-select" className={styles.settingLabel}>
                     Target Setlist
                   </label>
-                  <span className={styles.settingHelp}>
-                    Select which setlist and referenced tunes to export.
-                  </span>
                 </div>
                 {setlists.length > 0 ? (
                   <select
@@ -336,8 +324,8 @@ export function TransferView({ onBack }: TransferViewProps) {
                 </span>
                 <span className={styles.settingHelp}>
                   {exportScope === 'books'
-                    ? 'Book index exports contain tune page mapping coordinates only, never copyrighted scan bytes.'
-                    : 'When enabled, packs physical PDF scans and audio into a standalone .gigbundle ZIP. When disabled, exports lightweight JSON metadata.'}
+                    ? 'Book index exports contain page coordinates only, never PDF bytes.'
+                    : 'Packs PDF scans and audio into a .gigbundle ZIP; disable for JSON metadata only.'}
                 </span>
               </div>
               <button
@@ -388,7 +376,10 @@ export function TransferView({ onBack }: TransferViewProps) {
 
             {/* Export Feedback */}
             {exportSuccess && (
-              <div className={`${styles.callout} ${styles.calloutSuccess}`}>{exportSuccess}</div>
+              <div className={`${styles.callout} ${styles.calloutSuccess}`}>
+                <IconCheck size={15} />
+                <span>{exportSuccess}</span>
+              </div>
             )}
             {exportError && (
               <div className={`${styles.callout} ${styles.calloutError}`}>{exportError}</div>
@@ -402,8 +393,7 @@ export function TransferView({ onBack }: TransferViewProps) {
                 Import Bundle &amp; Restore
               </h2>
               <p className={styles.sectionDesc}>
-                Restore a backup or transfer data from another iPad, Mac, or PC. Content-addressed
-                scans are automatically deduplicated against your local OPFS cache.
+                Restore a .gigbundle or .json backup; duplicate scans are skipped automatically.
               </p>
             </div>
 
@@ -437,7 +427,7 @@ export function TransferView({ onBack }: TransferViewProps) {
                 aria-label="Import .gigbundle or .json file"
               />
               <div className={styles.dropzoneIcon} aria-hidden="true">
-                📦
+                <IconPackage size={28} />
               </div>
               <p className={styles.dropzoneTitle}>
                 {isImporting
@@ -445,7 +435,7 @@ export function TransferView({ onBack }: TransferViewProps) {
                   : 'Drop .gigbundle or .json here, or click to browse'}
               </p>
               <p className={styles.dropzoneHelp}>
-                Accepts standalone .gigbundle ZIP archives or JSON metadata exports
+                Accepts .gigbundle ZIP archives or JSON metadata exports
               </p>
             </div>
 
@@ -485,19 +475,6 @@ export function TransferView({ onBack }: TransferViewProps) {
               <h2 id="section-storage-library" className={styles.sectionTitle}>
                 Storage &amp; Library Summary
               </h2>
-              <p className={styles.sectionDesc}>
-                Overview of local device disk storage allocation and total library counts.
-              </p>
-            </div>
-
-            {/* Storage Usage Bar */}
-            <div className={styles.settingRow}>
-              <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Device Storage Quota</span>
-                <span className={styles.settingHelp}>
-                  Capacity utilized by OPFS sheet music scans, audio, and IndexedDB metadata.
-                </span>
-              </div>
             </div>
 
             {storageEstimate ? (
@@ -531,32 +508,41 @@ export function TransferView({ onBack }: TransferViewProps) {
               <span className={styles.settingHelp}>Storage estimate unavailable</span>
             )}
 
-            {/* Entity Counts Grid */}
-            <div className={styles.statsGrid} data-testid="transfer-stats-grid">
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{projects.length}</div>
-                <div className={styles.statTitle}>Projects</div>
-              </div>
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{books.length}</div>
-                <div className={styles.statTitle}>Books</div>
-              </div>
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{pdfFiles.length}</div>
-                <div className={styles.statTitle}>PDFs</div>
-              </div>
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{songs.length}</div>
-                <div className={styles.statTitle}>Songs</div>
-              </div>
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{charts.length}</div>
-                <div className={styles.statTitle}>Charts</div>
-              </div>
-              <div className={styles.statCard}>
-                <div className={styles.statNumber}>{setlists.length}</div>
-                <div className={styles.statTitle}>Setlists</div>
-              </div>
+            {/* Compact Metric Ribbon */}
+            <div className={styles.metricRibbon} data-testid="transfer-stats-grid">
+              <span className={styles.metricItem}>
+                <strong>{projects.length}</strong> Projects
+              </span>
+              <span className={styles.metricSep} aria-hidden="true">
+                ·
+              </span>
+              <span className={styles.metricItem}>
+                <strong>{books.length}</strong> Books
+              </span>
+              <span className={styles.metricSep} aria-hidden="true">
+                ·
+              </span>
+              <span className={styles.metricItem}>
+                <strong>{pdfFiles.length}</strong> PDFs
+              </span>
+              <span className={styles.metricSep} aria-hidden="true">
+                ·
+              </span>
+              <span className={styles.metricItem}>
+                <strong>{songs.length}</strong> Songs
+              </span>
+              <span className={styles.metricSep} aria-hidden="true">
+                ·
+              </span>
+              <span className={styles.metricItem}>
+                <strong>{charts.length}</strong> Charts
+              </span>
+              <span className={styles.metricSep} aria-hidden="true">
+                ·
+              </span>
+              <span className={styles.metricItem}>
+                <strong>{setlists.length}</strong> <span>Setlists</span>
+              </span>
             </div>
           </section>
 
@@ -573,8 +559,8 @@ export function TransferView({ onBack }: TransferViewProps) {
                 Reset Local Library
               </h2>
               <p className={styles.sectionDesc}>
-                Permanently erase all local books, PDF scans, songs, charts, setlists, annotations,
-                audio tracks, and preferences from this device to start from a clean slate.
+                Permanently erase all local books, PDFs, songs, charts, setlists, and settings from
+                this device.
               </p>
             </div>
 
