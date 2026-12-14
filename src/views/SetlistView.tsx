@@ -1,4 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronUp,
+  IconPlay,
+  IconX,
+} from '../components/Icons';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
@@ -164,7 +171,8 @@ export function SetlistView() {
               openLibrary();
             }}
           >
-            ← Return to Library
+            <IconChevronLeft size={16} />
+            <span>Return to Library</span>
           </button>
         </div>
       </div>
@@ -603,7 +611,8 @@ export function SetlistView() {
             }}
             aria-label="Back to Library"
           >
-            ← Library
+            <IconChevronLeft size={16} />
+            <span>Library</span>
           </button>
           <input
             type="text"
@@ -626,7 +635,8 @@ export function SetlistView() {
             data-testid="play-setlist-btn"
             onClick={() => openSetlistInReader(setlist.id, 0)}
           >
-            Play Gig ▶
+            <span>Play Gig</span>
+            <IconPlay size={14} />
           </button>
         </div>
       </header>
@@ -640,14 +650,6 @@ export function SetlistView() {
           onClick={() => handleAddSection()}
         >
           + Section
-        </button>
-        <button
-          type="button"
-          className={styles.toolbarBtn}
-          data-testid="add-encore-btn"
-          onClick={() => handleAddSection('Encore')}
-        >
-          + Encore
         </button>
         <button
           type="button"
@@ -830,245 +832,254 @@ export function SetlistView() {
           <div className={styles.itemsList}>
             {setlist.items.length === 0 ? (
               <div className={styles.emptyList}>
-                <p>This setlist is empty.</p>
-                <p>
-                  Add charts from the library, create sections or placeholders, or paste plain text.
-                </p>
+                <p>Setlist is empty. Tap + or paste text to add charts.</p>
               </div>
             ) : (
-              setlist.items.map((item, idx) => {
-                const isSection = item.kind === 'section';
-                const isPlaceholder = item.kind === 'placeholder';
-                const isChart = item.kind === 'chart';
+              (() => {
+                let tuneCounter = 0;
+                return setlist.items.map((item, idx) => {
+                  const isSection = item.kind === 'section';
+                  const isPlaceholder = item.kind === 'placeholder';
+                  const isChart = item.kind === 'chart';
+                  const itemNumber = isSection ? null : ++tuneCounter;
 
-                return (
-                  <div
-                    key={item.id}
-                    className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''}`}
-                    data-testid="setlist-item-row"
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, idx)}
-                    onDragOver={(e) => handleDragOver(e, idx)}
-                    onDrop={(e) => handleDrop(e, idx)}
-                    onDragEnd={handleDragEnd}
-                  >
-                    <span className={styles.dragHandle} title="Drag to reorder" aria-hidden="true">
-                      ⋮⋮
-                    </span>
+                  return (
+                    <div
+                      key={item.id}
+                      className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''}`}
+                      data-testid="setlist-item-row"
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, idx)}
+                      onDragOver={(e) => handleDragOver(e, idx)}
+                      onDrop={(e) => handleDrop(e, idx)}
+                      onDragEnd={handleDragEnd}
+                    >
+                      <span
+                        className={styles.dragHandle}
+                        title="Drag to reorder"
+                        aria-hidden="true"
+                      >
+                        ⋮⋮
+                      </span>
+                      {itemNumber !== null && (
+                        <span className={styles.itemNumber}>{itemNumber}</span>
+                      )}
 
-                    {/* Section Item */}
-                    {isSection && (
-                      <div className={styles.itemContent}>
-                        <input
-                          type="text"
-                          className={styles.sectionTitleInput}
-                          value={sectionDrafts[item.id] ?? item.title}
-                          onInput={(e) =>
-                            handleSectionTitleInput(item.id, idx, e.currentTarget.value)
-                          }
-                          onBlur={(e) =>
-                            void commitSectionTitle(item.id, idx, e.currentTarget.value)
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') e.currentTarget.blur();
-                          }}
-                          aria-label="Section title"
-                          placeholder="Section Title"
-                        />
-                        <div className={styles.sectionPresets}>
-                          <button
-                            type="button"
-                            className={styles.presetChip}
-                            onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
-                            title="Convert to Set marker"
-                          >
-                            Set
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.presetChip}
-                            onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
-                            title="Convert to Encore"
-                          >
-                            Encore
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.presetChip}
-                            onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
-                            title="Convert to Extras"
-                          >
-                            Extras
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Chart Item */}
-                    {isChart && (
-                      <div className={styles.itemContent}>
-                        <div className={styles.chartRowHeader}>
-                          <span className={styles.chartRowTitle}>
-                            {songsMap.get(chartsMap.get(item.chartId)?.songId ?? '')?.title ??
-                              'Unknown Chart'}
-                          </span>
-                          {(item.targetKey?.display ||
-                            chartsMap.get(item.chartId)?.key?.display) && (
-                            <span className={styles.keyBadge}>
-                              {item.targetKey?.display || chartsMap.get(item.chartId)?.key?.display}
-                            </span>
-                          )}
-                          {chartsMap.get(item.chartId)?.label && (
-                            <span className={styles.editionLabel}>
-                              {chartsMap.get(item.chartId)?.label}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Placeholder Item */}
-                    {isPlaceholder && (
-                      <div className={styles.itemContent}>
-                        <div className={styles.placeholderHeader}>
-                          <span className={styles.chartlessBadge}>Chartless</span>
+                      {/* Section Item */}
+                      {isSection && (
+                        <div className={styles.itemContent}>
                           <input
                             type="text"
-                            className={styles.placeholderTitleInput}
-                            value={item.title}
-                            placeholder="Title"
-                            onChange={(e) =>
-                              handleUpdateItem(idx, { title: e.currentTarget.value })
+                            className={styles.sectionTitleInput}
+                            value={sectionDrafts[item.id] ?? item.title}
+                            onInput={(e) =>
+                              handleSectionTitleInput(item.id, idx, e.currentTarget.value)
                             }
-                            aria-label="Placeholder title"
-                          />
-                        </div>
-                        <div className={styles.placeholderDetails}>
-                          <input
-                            type="text"
-                            className={styles.placeholderInput}
-                            value={item.key?.display ?? ''}
-                            placeholder="Key (e.g. Eb)"
-                            onChange={(e) => {
-                              const parsed = parseMusicalKey(e.currentTarget.value.trim());
-                              handleUpdateItem(idx, { key: parsed ?? undefined });
+                            onBlur={(e) =>
+                              void commitSectionTitle(item.id, idx, e.currentTarget.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
                             }}
-                            aria-label="Placeholder key"
+                            aria-label="Section title"
+                            placeholder="Section Title"
                           />
-                          <input
-                            type="text"
-                            className={styles.placeholderInput}
-                            value={item.tempo ?? ''}
-                            placeholder="Tempo"
-                            onChange={(e) =>
-                              handleUpdateItem(idx, {
-                                tempo: e.currentTarget.value || undefined,
-                              })
-                            }
-                            aria-label="Placeholder tempo"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Action Buttons */}
-                    <div className={styles.rowActions}>
-                      <button
-                        type="button"
-                        className={`${styles.actionBtn} ${styles.moveBtn}`}
-                        disabled={idx === 0}
-                        onClick={() => handleMove(idx, idx - 1)}
-                        aria-label="Move item up"
-                        title="Move item up"
-                      >
-                        ▲
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.actionBtn} ${styles.moveBtn}`}
-                        disabled={idx === setlist.items.length - 1}
-                        onClick={() => handleMove(idx, idx + 1)}
-                        aria-label="Move item down"
-                        title="Move item down"
-                      >
-                        ▼
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.readerBtn} ${styles.inlineActionBtn}`}
-                        onClick={() => openSetlistInReader(setlist.id, idx)}
-                        aria-label="Open in Stage Reader"
-                        title="Open in Stage Reader"
-                      >
-                        ▶
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
-                        onClick={() => handleRemove(idx)}
-                        aria-label="Remove item"
-                        title="Remove item"
-                      >
-                        ✕
-                      </button>
-
-                      {/* Mobile Compact Menu (<= 540px) */}
-                      <div className={styles.itemMenuContainer}>
-                        <button
-                          type="button"
-                          className={styles.itemMenuBtn}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuIndex(openMenuIndex === idx ? null : idx);
-                          }}
-                          aria-label="Item options"
-                          aria-haspopup="true"
-                          aria-expanded={openMenuIndex === idx}
-                          title="Item options"
-                        >
-                          ⋮
-                        </button>
-                        {openMenuIndex === idx && (
-                          <div className={styles.itemMenuPopover} role="menu">
+                          <div className={styles.sectionPresets}>
                             <button
                               type="button"
-                              className={styles.itemMenuItem}
-                              role="menuitem"
-                              onClick={() => {
-                                setOpenMenuIndex(null);
-                                openSetlistInReader(setlist.id, idx);
-                              }}
-                              aria-label="Play from here"
-                              title="Open in Stage Reader"
+                              className={styles.presetChip}
+                              onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
+                              title="Convert to Set marker"
                             >
-                              <span className={styles.itemMenuIcon} aria-hidden="true">
-                                ▶
-                              </span>
-                              <span>Play from here</span>
+                              Set
                             </button>
                             <button
                               type="button"
-                              className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
-                              role="menuitem"
-                              onClick={() => {
-                                setOpenMenuIndex(null);
-                                handleRemove(idx);
-                              }}
-                              aria-label="Remove from setlist"
-                              title="Remove from setlist"
+                              className={styles.presetChip}
+                              onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
+                              title="Convert to Encore"
                             >
-                              <span className={styles.itemMenuIcon} aria-hidden="true">
-                                ✕
-                              </span>
-                              <span>Remove from setlist</span>
+                              Encore
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.presetChip}
+                              onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
+                              title="Convert to Extras"
+                            >
+                              Extras
                             </button>
                           </div>
-                        )}
+                        </div>
+                      )}
+
+                      {/* Chart Item */}
+                      {isChart && (
+                        <div className={styles.itemContent}>
+                          <div className={styles.chartRowHeader}>
+                            <span className={styles.chartRowTitle}>
+                              {songsMap.get(chartsMap.get(item.chartId)?.songId ?? '')?.title ??
+                                'Unknown Chart'}
+                            </span>
+                            {(item.targetKey?.display ||
+                              chartsMap.get(item.chartId)?.key?.display) && (
+                              <span className={styles.keyBadge}>
+                                {item.targetKey?.display ||
+                                  chartsMap.get(item.chartId)?.key?.display}
+                              </span>
+                            )}
+                            {chartsMap.get(item.chartId)?.label && (
+                              <span className={styles.editionLabel}>
+                                {chartsMap.get(item.chartId)?.label}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Placeholder Item */}
+                      {isPlaceholder && (
+                        <div className={styles.itemContent}>
+                          <div className={styles.placeholderHeader}>
+                            <span className={styles.chartlessBadge}>Chartless</span>
+                            <input
+                              type="text"
+                              className={styles.placeholderTitleInput}
+                              value={item.title}
+                              placeholder="Title"
+                              onChange={(e) =>
+                                handleUpdateItem(idx, { title: e.currentTarget.value })
+                              }
+                              aria-label="Placeholder title"
+                            />
+                          </div>
+                          <div className={styles.placeholderDetails}>
+                            <input
+                              type="text"
+                              className={styles.placeholderInput}
+                              value={item.key?.display ?? ''}
+                              placeholder="Key (e.g. Eb)"
+                              onChange={(e) => {
+                                const parsed = parseMusicalKey(e.currentTarget.value.trim());
+                                handleUpdateItem(idx, { key: parsed ?? undefined });
+                              }}
+                              aria-label="Placeholder key"
+                            />
+                            <input
+                              type="text"
+                              className={styles.placeholderInput}
+                              value={item.tempo ?? ''}
+                              placeholder="Tempo"
+                              onChange={(e) =>
+                                handleUpdateItem(idx, {
+                                  tempo: e.currentTarget.value || undefined,
+                                })
+                              }
+                              aria-label="Placeholder tempo"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Action Buttons */}
+                      <div className={styles.rowActions}>
+                        <button
+                          type="button"
+                          className={`${styles.actionBtn} ${styles.moveBtn}`}
+                          disabled={idx === 0}
+                          onClick={() => handleMove(idx, idx - 1)}
+                          aria-label="Move item up"
+                          title="Move item up"
+                        >
+                          <IconChevronUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.actionBtn} ${styles.moveBtn}`}
+                          disabled={idx === setlist.items.length - 1}
+                          onClick={() => handleMove(idx, idx + 1)}
+                          aria-label="Move item down"
+                          title="Move item down"
+                        >
+                          <IconChevronDown size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.readerBtn} ${styles.inlineActionBtn}`}
+                          onClick={() => openSetlistInReader(setlist.id, idx)}
+                          aria-label="Open in Stage Reader"
+                          title="Open in Stage Reader"
+                        >
+                          <IconPlay size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
+                          onClick={() => handleRemove(idx)}
+                          aria-label="Remove item"
+                          title="Remove item"
+                        >
+                          <IconX size={14} />
+                        </button>
+
+                        {/* Mobile Compact Menu (<= 540px) */}
+                        <div className={styles.itemMenuContainer}>
+                          <button
+                            type="button"
+                            className={styles.itemMenuBtn}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuIndex(openMenuIndex === idx ? null : idx);
+                            }}
+                            aria-label="Item options"
+                            aria-haspopup="true"
+                            aria-expanded={openMenuIndex === idx}
+                            title="Item options"
+                          >
+                            ⋮
+                          </button>
+                          {openMenuIndex === idx && (
+                            <div className={styles.itemMenuPopover} role="menu">
+                              <button
+                                type="button"
+                                className={styles.itemMenuItem}
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuIndex(null);
+                                  openSetlistInReader(setlist.id, idx);
+                                }}
+                                aria-label="Play from here"
+                                title="Open in Stage Reader"
+                              >
+                                <span className={styles.itemMenuIcon} aria-hidden="true">
+                                  <IconPlay size={14} />
+                                </span>
+                                <span>Play from here</span>
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuIndex(null);
+                                  handleRemove(idx);
+                                }}
+                                aria-label="Remove from setlist"
+                                title="Remove from setlist"
+                              >
+                                <span className={styles.itemMenuIcon} aria-hidden="true">
+                                  <IconX size={14} />
+                                </span>
+                                <span>Remove from setlist</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                });
+              })()
             )}
           </div>
         </section>
@@ -1096,13 +1107,11 @@ export function SetlistView() {
                 onClick={() => setShowPasteModal(false)}
                 aria-label="Close modal"
               >
-                ✕
+                <IconX size={16} />
               </button>
             </div>
             <p className={styles.modalDesc}>
-              Paste plain-text setlist lines (e.g. from email or Google Docs). Titles, keys like
-              &ldquo;(Eb)&rdquo;, sections like &ldquo;Set 1&rdquo;, and stage notes will be
-              automatically recognized.
+              Paste setlist text. Titles, keys (e.g. Eb), sections, and notes parse automatically.
             </p>
             <textarea
               className={styles.modalTextarea}
