@@ -94,6 +94,28 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
       fullPage: false,
     });
 
+    if (testInfo.project.name === 'ipad-portrait') {
+      await page.screenshot({
+        path: 'test-results/qa/library-ipad-portrait.png',
+        fullPage: false,
+      });
+    }
+
+    // Assert that [data-testid="song-row"] title text bounding box has width >= 150 on EVERY viewport
+    const firstTitleText = page
+      .locator('[data-testid="song-row"]')
+      .first()
+      .locator('span[class*="songTitleText"]');
+    await expect(firstTitleText).toBeVisible();
+    const firstTitleBox = await firstTitleText.boundingBox();
+    expect(firstTitleBox).not.toBeNull();
+    expect(firstTitleBox?.width).toBeGreaterThanOrEqual(150);
+
+    const pensativaTitleText = pensativaSong.locator('span[class*="songTitleText"]').first();
+    const pensativaTitleBox = await pensativaTitleText.boundingBox();
+    expect(pensativaTitleBox).not.toBeNull();
+    expect(pensativaTitleBox?.width).toBeGreaterThanOrEqual(150);
+
     // Verify library table scrolling on desktop-chromium (1280x800)
     const listContainer = page.locator('div[class*="listContainer"]');
     await expect(listContainer).toBeVisible();
@@ -108,6 +130,10 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     }
 
     // Navigate to imported setlist via sidebar
+    const menuBtn = page.getByLabel('Open sidebar menu');
+    if (await menuBtn.isVisible()) {
+      await menuBtn.click();
+    }
     const setlistNavItem = page.getByTestId('setlist-nav-item');
     await expect(setlistNavItem).toBeVisible();
     await setlistNavItem.click();

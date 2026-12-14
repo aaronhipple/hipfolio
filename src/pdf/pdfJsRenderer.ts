@@ -3,7 +3,7 @@ import {
   getDocument,
   PDFDataRangeTransport,
   type PDFDocumentProxy,
-} from 'pdfjs-dist';
+} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {
   PdfDocumentHandle,
   PdfOutlineItem,
@@ -15,7 +15,7 @@ import type {
 // Ensure the PDF.js worker is configured cleanly for Vite bundling.
 if (!GlobalWorkerOptions.workerSrc) {
   GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.mjs',
+    'pdfjs-dist/legacy/build/pdf.worker.mjs',
     import.meta.url,
   ).toString();
 }
