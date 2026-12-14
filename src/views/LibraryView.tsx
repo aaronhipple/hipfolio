@@ -16,6 +16,11 @@ import {
 } from '../components/Icons';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
+import {
+  dismissOnboarding,
+  isOnboardingDismissed,
+  OnboardingGuide,
+} from '../components/OnboardingGuide';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
@@ -29,6 +34,7 @@ import {
   openSettings,
   openTransfer,
   pdfFilesSignal,
+  pendingLibraryModalSignal,
   projectsSignal,
   selectedBookId,
   selectedProjectId,
@@ -229,6 +235,20 @@ export function LibraryView() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
   const [isDuplicateTriageOpen, setIsDuplicateTriageOpen] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
+    isOnboardingDismissed(),
+  );
+  const pendingLibraryModal = pendingLibraryModalSignal.value;
+
+  useEffect(() => {
+    if (pendingLibraryModal === 'import') {
+      setIsImportOpen(true);
+      pendingLibraryModalSignal.value = null;
+    } else if (pendingLibraryModal === 'bookManager') {
+      setIsBookManagerOpen(true);
+      pendingLibraryModalSignal.value = null;
+    }
+  }, [pendingLibraryModal]);
   const [editingTarget, setEditingTarget] = useState<{
     songId: string | null;
     chartId: string | null;
@@ -2073,31 +2093,47 @@ export function LibraryView() {
           )}
 
           {totalMainChartCount === 0 && otherGroups.length === 0 ? (
-            <div className={styles.emptyState}>
-              <h3 className={styles.emptyStateTitle}>
-                {q
-                  ? 'No songs found'
-                  : selectedBook
-                    ? 'No charts indexed in this book'
-                    : 'Your library is empty'}
-              </h3>
-              <p className={styles.emptyStateText}>
-                {q
-                  ? `No sheet music matching "${searchQuery}".`
-                  : selectedBook
-                    ? `No charts are currently linked to "${selectedBook.title}".`
-                    : 'Import PDF charts or an iGigBook setlist (.igbset) to get started.'}
-              </p>
-              {!q && !selectedBook && (
-                <button
-                  type="button"
-                  className={styles.importBtn}
-                  onClick={() => setIsImportOpen(true)}
-                >
-                  + Import Music
-                </button>
-              )}
-            </div>
+            songs.length === 0 &&
+            books.length === 0 &&
+            !onboardingDismissed &&
+            !selectedBook &&
+            !searchQuery ? (
+              <OnboardingGuide
+                variant="inline"
+                onDismiss={() => {
+                  dismissOnboarding();
+                  setOnboardingDismissed(true);
+                }}
+                onOpenBookManager={() => setIsBookManagerOpen(true)}
+                onOpenImport={() => setIsImportOpen(true)}
+              />
+            ) : (
+              <div className={styles.emptyState}>
+                <h3 className={styles.emptyStateTitle}>
+                  {q
+                    ? 'No songs found'
+                    : selectedBook
+                      ? 'No charts indexed in this book'
+                      : 'Your library is empty'}
+                </h3>
+                <p className={styles.emptyStateText}>
+                  {q
+                    ? `No sheet music matching "${searchQuery}".`
+                    : selectedBook
+                      ? `No charts are currently linked to "${selectedBook.title}".`
+                      : 'Import PDF charts or an iGigBook setlist (.igbset) to get started.'}
+                </p>
+                {!q && !selectedBook && (
+                  <button
+                    type="button"
+                    className={styles.importBtn}
+                    onClick={() => setIsImportOpen(true)}
+                  >
+                    + Import Music
+                  </button>
+                )}
+              </div>
+            )
           ) : (
             <>
               <div className={styles.tableWrapper}>

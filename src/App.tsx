@@ -1,9 +1,15 @@
 import type { JSX } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import styles from './App.module.css';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
 import { syncInstalledCuratedIndexes } from './services/bookIndexService';
-import { type AppView, activeView, openLibrary, startAppStateSync } from './state/appState';
+import {
+  type AppView,
+  activeView,
+  openLibrary,
+  settingsSignal,
+  startAppStateSync,
+} from './state/appState';
 import { LibraryView } from './views/LibraryView';
 import { SetlistView } from './views/SetlistView';
 import { SettingsView } from './views/SettingsView';
@@ -41,7 +47,15 @@ function renderActiveView(view: AppView): JSX.Element {
 
 export function App(): JSX.Element {
   const currentView = activeView.value;
+  const themeSetting = settingsSignal.value.theme;
   const { needRefresh, applyUpdate, dismissUpdate } = usePwaUpdate();
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
 
   useEffect(() => {
     initPwaUpdateListener();
@@ -51,10 +65,37 @@ export function App(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', currentView === 'reader' ? '#000000' : '#0b0d11');
-  }, [currentView]);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemPrefersDark(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
+    return undefined;
+  }, []);
+
+  const resolvedTheme: 'dark' | 'light' =
+    themeSetting === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeSetting;
+
+  useEffect(() => {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.setAttribute('data-theme', resolvedTheme);
+    }
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    const themeColor =
+      currentView === 'reader' ? '#000000' : resolvedTheme === 'light' ? '#f8fafc' : '#0b0d11';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor);
+  }, [currentView, resolvedTheme]);
 
   const showUpdateBanner = needRefresh && currentView !== 'reader';
 

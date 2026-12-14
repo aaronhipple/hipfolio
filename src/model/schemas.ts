@@ -174,7 +174,9 @@ export const PageAnnotationSchema = z.object({
 
 export const AppSettingsSchema = z.object({
   id: z.string().default('app'),
-  theme: z.enum(['stage', 'light']).default('stage'),
+  theme: z
+    .preprocess((v) => (v === 'stage' ? 'dark' : v), z.enum(['dark', 'light', 'system']))
+    .default('dark'),
   activeInstrument: InstrumentTranspositionSchema.default('C'),
   cueRotateForMultiPage: z.boolean().default(true),
   landscapeSpreadStep: z.union([z.literal(1), z.literal(2)]).default(2),

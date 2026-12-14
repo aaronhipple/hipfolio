@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { IconCheck, IconChevronLeft, IconX } from '../components/Icons';
+import { OnboardingGuide } from '../components/OnboardingGuide';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
 import {
@@ -72,6 +73,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
 
   // Pedal Learn Mode state
   const [learningTarget, setLearningTarget] = useState<'next' | 'prev' | null>(null);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
 
   useEffect(() => {
     if (!learningTarget) return;
@@ -239,10 +241,20 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 <button
                   type="button"
                   className={`${styles.segmentedBtn} ${
-                    settings.theme === 'stage' ? styles.segmentedBtnActive : ''
+                    settings.theme === 'system' ? styles.segmentedBtnActive : ''
                   }`}
-                  onClick={() => void updateSettings({ theme: 'stage' })}
-                  aria-pressed={settings.theme === 'stage'}
+                  onClick={() => void updateSettings({ theme: 'system' })}
+                  aria-pressed={settings.theme === 'system'}
+                >
+                  System
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.theme === 'dark' ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ theme: 'dark' })}
+                  aria-pressed={settings.theme === 'dark'}
                 >
                   Stage Dark
                 </button>
@@ -650,6 +662,26 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </div>
             </div>
 
+            {/* Setup Guide */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Setup Guide</span>
+                <span className={styles.settingHelp}>
+                  Restore backups, set up fakebooks, and check device readiness.
+                </span>
+              </div>
+              <div className={styles.rowControl}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  data-testid="open-onboarding-btn"
+                  onClick={() => setIsOnboardingOpen(true)}
+                >
+                  Open Setup Guide
+                </button>
+              </div>
+            </div>
+
             {/* Library Stats Summary */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
@@ -686,6 +718,10 @@ export function SettingsView({ onBack }: SettingsViewProps) {
           </section>
         </div>
       </div>
+
+      {isOnboardingOpen && (
+        <OnboardingGuide variant="modal" onDismiss={() => setIsOnboardingOpen(false)} />
+      )}
     </div>
   );
 }

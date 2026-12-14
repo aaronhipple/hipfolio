@@ -1,4 +1,4 @@
-import { batch, effect, signal } from '@preact/signals';
+import { batch, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from '../model/schemas';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
@@ -28,6 +28,9 @@ export const activeView = signal<AppView>('library');
 export const selectedProjectId = signal<string | null>(null);
 export const selectedBookId = signal<string | null>(null);
 export const selectedSetlistId = signal<string | null>(null);
+
+export type PendingLibraryModal = 'import' | 'bookManager' | null;
+export const pendingLibraryModalSignal = signal<PendingLibraryModal>(null);
 
 export interface ReaderState {
   setlistId: string | null;
@@ -416,18 +419,10 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
       attachSubscriptions();
     });
 
-  const disposeThemeEffect = effect(() => {
-    const theme = settingsSignal.value.theme;
-    if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.dataset.theme = theme;
-    }
-  });
-
   dbReadySignal.value = true;
 
   return () => {
     disposed = true;
-    disposeThemeEffect();
     for (const sub of subscriptions) {
       sub.unsubscribe();
     }

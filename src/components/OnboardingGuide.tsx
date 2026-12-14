@@ -1,0 +1,428 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { AppSettings } from '../model/types';
+import { importBundle } from '../services/bundleService';
+import {
+  openLibrary,
+  pendingLibraryModalSignal,
+  settingsSignal,
+  updateSettings,
+} from '../state/appState';
+import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
+import styles from './OnboardingGuide.module.css';
+
+export const ONBOARDING_DISMISSED_KEY = 'hipfolio.onboarding.dismissed';
+
+export function isOnboardingDismissed(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage?.getItem(ONBOARDING_DISMISSED_KEY) === 'true'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function dismissOnboarding(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(ONBOARDING_DISMISSED_KEY, 'true');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface OnboardingGuideProps {
+  variant: 'inline' | 'modal';
+  onDismiss?: () => void;
+  onOpenBookManager?: () => void;
+  onOpenImport?: () => void;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+const THEME_OPTIONS: { id: AppSettings['theme']; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'dark', label: 'Stage Dark' },
+  { id: 'light', label: 'Daylight' },
+];
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return (
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) || nav.standalone === true
+  );
+}
+
+function detectIosSafari(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+type RestoreState =
+  | { status: 'idle' }
+  | { status: 'importing'; message: string }
+  | { status: 'done'; summary: string }
+  | { status: 'error'; message: string };
+
+export function OnboardingGuide({
+  variant,
+  onDismiss,
+  onOpenBookManager,
+  onOpenImport,
+}: OnboardingGuideProps) {
+  const settings = settingsSignal.value;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [restoreState, setRestoreState] = useState<RestoreState>({ status: 'idle' });
+  const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
+  const [isRequestingPersist, setIsRequestingPersist] = useState(false);
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => detectStandalone());
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const isIos = detectIosSafari();
+
+  useEffect(() => {
+    let active = true;
+    if (typeof navigator !== 'undefined' && navigator.storage?.persisted) {
+      navigator.storage
+        .persisted()
+        .then((persisted) => {
+          if (active) setIsPersisted(persisted);
+        })
+        .catch(() => {
+          if (active) setIsPersisted(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleDismiss = () => {
+    dismissOnboarding();
+    onDismiss?.();
+  };
+
+  const handleRestoreFileChange = async (e: Event) => {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    setRestoreState({ status: 'importing', message: `Reading ${file.name}...` });
+    try {
+      const result = await importBundle(file, {
+        onProgress: (msg) => {
+          setRestoreState({ status: 'importing', message: msg });
+        },
+      });
+      const parts: string[] = [];
+      if (result.mergedEntities > 0) {
+        parts.push(`${result.mergedEntities.toLocaleString()} records`);
+      }
+      if (result.importedBlobs > 0) {
+        parts.push(`${result.importedBlobs} PDF${result.importedBlobs === 1 ? '' : 's'}`);
+      }
+      const summary =
+        parts.length > 0 ? `Restored ${parts.join(', ')}` : 'Backup already up to date';
+      setRestoreState({ status: 'done', summary });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to restore backup';
+      setRestoreState({ status: 'error', message: msg });
+    }
+  };
+
+  const handleOpenBookManager = () => {
+    if (onOpenBookManager) {
+      onOpenBookManager();
+      return;
+    }
+    pendingLibraryModalSignal.value = 'bookManager';
+    onDismiss?.();
+    openLibrary();
+  };
+
+  const handleOpenImport = () => {
+    if (onOpenImport) {
+      onOpenImport();
+      return;
+    }
+    pendingLibraryModalSignal.value = 'import';
+    onDismiss?.();
+    openLibrary();
+  };
+
+  const handleRequestPersist = async () => {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+    setIsRequestingPersist(true);
+    try {
+      const granted = await navigator.storage.persist();
+      setIsPersisted(granted);
+    } catch {
+      // ignore errors in restricted environments
+    } finally {
+      setIsRequestingPersist(false);
+    }
+  };
+
+  const handleInstallApp = async () => {
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+    }
+  };
+
+  const showInstallRow = !isStandalone && (deferredPrompt !== null || isIos);
+
+  const panelContent = (
+    <div
+      className={`${styles.panel} ${variant === 'modal' ? styles.modalPanel : ''}`}
+      data-testid="onboarding-guide"
+    >
+      <header className={styles.header}>
+        <h2 id="onboarding-guide-title" className={styles.title}>
+          First-Time Setup
+        </h2>
+        <button
+          type="button"
+          className={styles.dismissBtn}
+          data-testid="onboarding-dismiss-btn"
+          onClick={handleDismiss}
+          aria-label={variant === 'modal' ? 'Close Setup Guide' : 'Skip First-Time Setup'}
+        >
+          {variant === 'modal' ? <IconX size={16} /> : 'Skip'}
+        </button>
+      </header>
+
+      <div className={styles.body}>
+        {/* Section 1 — Add Your Music */}
+        <section className={styles.section} aria-label="Add Your Music">
+          <div className={styles.sectionLabel}>Add Your Music</div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            className={styles.hiddenInput}
+            data-testid="onboarding-restore-input"
+            onChange={handleRestoreFileChange}
+            aria-label="Restore .gigbundle backup file"
+          />
+
+          <button
+            type="button"
+            className={styles.actionRow}
+            data-testid="onboarding-restore-btn"
+            disabled={restoreState.status === 'importing'}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <span className={styles.rowIcon}>
+              <IconPackage size={16} />
+            </span>
+            <span className={styles.rowText}>
+              <span className={styles.rowTitle}>Restore .gigbundle Backup</span>
+              {restoreState.status === 'idle' && (
+                <span className={styles.rowSub}>
+                  Import a full library archive from another device
+                </span>
+              )}
+              {restoreState.status === 'importing' && (
+                <span className={styles.rowSub} data-testid="onboarding-restore-progress">
+                  {restoreState.message}
+                </span>
+              )}
+              {restoreState.status === 'done' && (
+                <span
+                  className={`${styles.rowSub} ${styles.rowSubSuccess}`}
+                  data-testid="onboarding-restore-done"
+                >
+                  {restoreState.summary}
+                </span>
+              )}
+              {restoreState.status === 'error' && (
+                <span
+                  className={`${styles.rowSub} ${styles.rowSubError}`}
+                  data-testid="onboarding-restore-error"
+                >
+                  {restoreState.message}
+                </span>
+              )}
+            </span>
+            <span className={styles.rowChevron}>
+              {restoreState.status === 'done' ? (
+                <IconCheck size={14} />
+              ) : (
+                <IconChevronRight size={14} />
+              )}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={styles.actionRow}
+            data-testid="onboarding-books-btn"
+            onClick={handleOpenBookManager}
+          >
+            <span className={styles.rowIcon}>
+              <IconBookOpen size={16} />
+            </span>
+            <span className={styles.rowText}>
+              <span className={styles.rowTitle}>Set Up Fakebooks</span>
+              <span className={styles.rowSub}>Install book indexes and link PDF scans</span>
+            </span>
+            <span className={styles.rowChevron}>
+              <IconChevronRight size={14} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={styles.actionRow}
+            data-testid="onboarding-import-btn"
+            onClick={handleOpenImport}
+          >
+            <span className={styles.rowIcon}>
+              <IconUpload size={16} />
+            </span>
+            <span className={styles.rowText}>
+              <span className={styles.rowTitle}>Import PDFs or .igbset</span>
+              <span className={styles.rowSub}>Add standalone lead sheets or iGigBook setlists</span>
+            </span>
+            <span className={styles.rowChevron}>
+              <IconChevronRight size={14} />
+            </span>
+          </button>
+        </section>
+
+        {/* Section 2 — Device Readiness */}
+        <section className={styles.section} aria-label="Device Readiness">
+          <div className={styles.sectionLabel}>Device Readiness</div>
+
+          <div className={styles.statusRow}>
+            <div className={styles.statusMeta}>
+              <span className={styles.rowTitle}>Offline Storage Persistence</span>
+            </div>
+            {isPersisted === true ? (
+              <span className={styles.statusBadgeOk} data-testid="onboarding-storage-protected">
+                <IconCheck size={14} />
+                Protected
+              </span>
+            ) : isPersisted === false ? (
+              <button
+                type="button"
+                className={styles.compactBtn}
+                data-testid="onboarding-persist-btn"
+                onClick={handleRequestPersist}
+                disabled={isRequestingPersist}
+              >
+                {isRequestingPersist ? 'Enabling...' : 'Enable'}
+              </button>
+            ) : (
+              <span className={styles.statusMuted}>Unavailable</span>
+            )}
+          </div>
+
+          {showInstallRow && (
+            <div className={styles.statusRow} data-testid="onboarding-install-row">
+              <div className={styles.statusMeta}>
+                <span className={styles.rowTitle}>Install as App</span>
+                {!deferredPrompt && isIos && (
+                  <span className={styles.iosHint}>
+                    Share → Add to Home Screen for full-screen stage mode.
+                  </span>
+                )}
+              </div>
+              {deferredPrompt && (
+                <button
+                  type="button"
+                  className={styles.compactBtn}
+                  data-testid="onboarding-install-btn"
+                  onClick={handleInstallApp}
+                >
+                  Install
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Section 3 — Appearance */}
+        <section className={styles.section} aria-label="Appearance">
+          <div className={styles.sectionLabel}>Appearance</div>
+
+          <div className={styles.statusRow}>
+            <div className={styles.statusMeta}>
+              <span className={styles.rowTitle}>Theme</span>
+            </div>
+            <div className={styles.segmentedGroup} role="group" aria-label="Theme">
+              {THEME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`onboarding-theme-${opt.id}`}
+                  className={`${styles.segmentedBtn} ${
+                    settings.theme === opt.id ? styles.segmentedBtnActive : ''
+                  }`}
+                  aria-pressed={settings.theme === opt.id}
+                  onClick={() => void updateSettings({ theme: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+
+  if (variant === 'modal') {
+    return (
+      <div
+        className={styles.backdrop}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-guide-title"
+        data-testid="onboarding-modal-backdrop"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) handleDismiss();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') handleDismiss();
+        }}
+      >
+        {panelContent}
+      </div>
+    );
+  }
+
+  return <div className={styles.inlineWrap}>{panelContent}</div>;
+}
