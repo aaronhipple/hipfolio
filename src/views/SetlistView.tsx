@@ -47,6 +47,33 @@ export function SetlistView() {
   // Drag and drop state
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
+
+  // Close anchored item menu on outside click or Escape
+  useEffect(() => {
+    if (openMenuIndex === null) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(`.${styles.itemMenuContainer}`)) {
+        return;
+      }
+      setOpenMenuIndex(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuIndex(null);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuIndex]);
 
   // Local state for setlist name editing
   const [nameInput, setNameInput] = useState(setlist?.name ?? '');
@@ -590,7 +617,7 @@ export function SetlistView() {
                 return (
                   <div
                     key={item.id}
-                    className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''}`}
+                    className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''}`}
                     data-testid="setlist-item-row"
                     draggable
                     onDragStart={(e) => handleDragStart(e, idx)}
@@ -687,7 +714,7 @@ export function SetlistView() {
                     <div className={styles.rowActions}>
                       <button
                         type="button"
-                        className={styles.actionBtn}
+                        className={`${styles.actionBtn} ${styles.moveBtn}`}
                         disabled={idx === 0}
                         onClick={() => handleMove(idx, idx - 1)}
                         aria-label="Move item up"
@@ -697,7 +724,7 @@ export function SetlistView() {
                       </button>
                       <button
                         type="button"
-                        className={styles.actionBtn}
+                        className={`${styles.actionBtn} ${styles.moveBtn}`}
                         disabled={idx === setlist.items.length - 1}
                         onClick={() => handleMove(idx, idx + 1)}
                         aria-label="Move item down"
@@ -707,7 +734,7 @@ export function SetlistView() {
                       </button>
                       <button
                         type="button"
-                        className={styles.readerBtn}
+                        className={`${styles.readerBtn} ${styles.inlineActionBtn}`}
                         onClick={() => openSetlistInReader(setlist.id, idx)}
                         aria-label="Open in Stage Reader"
                         title="Open in Stage Reader"
@@ -716,13 +743,67 @@ export function SetlistView() {
                       </button>
                       <button
                         type="button"
-                        className={styles.removeBtn}
+                        className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
                         onClick={() => handleRemove(idx)}
                         aria-label="Remove item"
                         title="Remove item"
                       >
                         ✕
                       </button>
+
+                      {/* Mobile Compact Menu (<= 540px) */}
+                      <div className={styles.itemMenuContainer}>
+                        <button
+                          type="button"
+                          className={styles.itemMenuBtn}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuIndex(openMenuIndex === idx ? null : idx);
+                          }}
+                          aria-label="Item options"
+                          aria-haspopup="true"
+                          aria-expanded={openMenuIndex === idx}
+                          title="Item options"
+                        >
+                          ⋮
+                        </button>
+                        {openMenuIndex === idx && (
+                          <div className={styles.itemMenuPopover} role="menu">
+                            <button
+                              type="button"
+                              className={styles.itemMenuItem}
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuIndex(null);
+                                openSetlistInReader(setlist.id, idx);
+                              }}
+                              aria-label="Play from here"
+                              title="Open in Stage Reader"
+                            >
+                              <span className={styles.itemMenuIcon} aria-hidden="true">
+                                ▶
+                              </span>
+                              <span>Play from here</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuIndex(null);
+                                handleRemove(idx);
+                              }}
+                              aria-label="Remove from setlist"
+                              title="Remove from setlist"
+                            >
+                              <span className={styles.itemMenuIcon} aria-hidden="true">
+                                ✕
+                              </span>
+                              <span>Remove from setlist</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

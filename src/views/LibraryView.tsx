@@ -410,7 +410,7 @@ export function LibraryView() {
             <button
               type="button"
               data-testid="song-edit-btn"
-              className={styles.rowEditBtn}
+              className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
               onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
               title="Edit Song & Edition"
               aria-label={`Edit metadata for ${group.song.title}`}
@@ -420,7 +420,7 @@ export function LibraryView() {
             <button
               type="button"
               data-testid="chart-open-btn"
-              className={styles.chartOpenBtn}
+              className={`${styles.chartOpenBtn} ${styles.openBtn}`}
               onClick={() => openChartInReader(chart.id)}
               title="Open in Stage Reader"
             >
@@ -486,7 +486,7 @@ export function LibraryView() {
             <button
               type="button"
               data-testid="song-edit-btn"
-              className={styles.rowEditBtn}
+              className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
               onClick={() => setEditingTarget({ songId: group.song.id, chartId: null })}
               title="Edit Song Metadata"
               aria-label={`Edit metadata for ${group.song.title}`}
@@ -548,7 +548,7 @@ export function LibraryView() {
                   <button
                     type="button"
                     data-testid="chart-edit-btn"
-                    className={styles.rowEditBtn}
+                    className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
                     onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
                     title="Edit Edition Metadata"
                     aria-label={`Edit metadata for ${editionTitle}`}
@@ -558,7 +558,7 @@ export function LibraryView() {
                   <button
                     type="button"
                     data-testid="chart-open-btn"
-                    className={styles.chartOpenBtn}
+                    className={`${styles.chartOpenBtn} ${styles.openBtn}`}
                     onClick={() => openChartInReader(chart.id)}
                     title="Open in Stage Reader"
                   >

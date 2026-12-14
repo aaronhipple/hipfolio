@@ -1376,14 +1376,14 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.landscapeSpread} data-testid="landscape-spread">
               <canvas
                 ref={canvas1Ref}
-                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}`}
+                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
                 data-testid="pdf-page-canvas"
                 className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />
               {isLandscapeSpread && page2Num !== undefined && (
                 <canvas
                   ref={canvas2Ref}
-                  key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}`}
+                  key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}-${viewportSize.width}x${viewportSize.height}`}
                   data-testid="pdf-page-canvas"
                   className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
                 />
@@ -1393,7 +1393,7 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.singlePageContainer}>
               <canvas
                 ref={canvas1Ref}
-                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}`}
+                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
                 data-testid="pdf-page-canvas"
                 className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />

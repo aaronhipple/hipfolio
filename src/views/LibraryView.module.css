@@ -634,26 +634,69 @@
 
   .headerSource,
   .sourceCell {
-    display: none;
+    display: none !important;
   }
 }
 
-@container (max-width: 480px) {
+@container (max-width: 520px) {
   .tableHeader,
   .row {
-    grid-template-columns: 44px minmax(120px, 1fr) 48px auto;
+    grid-template-columns: 40px minmax(120px, 1fr) 108px;
+  }
+
+  .checkboxCell {
+    min-width: 40px;
+  }
+
+  .headerKey,
+  .keyCell,
+  .headerPages,
+  .pagesCell,
+  .headerSource,
+  .sourceCell {
+    display: none !important;
+  }
+
+  .chartOpenBtn,
+  .openBtn {
+    padding: 0 var(--space-2);
+  }
+
+  .rowEditBtn,
+  .editMetaBtn {
+    min-width: 32px;
+    padding: 0 var(--space-1);
   }
 
   @media (pointer: coarse) {
     .tableHeader,
     .row {
-      grid-template-columns: 52px minmax(120px, 1fr) 48px auto;
+      grid-template-columns: 44px minmax(120px, 1fr) 128px;
     }
-  }
 
-  .headerPages,
-  .pagesCell {
-    display: none;
+    .checkboxCell {
+      min-width: 44px;
+    }
+
+    .actionCell {
+      gap: var(--space-1);
+      flex-wrap: nowrap;
+    }
+
+    .rowEditBtn,
+    .editMetaBtn {
+      min-width: 38px;
+      padding: 0 var(--space-1);
+    }
+
+    .chartOpenBtn,
+    .openBtn {
+      padding: 0 var(--space-2);
+    }
+
+    .expandActionBtn {
+      min-width: 38px;
+    }
   }
 }
 
@@ -861,7 +904,8 @@
   white-space: nowrap;
 }
 
-.rowEditBtn {
+.rowEditBtn,
+.editMetaBtn {
   min-height: 32px;
   min-width: 32px;
   padding: 0 var(--space-1);
@@ -892,7 +936,8 @@
   }
 }
 
-.chartOpenBtn {
+.chartOpenBtn,
+.openBtn {
   min-height: 32px;
   padding: 0 var(--space-3);
   background-color: var(--bg-surface-elevated);
