@@ -112,7 +112,7 @@
       "bookId": "book:jazzltd",
       "title": "Jazz LTD",
       "filename": "jazzltd.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
       "entryCount": 520,
       "igbBookCode": "jazzltd"
@@ -130,7 +130,7 @@
       "bookId": "book:standrbk",
       "title": "The Standards Real Book",
       "filename": "standrbk.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
       "entryCount": 268,
       "igbBookCode": "standrbk"
@@ -139,7 +139,7 @@
       "bookId": "book:ajrealbk",
       "title": "The All-Jazz Real Book",
       "filename": "ajrealbk.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
       "entryCount": 205,
       "igbBookCode": "ajrealbk"
@@ -148,7 +148,7 @@
       "bookId": "book:realbk4h",
       "title": "The Real Book — Volume IV",
       "filename": "realbk4h.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
       "entryCount": 400,
       "igbBookCode": "realbk4h"
@@ -157,7 +157,7 @@
       "bookId": "book:juststanrb",
       "title": "Just Standards Real Book",
       "filename": "juststanrb.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
       "entryCount": 250,
       "igbBookCode": "juststanrb"

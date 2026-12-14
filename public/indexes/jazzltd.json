@@ -1,7 +1,7 @@
 {
   "bookId": "book:jazzltd",
   "title": "Jazz LTD",
-  "indexVersion": 3,
+  "indexVersion": 4,
   "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
   "igbBookCode": "jazzltd",
   "entries": [
@@ -2291,7 +2291,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Turk/Fred E. Ahlert}"
+      "composer": "Turk/Fred E. Ahlert"
     },
     {
       "title": "Miles Mode",

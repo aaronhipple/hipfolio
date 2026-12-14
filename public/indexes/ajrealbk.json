@@ -1,7 +1,7 @@
 {
   "bookId": "book:ajrealbk",
   "title": "The All-Jazz Real Book",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
   "igbBookCode": "ajrealbk",
   "entries": [
@@ -43,7 +43,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": ["swing"],
-      "composer": "John Lewis/Modern Jazz Quartet"
+      "composer": "John Lewis"
     },
     {
       "title": "All Is Quiet",
@@ -51,7 +51,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Bob Mintzer/Yellowjackets"
+      "composer": "Bob Mintzer"
     },
     {
       "title": "Amanda",
@@ -99,7 +99,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Dario Eskenazi/Ralph Irizarry"
+      "composer": "Dario Eskenazi"
     },
     {
       "title": "Azule Serape",
@@ -107,7 +107,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Victor Feldman/Cannonball Adderley"
+      "composer": "Victor Feldman"
     },
     {
       "title": "Beatrice",
@@ -187,7 +187,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": ["blues"],
-      "composer": "Gil Evans/Miles Davis"
+      "composer": "Gil Evans"
     },
     {
       "title": "Bohemia After Dark",
@@ -203,7 +203,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Antonio Carlos Jobim/Gal Costa"
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Brazilian Suite",
@@ -219,7 +219,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Richie Beirach/Chet Baker"
+      "composer": "Richie Beirach"
     },
     {
       "title": "Butterfly Dreams",
@@ -331,7 +331,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Michael Philip Mossman/Ray Barretto"
+      "composer": "Michael Philip Mossman"
     },
     {
       "title": "Dare the Moon",
@@ -339,7 +339,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Darmon Meader/New York Voices"
+      "composer": "Darmon Meader"
     },
     {
       "title": "Dark Territory",
@@ -355,7 +355,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Chico Buarque/Gal Costa"
+      "composer": "Chico Buarque"
     },
     {
       "title": "Don't Let It Go",
@@ -371,7 +371,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Miles Davis/Chet Baker"
+      "composer": "Miles Davis"
     },
     {
       "title": "Dr Jackle",
@@ -379,7 +379,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Jackie McLean/Miles Davis"
+      "composer": "Jackie McLean"
     },
     {
       "title": "Dream On",
@@ -387,7 +387,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Christophe Wallemme/Prysm"
+      "composer": "Christophe Wallemme"
     },
     {
       "title": "Dreaming About My First Love",
@@ -403,7 +403,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Billy Childs/Steve Houghton"
+      "composer": "Billy Childs"
     },
     {
       "title": "Effendi",
@@ -435,7 +435,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Caetano Veloso/Gal Costa"
+      "composer": "Caetano Veloso"
     },
     {
       "title": "Ethel",
@@ -467,7 +467,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Victor Feldman/Stan Getz"
+      "composer": "Victor Feldman"
     },
     {
       "title": "Fantasy in D",
@@ -515,7 +515,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Michael Brecker/The Brecker Bros"
+      "composer": "Michael Brecker"
     },
     {
       "title": "Futuros Amantes",
@@ -523,7 +523,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Chico Buarque/Gal Costa"
+      "composer": "Chico Buarque"
     },
     {
       "title": "The Glide",
@@ -531,7 +531,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Ralph Towner/Oregon"
+      "composer": "Ralph Towner"
     },
     {
       "title": "The Great Chase",
@@ -563,7 +563,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Earl Zindars/Bill Evans"
+      "composer": "Earl Zindars"
     },
     {
       "title": "I Don't Wanna Be Kissed",
@@ -619,7 +619,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Ralph Towner/Andy Middleton"
+      "composer": "Ralph Towner"
     },
     {
       "title": "In a Hurry",
@@ -659,7 +659,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Jerry Bergonzi/Alex Riel"
+      "composer": "Jerry Bergonzi"
     },
     {
       "title": "It's Only Music",
@@ -715,7 +715,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Gerry Niewood/Rare Silk"
+      "composer": "Gerry Niewood"
     },
     {
       "title": "Keep It Moving",
@@ -731,7 +731,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Mark Levine/Tom Lellis"
+      "composer": "Mark Levine"
     },
     {
       "title": "Kinesphere",
@@ -771,7 +771,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Ary Barroso/Andy Narell"
+      "composer": "Ary Barroso"
     },
     {
       "title": "Les Grelots",
@@ -779,7 +779,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Eddy Louis/Michel Petrucciani"
+      "composer": "Eddy Louis"
     },
     {
       "title": "Light as a Feather",
@@ -795,7 +795,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Jackie McLean/Miles Davis"
+      "composer": "Jackie McLean"
     },
     {
       "title": "Liz-Anne",
@@ -811,7 +811,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Larry Gales/Jimmy Rowles"
+      "composer": "Larry Gales"
     },
     {
       "title": "The Long Goodbye",
@@ -931,7 +931,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Avi Leibovich/Jason Lindner"
+      "composer": "Avi Leibovich"
     },
     {
       "title": "Mr Softee",
@@ -971,7 +971,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Donald Fagen/Steely Dan"
+      "composer": "Donald Fagen"
     },
     {
       "title": "Never Say Goodbye",
@@ -1099,7 +1099,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Steve Masakowski/Astral Project"
+      "composer": "Steve Masakowski"
     },
     {
       "title": "Pass Presence",
@@ -1131,7 +1131,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Bob Mintzer/Yellowjackets"
+      "composer": "Bob Mintzer"
     },
     {
       "title": "Puerto Rico",
@@ -1203,7 +1203,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "John Coltrane/Conrad Herwig"
+      "composer": "John Coltrane"
     },
     {
       "title": "The Saxophone",
@@ -1259,7 +1259,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Scott Henderson/Tribal Tech"
+      "composer": "Scott Henderson"
     },
     {
       "title": "Silent Passion",
@@ -1283,7 +1283,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": ["waltz"],
-      "composer": "John Lewis/Bill Evans"
+      "composer": "John Lewis"
     },
     {
       "title": "Slings and Arrows",
@@ -1307,7 +1307,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Phil Markowitz/Bill Evans"
+      "composer": "Phil Markowitz"
     },
     {
       "title": "Sombras En la Noche",
@@ -1315,7 +1315,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Steve Masakowski/Astral Project"
+      "composer": "Steve Masakowski"
     },
     {
       "title": "The Sorcerer",
@@ -1331,7 +1331,7 @@
       "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Russ Ferrante/Yellowjackets"
+      "composer": "Russ Ferrante"
     },
     {
       "title": "Springsville",
@@ -1339,7 +1339,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Johnny Carisi/Miles Davis"
+      "composer": "Johnny Carisi"
     },
     {
       "title": "Stepping Stone",
@@ -1379,7 +1379,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Michael Gibbs/Stan Getz"
+      "composer": "Michael Gibbs"
     },
     {
       "title": "Swingin Till the Girls Come Home",
@@ -1387,7 +1387,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Oscar Pettiford/Lambert, Hendricks & Ross"
+      "composer": "Oscar Pettiford"
     },
     {
       "title": "Syeeda's Song Flute",
@@ -1411,7 +1411,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Tadd Dameron/Miles Davis"
+      "composer": "Tadd Dameron"
     },
     {
       "title": "Tail Wind",
@@ -1427,7 +1427,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Oregon/Ralph Towner"
+      "composer": "Ralph Towner"
     },
     {
       "title": "Tickle Toe",
@@ -1451,7 +1451,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Clifford Jordan/Cannonball Adderley"
+      "composer": "Clifford Jordan"
     },
     {
       "title": "Tribute",
@@ -1499,7 +1499,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Russ Ferrante/Yellowjackets"
+      "composer": "Russ Ferrante"
     },
     {
       "title": "The Two Lonely People",
@@ -1539,7 +1539,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Ricardo Pons/Ralph Irizarry"
+      "composer": "Ricardo Pons"
     },
     {
       "title": "Walkin' Up",
@@ -1571,7 +1571,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Tadd Dameron/Joe Lovano"
+      "composer": "Tadd Dameron"
     },
     {
       "title": "When Springtime Turns to Fall",
@@ -1603,7 +1603,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Stanley Clarke/Chick Corea"
+      "composer": "Stanley Clarke"
     },
     {
       "title": "Yardbird Suite",
@@ -1627,7 +1627,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Duke Pearson/Joe Henderson"
+      "composer": "Duke Pearson"
     },
     {
       "title": "APPENDIX I - Sample Drum Parts",

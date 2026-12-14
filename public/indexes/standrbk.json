@@ -1,7 +1,7 @@
 {
   "bookId": "book:standrbk",
   "title": "The Standards Real Book",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
   "igbBookCode": "standrbk",
   "entries": [
@@ -43,7 +43,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": ["waltz"],
-      "composer": "Fain & Hilliard/As played by Bill Evans"
+      "composer": "Fain & Hilliard"
     },
     {
       "title": "All About Ronnie",
@@ -75,7 +75,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": ["swing"],
-      "composer": "Cole Porter/As played by Bill Evans"
+      "composer": "Cole Porter"
     },
     {
       "title": "All The Way",
@@ -299,7 +299,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": ["swing"],
-      "composer": "Gershwin & Gershwin/As played by John Coltrane"
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Caught Up In The Rapture",
@@ -307,7 +307,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Glenn & Quander/As performed by Anita Baker"
+      "composer": "Glenn & Quander"
     },
     {
       "title": "Charade",
@@ -858,8 +858,7 @@
       "bookPage": 217,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Al Jarreau"
+      "tags": []
     },
     {
       "title": "I Will Wait For You",
@@ -1099,7 +1098,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Fain & Webster/As played by Keith Jarrett"
+      "composer": "Fain & Webster"
     },
     {
       "title": "Love Me Or Leave Me",
@@ -1114,8 +1113,7 @@
       "bookPage": 283,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Al Jarreau"
+      "tags": []
     },
     {
       "title": "Love Walked In",
@@ -1179,7 +1177,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "McDonald & Abrams/As performed by The Doobie Bros"
+      "composer": "McDonald & Abrams"
     },
     {
       "title": "Miss Otis Regrets",
@@ -1243,7 +1241,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Gershwin & Gershwin/As played by Bill Evans"
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Nancy (With The Laughing Face)",
@@ -1362,16 +1360,14 @@
       "bookPage": 349,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Brenda Russell"
+      "tags": []
     },
     {
       "title": "Pick Up The Pieces",
       "bookPage": 353,
       "pageCount": 4,
       "aliases": [],
-      "tags": ["funk"],
-      "composer": "As performed by Average White Band"
+      "tags": ["funk"]
     },
     {
       "title": "Please Don't Talk About Me When I'm Gone",
@@ -1394,8 +1390,7 @@
       "bookPage": 361,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by the Doobie Bros"
+      "tags": []
     },
     {
       "title": "Red Clay",
@@ -1442,8 +1437,7 @@
       "bookPage": 375,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Whitney Houston"
+      "tags": []
     },
     {
       "title": "Secret Love",
@@ -1523,7 +1517,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Leonard Bernstein/As played by Bill Evans"
+      "composer": "Leonard Bernstein"
     },
     {
       "title": "Somebody Loves Me",
@@ -1546,8 +1540,7 @@
       "bookPage": 401,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Bonnie Raitt"
+      "tags": []
     },
     {
       "title": "Sometimes I'm Happy",
@@ -1578,8 +1571,7 @@
       "bookPage": 411,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Sam & Dave"
+      "tags": []
     },
     {
       "title": "Stormy Weather",
@@ -1650,8 +1642,7 @@
       "bookPage": 431,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As played by Tom Scott"
+      "tags": []
     },
     {
       "title": "Sweet Georgia Brown",
@@ -1667,15 +1658,14 @@
       "pageCount": 2,
       "aliases": [],
       "tags": ["swing"],
-      "composer": "Paul Desmond/As played by Dave Brubeck"
+      "composer": "Paul Desmond"
     },
     {
       "title": "Takin' It To The Streets",
       "bookPage": 439,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As played by The Doobie Bros"
+      "tags": []
     },
     {
       "title": "Tea For Two",
@@ -1779,7 +1769,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Rosa Passos/As performed by Kenny Rankin"
+      "composer": "Rosa Passos"
     },
     {
       "title": "Thou Swell",
@@ -1794,8 +1784,7 @@
       "bookPage": 469,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Chaka Khan"
+      "tags": []
     },
     {
       "title": "Time After Time",
@@ -1907,7 +1896,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Donny Hathaway/As played by George Benson"
+      "composer": "Donny Hathaway"
     },
     {
       "title": "Walk On By",
@@ -1922,24 +1911,21 @@
       "bookPage": 503,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As played by Miles Davis"
+      "tags": []
     },
     {
       "title": "We're In This Love Together",
       "bookPage": 505,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Al Jarreau"
+      "tags": []
     },
     {
       "title": "What A Fool Believes",
       "bookPage": 509,
       "pageCount": 6,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by The Doobie Bros"
+      "tags": []
     },
     {
       "title": "What Am I Here For?",
@@ -1978,8 +1964,7 @@
       "bookPage": 523,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by Percy Sledge"
+      "tags": []
     },
     {
       "title": "When The World Was Young",

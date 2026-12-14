@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk4h",
   "title": "The Real Book — Volume IV",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
   "igbBookCode": "realbk4h",
   "entries": [
@@ -1618,7 +1618,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "McDonald & Abrams/As performed by The Doobie Bros"
+      "composer": "McDonald & Abrams"
     },
     {
       "title": "Miss Fine",
@@ -2003,8 +2003,7 @@
       "bookPage": 354,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by the Doobie Bros"
+      "tags": []
     },
     {
       "title": "Relaxin' at the Camarillo",
@@ -2746,8 +2745,7 @@
       "bookPage": 484,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "As performed by The Doobie Bros"
+      "tags": []
     },
     {
       "title": "What Are You Doing New Year's Eve?",

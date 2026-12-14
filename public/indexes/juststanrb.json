@@ -1,7 +1,7 @@
 {
   "bookId": "book:juststanrb",
   "title": "Just Standards Real Book",
-  "indexVersion": 3,
+  "indexVersion": 4,
   "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
   "igbBookCode": "juststanrb",
   "entries": [
@@ -1097,7 +1097,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Fain & Webster/As played by Keith Jarrett"
+      "composer": "Fain & Webster"
     },
     {
       "title": "Love Is Here to Stay",
