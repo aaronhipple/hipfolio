@@ -87,6 +87,21 @@
   --stage-card-bg: #11151c;
   --stage-card-border: #222d3d;
   --stage-cue-bg: rgba(56, 189, 248, 0.2);
+
+  /* Pointer-adaptive density tokens (touch/coarse defaults) */
+  --row-height: 52px;
+  --sidebar-item-height: 44px;
+  --control-height: 44px;
+  --row-pad-y: 8px;
+}
+
+@media (pointer: fine) and (hover: hover) {
+  :root {
+    --row-height: 38px;
+    --sidebar-item-height: 30px;
+    --control-height: 32px;
+    --row-pad-y: 4px;
+  }
 }
 
 /* Light / Daylight Mode */
