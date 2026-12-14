@@ -143,6 +143,15 @@
       "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
       "entryCount": 205,
       "igbBookCode": "ajrealbk"
+    },
+    {
+      "bookId": "book:realbk4h",
+      "title": "The Real Book — Volume IV",
+      "filename": "realbk4h.json",
+      "indexVersion": 1,
+      "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
+      "entryCount": 400,
+      "igbBookCode": "realbk4h"
     }
   ]
 }
