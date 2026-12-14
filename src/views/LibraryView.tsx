@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BookManagerModal } from '../components/BookManagerModal';
+import { DuplicateTriageModal } from '../components/DuplicateTriageModal';
 import {
   IconArrowLeftRight,
   IconBookOpen,
@@ -226,6 +227,7 @@ export function LibraryView() {
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
+  const [isDuplicateTriageOpen, setIsDuplicateTriageOpen] = useState(false);
   const [editingTarget, setEditingTarget] = useState<{
     songId: string | null;
     chartId: string | null;
@@ -1643,6 +1645,18 @@ export function LibraryView() {
         <div className={styles.sidebarFooter}>
           <button
             type="button"
+            data-testid="open-duplicate-triage-btn"
+            className={styles.sidebarNavBtn}
+            onClick={() => {
+              setIsDuplicateTriageOpen(true);
+              setIsDrawerOpen(false);
+            }}
+          >
+            <IconLayers size={16} className={styles.navIcon} />
+            <span>Duplicates</span>
+          </button>
+          <button
+            type="button"
             data-testid="nav-transfer-btn"
             className={styles.sidebarNavBtn}
             onClick={() => {
@@ -2202,6 +2216,12 @@ export function LibraryView() {
 
       {/* Book Manager Modal */}
       <BookManagerModal open={isBookManagerOpen} onClose={() => setIsBookManagerOpen(false)} />
+
+      {/* Duplicate Triage Modal */}
+      <DuplicateTriageModal
+        open={isDuplicateTriageOpen}
+        onClose={() => setIsDuplicateTriageOpen(false)}
+      />
 
       {/* Merge Songs Confirmation Modal */}
       {isMergeModalOpen && (

@@ -360,6 +360,10 @@
   &:active {
     transform: scale(0.98);
   }
+
+  @media (pointer: fine) and (hover: hover) {
+    min-height: var(--control-height);
+  }
 }
 
 /* Main Area */
