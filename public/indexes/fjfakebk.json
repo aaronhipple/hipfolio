@@ -1,7 +1,7 @@
 {
   "bookId": "book:fjfakebk",
   "title": "Firehouse Jazz Band Fake Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
   "igbBookCode": "fjfakebk",
   "entries": [
@@ -118,10 +118,10 @@
       "tags": []
     },
     {
-      "title": "Puttin' On the Ritz",
+      "title": "At the Jazz Band Ball",
       "bookPage": 29,
       "pageCount": 1,
-      "aliases": ["At the Jazz Band Ball"],
+      "aliases": [],
       "tags": []
     },
     {
