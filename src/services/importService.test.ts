@@ -20,60 +20,100 @@ describe('importService', () => {
     blobStore = new IdbBlobStore(testDb);
   });
 
-  it('imports set-dec-2026_flat.igbset with PDF normalization and deduplication', async () => {
-    const fixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
-    const igbsetText = fs.readFileSync(fixturePath, 'utf-8');
-
-    const pdfBytes = new Uint8Array([10, 20, 30, 40]);
-    // The fixture has pdfFilename: "set_dec 2026.pdf"
-    const pdfFiles = [{ name: 'set_dec 2026.pdf', bytes: pdfBytes }];
-
-    const result = await importIgbsetWithPdfs({
-      igbsetText,
-      igbsetFilename: 'set-dec-2026_flat.igbset',
-      pdfFiles,
+  it('imports synthetic .igbset with PDF normalization, song grouping, and deduplication', async () => {
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<array>
+  <string>1~70~gig_set 2026.pdf~2263~0~0~1~  Pensativa||DAus Book 22</string>
+  <string>2~70~gig_set 2026.pdf~335~0~0~2~Along Came Betty</string>
+  <string>4~70~gig_set 2026.pdf~60~0~0~1~Pensativa</string>
+</array>
+</plist>`;
+    const pdfBytes = new Uint8Array([1, 2, 3, 4]);
+    const res1 = await importIgbsetWithPdfs({
+      igbsetText: sampleXml,
+      igbsetFilename: 'gig-set.igbset',
+      pdfFiles: [{ name: 'gig-set-2026.pdf', bytes: pdfBytes }],
       projectId: 'proj-1',
       db: testDb,
       blobStore,
-      getPageCount: async () => 31,
+      getPageCount: async () => 4,
     });
+    expect(res1.setlist.items).toHaveLength(3);
+    expect(res1.importedPdfs).toBe(1);
+    expect(res1.createdCharts).toBe(3);
+    expect(res1.createdSongs).toBe(2); // Pensativa grouped into 1 canonical Song
 
-    expect(result.setlist.items).toHaveLength(29);
-    expect(result.importedPdfs).toBe(1);
-    expect(result.reusedPdfs).toBe(0);
-    expect(result.createdCharts).toBe(29);
-
-    const totalChartsBeforeReimport = (await testDb.charts.toArray()).length;
-
-    // Re-import the same PDF bytes with a normalized filename variant to test reuse
-    const result2 = await importIgbsetWithPdfs({
-      igbsetText,
-      igbsetFilename: 'set-dec-2026_flat.igbset',
-      pdfFiles: [{ name: 'set-dec-2026.pdf', bytes: pdfBytes }],
+    const res2 = await importIgbsetWithPdfs({
+      igbsetText: sampleXml,
+      igbsetFilename: 'gig-set.igbset',
+      pdfFiles: [{ name: 'gig_set 2026.pdf', bytes: pdfBytes }],
       projectId: 'proj-1',
       db: testDb,
       blobStore,
-      getPageCount: async () => 31,
+      getPageCount: async () => 4,
     });
-
-    expect(result2.importedPdfs).toBe(0);
-    expect(result2.reusedPdfs).toBe(1);
-    expect(result2.createdCharts).toBe(0); // Reuses existing charts without duplicates!
-
-    const totalChartsAfterReimport = (await testDb.charts.toArray()).length;
-    expect(totalChartsAfterReimport).toBe(totalChartsBeforeReimport);
-
-    // Verify Pensativa grouping into 1 Song with multiple charts
-    const songs = await testDb.songs.toArray();
-    const pensativaSong = songs.find((s) => s.title.toLowerCase() === 'pensativa');
-    expect(pensativaSong).toBeDefined();
-
-    const charts = await testDb.charts
-      .where('songId')
-      .equals(pensativaSong?.id ?? '')
-      .toArray();
-    expect(charts.length).toBeGreaterThanOrEqual(2);
+    expect(res2.reusedPdfs).toBe(1);
+    expect(res2.createdCharts).toBe(0);
   });
+
+  const realFixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
+  it.skipIf(!fs.existsSync(realFixturePath))(
+    'imports set-dec-2026_flat.igbset with PDF normalization and deduplication',
+    async () => {
+      const igbsetText = fs.readFileSync(realFixturePath, 'utf-8');
+
+      const pdfBytes = new Uint8Array([10, 20, 30, 40]);
+      // The fixture has pdfFilename: "set_dec 2026.pdf"
+      const pdfFiles = [{ name: 'set_dec 2026.pdf', bytes: pdfBytes }];
+
+      const result = await importIgbsetWithPdfs({
+        igbsetText,
+        igbsetFilename: 'set-dec-2026_flat.igbset',
+        pdfFiles,
+        projectId: 'proj-1',
+        db: testDb,
+        blobStore,
+        getPageCount: async () => 31,
+      });
+
+      expect(result.setlist.items).toHaveLength(29);
+      expect(result.importedPdfs).toBe(1);
+      expect(result.reusedPdfs).toBe(0);
+      expect(result.createdCharts).toBe(29);
+
+      const totalChartsBeforeReimport = (await testDb.charts.toArray()).length;
+
+      // Re-import the same PDF bytes with a normalized filename variant to test reuse
+      const result2 = await importIgbsetWithPdfs({
+        igbsetText,
+        igbsetFilename: 'set-dec-2026_flat.igbset',
+        pdfFiles: [{ name: 'set-dec-2026.pdf', bytes: pdfBytes }],
+        projectId: 'proj-1',
+        db: testDb,
+        blobStore,
+        getPageCount: async () => 31,
+      });
+
+      expect(result2.importedPdfs).toBe(0);
+      expect(result2.reusedPdfs).toBe(1);
+      expect(result2.createdCharts).toBe(0); // Reuses existing charts without duplicates!
+
+      const totalChartsAfterReimport = (await testDb.charts.toArray()).length;
+      expect(totalChartsAfterReimport).toBe(totalChartsBeforeReimport);
+
+      // Verify Pensativa grouping into 1 Song with multiple charts
+      const songs = await testDb.songs.toArray();
+      const pensativaSong = songs.find((s) => s.title.toLowerCase() === 'pensativa');
+      expect(pensativaSong).toBeDefined();
+
+      const charts = await testDb.charts
+        .where('songId')
+        .equals(pensativaSong?.id ?? '')
+        .toArray();
+      expect(charts.length).toBeGreaterThanOrEqual(2);
+    },
+  );
 
   it('handles project book import lifecycle: unchanged, updated, replace, and stale', async () => {
     const projectId = 'proj-book-1';

@@ -5,9 +5,32 @@ import { parseIgbset } from './igbsetParser';
 
 describe('igbsetParser', () => {
   const fixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
-  const fixtureContent = fs.readFileSync(fixturePath, 'utf-8');
+  const hasFixture = fs.existsSync(fixturePath);
 
-  it('parses real fixture set-dec-2026_flat.igbset correctly', () => {
+  it('parses synthetic .igbset XML with subtitles, multi-page entries, and XML entities', () => {
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<array>
+  <string>1~70~gig_set.pdf~2263~0~0~1~  Pensativa||DAus Book 22</string>
+  <string>2~70~gig_set.pdf~2263~0~0~1~  Question &amp; Answer</string>
+  <string>3~70~gig_set.pdf~335~0~0~2~Along Came Betty</string>
+</array>
+</plist>`;
+    const entries = parseIgbset(sampleXml);
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toMatchObject({
+      startPage: 1,
+      pageCount: 1,
+      pdfFilename: 'gig_set.pdf',
+      title: 'Pensativa',
+      subtitle: 'DAus Book 22',
+    });
+    expect(entries[1].title).toBe('Question & Answer');
+    expect(entries[2]).toMatchObject({ startPage: 3, pageCount: 2, title: 'Along Came Betty' });
+  });
+
+  it.skipIf(!hasFixture)('parses real fixture set-dec-2026_flat.igbset correctly', () => {
+    const fixtureContent = fs.readFileSync(fixturePath, 'utf-8');
     const entries = parseIgbset(fixtureContent);
 
     expect(entries).toHaveLength(29);
