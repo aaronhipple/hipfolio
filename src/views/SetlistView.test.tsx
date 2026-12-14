@@ -131,4 +131,35 @@ describe('SetlistView - Ephemeral Project Prioritization', () => {
     );
     expect(chartTitles).toEqual(['Autumn Leaves', 'Blue Bossa']);
   });
+
+  it('does not render notes input fields on setlist chart items or placeholder items', () => {
+    const setlistWithItems: Setlist = {
+      id: 'setlist-1',
+      name: 'Saturday Night Gig',
+      items: [
+        {
+          id: 'item-1',
+          kind: 'chart',
+          chartId: 'chart-1',
+          note: 'Existing chart note',
+        },
+        {
+          id: 'item-2',
+          kind: 'placeholder',
+          title: 'Break / Drum Solo',
+          note: 'Existing placeholder note',
+        },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithItems];
+
+    render(<SetlistView />, container);
+
+    const stageNoteInputs = container.querySelectorAll(
+      'input[aria-label="Stage note"], input[aria-label="Placeholder stage note"]',
+    );
+    expect(stageNoteInputs.length).toBe(0);
+    expect(container.querySelector('input[placeholder*="Stage note"]')).toBeNull();
+  });
 });

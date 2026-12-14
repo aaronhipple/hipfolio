@@ -86,32 +86,13 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     expect(headerTitle?.textContent).toBe('HipFolio');
   });
 
-  it('filters library using Public Domain (US) filter pill', async () => {
+  it('does not render Public Domain (US) filter button, but retains PD badge for public domain songs', () => {
     render(<LibraryView />, container);
 
-    // Initially both songs are visible
+    expect(container.querySelector('[data-testid="pd-filter-btn"]')).toBeNull();
     expect(container.textContent).toContain('Public Domain Tune');
     expect(container.textContent).toContain('Modern Copyrighted Tune');
-
-    const pdFilterBtn = container.querySelector(
-      '[data-testid="pd-filter-btn"]',
-    ) as HTMLButtonElement;
-    expect(pdFilterBtn).not.toBeNull();
-
-    // Click filter
-    pdFilterBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
-
-    // Only PD song should be visible
-    expect(container.textContent).toContain('Public Domain Tune');
-    expect(container.textContent).not.toContain('Modern Copyrighted Tune');
-
-    // Click again to toggle off
-    pdFilterBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
-
-    expect(container.textContent).toContain('Public Domain Tune');
-    expect(container.textContent).toContain('Modern Copyrighted Tune');
+    expect(container.querySelector('[title="Public Domain (US)"]')).not.toBeNull();
   });
 
   it('opens MetadataModal when clicking edit (✎) button on a song row', async () => {

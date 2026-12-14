@@ -38,7 +38,6 @@ interface SongGroup {
 
 export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState('');
-  const [isPdOnly, setIsPdOnly] = useState(false);
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -136,11 +135,6 @@ export function LibraryView() {
     for (const chart of charts) {
       if (!matchesQuery(chart)) continue;
 
-      const song = songMap.get(chart.songId);
-      if (isPdOnly && (!song || !isPublicDomainUS(song))) {
-        continue;
-      }
-
       const effectiveProjectIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
       const inCurrentProject = currentProjectId
         ? effectiveProjectIds.includes(currentProjectId)
@@ -185,7 +179,7 @@ export function LibraryView() {
       otherGroups: groupCharts(otherList),
       totalMainChartCount: mainList.length,
     };
-  }, [charts, currentProjectId, scopeMode, q, pdfFiles, books, matchesQuery, songMap, isPdOnly]);
+  }, [charts, currentProjectId, scopeMode, q, pdfFiles, books, matchesQuery, songMap]);
 
   // Bulk actions handlers
   const handleToggleSelectChart = (chartId: string) => {
@@ -835,17 +829,6 @@ export function LibraryView() {
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
           </div>
-
-          <button
-            type="button"
-            data-testid="pd-filter-btn"
-            className={`${styles.filterPill} ${isPdOnly ? styles.filterPillActive : ''}`}
-            onClick={() => setIsPdOnly((v) => !v)}
-            aria-pressed={isPdOnly}
-            title="Filter Public Domain (US) songs"
-          >
-            Public Domain (US)
-          </button>
 
           {currentProjectId !== null && (
             <div className={styles.scopeToggle}>

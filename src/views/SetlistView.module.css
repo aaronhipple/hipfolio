@@ -552,22 +552,6 @@
   border-radius: var(--radius-xs);
 }
 
-.noteInput {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  padding: var(--space-1) var(--space-2);
-  width: 100%;
-
-  &:focus {
-    outline: none;
-    border-color: var(--accent-primary);
-    color: var(--text-primary);
-  }
-}
-
 /* Placeholder styling */
 .placeholderRow {
   background-color: var(--stage-card-bg);

@@ -636,18 +636,6 @@ export function SetlistView() {
                             </span>
                           )}
                         </div>
-                        <input
-                          type="text"
-                          className={styles.noteInput}
-                          value={item.note ?? ''}
-                          placeholder="Stage note (e.g. Bass intro, skip solo 2)"
-                          onChange={(e) =>
-                            handleUpdateItem(idx, {
-                              note: e.currentTarget.value || undefined,
-                            })
-                          }
-                          aria-label="Stage note"
-                        />
                       </div>
                     )}
 
@@ -690,18 +678,6 @@ export function SetlistView() {
                               })
                             }
                             aria-label="Placeholder tempo"
-                          />
-                          <input
-                            type="text"
-                            className={styles.placeholderInput}
-                            value={item.note ?? ''}
-                            placeholder="Stage note"
-                            onChange={(e) =>
-                              handleUpdateItem(idx, {
-                                note: e.currentTarget.value || undefined,
-                              })
-                            }
-                            aria-label="Placeholder stage note"
                           />
                         </div>
                       </div>
