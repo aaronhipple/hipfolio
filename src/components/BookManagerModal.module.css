@@ -408,6 +408,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .unmatchedCardHeader {
@@ -457,11 +459,16 @@
 
 .unmatchedActionsGrid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+  min-width: 0;
 
-  @media (min-width: 680px) {
-    grid-template-columns: repeat(3, 1fr);
+  @media (min-width: 600px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    & > :first-child {
+      grid-column: 1 / -1;
+    }
   }
 }
 
@@ -473,6 +480,7 @@
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
+  min-width: 0;
 }
 
 .unmatchedActionHeader {
@@ -509,6 +517,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
+
+  & select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
 }
 
 .feedbackError {
