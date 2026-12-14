@@ -260,6 +260,31 @@ export function LibraryView() {
     setShowMissing(false);
   }, [currentBookId]);
 
+  const prevSelectionScopeRef = useRef<{ projectId: string | null; bookId: string | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    const prev = prevSelectionScopeRef.current;
+    prevSelectionScopeRef.current = { projectId: currentProjectId, bookId: currentBookId };
+    if (prev === null) return;
+    if (prev.projectId !== currentProjectId || prev.bookId !== currentBookId) {
+      setSelectedChartIds(new Set());
+    }
+  }, [currentProjectId, currentBookId]);
+
+  const openMetadataModal = useCallback(
+    (target: { songId: string | null; chartId: string | null }) => {
+      setSelectedChartIds(new Set());
+      setEditingTarget(target);
+    },
+    [],
+  );
+
+  const closeMetadataModal = useCallback(() => {
+    setSelectedChartIds(new Set());
+    setEditingTarget(null);
+  }, []);
+
   const activeBookPdf = selectedBook ? (activeBookPdfByBookId.get(selectedBook.id) ?? null) : null;
 
   const activeBookMissingPages = useMemo(() => {
@@ -610,6 +635,29 @@ export function LibraryView() {
     setIsMergeModalOpen(false);
   };
 
+  const handleRemoveSongFromMerge = (songIdToRemove: string) => {
+    if (isMerging) return;
+    const chartIdsToRemove = new Set(
+      charts.filter((c) => c.songId === songIdToRemove).map((c) => c.id),
+    );
+    setSelectedChartIds((prev) => {
+      const next = new Set(prev);
+      for (const cid of chartIdsToRemove) {
+        next.delete(cid);
+      }
+      return next;
+    });
+
+    const remainingSongs = selectedSongsForMerge.filter((s) => s.id !== songIdToRemove);
+    if (remainingSongs.length < 2) {
+      setIsMergeModalOpen(false);
+    } else if (mergeTargetSongId === songIdToRemove) {
+      const nextTarget = pickBestTargetSong(remainingSongs);
+      setMergeTargetSongId(nextTarget.id);
+      setMergeCanonicalTitle(nextTarget.title);
+    }
+  };
+
   const handleConfirmMerge = async () => {
     if (isMerging || selectedSongsForMerge.length < 2) return;
     const trimmedTitle = mergeCanonicalTitle.trim();
@@ -876,7 +924,7 @@ export function LibraryView() {
                   type="button"
                   data-testid="song-edit-btn"
                   className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                  onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+                  onClick={() => openMetadataModal({ songId: group.song.id, chartId: chart.id })}
                   title="Edit Song & Edition"
                   aria-label={`Edit metadata for ${group.song.title}`}
                 >
@@ -958,7 +1006,7 @@ export function LibraryView() {
               type="button"
               data-testid="song-edit-btn"
               className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-              onClick={() => setEditingTarget({ songId: group.song.id, chartId: null })}
+              onClick={() => openMetadataModal({ songId: group.song.id, chartId: null })}
               title="Edit Song Metadata"
               aria-label={`Edit metadata for ${group.song.title}`}
             >
@@ -1077,7 +1125,7 @@ export function LibraryView() {
                 type="button"
                 data-testid="chart-edit-btn"
                 className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+                onClick={() => openMetadataModal({ songId: group.song.id, chartId: chart.id })}
                 title="Edit Edition Metadata"
                 aria-label={`Edit metadata for ${editionTitle}`}
               >
@@ -1842,7 +1890,7 @@ export function LibraryView() {
         open={editingTarget !== null}
         songId={editingTarget?.songId ?? null}
         chartId={editingTarget?.chartId ?? null}
-        onClose={() => setEditingTarget(null)}
+        onClose={closeMetadataModal}
       />
 
       {/* Book Manager Modal */}
@@ -1880,8 +1928,8 @@ export function LibraryView() {
 
             <div className={styles.mergeBody}>
               <p className={styles.mergeDescription}>
-                Combine these songs into one canonical song. All editions and setlist references
-                will be preserved.
+                Merging {selectedSongsForMerge.length} songs into one canonical song. All editions
+                and setlist references will be preserved.
               </p>
 
               <div className={styles.mergeSongList} role="radiogroup" aria-label="Songs to merge">
@@ -1897,22 +1945,34 @@ export function LibraryView() {
                     .join(' · ');
 
                   return (
-                    <button
-                      key={song.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isTarget}
-                      className={`${styles.mergeSongOption} ${
-                        isTarget ? styles.mergeSongOptionSelected : ''
-                      }`}
-                      onClick={() => {
-                        setMergeTargetSongId(song.id);
-                        setMergeCanonicalTitle(song.title);
-                      }}
-                    >
-                      <span className={styles.mergeSongOptionTitle}>{song.title}</span>
-                      {details && <span className={styles.mergeSongOptionMeta}>{details}</span>}
-                    </button>
+                    <div key={song.id} className={styles.mergeSongRow}>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isTarget}
+                        className={`${styles.mergeSongOption} ${
+                          isTarget ? styles.mergeSongOptionSelected : ''
+                        }`}
+                        onClick={() => {
+                          setMergeTargetSongId(song.id);
+                          setMergeCanonicalTitle(song.title);
+                        }}
+                      >
+                        <span className={styles.mergeSongOptionTitle}>{song.title}</span>
+                        {details && <span className={styles.mergeSongOptionMeta}>{details}</span>}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="merge-remove-song-btn"
+                        className={styles.mergeRemoveBtn}
+                        onClick={() => handleRemoveSongFromMerge(song.id)}
+                        disabled={isMerging}
+                        aria-label={`Remove ${song.title} from merge`}
+                        title={`Remove ${song.title} from merge`}
+                      >
+                        ×
+                      </button>
+                    </div>
                   );
                 })}
               </div>

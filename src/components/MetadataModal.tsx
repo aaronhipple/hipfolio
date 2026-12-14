@@ -62,24 +62,25 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
   // UI state
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSplitExpanded, setIsSplitExpanded] = useState(false);
+  const [splitTitle, setSplitTitle] = useState(currentChart?.label ?? '');
 
   const parsedKey = chartKey.trim() ? parseMusicalKey(chartKey.trim()) : null;
   const hasKeyInput = chartKey.trim().length > 0;
   const canSplitChart = Boolean(chartId && currentChart && songCharts.length >= 2);
 
-  const handleSplitChart = async () => {
+  const handleConfirmSplitChart = async () => {
     if (!chartId || !currentChart) return;
-    const initialTitle = currentChart.label || currentSong?.title || 'Split Song';
-    const promptFn = typeof window !== 'undefined' ? window.prompt : undefined;
-    const newTitle = promptFn
-      ? promptFn('Enter title for the new song created from this edition:', initialTitle)
-      : null;
-    if (!newTitle?.trim()) return;
+    const trimmed = splitTitle.trim();
+    if (!trimmed) {
+      setError('New song title cannot be empty');
+      return;
+    }
 
     try {
       setIsSaving(true);
       setError(null);
-      await splitChartToNewSong(chartId, newTitle.trim());
+      await splitChartToNewSong(chartId, trimmed);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to split chart to new song');
@@ -342,22 +343,73 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
                   />
                 </div>
               </div>
+            </section>
+          )}
 
-              {canSplitChart && (
-                <div className={styles.splitActionContainer}>
-                  <button
-                    type="button"
-                    data-testid="split-chart-btn"
-                    className={styles.splitButton}
-                    onClick={handleSplitChart}
-                    disabled={isSaving}
-                  >
-                    ✂ Split Chart to Separate Song
-                  </button>
-                  <span className={styles.hint}>
-                    This song has {songCharts.length} editions. You can move this edition into its
-                    own standalone song.
-                  </span>
+          {/* Split Out of This Song Section (when chart belongs to a multi-chart song) */}
+          {canSplitChart && currentChart && (
+            <section className={styles.splitSection} data-testid="split-chart-section">
+              <h3 className={styles.sectionTitle}>Split Out of This Song</h3>
+              <span className={styles.hint}>
+                This song has {songCharts.length} editions. Move this edition into its own separate
+                song.
+              </span>
+
+              {!isSplitExpanded ? (
+                <button
+                  type="button"
+                  data-testid="split-chart-btn"
+                  className={styles.splitButton}
+                  onClick={() => {
+                    setSplitTitle(currentChart.label || '');
+                    setIsSplitExpanded(true);
+                  }}
+                  disabled={isSaving}
+                >
+                  ✂ Split into Separate Song
+                </button>
+              ) : (
+                <div className={styles.splitInlineBox}>
+                  <div className={styles.field}>
+                    <label htmlFor="meta-split-title" className={styles.label}>
+                      New Song Title
+                    </label>
+                    <input
+                      id="meta-split-title"
+                      data-testid="split-chart-title-input"
+                      type="text"
+                      className={styles.input}
+                      placeholder="Enter new song title..."
+                      value={splitTitle}
+                      onInput={(e) => setSplitTitle((e.target as HTMLInputElement).value)}
+                      onChange={(e) => setSplitTitle((e.target as HTMLInputElement).value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleConfirmSplitChart();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className={styles.splitInlineActions}>
+                    <button
+                      type="button"
+                      className={styles.splitCancelBtn}
+                      onClick={() => setIsSplitExpanded(false)}
+                      disabled={isSaving}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="split-chart-confirm-btn"
+                      className={styles.splitConfirmBtn}
+                      onClick={() => void handleConfirmSplitChart()}
+                      disabled={isSaving || !splitTitle.trim()}
+                    >
+                      Split Song
+                    </button>
+                  </div>
                 </div>
               )}
             </section>

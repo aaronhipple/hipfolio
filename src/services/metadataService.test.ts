@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { createDb, type HipFolioDb } from '../storage/db';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { chartsSignal, songsSignal } from '../state/appState';
+import { createDb, db as defaultDb, type HipFolioDb } from '../storage/db';
 import {
   isPublicDomainUS,
   mergeSongs,
@@ -279,38 +280,74 @@ describe('metadataService', () => {
   });
 
   describe('splitChartToNewSong', () => {
-    it('creates a new song with trimmed newTitle and re-assigns chartId to new song', async () => {
-      const oldSongId = 'old-song';
-      const chartId = 'chart-1';
+    afterEach(async () => {
+      await defaultDb.songs.clear();
+      await defaultDb.charts.clear();
+      songsSignal.value = [];
+      chartsSignal.value = [];
+    });
 
-      await db.songs.put({
+    it('creates a new song, moves only the target chart while leaving sibling charts on the original song, and updates signals', async () => {
+      const oldSongId = 'old-song';
+      const targetChartId = 'chart-1';
+      const siblingChartId = 'chart-2';
+      const now = Date.now();
+
+      const originalSong = {
         id: oldSongId,
         title: 'Medley',
         normalizedTitle: 'medley',
         aliases: [],
         tags: [],
-        updatedAt: Date.now(),
-      });
+        updatedAt: now,
+      };
 
-      await db.charts.put({
-        id: chartId,
+      const targetChart = {
+        id: targetChartId,
         songId: oldSongId,
         bookId: 'book-1',
+        label: 'Giant Steps',
         pageCount: 2,
         supersededPdfHashes: [],
         projectIds: [],
         tags: [],
-        updatedAt: Date.now(),
-      });
+        updatedAt: now,
+      };
 
-      const splitResult = await splitChartToNewSong(chartId, '  Giant Steps  ', db);
+      const siblingChart = {
+        id: siblingChartId,
+        songId: oldSongId,
+        bookId: 'book-2',
+        label: 'Naima',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: now,
+      };
 
-      expect(splitResult.song.title).toBe('Giant Steps');
-      expect(splitResult.song.normalizedTitle).toBe('giant steps');
-      expect(splitResult.chart.songId).toBe(splitResult.song.id);
+      await defaultDb.songs.put(originalSong);
+      await defaultDb.charts.bulkPut([targetChart, siblingChart]);
+      songsSignal.value = [originalSong];
+      chartsSignal.value = [targetChart, siblingChart];
 
-      const chartInDb = await db.charts.get(chartId);
-      expect(chartInDb?.songId).toBe(splitResult.song.id);
+      const { newSong, updatedChart } = await splitChartToNewSong(targetChartId, '  Giant Steps  ');
+
+      expect(newSong.title).toBe('Giant Steps');
+      expect(newSong.normalizedTitle).toBe('giant steps');
+      expect(newSong.id).not.toBe(oldSongId);
+      expect(updatedChart.id).toBe(targetChartId);
+      expect(updatedChart.songId).toBe(newSong.id);
+
+      // Verify DB state: target chart moved, sibling chart stayed on original song
+      expect(await defaultDb.songs.get(newSong.id)).toMatchObject({ title: 'Giant Steps' });
+      expect((await defaultDb.charts.get(targetChartId))?.songId).toBe(newSong.id);
+      expect((await defaultDb.charts.get(siblingChartId))?.songId).toBe(oldSongId);
+
+      // Verify in-memory signals patched in place
+      expect(songsSignal.value.map((s) => s.id)).toEqual([oldSongId, newSong.id]);
+      expect(chartsSignal.value.find((c) => c.id === targetChartId)?.songId).toBe(newSong.id);
+      expect(chartsSignal.value.find((c) => c.id === siblingChartId)?.songId).toBe(oldSongId);
     });
   });
 });

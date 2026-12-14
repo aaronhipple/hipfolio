@@ -179,8 +179,7 @@ describe('MetadataModal', () => {
   it('calls splitChartToNewSong when Split Chart is clicked and confirmed', async () => {
     const splitSpy = vi
       .spyOn(metadataService, 'splitChartToNewSong')
-      .mockResolvedValue({ song: mockSong, chart: mockChart1 });
-    window.prompt = vi.fn().mockReturnValue('Autumn Leaves - Bb Edition');
+      .mockResolvedValue({ newSong: mockSong, updatedChart: mockChart1 });
     const onClose = vi.fn();
 
     render(
@@ -192,6 +191,25 @@ describe('MetadataModal', () => {
       '[data-testid="split-chart-btn"]',
     ) as HTMLButtonElement;
     splitBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="split-chart-title-input"]')).not.toBeNull();
+    });
+
+    const splitInput = container.querySelector(
+      '[data-testid="split-chart-title-input"]',
+    ) as HTMLInputElement;
+    expect(splitInput.value).toBe('Real Book 1 (C)');
+
+    splitInput.value = 'Autumn Leaves - Bb Edition';
+    splitInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    const confirmBtn = container.querySelector(
+      '[data-testid="split-chart-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
 
     await vi.waitFor(() => {
       expect(splitSpy).toHaveBeenCalledWith('chart-1', 'Autumn Leaves - Bb Edition');

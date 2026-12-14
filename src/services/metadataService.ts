@@ -344,20 +344,20 @@ export async function mergeSongs(
 }
 
 /**
- * Atomically creates a new `Song` with `newTitle` and re-assigns `chartId` to the new `song.id`.
+ * Atomically creates a new `Song` with `newSongTitle` and re-assigns `chartId` to the new `Song`.
  */
 export async function splitChartToNewSong(
   chartId: string,
-  newTitle: string,
+  newSongTitle: string,
   targetDb: HipFolioDb = db,
-): Promise<{ song: Song; chart: Chart }> {
-  return await targetDb.transaction('rw', [targetDb.songs, targetDb.charts], async () => {
+): Promise<{ newSong: Song; updatedChart: Chart }> {
+  const result = await targetDb.transaction('rw', [targetDb.songs, targetDb.charts], async () => {
     const chart = await targetDb.charts.get(chartId);
     if (!chart) {
       throw new Error(`Chart not found: ${chartId}`);
     }
 
-    const trimmedTitle = newTitle.trim();
+    const trimmedTitle = newSongTitle.trim();
     if (!trimmedTitle) {
       throw new Error('Song title cannot be empty');
     }
@@ -385,8 +385,19 @@ export async function splitChartToNewSong(
     await putChart(validatedChart, targetDb);
 
     return {
-      song: validatedSong,
-      chart: validatedChart,
+      newSong: validatedSong,
+      updatedChart: validatedChart,
     };
   });
+
+  if (targetDb === db) {
+    batch(() => {
+      songsSignal.value = [...songsSignal.value, result.newSong];
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === result.updatedChart.id ? result.updatedChart : c,
+      );
+    });
+  }
+
+  return result;
 }
