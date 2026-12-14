@@ -1,4 +1,5 @@
 import { db as defaultDb, type HipFolioDb } from './db';
+import type { OpfsWorkerResponse, OpfsWorkerWriteRequest } from './opfsWorker';
 
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array): Promise<void>;
@@ -24,14 +25,14 @@ export async function isOpfsSupported(): Promise<boolean> {
       }
       const root = await navigator.storage.getDirectory();
       const testFile = await root.getFileHandle('__opfs_probe__', { create: true });
-      if (typeof testFile.createWritable !== 'function') {
+      if (typeof testFile.createWritable === 'function') {
+        const writable = await testFile.createWritable();
+        await writable.close();
         await root.removeEntry('__opfs_probe__').catch(() => {});
-        return false;
+        return true;
       }
-      const writable = await testFile.createWritable();
-      await writable.close();
       await root.removeEntry('__opfs_probe__').catch(() => {});
-      return true;
+      return typeof Worker === 'function';
     } catch {
       return false;
     }
@@ -41,6 +42,13 @@ export async function isOpfsSupported(): Promise<boolean> {
 
 export class OpfsBlobStore implements BlobStore {
   private dirPromise: Promise<FileSystemDirectoryHandle> | null = null;
+  private useWorkerWriter = false;
+  private worker: Worker | null = null;
+  private nextRequestId = 1;
+  private pendingRequests = new Map<
+    number,
+    { resolve: () => void; reject: (err: Error) => void }
+  >();
 
   private async getBlobsDir(): Promise<FileSystemDirectoryHandle> {
     if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
@@ -55,12 +63,78 @@ export class OpfsBlobStore implements BlobStore {
     return this.dirPromise;
   }
 
+  private getWorker(): Worker {
+    if (typeof Worker !== 'function') {
+      throw new Error('FileSystemFileHandle.createWritable and Web Workers are not supported');
+    }
+    if (!this.worker) {
+      const worker = new Worker(new URL('./opfsWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = (event: MessageEvent<OpfsWorkerResponse>) => {
+        const { id } = event.data;
+        const pending = this.pendingRequests.get(id);
+        if (!pending) {
+          return;
+        }
+        this.pendingRequests.delete(id);
+        if (event.data.ok) {
+          pending.resolve();
+        } else {
+          pending.reject(new Error(event.data.error));
+        }
+      };
+      worker.onerror = (event: ErrorEvent) => {
+        const error = new Error(event.message || 'OPFS worker error');
+        for (const pending of this.pendingRequests.values()) {
+          pending.reject(error);
+        }
+        this.pendingRequests.clear();
+        worker.terminate();
+        if (this.worker === worker) {
+          this.worker = null;
+        }
+      };
+      this.worker = worker;
+    }
+    return this.worker;
+  }
+
+  private writeViaWorker(hash: string, buffer: ArrayBuffer): Promise<void> {
+    const worker = this.getWorker();
+    const id = this.nextRequestId++;
+    return new Promise<void>((resolve, reject) => {
+      this.pendingRequests.set(id, { resolve, reject });
+      const request: OpfsWorkerWriteRequest = { id, hash, buffer };
+      try {
+        worker.postMessage(request, [buffer]);
+      } catch (err) {
+        this.pendingRequests.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
   async put(hash: string, bytes: Uint8Array): Promise<void> {
+    if (this.useWorkerWriter) {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      await this.writeViaWorker(hash, copy.buffer);
+      return;
+    }
     const dir = await this.getBlobsDir();
     const fileHandle = await dir.getFileHandle(hash, { create: true });
     if (typeof fileHandle.createWritable !== 'function') {
-      await dir.removeEntry(hash).catch(() => {});
-      throw new Error('FileSystemFileHandle.createWritable is not supported');
+      this.useWorkerWriter = true;
+      try {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        await this.writeViaWorker(hash, copy.buffer);
+        return;
+      } catch (err) {
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
     }
     let writable: FileSystemWritableFileStream;
     try {
@@ -80,11 +154,23 @@ export class OpfsBlobStore implements BlobStore {
   }
 
   async putBlob(hash: string, blob: Blob): Promise<void> {
+    if (this.useWorkerWriter) {
+      const buffer = await blob.arrayBuffer();
+      await this.writeViaWorker(hash, buffer);
+      return;
+    }
     const dir = await this.getBlobsDir();
     const fileHandle = await dir.getFileHandle(hash, { create: true });
     if (typeof fileHandle.createWritable !== 'function') {
-      await dir.removeEntry(hash).catch(() => {});
-      throw new Error('FileSystemFileHandle.createWritable is not supported');
+      this.useWorkerWriter = true;
+      try {
+        const buffer = await blob.arrayBuffer();
+        await this.writeViaWorker(hash, buffer);
+        return;
+      } catch (err) {
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
     }
     let writable: FileSystemWritableFileStream;
     try {

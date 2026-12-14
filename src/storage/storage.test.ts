@@ -397,6 +397,72 @@ describe('storage & database', () => {
         });
       }
     });
+
+    it('routes put and putBlob through the OPFS worker when createWritable is unavailable (iPadOS Safari)', async () => {
+      const writtenByWorker = new Map<string, Uint8Array>();
+
+      class MockWorker {
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        onerror: ((event: ErrorEvent) => void) | null = null;
+
+        postMessage(data: { id: number; hash: string; buffer: ArrayBuffer }) {
+          writtenByWorker.set(data.hash, new Uint8Array(data.buffer));
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: { id: data.id, ok: true },
+            } as MessageEvent);
+          });
+        }
+
+        terminate() {}
+      }
+
+      const mockDir = {
+        async getDirectoryHandle() {
+          return mockDir;
+        },
+        async getFileHandle() {
+          // No createWritable (simulating iPadOS Safari main-thread FileSystemFileHandle)
+          return {};
+        },
+        async removeEntry() {},
+      };
+
+      const originalStorage = navigator.storage;
+      const originalWorker = globalThis.Worker;
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          getDirectory: async () => mockDir,
+        },
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, 'Worker', {
+        value: MockWorker,
+        configurable: true,
+      });
+
+      try {
+        const opfsStore = new OpfsBlobStore();
+        const bytes1 = new Uint8Array([10, 20, 30, 40]);
+        await opfsStore.put('safari-hash-1', bytes1);
+        expect(writtenByWorker.get('safari-hash-1')).toEqual(bytes1);
+        // Caller's Uint8Array must not be detached
+        expect(bytes1.byteLength).toBe(4);
+
+        const bytes2 = new Uint8Array([50, 60, 70]);
+        await opfsStore.putBlob('safari-hash-2', new Blob([bytes2]));
+        expect(writtenByWorker.get('safari-hash-2')).toEqual(bytes2);
+      } finally {
+        Object.defineProperty(navigator, 'storage', {
+          value: originalStorage,
+          configurable: true,
+        });
+        Object.defineProperty(globalThis, 'Worker', {
+          value: originalWorker,
+          configurable: true,
+        });
+      }
+    });
   });
 
   describe('schema defaults', () => {

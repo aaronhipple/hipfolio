@@ -503,13 +503,17 @@ describe('bundleService', () => {
     expect(await testDb.setlists.count()).toBe(0);
     expect(await blobStore.has(pdfHash)).toBe(false);
 
-    // 3. Re-import directly from the exported Blob
+    // 3. Re-import directly from the exported Blob with progress tracking
+    const progressMessages: string[] = [];
     const importRes = await importBundle(exported.blob as Blob, {
       db: testDb,
       blobStore,
+      onProgress: (msg) => progressMessages.push(msg),
     });
     expect(importRes.importedBlobs).toBe(1);
     expect(importRes.skippedBlobs).toBe(0);
+    expect(progressMessages.some((m) => m.includes('Importing file 1 of 1'))).toBe(true);
+    expect(progressMessages.some((m) => m.includes('Merging 1 charts'))).toBe(true);
 
     // 4. Verify all records and PDF calibration fields + blob bytes are restored identically
     expect(await testDb.books.get(bookId)).toEqual(bookRecord);

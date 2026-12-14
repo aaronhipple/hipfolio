@@ -82,6 +82,7 @@ function formatDetectedBy(detectedBy?: string): string {
 export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle'>(
@@ -151,6 +152,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     if (!open) {
       setIsDragging(false);
       setIsLoading(false);
+      setImportProgress(null);
       setError(null);
       setMode('idle');
       setBundleResult(null);
@@ -386,9 +388,13 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           return lower.endsWith('.gigbundle') || lower.endsWith('.json');
         });
         if (bundleFile) {
-          const res = await importBundle(bundleFile);
+          setImportProgress('Reading backup file...');
+          const res = await importBundle(bundleFile, {
+            onProgress: (message) => setImportProgress(message),
+          });
           setBundleResult({ ...res, filename: bundleFile.name });
           setMode('bundle');
+          setImportProgress(null);
           setIsLoading(false);
           return;
         }
@@ -479,6 +485,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       } catch (err) {
         console.error('File parsing error:', err);
         setError(err instanceof Error ? err.message : 'Failed to read files');
+        setImportProgress(null);
         setIsLoading(false);
       }
     },
@@ -707,17 +714,21 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               <div className={styles.dropzoneIcon} aria-hidden="true">
                 <IconUpload size={28} />
               </div>
-              <h3 className={styles.dropzoneTitle}>
-                Drop PDFs, .gigbundle, .igbset, .csv, or .zip here
+              <h3 className={styles.dropzoneTitle} data-testid="import-modal-status">
+                {isLoading && importProgress
+                  ? importProgress
+                  : 'Drop PDFs, .gigbundle, .igbset, .csv, or .zip here'}
               </h3>
               <p className={styles.dropzoneHint}>
-                Auto-detects HipFolio backups, iGigBook setlists, CSV indexes, and Project Book
-                PDFs.
+                {isLoading && importProgress
+                  ? 'Please keep this tab open while importing...'
+                  : 'Auto-detects HipFolio backups, iGigBook setlists, CSV indexes, and Project Book PDFs.'}
               </p>
               <div className={styles.dropzoneActions}>
                 <button
                   type="button"
                   className={styles.browseButton}
+                  disabled={isLoading}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   Browse Files
@@ -726,6 +737,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   type="button"
                   data-testid="import-folder-btn"
                   className={styles.secondaryButton}
+                  disabled={isLoading}
                   onClick={() => folderInputRef.current?.click()}
                 >
                   Select Folder

@@ -57,6 +57,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSummary, setImportSummary] = useState<ImportBundleResult | null>(null);
 
@@ -157,17 +158,21 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   const processImportFile = async (file: File) => {
     setIsImporting(true);
+    setImportProgress('Reading backup file...');
     setImportError(null);
     setImportSummary(null);
 
     try {
-      const summary = await importBundle(file);
+      const summary = await importBundle(file, {
+        onProgress: (message) => setImportProgress(message),
+      });
       setImportSummary(summary);
       await refreshStorageInfo();
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsImporting(false);
+      setImportProgress(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -428,13 +433,15 @@ export function TransferView({ onBack }: TransferViewProps) {
               <div className={styles.dropzoneIcon} aria-hidden="true">
                 <IconPackage size={28} />
               </div>
-              <p className={styles.dropzoneTitle}>
+              <p className={styles.dropzoneTitle} data-testid="transfer-import-status">
                 {isImporting
-                  ? 'Importing bundle...'
+                  ? (importProgress ?? 'Importing bundle...')
                   : 'Drop .gigbundle or .json here, or click to browse'}
               </p>
               <p className={styles.dropzoneHelp}>
-                Accepts .gigbundle ZIP archives or JSON metadata exports
+                {isImporting
+                  ? 'Please keep this tab open while importing...'
+                  : 'Accepts .gigbundle ZIP archives or JSON metadata exports'}
               </p>
             </div>
 

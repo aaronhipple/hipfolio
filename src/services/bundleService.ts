@@ -8,7 +8,18 @@ import {
   ZipDeflate,
   ZipPassThrough,
 } from 'fflate';
-import { PortableBundleV1Schema } from '../model/schemas';
+import {
+  AppSettingsSchema,
+  AudioTrackSchema,
+  BookSchema,
+  ChartSchema,
+  PageAnnotationSchema,
+  PdfFileSchema,
+  PortableBundleV1Schema,
+  ProjectSchema,
+  SetlistSchema,
+  SongSchema,
+} from '../model/schemas';
 import type {
   AppSettings,
   AudioTrack,
@@ -23,19 +34,7 @@ import type {
   Song,
 } from '../model/types';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
-import {
-  db as defaultDb,
-  type HipFolioDb,
-  putAnnotation,
-  putAppSettings,
-  putAudioTrack,
-  putBook,
-  putChart,
-  putPdfFile,
-  putProject,
-  putSetlist,
-  putSong,
-} from '../storage/db';
+import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 
 const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
@@ -155,8 +154,12 @@ async function streamZipBundle(
 async function streamUnzipBundle(
   source: Blob | Uint8Array,
   targetBlobStore: BlobStore,
+  onProgress?: (message: string) => void,
 ): Promise<{ bundle: PortableBundleV1; importedBlobs: number; skippedBlobs: number }> {
   let manifestBytes: Uint8Array | null = null;
+  let parsedBundle: PortableBundleV1 | null = null;
+  let totalBlobs = 0;
+  let processedBlobs = 0;
   let importedBlobs = 0;
   let skippedBlobs = 0;
   let streamError: Error | null = null;
@@ -192,9 +195,34 @@ async function streamUnzipBundle(
         if (isManifest) {
           manifestBytes = concatChunks(completedChunks);
           completedChunks.length = 0;
+          try {
+            const parsed = migrateBundle(strFromU8(manifestBytes));
+            parsedBundle = parsed;
+            const uniqueBlobIds = new Set([
+              ...parsed.pdfFiles.map((p) => p.id),
+              ...parsed.audioTracks.map((a) => a.id),
+            ]);
+            totalBlobs = uniqueBlobIds.size;
+          } catch {
+            // Defer validation error until after unzip finishes
+          }
         } else if (blobMatch) {
           const hash = blobMatch[1].toLowerCase();
           writeChain = writeChain.then(async () => {
+            processedBlobs++;
+            const progressMsg =
+              totalBlobs >= processedBlobs
+                ? `Importing file ${processedBlobs} of ${totalBlobs}...`
+                : `Importing file ${processedBlobs}...`;
+            onProgress?.(progressMsg);
+
+            const has = await targetBlobStore.has(hash);
+            if (has) {
+              completedChunks.length = 0;
+              skippedBlobs++;
+              return;
+            }
+
             let bytes: Uint8Array | null = concatChunks(completedChunks);
             completedChunks.length = 0;
             const actualHash = await sha256Hex(bytes);
@@ -204,13 +232,8 @@ async function streamUnzipBundle(
                 `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
               );
             }
-            const has = await targetBlobStore.has(hash);
-            if (has) {
-              skippedBlobs++;
-            } else {
-              await targetBlobStore.put(hash, bytes);
-              importedBlobs++;
-            }
+            await targetBlobStore.put(hash, bytes);
+            importedBlobs++;
             bytes = null;
           });
         }
@@ -254,7 +277,7 @@ async function streamUnzipBundle(
     throw new Error('Invalid .gigbundle: missing manifest.json');
   }
 
-  const bundle = migrateBundle(strFromU8(manifestBytes));
+  const bundle = parsedBundle ?? migrateBundle(strFromU8(manifestBytes));
   return { bundle, importedBlobs, skippedBlobs };
 }
 
@@ -522,6 +545,7 @@ export async function exportBundle({
 export interface ImportBundleParams {
   db?: HipFolioDb;
   blobStore?: BlobStore;
+  onProgress?: (message: string) => void;
 }
 
 export interface ImportBundleResult {
@@ -544,6 +568,7 @@ export async function importBundle(
 ): Promise<ImportBundleResult> {
   const targetDb = params.db ?? defaultDb;
   const targetBlobStore = params.blobStore ?? defaultBlobStore;
+  const { onProgress } = params;
 
   let importedBlobs = 0;
   let skippedBlobs = 0;
@@ -559,7 +584,7 @@ export async function importBundle(
     const isZip = header.length >= 2 && header[0] === 0x50 && header[1] === 0x4b;
 
     if (isZip) {
-      const unzipped = await streamUnzipBundle(input, targetBlobStore);
+      const unzipped = await streamUnzipBundle(input, targetBlobStore, onProgress);
       bundle = unzipped.bundle;
       importedBlobs = unzipped.importedBlobs;
       skippedBlobs = unzipped.skippedBlobs;
@@ -571,7 +596,7 @@ export async function importBundle(
     // Uint8Array: detect ZIP magic bytes (0x50, 0x4B)
     const isZip = input.length >= 2 && input[0] === 0x50 && input[1] === 0x4b;
     if (isZip) {
-      const unzipped = await streamUnzipBundle(input, targetBlobStore);
+      const unzipped = await streamUnzipBundle(input, targetBlobStore, onProgress);
       bundle = unzipped.bundle;
       importedBlobs = unzipped.importedBlobs;
       skippedBlobs = unzipped.skippedBlobs;
@@ -580,7 +605,24 @@ export async function importBundle(
     }
   }
 
-  // Idempotently merge entities inside a single Dexie transaction
+  const totalRecords =
+    bundle.projects.length +
+    bundle.books.length +
+    bundle.pdfFiles.length +
+    bundle.songs.length +
+    bundle.charts.length +
+    bundle.setlists.length +
+    bundle.audioTracks.length +
+    bundle.annotations.length +
+    (bundle.settings ? 1 : 0);
+
+  onProgress?.(
+    bundle.charts.length > 0
+      ? `Merging ${bundle.charts.length.toLocaleString()} charts...`
+      : `Merging ${totalRecords.toLocaleString()} records...`,
+  );
+
+  // Idempotently merge entities inside a single Dexie transaction using batch reads + bulkPut
   await targetDb.transaction(
     'rw',
     [
@@ -595,56 +637,109 @@ export async function importBundle(
       targetDb.settings,
     ],
     async () => {
+      const [
+        existingProjects,
+        existingBooks,
+        existingPdfFiles,
+        existingSongs,
+        existingCharts,
+        existingSetlists,
+        existingAudioTracks,
+        existingAnnotations,
+      ] = await Promise.all([
+        bundle.projects.length > 0 ? targetDb.projects.toArray() : Promise.resolve([]),
+        bundle.books.length > 0 ? targetDb.books.toArray() : Promise.resolve([]),
+        bundle.pdfFiles.length > 0 ? targetDb.pdfFiles.toArray() : Promise.resolve([]),
+        bundle.songs.length > 0 ? targetDb.songs.toArray() : Promise.resolve([]),
+        bundle.charts.length > 0 ? targetDb.charts.toArray() : Promise.resolve([]),
+        bundle.setlists.length > 0 ? targetDb.setlists.toArray() : Promise.resolve([]),
+        bundle.audioTracks.length > 0 ? targetDb.audioTracks.toArray() : Promise.resolve([]),
+        bundle.annotations.length > 0 ? targetDb.annotations.toArray() : Promise.resolve([]),
+      ]);
+
+      const projectMap = new Map(existingProjects.map((p) => [p.id, p]));
+      const projectsToPut: Project[] = [];
       for (const proj of bundle.projects) {
-        const existing = await targetDb.projects.get(proj.id);
+        const existing = projectMap.get(proj.id);
         if (!existing || (proj.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
-          await putProject(proj, targetDb);
+          const validated = ProjectSchema.parse(proj);
+          projectMap.set(validated.id, validated);
+          projectsToPut.push(validated);
           mergedEntities++;
         }
       }
+      if (projectsToPut.length > 0) {
+        await targetDb.projects.bulkPut(projectsToPut);
+      }
 
+      const bookMap = new Map(existingBooks.map((b) => [b.id, b]));
+      const booksToPut: Book[] = [];
       for (const book of bundle.books) {
-        const existing = await targetDb.books.get(book.id);
+        const existing = bookMap.get(book.id);
         if (!existing || book.updatedAt >= existing.updatedAt) {
-          await putBook(book, targetDb);
+          const validated = BookSchema.parse(book);
+          bookMap.set(validated.id, validated);
+          booksToPut.push(validated);
           mergedEntities++;
         }
       }
+      if (booksToPut.length > 0) {
+        await targetDb.books.bulkPut(booksToPut);
+      }
 
+      const pdfMap = new Map(existingPdfFiles.map((p) => [p.id, p]));
+      const pdfFilesToPut: PdfFile[] = [];
       for (const pdf of bundle.pdfFiles) {
-        const existing = await targetDb.pdfFiles.get(pdf.id);
+        const existing = pdfMap.get(pdf.id);
         if (!existing) {
-          await putPdfFile(pdf, targetDb);
+          const validated = PdfFileSchema.parse(pdf);
+          pdfMap.set(validated.id, validated);
+          pdfFilesToPut.push(validated);
           mergedEntities++;
         } else {
           const aliases = Array.from(new Set([...existing.aliases, ...pdf.aliases]));
           const projectIds = Array.from(new Set([...existing.projectIds, ...pdf.projectIds]));
           const pageAnchors =
             pdf.pageAnchors && pdf.pageAnchors.length > 0 ? pdf.pageAnchors : existing.pageAnchors;
-          const updated: PdfFile = {
+          const updated: PdfFile = PdfFileSchema.parse({
             ...existing,
             ...pdf,
             aliases,
             projectIds,
             pageAnchors,
-          };
-          await putPdfFile(updated, targetDb);
+          });
+          pdfMap.set(updated.id, updated);
+          pdfFilesToPut.push(updated);
           mergedEntities++;
         }
       }
+      if (pdfFilesToPut.length > 0) {
+        await targetDb.pdfFiles.bulkPut(pdfFilesToPut);
+      }
 
+      const songMap = new Map(existingSongs.map((s) => [s.id, s]));
+      const songsToPut: Song[] = [];
       for (const song of bundle.songs) {
-        const existing = await targetDb.songs.get(song.id);
+        const existing = songMap.get(song.id);
         if (!existing || song.updatedAt >= existing.updatedAt) {
-          await putSong(song, targetDb);
+          const validated = SongSchema.parse(song);
+          songMap.set(validated.id, validated);
+          songsToPut.push(validated);
           mergedEntities++;
         }
       }
+      if (songsToPut.length > 0) {
+        await targetDb.songs.bulkPut(songsToPut);
+      }
 
+      const chartMap = new Map(existingCharts.map((c) => [c.id, c]));
+      const chartsToPut: Chart[] = [];
       for (const chart of bundle.charts) {
-        const existing = await targetDb.charts.get(chart.id);
+        const existing = chartMap.get(chart.id);
         if (!existing) {
-          await putChart(chart, targetDb);
+          const validated = ChartSchema.parse(chart);
+          chartMap.set(validated.id, validated);
+          chartsToPut.push(validated);
           mergedEntities++;
         } else if (chart.updatedAt >= existing.updatedAt) {
           const supersededPdfHashes = Array.from(
@@ -653,11 +748,12 @@ export async function importBundle(
               ...(chart.supersededPdfHashes ?? []),
             ]),
           );
-          const updated: Chart = {
+          const updated: Chart = ChartSchema.parse({
             ...chart,
             supersededPdfHashes,
-          };
-          await putChart(updated, targetDb);
+          });
+          chartMap.set(updated.id, updated);
+          chartsToPut.push(updated);
           mergedEntities++;
         } else {
           const combined = Array.from(
@@ -667,47 +763,72 @@ export async function importBundle(
             ]),
           );
           if (combined.length > (existing.supersededPdfHashes ?? []).length) {
-            await putChart(
-              {
-                ...existing,
-                supersededPdfHashes: combined,
-              },
-              targetDb,
-            );
+            const updated: Chart = ChartSchema.parse({
+              ...existing,
+              supersededPdfHashes: combined,
+            });
+            chartMap.set(updated.id, updated);
+            chartsToPut.push(updated);
           }
         }
       }
+      if (chartsToPut.length > 0) {
+        await targetDb.charts.bulkPut(chartsToPut);
+      }
 
+      const setlistMap = new Map(existingSetlists.map((s) => [s.id, s]));
+      const setlistsToPut: Setlist[] = [];
       for (const setlist of bundle.setlists) {
-        const existing = await targetDb.setlists.get(setlist.id);
+        const existing = setlistMap.get(setlist.id);
         if (!existing || setlist.updatedAt >= existing.updatedAt) {
-          await putSetlist(setlist, targetDb);
+          const validated = SetlistSchema.parse(setlist);
+          setlistMap.set(validated.id, validated);
+          setlistsToPut.push(validated);
           mergedEntities++;
         }
       }
+      if (setlistsToPut.length > 0) {
+        await targetDb.setlists.bulkPut(setlistsToPut);
+      }
 
+      const audioTrackMap = new Map(existingAudioTracks.map((t) => [t.id, t]));
+      const audioTracksToPut: AudioTrack[] = [];
       for (const track of bundle.audioTracks) {
-        const existing = await targetDb.audioTracks.get(track.id);
+        const existing = audioTrackMap.get(track.id);
         if (!existing) {
-          await putAudioTrack(track, targetDb);
+          const validated = AudioTrackSchema.parse(track);
+          audioTrackMap.set(validated.id, validated);
+          audioTracksToPut.push(validated);
           mergedEntities++;
         }
       }
+      if (audioTracksToPut.length > 0) {
+        await targetDb.audioTracks.bulkPut(audioTracksToPut);
+      }
 
+      const annotationMap = new Map(existingAnnotations.map((a) => [a.id, a]));
+      const annotationsToPut: PageAnnotation[] = [];
       for (const annotation of bundle.annotations) {
-        const existing = await targetDb.annotations.get(annotation.id);
+        const existing = annotationMap.get(annotation.id);
         if (!existing || annotation.updatedAt >= existing.updatedAt) {
-          await putAnnotation(annotation, targetDb);
+          const validated = PageAnnotationSchema.parse(annotation);
+          annotationMap.set(validated.id, validated);
+          annotationsToPut.push(validated);
           mergedEntities++;
         }
+      }
+      if (annotationsToPut.length > 0) {
+        await targetDb.annotations.bulkPut(annotationsToPut);
       }
 
       if (bundle.settings) {
-        await putAppSettings(bundle.settings, targetDb);
+        await targetDb.settings.put(AppSettingsSchema.parse(bundle.settings));
         mergedEntities++;
       }
     },
   );
+
+  onProgress?.('Import complete!');
 
   return { importedBlobs, skippedBlobs, mergedEntities };
 }
