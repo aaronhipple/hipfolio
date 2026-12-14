@@ -424,6 +424,7 @@
   font-weight: var(--font-weight-bold);
   color: var(--text-primary);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .statTitle {

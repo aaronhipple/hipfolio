@@ -19,9 +19,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
-  padding-top: max(var(--space-2), var(--sat));
-  padding-left: max(var(--space-4), var(--sal));
-  padding-right: max(var(--space-4), var(--sar));
+  padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
+  padding-left: max(var(--space-4), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--space-4), env(safe-area-inset-right, 0px));
   background-color: var(--bg-surface-elevated);
   border-bottom: 1px solid var(--border-medium);
   color: var(--text-primary);

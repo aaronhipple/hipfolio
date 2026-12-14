@@ -210,7 +210,7 @@ export function OnboardingGuide({
     >
       <header className={styles.header}>
         <h2 id="onboarding-guide-title" className={styles.title}>
-          First-Time Setup
+          {variant === 'modal' ? 'Setup Guide' : 'First-Time Setup'}
         </h2>
         <button
           type="button"
@@ -356,7 +356,7 @@ export function OnboardingGuide({
                 <span className={styles.rowTitle}>Install as App</span>
                 {!deferredPrompt && isIos && (
                   <span className={styles.iosHint}>
-                    Share → Add to Home Screen for full-screen stage mode.
+                    Tap Share, then “Add to Home Screen” for full-screen stage mode.
                   </span>
                 )}
               </div>
