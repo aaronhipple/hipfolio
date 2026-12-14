@@ -174,7 +174,6 @@ export const AppSettingsSchema = z.object({
   readerMode: z
     .preprocess((v) => (v === 'continuous' ? 'horizontal' : v), z.enum(['horizontal', 'paged']))
     .default('horizontal'),
-  horizontalScrollSnap: z.enum(['proximity', 'mandatory']).default('proximity'),
   pedalNextKeys: z.array(z.string()).default(['ArrowRight', 'ArrowDown', 'PageDown', ' ']),
   pedalPrevKeys: z.array(z.string()).default(['ArrowLeft', 'ArrowUp', 'PageUp']),
 });

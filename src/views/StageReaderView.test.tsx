@@ -1592,7 +1592,6 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     settingsSignal.value = {
       ...settingsSignal.value,
       readerMode: 'horizontal',
-      horizontalScrollSnap: 'proximity',
       pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
       pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
     };
@@ -1610,26 +1609,17 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders horizontal filmstrip with proximity/mandatory snap classes and 50% slots in landscape', () => {
+  it('renders horizontal filmstrip with 50% slots in landscape', () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     expect(filmstrip).not.toBeNull();
-    expect(filmstrip.className).toContain('horizontalSnapProximity');
 
     const slots = filmstrip.querySelectorAll('[data-page-slot-index]');
     expect(slots.length).toBe(4);
     expect((slots[0] as HTMLElement).className).toContain('horizontalPageSlotLandscape');
-
-    // Switch snap to mandatory
-    settingsSignal.value = {
-      ...settingsSignal.value,
-      horizontalScrollSnap: 'mandatory',
-    };
-    render(<StageReaderView />, container);
-    expect(filmstrip.className).toContain('horizontalSnapMandatory');
   });
 
   it('steps 1 page at a time in landscape horizontal scroll (1|2 -> 2|3 -> 3|4 -> next tune) and steps back cleanly', async () => {

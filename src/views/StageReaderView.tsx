@@ -2560,11 +2560,7 @@ export function StageReaderView(): JSX.Element {
             <div
               ref={horizontalContainerRef}
               onScroll={handleHorizontalScroll}
-              className={`${styles.horizontalScrollContainer} ${
-                settings.horizontalScrollSnap === 'mandatory'
-                  ? styles.horizontalSnapMandatory
-                  : styles.horizontalSnapProximity
-              }`}
+              className={styles.horizontalScrollContainer}
               data-testid="horizontal-scroll-container"
             >
               {displayPages.map((pageNum, idx) => (

@@ -395,46 +395,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </div>
             </div>
 
-            {/* Horizontal Scroll Snap */}
-            {settings.readerMode === 'horizontal' && (
-              <div className={styles.settingRow} data-testid="scroll-snap-row">
-                <div className={styles.settingMeta}>
-                  <span className={styles.settingLabel}>Scroll Snap</span>
-                  <span className={styles.settingHelp}>
-                    Gentle settles near page edges; Page-by-Page locks onto each page.
-                  </span>
-                </div>
-                <div
-                  className={styles.segmentedGroup}
-                  aria-label="Scroll Snap"
-                  data-testid="horizontal-scroll-snap"
-                >
-                  <button
-                    type="button"
-                    className={`${styles.segmentedBtn} ${
-                      settings.horizontalScrollSnap === 'proximity' ? styles.segmentedBtnActive : ''
-                    }`}
-                    onClick={() => void updateSettings({ horizontalScrollSnap: 'proximity' })}
-                    aria-pressed={settings.horizontalScrollSnap === 'proximity'}
-                    data-testid="scroll-snap-proximity"
-                  >
-                    Gentle
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.segmentedBtn} ${
-                      settings.horizontalScrollSnap === 'mandatory' ? styles.segmentedBtnActive : ''
-                    }`}
-                    onClick={() => void updateSettings({ horizontalScrollSnap: 'mandatory' })}
-                    aria-pressed={settings.horizontalScrollSnap === 'mandatory'}
-                    data-testid="scroll-snap-mandatory"
-                  >
-                    Page-by-Page
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Landscape 2-page spread step selector */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
