@@ -255,6 +255,70 @@
   }
 }
 
+.instrumentSwitcher {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  margin-left: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  min-height: var(--control-height);
+  flex-shrink: 0;
+
+  @media (max-width: 640px) {
+    margin-left: 0;
+    max-width: 100%;
+  }
+}
+
+.instrumentBtn {
+  min-height: var(--control-height);
+  min-width: var(--touch-sm);
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--transition-fast);
+
+  &:hover {
+    color: var(--text-primary);
+  }
+
+  &:active {
+    transform: scale(0.98);
+  }
+
+  &.instrumentBtnActive {
+    background-color: var(--accent-primary);
+    color: var(--text-on-accent);
+    font-weight: var(--font-weight-semibold);
+  }
+}
+
+.instrumentBtn + .instrumentBtn {
+  border-left: 1px solid var(--border-medium);
+}
+
+@media (pointer: fine) and (hover: hover) {
+  .instrumentBtn {
+    min-width: 32px;
+    padding: 0 var(--space-3);
+  }
+}
+
 .matchLibraryBtn {
   border-color: rgba(245, 158, 11, 0.5);
   color: var(--color-warning);
@@ -929,7 +993,7 @@
 }
 
 .detailsInput {
-  min-height: 36px;
+  min-height: var(--control-height);
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   background-color: var(--bg-surface);

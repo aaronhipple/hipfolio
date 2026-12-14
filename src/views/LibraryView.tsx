@@ -22,9 +22,19 @@ import {
   OnboardingGuide,
 } from '../components/OnboardingGuide';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
-import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
+import type {
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PageAnchor,
+  PdfFile,
+  Project,
+  Setlist,
+  Song,
+} from '../model/types';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
+  availableTranspositionsSignal,
   booksSignal,
   buildBookProjectMap,
   chartBelongsToProject,
@@ -41,6 +51,7 @@ import {
   setlistsSignal,
   settingsSignal,
   songsSignal,
+  updateSettings,
 } from '../state/appState';
 import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
 import styles from './LibraryView.module.css';
@@ -55,6 +66,13 @@ const PALETTE = [
   '#4ade80',
   '#e879f9',
 ];
+
+const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
+  C: 'C',
+  Bb: 'B♭',
+  Eb: 'E♭',
+  Bass: 'Bass',
+};
 
 const FINE_POINTER_QUERY = '(pointer: fine) and (hover: hover)';
 const ROW_HEIGHT_FINE = 38;
@@ -327,6 +345,7 @@ export function LibraryView() {
   const currentProjectId = selectedProjectId.value;
   const currentBookId = selectedBookId.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
+  const availableTranspositions = availableTranspositionsSignal.value;
 
   // Lookup maps
   const songMap = useMemo(() => {
@@ -1755,6 +1774,33 @@ export function LibraryView() {
               >
                 All Projects
               </button>
+            </div>
+          )}
+
+          {availableTranspositions.length >= 2 && (
+            <div
+              className={styles.instrumentSwitcher}
+              data-testid="library-instrument-switcher"
+              role="group"
+              aria-label="Active instrument transposition"
+            >
+              {availableTranspositions.map((inst) => {
+                const isActive = activeInstrument === inst;
+                return (
+                  <button
+                    key={inst}
+                    type="button"
+                    className={`${styles.instrumentBtn} ${isActive ? styles.instrumentBtnActive : ''}`}
+                    aria-pressed={isActive}
+                    data-testid={`library-instrument-btn-${inst}`}
+                    onClick={() => {
+                      void updateSettings({ activeInstrument: inst });
+                    }}
+                  >
+                    {TRANSPOSITION_LABELS[inst]}
+                  </button>
+                );
+              })}
             </div>
           )}
 

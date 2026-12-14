@@ -15,6 +15,7 @@ import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
 import type {
   Chart,
+  InstrumentTransposition,
   PdfFile,
   Setlist,
   SetlistChartItem,
@@ -24,6 +25,7 @@ import type {
   Song,
 } from '../model/types';
 import {
+  availableTranspositionsSignal,
   booksSignal,
   buildBookProjectMap,
   chartBelongsToProject,
@@ -36,12 +38,22 @@ import {
   setlistsSignal,
   settingsSignal,
   songsSignal,
+  updateSettings,
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
 import { db, putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
 
 const MAX_VISIBLE_PICKER_CHARTS = 100;
+
+const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
+
+const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
+  C: 'C',
+  Bb: 'B♭',
+  Eb: 'E♭',
+  Bass: 'Bass',
+};
 
 /**
  * Automatically renumbers default `Set N` sections sequentially (1-based)
@@ -91,6 +103,9 @@ export function SetlistView() {
   const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
   const [editDraftTitle, setEditDraftTitle] = useState('');
   const [editDraftKey, setEditDraftKey] = useState('');
+  const [editDraftInstrumentOverride, setEditDraftInstrumentOverride] = useState<
+    InstrumentTransposition | ''
+  >('');
   const [editDraftTempo, setEditDraftTempo] = useState('');
   const [editDraftNote, setEditDraftNote] = useState('');
 
@@ -163,6 +178,7 @@ export function SetlistView() {
   const pdfFiles = pdfFilesSignal.value;
   const books = booksSignal.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
+  const availableTranspositions = availableTranspositionsSignal.value;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
   const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
@@ -594,11 +610,13 @@ export function SetlistView() {
     if (item.kind === 'placeholder') {
       setEditDraftTitle(item.title);
       setEditDraftKey(item.key?.display ?? '');
+      setEditDraftInstrumentOverride('');
       setEditDraftTempo(item.tempo ?? '');
       setEditDraftNote(item.note ?? '');
     } else {
       setEditDraftTitle('');
       setEditDraftKey(item.targetKey?.display ?? '');
+      setEditDraftInstrumentOverride(item.instrumentOverride ?? '');
       setEditDraftTempo(item.tempo ?? '');
       setEditDraftNote(item.note ?? '');
     }
@@ -628,6 +646,7 @@ export function SetlistView() {
     } else {
       await handleUpdateItem(idx, {
         targetKey: parsedKey ?? undefined,
+        instrumentOverride: editDraftInstrumentOverride || undefined,
         tempo: trimmedTempo,
         note: trimmedNote,
       });
@@ -1023,6 +1042,32 @@ export function SetlistView() {
             {matchStatus}
           </span>
         )}
+        {availableTranspositions.length >= 2 && (
+          <div
+            className={styles.instrumentSwitcher}
+            data-testid="setlist-instrument-switcher"
+            role="group"
+            aria-label="Active instrument transposition"
+          >
+            {availableTranspositions.map((inst) => {
+              const isActive = activeInstrument === inst;
+              return (
+                <button
+                  key={inst}
+                  type="button"
+                  className={`${styles.instrumentBtn} ${isActive ? styles.instrumentBtnActive : ''}`}
+                  aria-pressed={isActive}
+                  data-testid={`setlist-instrument-btn-${inst}`}
+                  onClick={() => {
+                    void updateSettings({ activeInstrument: inst });
+                  }}
+                >
+                  {TRANSPOSITION_LABELS[inst]}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Mobile Tab Toggle */}
@@ -1224,7 +1269,14 @@ export function SetlistView() {
                     ? item.targetKey?.display || chartObj?.key?.display
                     : undefined;
                   const summaryParts = isChart
-                    ? [chartKeyDisplay, item.tempo, item.note].filter(Boolean)
+                    ? [
+                        chartKeyDisplay,
+                        item.instrumentOverride
+                          ? TRANSPOSITION_LABELS[item.instrumentOverride]
+                          : undefined,
+                        item.tempo,
+                        item.note,
+                      ].filter(Boolean)
                     : isPlaceholder
                       ? [item.key?.display, item.tempo, item.note].filter(Boolean)
                       : [];
@@ -1495,6 +1547,48 @@ export function SetlistView() {
                                 aria-label="Edit key"
                               />
                             </label>
+                            {isChart &&
+                              chartObj?.bookId &&
+                              availableTranspositions.length >= 2 &&
+                              (() => {
+                                const bookTranspositionSet = new Set<InstrumentTransposition>();
+                                for (const p of pdfFiles) {
+                                  if (p.bookId === chartObj.bookId && p.writtenFor) {
+                                    bookTranspositionSet.add(p.writtenFor);
+                                  }
+                                }
+                                const hornOptions =
+                                  bookTranspositionSet.size > 0
+                                    ? CANONICAL_TRANSPOSITION_ORDER.filter((t) =>
+                                        bookTranspositionSet.has(t),
+                                      )
+                                    : availableTranspositions;
+                                return (
+                                  <label className={styles.detailsField}>
+                                    <span className={styles.detailsLabel}>Horn</span>
+                                    <select
+                                      className={styles.detailsInput}
+                                      data-testid="setlist-item-instrument-override"
+                                      value={editDraftInstrumentOverride}
+                                      onChange={(e) =>
+                                        setEditDraftInstrumentOverride(
+                                          e.currentTarget.value as InstrumentTransposition | '',
+                                        )
+                                      }
+                                      aria-label="Edit horn override"
+                                    >
+                                      <option value="">
+                                        Default ({TRANSPOSITION_LABELS[activeInstrument]})
+                                      </option>
+                                      {hornOptions.map((inst) => (
+                                        <option key={inst} value={inst}>
+                                          {TRANSPOSITION_LABELS[inst]}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                );
+                              })()}
                             <label className={styles.detailsField}>
                               <span className={styles.detailsLabel}>Tempo</span>
                               <input

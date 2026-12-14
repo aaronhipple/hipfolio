@@ -78,6 +78,13 @@ const TRANSPOSITION_ORDER: Record<InstrumentTransposition, number> = {
   Bass: 3,
 };
 
+const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
+  C: 'C',
+  Bb: 'B♭',
+  Eb: 'E♭',
+  Bass: 'Bass',
+};
+
 interface ChartVariantOption {
   id: string;
   chart: Chart;
@@ -419,15 +426,28 @@ export function StageReaderView(): JSX.Element {
     return songs.find((s) => s.id === currentChart.songId) ?? null;
   }, [currentChart, songs]);
 
-  // Resolve PDF for chart: explicit fakebook scan override, fakebook default via settings.activeInstrument, or standalone chart.pdfId
+  // Resolve PDF for chart:
+  // Precedence for fakebook charts:
+  // (1) local session horn override (selectedBookPdfId)
+  // (2) setlist item instrumentOverride
+  // (3) settings.activeInstrument
+  // (4) fallback to C or first linked PDF for that book
   const resolvePdfForChart = useCallback(
-    (chart: Chart, bookPdfIdOverride?: string | null): PdfFile | undefined => {
+    (
+      chart: Chart,
+      bookPdfIdOverride?: string | null,
+      instrumentOverride?: InstrumentTransposition,
+    ): PdfFile | undefined => {
       if (chart.bookId) {
         const matching = pdfFiles.filter((p) => p.bookId === chart.bookId);
         if (matching.length > 0) {
           if (bookPdfIdOverride) {
             const explicit = matching.find((p) => p.id === bookPdfIdOverride);
             if (explicit) return explicit;
+          }
+          if (instrumentOverride) {
+            const overrideMatch = matching.find((p) => p.writtenFor === instrumentOverride);
+            if (overrideMatch) return overrideMatch;
           }
           const instMatch = matching.find((p) => p.writtenFor === settings.activeInstrument);
           if (instMatch) return instMatch;
@@ -445,13 +465,27 @@ export function StageReaderView(): JSX.Element {
     [pdfFiles, settings.activeInstrument],
   );
 
+  const currentItemInstrumentOverride =
+    !isAudible && currentItem?.kind === 'chart' ? currentItem.instrumentOverride : undefined;
+
   const currentPdfFile = useMemo(() => {
     if (!currentChart) return null;
-    return resolvePdfForChart(currentChart, selectedBookPdfId);
-  }, [currentChart, resolvePdfForChart, selectedBookPdfId]);
+    return resolvePdfForChart(currentChart, selectedBookPdfId, currentItemInstrumentOverride);
+  }, [currentChart, resolvePdfForChart, selectedBookPdfId, currentItemInstrumentOverride]);
 
   const activeWrittenFor: InstrumentTransposition =
     currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
+
+  const currentBookLinkedTranspositions = useMemo(() => {
+    if (!currentChart?.bookId) return [];
+    const found = new Set<InstrumentTransposition>();
+    for (const p of pdfFiles) {
+      if (p.bookId === currentChart.bookId && p.writtenFor) {
+        found.add(p.writtenFor);
+      }
+    }
+    return Array.from(found);
+  }, [currentChart?.bookId, pdfFiles]);
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
@@ -669,23 +703,69 @@ export function StageReaderView(): JSX.Element {
     };
   }, [isHorizontalMode, displayPages.length, effectiveChartId, currentPdfFile?.id, isLandscape]);
 
+  const getHorizontalSlotScrollLeft = useCallback(
+    (targetIdx: number): number => {
+      const container = horizontalContainerRef.current;
+      if (!container || targetIdx <= 0) return 0;
+      const isLandscapeMulti = isLandscape && displayPages.length >= 2;
+      if (isLandscapeMulti) {
+        const slotEl = horizontalSlotRefs.current[targetIdx];
+        const firstSlotEl = horizontalSlotRefs.current[0];
+        if (slotEl && slotEl.offsetLeft > 0) {
+          const baseOffset = firstSlotEl ? firstSlotEl.offsetLeft : 0;
+          return Math.max(0, slotEl.offsetLeft - baseOffset);
+        }
+        return targetIdx * (container.clientWidth / 2);
+      }
+      return targetIdx * container.clientWidth;
+    },
+    [isLandscape, displayPages.length],
+  );
+
   const handleHorizontalScroll = useCallback(() => {
     const container = horizontalContainerRef.current;
     if (!container || !isHorizontalMode || displayPages.length === 0) return;
 
-    const slotWidth =
-      isLandscape && displayPages.length >= 2 ? container.clientWidth / 2 : container.clientWidth;
-    if (slotWidth <= 0) return;
+    const isLandscapeMulti = isLandscape && displayPages.length >= 2;
+    const maxScrollIndex = isLandscapeMulti
+      ? Math.max(0, displayPages.length - 2)
+      : Math.max(0, displayPages.length - 1);
 
-    const maxScrollIndex =
-      isLandscape && displayPages.length >= 2
-        ? Math.max(0, displayPages.length - 2)
-        : Math.max(0, displayPages.length - 1);
-
-    const scrollIdx = Math.max(
-      0,
-      Math.min(maxScrollIndex, Math.round(container.scrollLeft / slotWidth)),
-    );
+    let scrollIdx = 0;
+    if (isLandscapeMulti) {
+      const firstSlotEl = horizontalSlotRefs.current[0];
+      const secondSlotEl = horizontalSlotRefs.current[1];
+      if (secondSlotEl && secondSlotEl.offsetLeft > 0) {
+        const baseOffset = firstSlotEl ? firstSlotEl.offsetLeft : 0;
+        let bestIdx = 0;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (let i = 0; i <= maxScrollIndex; i++) {
+          const slotEl = horizontalSlotRefs.current[i];
+          if (!slotEl) continue;
+          const slotScrollPos = Math.max(0, slotEl.offsetLeft - baseOffset);
+          const dist = Math.abs(container.scrollLeft - slotScrollPos);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        }
+        scrollIdx = bestIdx;
+      } else {
+        const slotWidth = container.clientWidth / 2;
+        if (slotWidth <= 0) return;
+        scrollIdx = Math.max(
+          0,
+          Math.min(maxScrollIndex, Math.round(container.scrollLeft / slotWidth)),
+        );
+      }
+    } else {
+      const slotWidth = container.clientWidth;
+      if (slotWidth <= 0) return;
+      scrollIdx = Math.max(
+        0,
+        Math.min(maxScrollIndex, Math.round(container.scrollLeft / slotWidth)),
+      );
+    }
 
     const progTarget = programmaticScrollTargetRef.current;
     if (progTarget && Date.now() < progTarget.until) {
@@ -768,12 +848,8 @@ export function StageReaderView(): JSX.Element {
     programmaticScrollTargetRef.current = null;
     if (horizontalContainerRef.current) {
       const container = horizontalContainerRef.current;
-      const slotWidth =
-        isLandscape && resolvedPages.length >= 2
-          ? container.clientWidth / 2
-          : container.clientWidth;
       container.scrollLeft =
-        initialPageIndex > 0 && slotWidth > 0 ? initialPageIndex * slotWidth : 0;
+        initialPageIndex > 0 ? getHorizontalSlotScrollLeft(initialPageIndex) : 0;
     }
   }, [effectiveChartId, itemIndex]);
 
@@ -833,12 +909,11 @@ export function StageReaderView(): JSX.Element {
         setChartPageIndex(nextIdx);
         const container = horizontalContainerRef.current;
         if (container) {
-          const slotWidth =
-            isLandscape && displayPages.length >= 2
-              ? container.clientWidth / 2
-              : container.clientWidth;
           programmaticScrollTargetRef.current = { idx: nextIdx, until: Date.now() + 450 };
-          container.scrollTo?.({ left: nextIdx * slotWidth, behavior: 'smooth' });
+          container.scrollTo?.({
+            left: getHorizontalSlotScrollLeft(nextIdx),
+            behavior: 'smooth',
+          });
         }
         return;
       }
@@ -921,6 +996,7 @@ export function StageReaderView(): JSX.Element {
     bookCharts,
     currentBookChartIdx,
     switchToBookChart,
+    getHorizontalSlotScrollLeft,
   ]);
 
   const goToPrev = useCallback(() => {
@@ -936,12 +1012,11 @@ export function StageReaderView(): JSX.Element {
         setChartPageIndex(prevIdx);
         const container = horizontalContainerRef.current;
         if (container) {
-          const slotWidth =
-            isLandscape && displayPages.length >= 2
-              ? container.clientWidth / 2
-              : container.clientWidth;
           programmaticScrollTargetRef.current = { idx: prevIdx, until: Date.now() + 450 };
-          container.scrollTo?.({ left: prevIdx * slotWidth, behavior: 'smooth' });
+          container.scrollTo?.({
+            left: getHorizontalSlotScrollLeft(prevIdx),
+            behavior: 'smooth',
+          });
         }
         return;
       }
@@ -1024,6 +1099,7 @@ export function StageReaderView(): JSX.Element {
     bookCharts,
     currentBookChartIdx,
     switchToBookChart,
+    getHorizontalSlotScrollLeft,
   ]);
 
   const goToNextTune = useCallback(() => {
@@ -1809,11 +1885,12 @@ export function StageReaderView(): JSX.Element {
                 if (it.kind === 'chart') {
                   const nextChart = charts.find((c) => c.id === it.chartId);
                   if (nextChart) {
-                    const nextPdf = resolvePdfForChart(nextChart);
+                    const nextPdf = resolvePdfForChart(nextChart, null, it.instrumentOverride);
                     if (nextPdf && nextPdf.id === currentPdfFile.id) {
                       const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
                         targetKey: it.targetKey,
-                        activeInstrument: settings.activeInstrument,
+                        activeInstrument:
+                          nextPdf.writtenFor ?? it.instrumentOverride ?? settings.activeInstrument,
                       });
                       if (nextPagesList.length > 0) {
                         const p1 = nextPagesList[0];
@@ -2077,11 +2154,12 @@ export function StageReaderView(): JSX.Element {
               if (it.kind === 'chart') {
                 const nextChart = charts.find((c) => c.id === it.chartId);
                 if (nextChart) {
-                  const nextPdf = resolvePdfForChart(nextChart);
+                  const nextPdf = resolvePdfForChart(nextChart, null, it.instrumentOverride);
                   if (nextPdf && nextPdf.id === currentPdfFile.id) {
                     const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
                       targetKey: it.targetKey,
-                      activeInstrument: settings.activeInstrument,
+                      activeInstrument:
+                        nextPdf.writtenFor ?? it.instrumentOverride ?? settings.activeInstrument,
                     });
                     if (nextPagesList.length > 0) {
                       const nextIsSpread = isLandscape && nextPagesList.length >= 2;
@@ -2560,7 +2638,11 @@ export function StageReaderView(): JSX.Element {
             <div
               ref={horizontalContainerRef}
               onScroll={handleHorizontalScroll}
-              className={styles.horizontalScrollContainer}
+              className={`${styles.horizontalScrollContainer} ${
+                isLandscape && displayPages.length >= 2
+                  ? styles.horizontalScrollContainerLandscape
+                  : ''
+              }`}
               data-testid="horizontal-scroll-container"
             >
               {displayPages.map((pageNum, idx) => (
@@ -2989,6 +3071,22 @@ export function StageReaderView(): JSX.Element {
                   </button>
                 ))}
               </div>
+              {currentBookLinkedTranspositions.length >= 2 &&
+                activeWrittenFor !== settings.activeInstrument && (
+                  <div className={styles.popoverDefaultActionRow}>
+                    <button
+                      type="button"
+                      className={styles.setDefaultInstrumentBtn}
+                      data-testid="set-default-instrument-btn"
+                      onClick={() => {
+                        void updateSettings({ activeInstrument: activeWrittenFor });
+                        showToast(`Default horn set to ${TRANSPOSITION_LABELS[activeWrittenFor]}`);
+                      }}
+                    >
+                      Set {TRANSPOSITION_LABELS[activeWrittenFor]} as default
+                    </button>
+                  </div>
+                )}
             </div>
           </div>
         </div>

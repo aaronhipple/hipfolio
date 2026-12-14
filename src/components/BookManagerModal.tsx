@@ -204,7 +204,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
 
           newSummaries.push({
             status: 'success',
-            message: `Matched & linked \`${file.name}\`${tag} → ${matchedBook.title} (${totalCharts} charts)`,
+            message: `Matched & linked "${file.name}"${tag} → ${matchedBook.title} (${totalCharts} charts)`,
           });
         } else {
           const defaultKey = knownBooks[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';

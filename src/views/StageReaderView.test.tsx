@@ -11,6 +11,7 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
+import * as dbModule from '../storage/db';
 import { db } from '../storage/db';
 import { StageReaderView } from './StageReaderView';
 
@@ -1692,5 +1693,211 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       expect(settingsSignal.value.readerMode).toBe('paged');
       expect(container.querySelector('[data-testid="zoom-pan-wrapper"]')).not.toBeNull();
     });
+  });
+});
+
+describe('StageReaderView - Multi-Transposition Override Precedence & Set as Default', () => {
+  let container: HTMLDivElement;
+
+  const mockBook = {
+    id: 'book-rb1',
+    title: 'Real Book Vol. 1',
+    projectIds: [],
+    updatedAt: 1,
+  };
+
+  const mockSong: Song = {
+    id: 'song-al',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const pdfC: PdfFile = {
+    id: 'pdf-rb-c',
+    filename: 'RealBook-C.pdf',
+    aliases: [],
+    byteSize: 1000,
+    bookId: 'book-rb1',
+    kind: 'fakebook',
+    pageCount: 400,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const pdfBb: PdfFile = {
+    id: 'pdf-rb-bb',
+    filename: 'RealBook-Bb.pdf',
+    aliases: [],
+    byteSize: 1000,
+    bookId: 'book-rb1',
+    kind: 'fakebook',
+    pageCount: 400,
+    writtenFor: 'Bb',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 2,
+  };
+
+  const pdfEb: PdfFile = {
+    id: 'pdf-rb-eb',
+    filename: 'RealBook-Eb.pdf',
+    aliases: [],
+    byteSize: 1000,
+    bookId: 'book-rb1',
+    kind: 'fakebook',
+    pageCount: 400,
+    writtenFor: 'Eb',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 3,
+  };
+
+  const mockChart: Chart = {
+    id: 'chart-al-rb',
+    songId: 'song-al',
+    bookId: 'book-rb1',
+    bookPage: 30,
+    pageCount: 2,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const mockSetlist: Setlist = {
+    id: 'setlist-horns',
+    name: 'Doubler Gig',
+    items: [
+      {
+        id: 'item-1',
+        kind: 'chart',
+        chartId: 'chart-al-rb',
+        instrumentOverride: 'Eb',
+      },
+      {
+        id: 'item-2',
+        kind: 'chart',
+        chartId: 'chart-al-rb',
+      },
+    ],
+    updatedAt: 1,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    booksSignal.value = [mockBook];
+    songsSignal.value = [mockSong];
+    pdfFilesSignal.value = [pdfC, pdfBb, pdfEb];
+    chartsSignal.value = [mockChart];
+    setlistsSignal.value = [mockSetlist];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      readerMode: 'horizontal',
+    };
+    readerState.value = {
+      setlistId: 'setlist-horns',
+      itemIndex: 0,
+      chartId: 'chart-al-rb',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('honors SetlistChartItem.instrumentOverride over activeInstrument, and lets Set as default lock it in', async () => {
+    const putSettingsSpy = vi.spyOn(dbModule, 'putAppSettings').mockResolvedValue('app');
+    render(<StageReaderView />, container);
+
+    // Reveal HUD
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="transposition-edition-btn"]')).not.toBeNull();
+    });
+
+    // Item 0 has instrumentOverride: 'Eb' while settings.activeInstrument is 'C'
+    const pill = container.querySelector(
+      '[data-testid="transposition-edition-btn"]',
+    ) as HTMLButtonElement;
+    expect(pill.textContent).toContain('Eb');
+
+    // Open Chart & Variants popover
+    pill.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="switch-edition-popover"]')).not.toBeNull();
+    });
+
+    // "Set E♭ as default" button should be visible because displayed horn (Eb) != activeInstrument (C)
+    const setDefaultBtn = container.querySelector(
+      '[data-testid="set-default-instrument-btn"]',
+    ) as HTMLButtonElement;
+    expect(setDefaultBtn).not.toBeNull();
+    expect(setDefaultBtn.textContent).toContain('Set E♭ as default');
+
+    // Tap Bb variant -> local session override takes precedence over item.instrumentOverride
+    const bbVariant = container.querySelector(
+      `[data-testid="variant-row-${mockChart.id}::${pdfBb.id}"]`,
+    ) as HTMLButtonElement;
+    expect(bbVariant).not.toBeNull();
+    bbVariant.click();
+
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="transposition-edition-btn"]')?.textContent,
+      ).toContain('Bb');
+    });
+
+    // Re-open popover and tap "Set B♭ as default"
+    (
+      container.querySelector('[data-testid="transposition-edition-btn"]') as HTMLButtonElement
+    ).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="set-default-instrument-btn"]')).not.toBeNull();
+    });
+
+    const setBbDefaultBtn = container.querySelector(
+      '[data-testid="set-default-instrument-btn"]',
+    ) as HTMLButtonElement;
+    expect(setBbDefaultBtn.textContent).toContain('Set B♭ as default');
+    setBbDefaultBtn.click();
+
+    await vi.waitFor(() => {
+      expect(settingsSignal.value.activeInstrument).toBe('Bb');
+    });
+    expect(putSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ activeInstrument: 'Bb' }),
+      expect.anything(),
+    );
+
+    // Once activeInstrument matches displayed horn, button disappears
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="set-default-instrument-btn"]')).toBeNull();
+    });
+  });
+
+  it('applies horizontalScrollContainerLandscape class in landscape for 2+ page charts', () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true });
+
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    expect(filmstrip).not.toBeNull();
+    expect(filmstrip.className).toContain('horizontalScrollContainerLandscape');
   });
 });

@@ -10,6 +10,7 @@ import {
   selectedBookId,
   selectedProjectId,
   setlistsSignal,
+  settingsSignal,
   songsSignal,
 } from '../state/appState';
 import * as dbModule from '../storage/db';
@@ -881,5 +882,93 @@ describe('LibraryView - Multi-Edition Expand/Collapse & Alignment', () => {
 
     expect(container.querySelectorAll('[data-parent-song-id]').length).toBe(0);
     expect(expandAllBtn.textContent).toBe('Expand All');
+  });
+});
+
+describe('LibraryView - Progressive Multi-Transposition Horn Switcher', () => {
+  let container: HTMLDivElement;
+
+  const pdfC: PdfFile = {
+    id: 'pdf-c',
+    filename: 'RealBook-C.pdf',
+    aliases: [],
+    pageCount: 400,
+    byteSize: 1000,
+    bookId: 'book-1',
+    kind: 'fakebook',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const pdfBb: PdfFile = {
+    id: 'pdf-bb',
+    filename: 'RealBook-Bb.pdf',
+    aliases: [],
+    pageCount: 400,
+    byteSize: 1000,
+    bookId: 'book-1',
+    kind: 'fakebook',
+    writtenFor: 'Bb',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 2,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    setlistsSignal.value = [];
+    songsSignal.value = [];
+    chartsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('hides horn switcher when only C exists', () => {
+    pdfFilesSignal.value = [pdfC];
+    render(<LibraryView />, container);
+    expect(container.querySelector('[data-testid="library-instrument-switcher"]')).toBeNull();
+  });
+
+  it('shows horn switcher when C and Bb exist and updates activeInstrument on click', async () => {
+    const putSettingsSpy = vi.spyOn(dbModule, 'putAppSettings').mockResolvedValue('app');
+    pdfFilesSignal.value = [pdfC, pdfBb];
+
+    render(<LibraryView />, container);
+
+    const switcher = container.querySelector('[data-testid="library-instrument-switcher"]');
+    expect(switcher).not.toBeNull();
+
+    const cBtn = container.querySelector(
+      '[data-testid="library-instrument-btn-C"]',
+    ) as HTMLButtonElement;
+    const bbBtn = container.querySelector(
+      '[data-testid="library-instrument-btn-Bb"]',
+    ) as HTMLButtonElement;
+    expect(cBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(bbBtn.getAttribute('aria-pressed')).toBe('false');
+
+    bbBtn.click();
+    await vi.waitFor(() => {
+      expect(settingsSignal.value.activeInstrument).toBe('Bb');
+    });
+    expect(putSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ activeInstrument: 'Bb' }),
+      expect.anything(),
+    );
   });
 });

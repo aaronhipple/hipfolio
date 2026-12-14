@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from './schemas';
+import { AppSettingsSchema, DEFAULT_APP_SETTINGS, SetlistChartItemSchema } from './schemas';
 
 describe('AppSettingsSchema', () => {
   it('defaults readerMode to horizontal', () => {
@@ -38,5 +38,38 @@ describe('AppSettingsSchema', () => {
       theme: 'stage',
     });
     expect(parsed.theme).toBe('dark');
+  });
+});
+
+describe('SetlistChartItemSchema', () => {
+  it('parses without instrumentOverride', () => {
+    const parsed = SetlistChartItemSchema.parse({
+      id: 'item-1',
+      kind: 'chart',
+      chartId: 'chart-1',
+    });
+    expect(parsed.instrumentOverride).toBeUndefined();
+  });
+
+  it('parses with valid instrumentOverride', () => {
+    for (const inst of ['C', 'Bb', 'Eb', 'Bass'] as const) {
+      const parsed = SetlistChartItemSchema.parse({
+        id: `item-${inst}`,
+        kind: 'chart',
+        chartId: 'chart-1',
+        instrumentOverride: inst,
+      });
+      expect(parsed.instrumentOverride).toBe(inst);
+    }
+  });
+
+  it('rejects invalid instrumentOverride values', () => {
+    const res = SetlistChartItemSchema.safeParse({
+      id: 'item-bad',
+      kind: 'chart',
+      chartId: 'chart-1',
+      instrumentOverride: 'F',
+    });
+    expect(res.success).toBe(false);
   });
 });

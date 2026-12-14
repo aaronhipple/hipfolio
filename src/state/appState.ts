@@ -1,7 +1,16 @@
-import { batch, signal } from '@preact/signals';
+import { batch, computed, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from '../model/schemas';
-import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
+import type {
+  AppSettings,
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PdfFile,
+  Project,
+  Setlist,
+  Song,
+} from '../model/types';
 import {
   db,
   type HipFolioDb,
@@ -22,6 +31,23 @@ export const chartsSignal = signal<Chart[]>([]);
 export const setlistsSignal = signal<Setlist[]>([]);
 export const settingsSignal = signal<AppSettings>({ ...DEFAULT_APP_SETTINGS });
 export const dbReadySignal = signal<boolean>(false);
+
+const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
+
+export const availableTranspositionsSignal = computed<InstrumentTransposition[]>(() => {
+  const found = new Set<InstrumentTransposition>();
+  for (const pdf of pdfFilesSignal.value) {
+    if (pdf.writtenFor) {
+      found.add(pdf.writtenFor);
+    }
+  }
+  for (const chart of chartsSignal.value) {
+    if (chart.writtenFor) {
+      found.add(chart.writtenFor);
+    }
+  }
+  return CANONICAL_TRANSPOSITION_ORDER.filter((inst) => found.has(inst));
+});
 
 export type AppView = 'library' | 'setlist' | 'reader' | 'transfer' | 'settings';
 export const activeView = signal<AppView>('library');

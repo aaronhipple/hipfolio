@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activeView,
+  availableTranspositionsSignal,
+  chartsSignal,
   closeReader,
   closeSetlist,
   currentNavigationSnapshot,
@@ -14,6 +16,7 @@ import {
   openSetlistInReader,
   openSettings,
   openTransfer,
+  pdfFilesSignal,
   readerState,
   resetNavigationState,
   returnToSetlist,
@@ -260,5 +263,90 @@ describe('appState Browser History & Navigation', () => {
     expect(activeView.value).toBe('library');
     expect(selectedSetlistId.value).toBeNull();
     expect(readerState.value).toEqual(defaultReaderState);
+  });
+});
+
+describe('availableTranspositionsSignal', () => {
+  beforeEach(() => {
+    pdfFilesSignal.value = [];
+    chartsSignal.value = [];
+  });
+
+  afterEach(() => {
+    pdfFilesSignal.value = [];
+    chartsSignal.value = [];
+  });
+
+  it('returns empty array when no PDFs or charts exist and single horn when only C exists', () => {
+    expect(availableTranspositionsSignal.value).toEqual([]);
+
+    pdfFilesSignal.value = [
+      {
+        id: 'pdf-c',
+        filename: 'RealBook-C.pdf',
+        aliases: [],
+        pageCount: 400,
+        byteSize: 1000,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    expect(availableTranspositionsSignal.value).toEqual(['C']);
+  });
+
+  it('collects unique transpositions from both pdfFiles and charts in canonical C, Bb, Eb, Bass order', () => {
+    pdfFilesSignal.value = [
+      {
+        id: 'pdf-bass',
+        filename: 'RealBook-Bass.pdf',
+        aliases: [],
+        pageCount: 400,
+        byteSize: 1000,
+        kind: 'fakebook',
+        writtenFor: 'Bass',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-bb',
+        filename: 'RealBook-Bb.pdf',
+        aliases: [],
+        pageCount: 400,
+        byteSize: 1000,
+        kind: 'fakebook',
+        writtenFor: 'Bb',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 2,
+      },
+    ];
+    chartsSignal.value = [
+      {
+        id: 'chart-eb',
+        songId: 'song-1',
+        writtenFor: 'Eb',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-c',
+        songId: 'song-2',
+        writtenFor: 'C',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 2,
+      },
+    ];
+
+    expect(availableTranspositionsSignal.value).toEqual(['C', 'Bb', 'Eb', 'Bass']);
   });
 });

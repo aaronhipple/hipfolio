@@ -57,6 +57,7 @@
 
 /* Continuous Horizontal Scroll Filmstrip Mode */
 .horizontalScrollContainer {
+  position: relative;
   display: flex;
   flex-direction: row;
   overflow-x: auto;
@@ -69,6 +70,11 @@
   scrollbar-width: none;
   touch-action: pan-x;
   box-sizing: border-box;
+}
+
+.horizontalScrollContainerLandscape {
+  gap: 6px;
+  padding: var(--space-2);
 }
 
 .horizontalScrollContainer::-webkit-scrollbar {
@@ -89,8 +95,19 @@
 }
 
 .horizontalPageSlotLandscape {
-  flex: 0 0 50%;
-  width: 50%;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: calc(50% - 3px);
+  padding: 0;
+
+  &:first-child {
+    margin-left: auto;
+  }
+
+  &:last-child {
+    scroll-snap-align: none;
+    margin-right: auto;
+  }
 }
 
 .horizontalCanvas {
@@ -103,6 +120,12 @@
   transition: opacity 120ms ease-out;
   border-radius: var(--radius-xs);
   z-index: var(--z-pdf-canvas);
+}
+
+.horizontalPageSlotLandscape .horizontalCanvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
 }
 
 .horizontalCanvasReady {
@@ -118,7 +141,7 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: var(--space-4);
+  gap: 6px;
   padding: var(--space-2);
   box-sizing: border-box;
 }
@@ -139,7 +162,7 @@
 }
 
 .landscapeSpread .pageCanvas {
-  max-width: calc(50% - var(--space-2));
+  max-width: calc(50% - 3px);
   max-height: 100%;
 }
 
@@ -818,6 +841,44 @@
 .popoverCloseBtn:hover {
   color: var(--text-primary);
   background-color: var(--bg-surface-elevated);
+}
+
+.popoverDefaultActionRow {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.setDefaultInstrumentBtn {
+  min-height: var(--touch-min);
+  width: 100%;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--accent-subtle);
+  border: 1px solid var(--accent-primary);
+  color: var(--accent-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.setDefaultInstrumentBtn:hover,
+.setDefaultInstrumentBtn:active {
+  background-color: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+
+:global([data-theme="light"]) .setDefaultInstrumentBtn {
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 /* 12-Key Picker Grid */

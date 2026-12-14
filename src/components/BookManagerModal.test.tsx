@@ -276,7 +276,7 @@ describe('BookManagerModal & Pilot Index', () => {
         const results = container.querySelector('[data-testid="book-automatch-results"]');
         expect(results).not.toBeNull();
         expect(results?.textContent).toContain(
-          'Matched & linked `realxmasbk.pdf` → The Real Christmas Book (155 charts)',
+          'Matched & linked "realxmasbk.pdf" → The Real Christmas Book (155 charts)',
         );
       });
 
@@ -350,7 +350,7 @@ describe('BookManagerModal & Pilot Index', () => {
       await vi.waitFor(() => {
         const results = container.querySelector('[data-testid="book-automatch-results"]');
         expect(results?.textContent).toContain(
-          'Matched & linked `REALXMASBK.PDF` → The Real Christmas Book (155 charts)',
+          'Matched & linked "REALXMASBK.PDF" → The Real Christmas Book (155 charts)',
         );
       });
 
@@ -487,7 +487,7 @@ describe('BookManagerModal & Pilot Index', () => {
       await vi.waitFor(() => {
         const results = container.querySelector('[data-testid="book-automatch-results"]');
         expect(results?.textContent).toContain(
-          'Matched & linked `realbook-5th-bass.pdf` [Bass, offset +9] → The Real Book — Volume I (5th Edition) (445 charts)',
+          'Matched & linked "realbook-5th-bass.pdf" [Bass, offset +9] → The Real Book — Volume I (5th Edition) (445 charts)',
         );
         expect(results?.textContent).toContain('(+3 more)');
       });
