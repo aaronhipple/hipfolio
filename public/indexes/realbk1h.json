@@ -6,13 +6,6 @@
   "igbBookCode": "realbk1h",
   "entries": [
     {
-      "title": "Blue in Green",
-      "bookPage": 1,
-      "pageCount": 4,
-      "aliases": [],
-      "tags": []
-    },
-    {
       "title": "African Flower",
       "bookPage": 10,
       "pageCount": 1,
@@ -261,6 +254,13 @@
       "title": "Blue Bossa",
       "bookPage": 50,
       "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue in Green",
+      "bookPage": 51,
+      "pageCount": 1,
       "aliases": [],
       "tags": []
     },

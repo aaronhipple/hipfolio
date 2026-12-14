@@ -88,7 +88,7 @@
       "indexVersion": 1,
       "description": "Sher Music The New Real Book Vol. 1 — jazz, fusion, and pop standards (CC0 index data)",
       "entryCount": 235,
-      "igbBookCode": "newreal1"
+      "igbBookCode": "nrealbk1"
     },
     {
       "bookId": "book:newreal2",
@@ -97,7 +97,7 @@
       "indexVersion": 1,
       "description": "Sher Music The New Real Book Vol. 2 — jazz, Latin, and contemporary standards (CC0 index data)",
       "entryCount": 213,
-      "igbBookCode": "newreal2"
+      "igbBookCode": "nrealbk2"
     },
     {
       "bookId": "book:newreal3",
@@ -106,7 +106,7 @@
       "indexVersion": 1,
       "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
       "entryCount": 192,
-      "igbBookCode": "newreal3"
+      "igbBookCode": "nrealbk3"
     }
   ]
 }
