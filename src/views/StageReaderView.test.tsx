@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveBookPageToPdfPage } from '../engine/pageResolver';
 import type { Chart, PdfFile, Setlist, Song } from '../model/types';
 import {
   chartsSignal,
@@ -9,6 +10,7 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
+import { db } from '../storage/db';
 import { StageReaderView } from './StageReaderView';
 
 vi.mock('../pdf/docCache', () => ({
@@ -979,6 +981,247 @@ describe('StageReaderView - Search UX & iPadOS First-Rotate Blurry-Page-2 Fix', 
 
     await vi.waitFor(() => {
       expect(readerState.value.itemIndex).toBe(0);
+    });
+  });
+});
+
+describe('StageReaderView - Fix Page Offset Floating Dock', () => {
+  let container: HTMLDivElement;
+
+  const mockSong: Song = {
+    id: 'song-book-12',
+    title: 'All The Things You Are',
+    normalizedTitle: 'all the things you are',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const mockFakebookPdf: PdfFile = {
+    id: 'pdf-fakebook-1',
+    filename: 'RealBook5thEd.pdf',
+    aliases: [],
+    byteSize: 5000,
+    kind: 'fakebook',
+    pageCount: 400,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const mockBookChart: Chart = {
+    id: 'chart-book-12',
+    songId: 'song-book-12',
+    pdfId: 'pdf-fakebook-1',
+    pageCount: 1,
+    bookPage: 12,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  beforeEach(async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    await db.pdfFiles.clear();
+    await db.charts.clear();
+
+    songsSignal.value = [mockSong];
+    pdfFilesSignal.value = [{ ...mockFakebookPdf, pageAnchors: [] }];
+    chartsSignal.value = [{ ...mockBookChart }];
+    setlistsSignal.value = [];
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-book-12',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+  });
+
+  it('previews nudged PDF page live on -1 and persists Entire Book (-1) anchor for earlier and later songs', async () => {
+    const { sharedDocCache } = await import('../pdf/docCache');
+    const mockHandle = await sharedDocCache.getOrOpenBlob(
+      'pdf-fakebook-1',
+      async () => null,
+      async () => null,
+    );
+    const renderPageSpy = mockHandle.renderPage as ReturnType<typeof vi.fn>;
+    renderPageSpy.mockClear();
+
+    render(<StageReaderView />, container);
+
+    // Initial render should render PDF page 12
+    await vi.waitFor(() => {
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
+    });
+
+    // Reveal Stage HUD and open Fix Page dock
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-button"]')).not.toBeNull();
+    });
+
+    const fixPageBtn = container.querySelector(
+      '[data-testid="fix-page-button"]',
+    ) as HTMLButtonElement;
+    fixPageBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).not.toBeNull();
+    });
+
+    // Should NOT render an opaque full-screen popoverBackdrop covering the music
+    expect(container.querySelector('[class*="popoverBackdrop"]')).toBeNull();
+
+    // Initial status readout
+    const statusEl = container.querySelector('[data-testid="fix-page-status"]') as HTMLElement;
+    expect(statusEl.textContent).toBe('Book p. 12 → PDF p. 12 (offset +0)');
+
+    // Tap -1 nudge button
+    renderPageSpy.mockClear();
+    const minus1Btn = container.querySelector(
+      '[data-testid="fix-page-minus-1"]',
+    ) as HTMLButtonElement;
+    minus1Btn.click();
+
+    // Status updates to previewStartPage = 11, offset = -1, and PDF page 11 re-renders live!
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+        'Book p. 12 → PDF p. 11 (offset -1)',
+      );
+      expect(renderPageSpy).toHaveBeenCalledWith(11, expect.anything(), expect.anything());
+    });
+
+    // Primary CTA shows "Entire Book (-1)"
+    const entireBookBtn = container.querySelector(
+      '[data-testid="fix-page-entire-book"]',
+    ) as HTMLButtonElement;
+    expect(entireBookBtn.textContent).toBe('Entire Book (-1)');
+
+    // Tap Entire Book (-1)
+    entireBookBtn.click();
+
+    // Dock closes and anchor is persisted in IndexedDB + signal
+    await vi.waitFor(async () => {
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
+      const savedPdf = await db.pdfFiles.get('pdf-fakebook-1');
+      expect(savedPdf).toBeDefined();
+      expect(savedPdf?.pageAnchors).toEqual([{ bookPage: 2, pdfPage: 1 }]);
+    });
+
+    const savedPdf = await db.pdfFiles.get('pdf-fakebook-1');
+    const anchors = savedPdf?.pageAnchors ?? [];
+
+    // Verify anchor resolves BOTH earlier songs AND later songs accurately
+    expect(resolveBookPageToPdfPage(11, anchors)).toBe(10);
+    expect(resolveBookPageToPdfPage(12, anchors)).toBe(11);
+    expect(resolveBookPageToPdfPage(301, anchors)).toBe(300);
+  });
+
+  it('supports Cancel without saving and restores original page, plus This Song & After and This Song Only scopes', async () => {
+    const { sharedDocCache } = await import('../pdf/docCache');
+    const mockHandle = await sharedDocCache.getOrOpenBlob(
+      'pdf-fakebook-1',
+      async () => null,
+      async () => null,
+    );
+    const renderPageSpy = mockHandle.renderPage as ReturnType<typeof vi.fn>;
+    renderPageSpy.mockClear();
+
+    render(<StageReaderView />, container);
+
+    await vi.waitFor(() => {
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
+    });
+
+    const openDock = async () => {
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="fix-page-button"]')).not.toBeNull();
+      });
+      (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="fix-page-dock"]')).not.toBeNull();
+      });
+    };
+
+    // 1. Nudge -10 and Cancel -> restores page 12 without saving
+    await openDock();
+    (container.querySelector('[data-testid="fix-page-minus-10"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+        'Book p. 12 → PDF p. 2 (offset -10)',
+      );
+    });
+    // Another -10 clamps at page 1 and disables -10 / -1
+    (container.querySelector('[data-testid="fix-page-minus-10"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+        'Book p. 12 → PDF p. 1 (offset -11)',
+      );
+      expect(
+        (container.querySelector('[data-testid="fix-page-minus-10"]') as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (container.querySelector('[data-testid="fix-page-minus-1"]') as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+
+    renderPageSpy.mockClear();
+    (container.querySelector('[data-testid="fix-page-cancel"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
+    });
+    expect(await db.pdfFiles.get('pdf-fakebook-1')).toBeUndefined();
+
+    // 2. This Song & After preserves earlier anchors and adds anchor at bookPage 12
+    pdfFilesSignal.value = [{ ...mockFakebookPdf, pageAnchors: [{ bookPage: 1, pdfPage: 3 }] }];
+    await openDock();
+    // With anchor (1 -> 3), bookPage 12 resolves to PDF page 14
+    expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+      'Book p. 12 → PDF p. 14 (offset +2)',
+    );
+    (container.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+        'Book p. 12 → PDF p. 15 (offset +3)',
+      );
+    });
+    (container.querySelector('[data-testid="fix-page-from-here"]') as HTMLButtonElement).click();
+    await vi.waitFor(async () => {
+      const savedPdf = await db.pdfFiles.get('pdf-fakebook-1');
+      expect(savedPdf?.pageAnchors).toEqual([
+        { bookPage: 1, pdfPage: 3 },
+        { bookPage: 12, pdfPage: 15 },
+      ]);
+    });
+
+    // 3. This Song Only pins chart.pdfStartPage without changing book anchors
+    await openDock();
+    (container.querySelector('[data-testid="fix-page-plus-10"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
+        'Book p. 12 → PDF p. 25 (offset +13)',
+      );
+    });
+    (container.querySelector('[data-testid="fix-page-song-only"]') as HTMLButtonElement).click();
+    await vi.waitFor(async () => {
+      const savedChart = await db.charts.get('chart-book-12');
+      expect(savedChart?.pdfStartPage).toBe(25);
     });
   });
 });

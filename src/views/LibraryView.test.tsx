@@ -1,16 +1,18 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Chart, Song } from '../model/types';
+import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
 import * as metadataService from '../services/metadataService';
 import {
   booksSignal,
   chartsSignal,
   pdfFilesSignal,
   projectsSignal,
+  selectedBookId,
   selectedProjectId,
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
+import * as dbModule from '../storage/db';
 import { LibraryView } from './LibraryView';
 
 describe('LibraryView - Phase 2 Wave 2C features', () => {
@@ -69,6 +71,7 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     pdfFilesSignal.value = [];
     setlistsSignal.value = [];
     selectedProjectId.value = null;
+    selectedBookId.value = null;
 
     songsSignal.value = [mockSongPD, mockSongCopyrighted];
     chartsSignal.value = [mockChartPD, mockChartCR];
@@ -181,6 +184,229 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     expect(container.querySelector('[data-testid="book-manager-modal"]')).toBeNull();
 
     booksBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelector('[data-testid="book-manager-modal"]')).not.toBeNull();
+  });
+});
+
+describe('LibraryView - Books Sidebar & Book View', () => {
+  let container: HTMLDivElement;
+
+  const mockProject: Project = {
+    id: 'proj-jazz',
+    name: 'Jazz Combo',
+    color: '#38bdf8',
+    updatedAt: 1000,
+  };
+
+  const mockBook: Book = {
+    id: 'book-rb6',
+    title: 'Real Book Vol. 1 (6th Ed)',
+    igbBookCode: 'crealbk1',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  const mockUnlinkedBook: Book = {
+    id: 'book-sher',
+    title: 'The New Real Book',
+    igbBookCode: 'newreal1',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  const mockBookPdf: PdfFile = {
+    id: 'pdf-rb6-c',
+    filename: 'crealbk1.pdf',
+    aliases: [],
+    pageCount: 460,
+    byteSize: 12000000,
+    bookId: 'book-rb6',
+    kind: 'fakebook',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1000,
+  };
+
+  const songZebra: Song = {
+    id: 'song-zebra',
+    title: 'Zebra Blues',
+    normalizedTitle: 'zebra blues',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const songAlpha: Song = {
+    id: 'song-alpha',
+    title: 'Alpha Waltz',
+    normalizedTitle: 'alpha waltz',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const songOther: Song = {
+    id: 'song-other',
+    title: 'Standalone Chart',
+    normalizedTitle: 'standalone chart',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartZebra: Chart = {
+    id: 'chart-zebra',
+    songId: 'song-zebra',
+    bookId: 'book-rb6',
+    pdfId: 'pdf-rb6-c',
+    bookPage: 12,
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartAlpha: Chart = {
+    id: 'chart-alpha',
+    songId: 'song-alpha',
+    bookId: 'book-rb6',
+    pdfId: 'pdf-rb6-c',
+    bookPage: 48,
+    pageCount: 2,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartOther: Chart = {
+    id: 'chart-other',
+    songId: 'song-other',
+    label: 'Gig Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: ['proj-jazz'],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    projectsSignal.value = [mockProject];
+    booksSignal.value = [mockBook, mockUnlinkedBook];
+    pdfFilesSignal.value = [mockBookPdf];
+    setlistsSignal.value = [];
+    songsSignal.value = [songZebra, songAlpha, songOther];
+    chartsSignal.value = [chartZebra, chartAlpha, chartOther];
+    selectedProjectId.value = 'proj-jazz';
+    selectedBookId.value = null;
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('selecting a Book filters charts, renders Book View banner, sorts by bookPage, and nudges page offset', async () => {
+    const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-rb6-c');
+
+    render(<LibraryView />, container);
+
+    // Books section renders in sidebar with chart counts
+    const bookNavItems = container.querySelectorAll('[data-testid="book-nav-item"]');
+    expect(bookNavItems.length).toBe(2);
+    expect(bookNavItems[0].textContent).toContain('Real Book Vol. 1 (6th Ed)');
+    expect(bookNavItems[0].textContent).toContain('2');
+
+    // Click the first book
+    (bookNavItems[0] as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Mutually exclusive with selectedProjectId
+    expect(selectedBookId.value).toBe('book-rb6');
+    expect(selectedProjectId.value).toBeNull();
+
+    // Book View banner appears with book title, igbBookCode pill, PDF status, and sort toggle
+    const banner = container.querySelector('[data-testid="book-view-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('Real Book Vol. 1 (6th Ed)');
+    expect(banner?.textContent).toContain('crealbk1');
+    expect(banner?.textContent).toContain('2 charts');
+    expect(banner?.textContent).toContain('crealbk1.pdf');
+    expect(banner?.textContent).toContain('Offset: 0');
+
+    const sortToggle = container.querySelector('[data-testid="book-sort-toggle"]');
+    expect(sortToggle).not.toBeNull();
+    expect(sortToggle?.textContent).toContain('Sort: Page Order');
+    expect(sortToggle?.textContent).toContain('A–Z');
+
+    // Filtered to only the 2 charts in mockBook, sorted by bookPage ascending (p. 12 before p. 48)
+    let rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('Zebra Blues');
+    expect(rows[0].textContent).toContain('p. 12');
+    expect(rows[1].textContent).toContain('Alpha Waltz');
+    expect(rows[1].textContent).toContain('p. 48');
+    expect(container.textContent).not.toContain('Standalone Chart');
+
+    // Switch sort to A–Z
+    const alphaBtn = container.querySelector(
+      '[data-testid="book-sort-alpha-btn"]',
+    ) as HTMLButtonElement;
+    alphaBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+    expect(rows[0].textContent).toContain('Alpha Waltz');
+    expect(rows[1].textContent).toContain('Zebra Blues');
+
+    // Nudge inline Page Offset by -1
+    const minusBtn = container.querySelector(
+      '[data-testid="book-offset-minus"]',
+    ) as HTMLButtonElement;
+    expect(minusBtn).not.toBeNull();
+    minusBtn.click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const savedPdf = putPdfSpy.mock.calls[0][0];
+    expect(savedPdf.id).toBe('pdf-rb6-c');
+    expect(savedPdf.pageAnchors).toEqual([{ bookPage: 2, pdfPage: 1 }]);
+
+    // Signal and banner UI updated
+    expect(pdfFilesSignal.value[0].pageAnchors).toEqual([{ bookPage: 2, pdfPage: 1 }]);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-offset-value"]')?.textContent).toBe(
+        'Offset: -1',
+      );
+    });
+  });
+
+  it('shows Link PDF button for a book without a linked PDF and opens BookManagerModal', async () => {
+    render(<LibraryView />, container);
+
+    const bookNavItems = container.querySelectorAll('[data-testid="book-nav-item"]');
+    (bookNavItems[1] as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const linkPdfBtn = container.querySelector(
+      '[data-testid="book-link-pdf-btn"]',
+    ) as HTMLButtonElement;
+    expect(linkPdfBtn).not.toBeNull();
+    expect(linkPdfBtn.textContent).toBe('Link PDF');
+
+    linkPdfBtn.click();
     await new Promise((r) => setTimeout(r, 20));
 
     expect(container.querySelector('[data-testid="book-manager-modal"]')).not.toBeNull();

@@ -25,6 +25,7 @@ export const dbReadySignal = signal<boolean>(false);
 export type AppView = 'library' | 'setlist' | 'reader' | 'transfer' | 'settings';
 export const activeView = signal<AppView>('library');
 export const selectedProjectId = signal<string | null>(null);
+export const selectedBookId = signal<string | null>(null);
 export const selectedSetlistId = signal<string | null>(null);
 
 export interface ReaderState {

@@ -1,10 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import {
-  resolveBookPageToPdfPage,
-  resolveChartPdfPages,
-  upsertPageAnchor,
-} from '../engine/pageResolver';
+import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
 import type { Chart, InstrumentTransposition, MusicalKey, PdfFile, Song } from '../model/types';
@@ -144,7 +140,7 @@ export function StageReaderView(): JSX.Element {
   const [transientKey, setTransientKey] = useState<MusicalKey | null>(null);
   const [transientTransposition, setTransientTransposition] =
     useState<InstrumentTransposition | null>(null);
-  const [calibrationDelta, setCalibrationDelta] = useState(0);
+  const [fixPageDelta, setFixPageDelta] = useState(0);
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -467,18 +463,42 @@ export function StageReaderView(): JSX.Element {
     });
   }, [currentChart, currentPdfFile, activeKey, effectiveTransposition]);
 
+  const resolvedStartPage = resolvedPages[0] ?? 1;
+  const fixPageMaxPdfPage = Math.max(1, currentPdfFile?.pageCount || resolvedStartPage);
+  const previewStartPage = Math.max(
+    1,
+    Math.min(fixPageMaxPdfPage, resolvedStartPage + fixPageDelta),
+  );
+
+  // Apply live fixPageDelta while Fix Page dock is open so the canvas re-renders immediately
+  const displayPages = useMemo(() => {
+    if (!isFixPageOpen || !currentPdfFile || fixPageDelta === 0) {
+      return resolvedPages;
+    }
+    const effectiveDelta = previewStartPage - resolvedStartPage;
+    return resolvedPages.map((p) => Math.max(1, Math.min(fixPageMaxPdfPage, p + effectiveDelta)));
+  }, [
+    isFixPageOpen,
+    currentPdfFile,
+    fixPageDelta,
+    resolvedPages,
+    resolvedStartPage,
+    previewStartPage,
+    fixPageMaxPdfPage,
+  ]);
+
   const isContinuous =
     settings.multiPageScrollMode === 'continuous' &&
-    resolvedPages.length >= 2 &&
+    displayPages.length >= 2 &&
     !isSectionLanding &&
     currentItem?.kind !== 'placeholder';
 
-  const isLandscapeSpread = isLandscape && resolvedPages.length >= 2;
+  const isLandscapeSpread = isLandscape && displayPages.length >= 2;
   const page1Num =
-    resolvedPages.length > 0
-      ? resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)]
+    displayPages.length > 0
+      ? displayPages[Math.min(chartPageIndex, displayPages.length - 1)]
       : undefined;
-  const page2Num = isLandscapeSpread ? resolvedPages[chartPageIndex + 1] : undefined;
+  const page2Num = isLandscapeSpread ? displayPages[chartPageIndex + 1] : undefined;
 
   const resetZoom = useCallback(() => {
     setZoom(1.0);
@@ -535,7 +555,8 @@ export function StageReaderView(): JSX.Element {
     setChartPageIndex(0);
     setTransientKey(null);
     setTransientTransposition(null);
-    setCalibrationDelta(0);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
     setRotateCueDismissed(false);
     if (continuousContainerRef.current) {
       continuousContainerRef.current.scrollTop = 0;
@@ -552,6 +573,7 @@ export function StageReaderView(): JSX.Element {
     setIsDrawerOpen(false);
     setIsKeyPickerOpen(false);
     setIsFixPageOpen(false);
+    setFixPageDelta(0);
     setIsEditionPickerOpen(false);
 
     if (isContinuous && continuousContainerRef.current) {
@@ -638,6 +660,7 @@ export function StageReaderView(): JSX.Element {
     setIsDrawerOpen(false);
     setIsKeyPickerOpen(false);
     setIsFixPageOpen(false);
+    setFixPageDelta(0);
     setIsEditionPickerOpen(false);
 
     if (isContinuous && continuousContainerRef.current) {
@@ -720,6 +743,8 @@ export function StageReaderView(): JSX.Element {
 
   const goToNextTune = useCallback(() => {
     if (isAudible || !currentSetlist) return;
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
     let nextIdx = itemIndex + 1;
     while (nextIdx < currentSetlist.items.length) {
       const item = currentSetlist.items[nextIdx];
@@ -760,6 +785,8 @@ export function StageReaderView(): JSX.Element {
 
   const goToPrevTune = useCallback(() => {
     if (isAudible || !currentSetlist) return;
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
     let prevIdx = itemIndex - 1;
     while (prevIdx >= 0) {
       const item = currentSetlist.items[prevIdx];
@@ -854,8 +881,10 @@ export function StageReaderView(): JSX.Element {
         if (isDrawerOpen) setIsDrawerOpen(false);
         else if (isEditionPickerOpen) setIsEditionPickerOpen(false);
         else if (isKeyPickerOpen) setIsKeyPickerOpen(false);
-        else if (isFixPageOpen) setIsFixPageOpen(false);
-        else setIsHudVisible((v) => !v);
+        else if (isFixPageOpen) {
+          setIsFixPageOpen(false);
+          setFixPageDelta(0);
+        } else setIsHudVisible((v) => !v);
       }
     };
 
@@ -1114,6 +1143,10 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
+    if (isFixPageOpen) {
+      return;
+    }
+
     if (didSwipeRef.current) {
       didSwipeRef.current = false;
       return;
@@ -1242,7 +1275,7 @@ export function StageReaderView(): JSX.Element {
     if (
       !currentChart ||
       !currentPdfFile ||
-      resolvedPages.length === 0 ||
+      displayPages.length === 0 ||
       currentItem?.kind === 'placeholder' ||
       isSectionLanding
     ) {
@@ -1259,7 +1292,7 @@ export function StageReaderView(): JSX.Element {
       }
       setCanvas1Ready(false);
       setCanvas2Ready(false);
-      setContinuousReady(new Array(resolvedPages.length).fill(false));
+      setContinuousReady(new Array(displayPages.length).fill(false));
       return;
     }
 
@@ -1290,7 +1323,7 @@ export function StageReaderView(): JSX.Element {
           const bucket = Math.round(targetPageW);
 
           // Fast cache check for all pages in continuous view
-          resolvedPages.forEach((pNum, idx) => {
+          displayPages.forEach((pNum, idx) => {
             const canvas = continuousCanvasRefs.current[idx];
             if (!canvas) return;
             const cKey = PageCache.createKey(currentPdfFile.id, pNum, bucket);
@@ -1321,9 +1354,9 @@ export function StageReaderView(): JSX.Element {
           );
           if (!isEffectActive || signal.aborted) return;
 
-          for (let i = 0; i < resolvedPages.length; i++) {
+          for (let i = 0; i < displayPages.length; i++) {
             if (signal.aborted) break;
-            const pNum = resolvedPages[i];
+            const pNum = displayPages[i];
             const canvas = continuousCanvasRefs.current[i];
             if (!canvas) continue;
 
@@ -1708,6 +1741,7 @@ export function StageReaderView(): JSX.Element {
     currentChart,
     currentPdfFile,
     resolvedPages,
+    displayPages,
     chartPageIndex,
     isLandscape,
     isLandscapeSpread,
@@ -1858,33 +1892,114 @@ export function StageReaderView(): JSX.Element {
   }, [searchQuery, currentSetlist, charts, songs, books]);
 
   // Fix Page calibration actions
-  const handleFixJustThisChart = async () => {
-    if (!currentChart) return;
-    const currentStart = currentChart.pdfStartPage ?? currentChart.bookPage ?? 1;
-    const newStart = Math.max(1, currentStart + calibrationDelta);
-    await putChart({
-      ...currentChart,
-      pdfStartPage: newStart,
-      updatedAt: Date.now(),
-    });
-    showToast(`Chart calibrated to PDF page ${newStart}`);
-    setIsFixPageOpen(false);
-    setCalibrationDelta(0);
+  const openFixPage = () => {
+    setFixPageDelta(0);
+    setChartPageIndex(0);
+    setIsHudVisible(false);
+    setIsFixPageOpen(true);
   };
 
-  const handleFixAllFollowing = async () => {
+  const handleCancelFixPage = () => {
+    setFixPageDelta(0);
+    setIsFixPageOpen(false);
+  };
+
+  const nudgeFixPage = (step: number) => {
+    if (!currentPdfFile) return;
+    setFixPageDelta((prevDelta) => {
+      const currentPreview = Math.max(
+        1,
+        Math.min(fixPageMaxPdfPage, resolvedStartPage + prevDelta),
+      );
+      const nextPreview = Math.max(1, Math.min(fixPageMaxPdfPage, currentPreview + step));
+      return nextPreview - resolvedStartPage;
+    });
+  };
+
+  const handleFixEntireBook = async () => {
     if (!currentChart || !currentPdfFile) return;
     const bookPage = currentChart.bookPage ?? 1;
-    const currentPdfPage = resolveBookPageToPdfPage(bookPage, currentPdfFile.pageAnchors ?? []);
-    const newPdfPage = Math.max(1, currentPdfPage + calibrationDelta);
-    const updatedAnchors = upsertPageAnchor(currentPdfFile.pageAnchors ?? [], bookPage, newPdfPage);
-    await putPdfFile({
+    const offset = previewStartPage - bookPage;
+    const globalAnchor = {
+      bookPage: Math.max(1, 1 - offset),
+      pdfPage: Math.max(1, 1 + offset),
+    };
+    const updatedPdf: PdfFile = {
+      ...currentPdfFile,
+      pageAnchors: [globalAnchor],
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    // Clear pinned pdfStartPage on current chart so it follows the book offset cleanly
+    if (currentChart.pdfStartPage !== undefined) {
+      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
+      const updatedChart: Chart = {
+        ...chartWithoutPin,
+        updatedAt: Date.now(),
+      };
+      await putChart(updatedChart);
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === updatedChart.id ? updatedChart : c,
+      );
+    }
+
+    const formattedOffset = `${offset >= 0 ? '+' : ''}${offset}`;
+    showToast(`Entire book offset set to ${formattedOffset}`);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
+  };
+
+  const handleFixFromHere = async () => {
+    if (!currentChart || !currentPdfFile) return;
+    const bookPage = currentChart.bookPage ?? 1;
+    const updatedAnchors = upsertPageAnchor(
+      currentPdfFile.pageAnchors ?? [],
+      bookPage,
+      previewStartPage,
+    );
+    const updatedPdf: PdfFile = {
       ...currentPdfFile,
       pageAnchors: updatedAnchors,
-    });
-    showToast(`Book anchor calibrated to PDF page ${newPdfPage}`);
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    if (currentChart.pdfStartPage !== undefined) {
+      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
+      const updatedChart: Chart = {
+        ...chartWithoutPin,
+        updatedAt: Date.now(),
+      };
+      await putChart(updatedChart);
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === updatedChart.id ? updatedChart : c,
+      );
+    }
+
+    showToast(`Book p. ${bookPage} & after → PDF p. ${previewStartPage}`);
     setIsFixPageOpen(false);
-    setCalibrationDelta(0);
+    setFixPageDelta(0);
+  };
+
+  const handleFixSongOnly = async () => {
+    if (!currentChart) return;
+    const updatedChart: Chart = {
+      ...currentChart,
+      pdfStartPage: previewStartPage,
+      updatedAt: Date.now(),
+    };
+    await putChart(updatedChart);
+    chartsSignal.value = chartsSignal.value.map((c) =>
+      c.id === updatedChart.id ? updatedChart : c,
+    );
+    showToast(`This song pinned to PDF p. ${previewStartPage}`);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
   };
 
   // Tune title for top bar HUD
@@ -1994,7 +2109,7 @@ export function StageReaderView(): JSX.Element {
               className={styles.continuousScrollContainer}
               data-testid="continuous-scroll-container"
             >
-              {resolvedPages.map((pageNum, idx) => (
+              {displayPages.map((pageNum, idx) => (
                 <div
                   key={`${currentPdfFile?.id ?? ''}-${pageNum}-${idx}`}
                   className={styles.continuousPageWrapper}
@@ -2245,7 +2360,7 @@ export function StageReaderView(): JSX.Element {
                 <button
                   type="button"
                   className={styles.hudButton}
-                  onClick={() => setIsFixPageOpen((v) => !v)}
+                  onClick={openFixPage}
                   data-testid="fix-page-button"
                 >
                   Fix Page
@@ -2543,81 +2658,118 @@ export function StageReaderView(): JSX.Element {
         </div>
       )}
 
-      {/* 7. Fix Page Popover */}
-      {isFixPageOpen && (
-        <div
-          className={styles.popoverBackdrop}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsFixPageOpen(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setIsFixPageOpen(false);
-          }}
-        >
-          <div className={styles.popover} data-testid="fix-page-popover" data-interactive="true">
-            <div className={styles.popoverHeader}>
-              <div>
-                <h3 className={styles.popoverTitle}>Fix Page Alignment</h3>
-                <div className={styles.popoverSubtitle}>
-                  Calibrate scan offset for drift correction
+      {/* 7. Fix Page Floating Bottom Dock (No opaque backdrop so music stays visible) */}
+      {isFixPageOpen &&
+        currentChart &&
+        currentPdfFile &&
+        (() => {
+          const bookPage = currentChart.bookPage ?? 1;
+          const offset = previewStartPage - bookPage;
+          const formattedOffset = `${offset >= 0 ? '+' : ''}${offset}`;
+          const atMin = previewStartPage <= 1;
+          const atMax = previewStartPage >= fixPageMaxPdfPage;
+
+          return (
+            <div
+              className={styles.fixPageDock}
+              data-testid="fix-page-dock"
+              data-interactive="true"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  handleCancelFixPage();
+                }
+              }}
+              role="dialog"
+              aria-label="Fix Page Offset"
+            >
+              <div className={styles.fixPageTopRow}>
+                <div className={styles.fixPageStatus} data-testid="fix-page-status">
+                  Book p. {bookPage} → PDF p. {previewStartPage} (offset {formattedOffset})
+                </div>
+
+                <div className={styles.fixPageNudgeGroup}>
+                  <button
+                    type="button"
+                    className={styles.fixPageNudgeBtn}
+                    onClick={() => nudgeFixPage(-10)}
+                    disabled={atMin}
+                    data-testid="fix-page-minus-10"
+                    aria-label="Back 10 PDF pages"
+                  >
+                    -10
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.fixPageNudgeBtn}
+                    onClick={() => nudgeFixPage(-1)}
+                    disabled={atMin}
+                    data-testid="fix-page-minus-1"
+                    aria-label="Back 1 PDF page"
+                  >
+                    -1
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.fixPageNudgeBtn}
+                    onClick={() => nudgeFixPage(1)}
+                    disabled={atMax}
+                    data-testid="fix-page-plus-1"
+                    aria-label="Forward 1 PDF page"
+                  >
+                    +1
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.fixPageNudgeBtn}
+                    onClick={() => nudgeFixPage(10)}
+                    disabled={atMax}
+                    data-testid="fix-page-plus-10"
+                    aria-label="Forward 10 PDF pages"
+                  >
+                    +10
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                className={styles.popoverCloseBtn}
-                onClick={() => setIsFixPageOpen(false)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
 
-            <div className={styles.fixPageContainer}>
-              <div className={styles.stepperRow}>
+              <div className={styles.fixPageScopeRow}>
                 <button
                   type="button"
-                  className={styles.stepperButton}
-                  onClick={() => setCalibrationDelta((d) => d - 1)}
+                  className={styles.fixPagePrimaryBtn}
+                  onClick={() => void handleFixEntireBook()}
+                  data-testid="fix-page-entire-book"
                 >
-                  -1
-                </button>
-                <div className={styles.stepperReadout}>
-                  <div className={styles.stepperValue}>
-                    Page {Math.max(1, (resolvedPages[chartPageIndex] ?? 1) + calibrationDelta)}
-                  </div>
-                  <div className={styles.stepperDelta}>
-                    {calibrationDelta > 0 ? `+${calibrationDelta}` : calibrationDelta.toString()}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={styles.stepperButton}
-                  onClick={() => setCalibrationDelta((d) => d + 1)}
-                >
-                  +1
-                </button>
-              </div>
-
-              <div className={styles.fixActionButtons}>
-                <button
-                  type="button"
-                  className={styles.fixActionButton}
-                  onClick={handleFixJustThisChart}
-                >
-                  Just this chart
+                  Entire Book ({formattedOffset})
                 </button>
                 <button
                   type="button"
-                  className={styles.fixActionButton}
-                  onClick={handleFixAllFollowing}
+                  className={styles.fixPageScopeBtn}
+                  onClick={() => void handleFixFromHere()}
+                  data-testid="fix-page-from-here"
                 >
-                  This & all following in book
+                  This Song &amp; After
+                </button>
+                <button
+                  type="button"
+                  className={styles.fixPageScopeBtn}
+                  onClick={() => void handleFixSongOnly()}
+                  data-testid="fix-page-song-only"
+                >
+                  This Song Only
+                </button>
+                <button
+                  type="button"
+                  className={styles.fixPageCancelBtn}
+                  onClick={handleCancelFixPage}
+                  data-testid="fix-page-cancel"
+                >
+                  Cancel
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
 
       {/* 8. Slide-Over Setlist Drawer */}
       {isDrawerOpen && (

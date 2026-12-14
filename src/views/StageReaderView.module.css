@@ -815,86 +815,171 @@
   border-color: var(--accent-primary);
 }
 
-/* Fix Page Alignment Popover */
-.fixPageContainer {
+/* Fix Page Offset Floating Bottom Dock (no opaque backdrop) */
+.fixPageDock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
+  width: min(760px, calc(100vw - var(--space-6)));
+  background-color: var(--bg-hud);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
+  z-index: var(--z-modal);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  margin-top: var(--space-4);
+  gap: var(--space-3);
+  pointer-events: auto;
+  color: var(--text-primary);
 }
 
-.stepperRow {
+.fixPageTopRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  background-color: var(--bg-surface-elevated);
-  border-radius: var(--radius-md);
-  padding: var(--space-2);
+  gap: var(--space-3);
 }
 
-.stepperButton {
-  min-height: var(--touch-min);
-  min-width: var(--touch-min);
-  background-color: var(--bg-surface-hover);
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-sm);
+.fixPageStatus {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
   color: var(--text-primary);
-  font-size: var(--font-size-xl);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fixPageNudgeGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.fixPageNudgeBtn {
+  min-height: var(--touch-min);
+  min-width: 58px;
+  padding: 0 var(--space-3);
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover:not(:disabled),
+  &:active:not(:disabled) {
+    background-color: var(--bg-surface-hover);
+    border-color: var(--accent-primary);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+}
+
+.fixPageScopeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fixPagePrimaryBtn {
+  flex: 1.4 1 180px;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-4);
+  background-color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  color: var(--text-on-accent);
+  font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover,
+  &:active {
+    background-color: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
 }
 
-.stepperButton:active {
-  background-color: var(--border-strong);
-}
-
-.stepperReadout {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.stepperValue {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--text-primary);
-}
-
-.stepperDelta {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--accent-primary);
-}
-
-.fixActionButtons {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.fixActionButton {
+.fixPageScopeBtn {
+  flex: 1 1 140px;
   min-height: var(--touch-min);
+  padding: 0 var(--space-3);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
   color: var(--text-primary);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  padding: 0 var(--space-4);
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color var(--transition-fast);
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover,
+  &:active {
+    background-color: var(--bg-surface-hover);
+    border-color: var(--accent-primary);
+  }
 }
 
-.fixActionButton:hover,
-.fixActionButton:active {
-  background-color: var(--bg-surface-hover);
-  border-color: var(--accent-primary);
+.fixPageCancelBtn {
+  min-height: var(--touch-min);
+  min-width: 84px;
+  padding: 0 var(--space-3);
+  background-color: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover,
+  &:active {
+    background-color: var(--bg-surface-elevated);
+    color: var(--text-primary);
+    border-color: var(--border-medium);
+  }
 }
 
 /* Switch Edition Popover List */

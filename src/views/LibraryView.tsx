@@ -14,11 +14,13 @@ import {
   openTransfer,
   pdfFilesSignal,
   projectsSignal,
+  selectedBookId,
   selectedProjectId,
   setlistsSignal,
+  settingsSignal,
   songsSignal,
 } from '../state/appState';
-import { db, putProject, putSetlist } from '../storage/db';
+import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
 import styles from './LibraryView.module.css';
 
 const PALETTE = [
@@ -60,9 +62,22 @@ function pickBestTargetSong(selectedSongs: Song[]): Song {
   return sorted[0];
 }
 
+function getPdfGlobalOffset(pdfFile: PdfFile): number {
+  const firstAnchor = pdfFile.pageAnchors?.[0];
+  if (!firstAnchor) return 0;
+  return firstAnchor.pdfPage - firstAnchor.bookPage;
+}
+
+function formatPageOffset(offset: number): string {
+  if (offset > 0) return `+${offset}`;
+  return String(offset);
+}
+
 export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
+  const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
+  const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
@@ -118,6 +133,8 @@ export function LibraryView() {
   const books = booksSignal.value;
   const pdfFiles = pdfFilesSignal.value;
   const currentProjectId = selectedProjectId.value;
+  const currentBookId = selectedBookId.value;
+  const activeInstrument = settingsSignal.value.activeInstrument;
 
   // Lookup maps
   const songMap = useMemo(() => {
@@ -131,6 +148,54 @@ export function LibraryView() {
     for (const b of books) map.set(b.id, b);
     return map;
   }, [books]);
+
+  const bookChartCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of charts) {
+      if (c.bookId) {
+        counts.set(c.bookId, (counts.get(c.bookId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [charts]);
+
+  const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
+
+  const activeBookPdf = useMemo(() => {
+    if (!selectedBook) return null;
+    const linked = pdfFiles.filter((p) => p.bookId === selectedBook.id);
+    if (linked.length === 0) return null;
+    return (
+      linked.find((p) => p.writtenFor === activeInstrument) ??
+      linked.find((p) => p.writtenFor === 'C') ??
+      linked[0]
+    );
+  }, [selectedBook, pdfFiles, activeInstrument]);
+
+  const activeBookPdfOffset = activeBookPdf ? getPdfGlobalOffset(activeBookPdf) : 0;
+
+  const handleNudgeBookOffset = async (delta: number) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const nextOffset = activeBookPdfOffset + delta;
+    const updatedPdf: PdfFile = {
+      ...activeBookPdf,
+      pageAnchors: [
+        {
+          bookPage: Math.max(1, 1 - nextOffset),
+          pdfPage: Math.max(1, 1 + nextOffset),
+        },
+      ],
+    };
+    setIsSavingOffset(true);
+    try {
+      await putPdfFile(updatedPdf);
+      pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+        p.id === updatedPdf.id ? updatedPdf : p,
+      );
+    } finally {
+      setIsSavingOffset(false);
+    }
+  };
 
   const pdfMap = useMemo(() => {
     const map = new Map<string, PdfFile>();
@@ -181,12 +246,20 @@ export function LibraryView() {
 
   // Classification into Main vs Other Projects
   const { mainGroups, otherGroups, totalMainChartCount } = useMemo(() => {
-    const isProjectScoped = currentProjectId !== null && scopeMode === 'project';
+    const isBookScoped = selectedBook !== null;
+    const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
     const mainList: Chart[] = [];
     const otherList: Chart[] = [];
 
     for (const chart of charts) {
       if (!matchesQuery(chart)) continue;
+
+      if (isBookScoped) {
+        if (chart.bookId === selectedBook.id) {
+          mainList.push(chart);
+        }
+        continue;
+      }
 
       const effectiveProjectIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
       const inCurrentProject = currentProjectId
@@ -199,6 +272,9 @@ export function LibraryView() {
         otherList.push(chart);
       }
     }
+
+    const getChartOrderPage = (c: Chart): number =>
+      c.bookPage ?? c.pdfStartPage ?? Number.MAX_SAFE_INTEGER;
 
     const groupCharts = (chartList: Chart[]): SongGroup[] => {
       const map = new Map<string, { song: Song; charts: Chart[] }>();
@@ -219,11 +295,26 @@ export function LibraryView() {
         entry.charts.push(c);
       }
       const sorted = Array.from(map.values());
-      sorted.sort((a, b) =>
-        a.song.title.localeCompare(b.song.title, undefined, {
-          sensitivity: 'base',
-        }),
-      );
+      if (isBookScoped && bookSortMode === 'page') {
+        for (const group of sorted) {
+          group.charts.sort((a, b) => getChartOrderPage(a) - getChartOrderPage(b));
+        }
+        sorted.sort((a, b) => {
+          const pageDiff =
+            Math.min(...a.charts.map(getChartOrderPage)) -
+            Math.min(...b.charts.map(getChartOrderPage));
+          if (pageDiff !== 0) return pageDiff;
+          return a.song.title.localeCompare(b.song.title, undefined, {
+            sensitivity: 'base',
+          });
+        });
+      } else {
+        sorted.sort((a, b) =>
+          a.song.title.localeCompare(b.song.title, undefined, {
+            sensitivity: 'base',
+          }),
+        );
+      }
       return sorted;
     };
 
@@ -232,7 +323,18 @@ export function LibraryView() {
       otherGroups: groupCharts(otherList),
       totalMainChartCount: mainList.length,
     };
-  }, [charts, currentProjectId, scopeMode, q, pdfFiles, books, matchesQuery, songMap]);
+  }, [
+    charts,
+    selectedBook,
+    bookSortMode,
+    currentProjectId,
+    scopeMode,
+    q,
+    pdfFiles,
+    books,
+    matchesQuery,
+    songMap,
+  ]);
 
   // Bulk actions handlers
   const handleToggleSelectChart = (chartId: string) => {
@@ -421,6 +523,7 @@ export function LibraryView() {
       updatedAt: Date.now(),
     };
     await putProject(newProj);
+    selectedBookId.value = null;
     selectedProjectId.value = newProj.id;
     setNewProjectName('');
     setIsCreatingProject(false);
@@ -451,7 +554,13 @@ export function LibraryView() {
 
     if (isSingleChart) {
       const chart = group.charts[0];
-      const source = getChartSource(chart);
+      const bookPageLabel =
+        chart.bookPage !== undefined
+          ? `p. ${chart.bookPage}`
+          : chart.pdfStartPage !== undefined
+            ? `p. ${chart.pdfStartPage}`
+            : '';
+      const source = selectedBook ? bookPageLabel || '—' : getChartSource(chart);
       const isSelected = selectedChartIds.has(chart.id);
 
       return (
@@ -489,7 +598,7 @@ export function LibraryView() {
             <span className={styles.pagesText}>{chart.pageCount}p</span>
           </div>
           <div className={styles.sourceCell}>
-            <span className={styles.sourceText} title={source}>
+            <span className={selectedBook ? styles.bookPageText : styles.sourceText} title={source}>
               {source}
             </span>
           </div>
@@ -608,10 +717,14 @@ export function LibraryView() {
               ? Object.keys(chart.instrumentTranspositions)
               : [];
             const detailParts: string[] = [];
-            if (chart.bookPage) detailParts.push(`p. ${chart.bookPage}`);
+            if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
+            else if (selectedBook && chart.pdfStartPage !== undefined)
+              detailParts.push(`p. ${chart.pdfStartPage}`);
             if (transKeys.length > 0) detailParts.push(transKeys.join(' / '));
             const subRowSource =
-              editionTitle === chartSource ? detailParts.join(' · ') || '—' : chartSource;
+              selectedBook || editionTitle === chartSource
+                ? detailParts.join(' · ') || '—'
+                : chartSource;
             const isSelected = selectedChartIds.has(chart.id);
 
             return (
@@ -749,9 +862,10 @@ export function LibraryView() {
             <div className={styles.navList}>
               <button
                 type="button"
-                className={`${styles.navItem} ${currentProjectId === null ? styles.navItemActive : ''}`}
+                className={`${styles.navItem} ${currentProjectId === null && currentBookId === null ? styles.navItemActive : ''}`}
                 onClick={() => {
                   selectedProjectId.value = null;
+                  selectedBookId.value = null;
                   setIsDrawerOpen(false);
                 }}
               >
@@ -770,9 +884,10 @@ export function LibraryView() {
                   <button
                     key={proj.id}
                     type="button"
-                    className={`${styles.navItem} ${currentProjectId === proj.id ? styles.navItemActive : ''}`}
+                    className={`${styles.navItem} ${currentProjectId === proj.id && currentBookId === null ? styles.navItemActive : ''}`}
                     onClick={() => {
                       selectedProjectId.value = proj.id;
+                      selectedBookId.value = null;
                       setIsDrawerOpen(false);
                     }}
                   >
@@ -784,6 +899,53 @@ export function LibraryView() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Books Section */}
+          <div className={styles.sidebarSection} data-testid="sidebar-books-section">
+            <div className={styles.sectionHeaderRow}>
+              <span className={styles.sectionLabel}>Books</span>
+              <button
+                type="button"
+                data-testid="books-manage-btn"
+                className={styles.addInlineBtn}
+                onClick={() => {
+                  setIsBookManagerOpen(true);
+                  setIsDrawerOpen(false);
+                }}
+              >
+                Manage
+              </button>
+            </div>
+
+            <div className={styles.navList}>
+              {books.map((book) => {
+                const count = bookChartCounts.get(book.id) ?? 0;
+                return (
+                  <button
+                    key={book.id}
+                    type="button"
+                    data-testid="book-nav-item"
+                    className={`${styles.navItem} ${currentBookId === book.id ? styles.navItemActive : ''}`}
+                    onClick={() => {
+                      selectedBookId.value = book.id;
+                      selectedProjectId.value = null;
+                      setBookSortMode('page');
+                      setIsDrawerOpen(false);
+                    }}
+                  >
+                    <div className={styles.navItemLeft}>
+                      <span>📖</span>
+                      <span className={styles.navItemText}>{book.title}</span>
+                    </div>
+                    <span className={styles.itemCountBadge}>{count}</span>
+                  </button>
+                );
+              })}
+              {books.length === 0 && (
+                <div className={styles.sidebarEmptyHint}>No books installed</div>
+              )}
             </div>
           </div>
 
@@ -931,7 +1093,7 @@ export function LibraryView() {
             />
           </div>
 
-          {currentProjectId !== null && (
+          {currentProjectId !== null && selectedBook === null && (
             <div className={styles.scopeToggle}>
               <button
                 type="button"
@@ -1031,17 +1193,119 @@ export function LibraryView() {
 
         {/* Song-Grouped List Area */}
         <div className={styles.listContainer}>
+          {selectedBook && (
+            <section className={styles.bookBanner} data-testid="book-view-banner">
+              <div className={styles.bookBannerTop}>
+                <div className={styles.bookBannerTitleGroup}>
+                  <h2 className={styles.bookBannerTitle}>{selectedBook.title}</h2>
+                  {selectedBook.igbBookCode && (
+                    <span className={styles.bookCodePill}>{selectedBook.igbBookCode}</span>
+                  )}
+                  <span className={styles.bookChartCountBadge}>
+                    {bookChartCounts.get(selectedBook.id) ?? 0} charts
+                  </span>
+                </div>
+
+                <div
+                  className={styles.bookSortToggle}
+                  data-testid="book-sort-toggle"
+                  role="group"
+                  aria-label="Sort book charts"
+                >
+                  <button
+                    type="button"
+                    data-testid="book-sort-page-btn"
+                    className={`${styles.bookSortBtn} ${bookSortMode === 'page' ? styles.bookSortBtnActive : ''}`}
+                    aria-pressed={bookSortMode === 'page'}
+                    onClick={() => setBookSortMode('page')}
+                  >
+                    Sort: Page Order
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="book-sort-alpha-btn"
+                    className={`${styles.bookSortBtn} ${bookSortMode === 'alpha' ? styles.bookSortBtnActive : ''}`}
+                    aria-pressed={bookSortMode === 'alpha'}
+                    onClick={() => setBookSortMode('alpha')}
+                  >
+                    A–Z
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.bookBannerBottom}>
+                {activeBookPdf ? (
+                  <>
+                    <div className={styles.bookPdfStatus}>
+                      <span className={styles.bookPdfBadge}>{activeBookPdf.writtenFor}</span>
+                      <span className={styles.bookPdfFilename} title={activeBookPdf.filename}>
+                        {activeBookPdf.filename}
+                      </span>
+                      <span className={styles.bookPdfPages}>({activeBookPdf.pageCount} pgs)</span>
+                    </div>
+
+                    <div className={styles.bookOffsetControl}>
+                      <span className={styles.bookOffsetLabel} data-testid="book-offset-value">
+                        Offset: {formatPageOffset(activeBookPdfOffset)}
+                      </span>
+                      <div className={styles.bookOffsetBtns}>
+                        <button
+                          type="button"
+                          data-testid="book-offset-minus"
+                          className={styles.bookOffsetBtn}
+                          onClick={() => handleNudgeBookOffset(-1)}
+                          disabled={isSavingOffset}
+                          aria-label="Decrease page offset by 1"
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="book-offset-plus"
+                          className={styles.bookOffsetBtn}
+                          onClick={() => handleNudgeBookOffset(1)}
+                          disabled={isSavingOffset}
+                          aria-label="Increase page offset by 1"
+                        >
+                          +1
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className={styles.bookNoPdfRow}>
+                    <span className={styles.bookNoPdfText}>No PDF scan linked yet</span>
+                    <button
+                      type="button"
+                      data-testid="book-link-pdf-btn"
+                      className={styles.bookLinkPdfBtn}
+                      onClick={() => setIsBookManagerOpen(true)}
+                    >
+                      Link PDF
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {totalMainChartCount === 0 && otherGroups.length === 0 ? (
             <div className={styles.emptyState}>
               <h3 className={styles.emptyStateTitle}>
-                {q ? 'No songs found' : 'Your library is empty'}
+                {q
+                  ? 'No songs found'
+                  : selectedBook
+                    ? 'No charts indexed in this book'
+                    : 'Your library is empty'}
               </h3>
               <p className={styles.emptyStateText}>
                 {q
                   ? `No sheet music matching "${searchQuery}".`
-                  : 'Import PDF charts or an iGigBook setlist (.igbset) to get started.'}
+                  : selectedBook
+                    ? `No charts are currently linked to "${selectedBook.title}".`
+                    : 'Import PDF charts or an iGigBook setlist (.igbset) to get started.'}
               </p>
-              {!q && (
+              {!q && !selectedBook && (
                 <button
                   type="button"
                   className={styles.importBtn}
@@ -1082,7 +1346,7 @@ export function LibraryView() {
                   <div className={styles.headerTitle}>Title</div>
                   <div className={styles.headerKey}>Key</div>
                   <div className={styles.headerPages}>Pages</div>
-                  <div className={styles.headerSource}>Source</div>
+                  <div className={styles.headerSource}>{selectedBook ? 'Book Page' : 'Source'}</div>
                   <div className={styles.headerAction}></div>
                 </div>
                 <div className={styles.tableBody}>{mainGroups.map(renderSongRow)}</div>
