@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useEffect } from 'preact/hooks';
 import styles from './App.module.css';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
+import { syncInstalledCuratedIndexes } from './services/bookIndexService';
 import { type AppView, activeView, openLibrary, startAppStateSync } from './state/appState';
 import { LibraryView } from './views/LibraryView';
 import { SetlistView } from './views/SetlistView';
@@ -45,6 +46,7 @@ export function App(): JSX.Element {
   useEffect(() => {
     initPwaUpdateListener();
     const cleanup = startAppStateSync();
+    void syncInstalledCuratedIndexes();
     return cleanup;
   }, []);
 

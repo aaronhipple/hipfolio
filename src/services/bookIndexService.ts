@@ -957,3 +957,43 @@ export async function installOrUpdateCuratedIndex(
     reusedSongs,
   };
 }
+
+/**
+ * Silently reconciles any already-installed curated books against the bundled
+ * manifest on app startup whenever a canonical index fix bumps `indexVersion`.
+ * Preserves linked PDFs, custom page anchors, keys, and setlists.
+ */
+export async function syncInstalledCuratedIndexes(options?: {
+  db?: HipFolioDb;
+  baseUrl?: string;
+}): Promise<string[]> {
+  const targetDb = options?.db ?? defaultDb;
+  const baseUrl = options?.baseUrl;
+  const updatedBookIds: string[] = [];
+
+  try {
+    const installedBooks = await targetDb.books.toArray();
+    if (installedBooks.length === 0) return updatedBookIds;
+
+    const manifest = await fetchCuratedIndexManifest(baseUrl);
+    const manifestByBookId = new Map(manifest.indexes.map((m) => [m.bookId, m]));
+
+    for (const book of installedBooks) {
+      const entry = manifestByBookId.get(book.id);
+      if (!entry) continue;
+      if ((book.indexVersion ?? 0) >= entry.indexVersion) continue;
+
+      try {
+        const indexFile = await fetchCuratedBookIndexFile(entry.filename, baseUrl);
+        await installOrUpdateCuratedIndex(indexFile, { db: targetDb });
+        updatedBookIds.push(book.id);
+      } catch {
+        // Ignore per-book fetch/sync errors (e.g. offline before precache completes)
+      }
+    }
+  } catch {
+    // Never block or crash app startup if manifest fetch fails
+  }
+
+  return updatedBookIds;
+}
