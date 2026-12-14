@@ -170,6 +170,15 @@
       "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
       "entryCount": 57,
       "igbBookCode": "befakebk"
+    },
+    {
+      "bookId": "book:fjfakebk",
+      "title": "Firehouse Jazz Band Fake Book",
+      "filename": "fjfakebk.json",
+      "indexVersion": 1,
+      "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
+      "entryCount": 528,
+      "igbBookCode": "fjfakebk"
     }
   ]
 }
