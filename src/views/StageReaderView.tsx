@@ -378,7 +378,7 @@ export function StageReaderView(): JSX.Element {
   const effectiveTransposition: InstrumentTransposition =
     transientTransposition ?? settings.activeInstrument;
 
-  // Resolve PDF for chart via chart.instrumentTranspositions, chart.pdfId, or chart.bookId + effectiveTransposition
+  // Resolve PDF for chart via chart.instrumentTranspositions, chart.bookId + effectiveTransposition, or chart.pdfId
   const resolvePdfForChart = useCallback(
     (chart: Chart, instrumentOverride?: InstrumentTransposition): PdfFile | undefined => {
       const targetInst = instrumentOverride ?? effectiveTransposition;
@@ -386,10 +386,6 @@ export function StageReaderView(): JSX.Element {
       if (activeTransPdfId) {
         const transMatch = pdfFiles.find((p) => p.id === activeTransPdfId);
         if (transMatch) return transMatch;
-      }
-      if (chart.pdfId) {
-        const match = pdfFiles.find((p) => p.id === chart.pdfId);
-        if (match) return match;
       }
       if (chart.bookId) {
         const matching = pdfFiles.filter((p) => p.bookId === chart.bookId);
@@ -400,6 +396,10 @@ export function StageReaderView(): JSX.Element {
           if (cMatch) return cMatch;
           return matching[0];
         }
+      }
+      if (chart.pdfId) {
+        const match = pdfFiles.find((p) => p.id === chart.pdfId);
+        if (match) return match;
       }
       return undefined;
     },

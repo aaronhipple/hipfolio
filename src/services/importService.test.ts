@@ -357,7 +357,6 @@ describe('importService', () => {
     expect(charts).toHaveLength(1);
     expect(charts[0].songId).toBe(songs[0].id);
     expect(charts[0].pdfId).toBe(cHash);
-    expect(charts[0].pdfFileId).toBe(cHash);
     expect(charts[0].instrumentTranspositions).toEqual({
       C: cHash,
       Bb: bbHash,
@@ -431,7 +430,6 @@ describe('importService', () => {
     expect(charts2).toHaveLength(1); // Merged into the 1 Chart!
     expect(charts2[0].id).toBe(charts1[0].id);
     expect(charts2[0].pdfId).toBe(cHash); // C is preferred as primary pdfId
-    expect(charts2[0].pdfFileId).toBe(cHash);
     expect(charts2[0].instrumentTranspositions).toEqual({
       C: cHash,
       Bb: bbHash,

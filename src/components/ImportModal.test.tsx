@@ -287,7 +287,6 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       id: 'budo-chart-1',
       songId: song.id,
       pdfId: cHash,
-      pdfFileId: cHash,
       writtenFor: 'C' as const,
       instrumentTranspositions: {
         C: cHash,

@@ -411,4 +411,112 @@ describe('LibraryView - Books Sidebar & Book View', () => {
 
     expect(container.querySelector('[data-testid="book-manager-modal"]')).not.toBeNull();
   });
+
+  it('manages page anchors: opens panel, adds sorted mid-book anchor, removes and resets cleanly', async () => {
+    const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-rb6-c');
+
+    // Start with an existing anchor at bookPage 1 -> pdfPage 16 (offset +15)
+    pdfFilesSignal.value = [
+      {
+        ...mockBookPdf,
+        pageAnchors: [{ bookPage: 1, pdfPage: 16 }],
+      },
+    ];
+    selectedBookId.value = 'book-rb6';
+    selectedProjectId.value = null;
+
+    render(<LibraryView />, container);
+
+    const toggleBtn = container.querySelector(
+      '[data-testid="book-anchors-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.textContent).toBe('Anchors (1)');
+    expect(container.querySelector('[data-testid="book-anchors-panel"]')).toBeNull();
+
+    // Expand anchors panel
+    toggleBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const panel = container.querySelector('[data-testid="book-anchors-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain('From book p. 1 → PDF p. 16 (offset +15)');
+
+    // Add mid-book anchor: bookPage 200 -> pdfPage 213 (offset +13)
+    const bookPageInput = container.querySelector(
+      '[data-testid="anchor-book-page-input"]',
+    ) as HTMLInputElement;
+    const pdfPageInput = container.querySelector(
+      '[data-testid="anchor-pdf-page-input"]',
+    ) as HTMLInputElement;
+    const addBtn = container.querySelector('[data-testid="add-anchor-btn"]') as HTMLButtonElement;
+
+    bookPageInput.value = '200';
+    bookPageInput.dispatchEvent(new Event('input', { bubbles: true }));
+    pdfPageInput.value = '213';
+    pdfPageInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    addBtn.click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const savedAfterAdd = putPdfSpy.mock.calls[0][0];
+    expect(savedAfterAdd.pageAnchors).toEqual([
+      { bookPage: 1, pdfPage: 16 },
+      { bookPage: 200, pdfPage: 213 },
+    ]);
+    expect(pdfFilesSignal.value[0].pageAnchors).toEqual([
+      { bookPage: 1, pdfPage: 16 },
+      { bookPage: 200, pdfPage: 213 },
+    ]);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-anchors-toggle"]')?.textContent).toBe(
+        'Anchors (2)',
+      );
+      expect(container.querySelector('[data-testid="book-anchors-panel"]')?.textContent).toContain(
+        'From book p. 200 → PDF p. 213 (offset +13)',
+      );
+    });
+
+    // Remove the second anchor (bookPage 200)
+    const removeBtns = container.querySelectorAll('[data-testid="remove-anchor-btn"]');
+    expect(removeBtns.length).toBe(2);
+    (removeBtns[1] as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="book-anchors-toggle"]')?.textContent).toBe(
+        'Anchors (1)',
+      );
+    });
+    expect(putPdfSpy.mock.calls[1][0].pageAnchors).toEqual([{ bookPage: 1, pdfPage: 16 }]);
+
+    // Reset all anchors
+    const resetBtn = container.querySelector(
+      '[data-testid="reset-anchors-btn"]',
+    ) as HTMLButtonElement;
+    await vi.waitFor(() => {
+      expect(resetBtn.disabled).toBe(false);
+    });
+    resetBtn.click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(3);
+    });
+    expect(putPdfSpy.mock.calls[2][0].pageAnchors).toEqual([]);
+    expect(pdfFilesSignal.value[0].pageAnchors).toEqual([]);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-anchors-panel"]')?.textContent).toContain(
+        'Default (offset 0 — no custom anchors)',
+      );
+      expect(container.querySelector('[data-testid="book-anchors-toggle"]')?.textContent).toBe(
+        'Anchors (0)',
+      );
+    });
+  });
 });

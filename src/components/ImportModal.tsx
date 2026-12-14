@@ -262,9 +262,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       if (existingChart) {
         const existingTransHash =
           existingChart.instrumentTranspositions?.[newTrans] ??
-          ((existingChart.writtenFor ?? 'C') === newTrans
-            ? (existingChart.pdfId ?? existingChart.pdfFileId)
-            : undefined);
+          ((existingChart.writtenFor ?? 'C') === newTrans ? existingChart.pdfId : undefined);
         if (existingTransHash && existingTransHash !== entry.hash) {
           newStatus = 'updated';
         } else {

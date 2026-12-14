@@ -495,9 +495,7 @@ export async function analyzeProjectBookImport({
     if (bestChart && detectedTransposition !== 'edition') {
       const existingTransHash =
         bestChart.instrumentTranspositions?.[detectedTransposition] ??
-        ((bestChart.writtenFor ?? 'C') === detectedTransposition
-          ? (bestChart.pdfId ?? bestChart.pdfFileId)
-          : undefined);
+        ((bestChart.writtenFor ?? 'C') === detectedTransposition ? bestChart.pdfId : undefined);
 
       if (existingTransHash && existingTransHash !== hash) {
         hasDifferentPdfForSameTrans = true;
@@ -536,7 +534,7 @@ export async function analyzeProjectBookImport({
       const hasChartInProject = allCharts.some((c) => {
         const matchesScope = projectId ? c.projectIds.includes(projectId) : true;
         if (!matchesScope) return false;
-        if (c.pdfId === hash || c.pdfFileId === hash) return true;
+        if (c.pdfId === hash) return true;
         const transValues = c.instrumentTranspositions
           ? Object.values(c.instrumentTranspositions)
           : [];
@@ -726,7 +724,6 @@ export async function applyProjectBookImport({
           const updatedChart: Chart = {
             ...existingChart,
             pdfId: preferredPdfId,
-            pdfFileId: preferredPdfId,
             writtenFor: updatedTranspositions.C
               ? 'C'
               : (existingChart.writtenFor ?? fileTransposition),
@@ -780,7 +777,6 @@ export async function applyProjectBookImport({
             id: crypto.randomUUID(),
             songId: existingChart.songId,
             pdfId: entry.hash,
-            pdfFileId: entry.hash,
             label: stripFilenameNoise(entry.filename),
             pdfStartPage: 1,
             pageCount,
@@ -859,7 +855,6 @@ export async function applyProjectBookImport({
           id: crypto.randomUUID(),
           songId: song.id,
           pdfId: entry.hash,
-          pdfFileId: entry.hash,
           label: stripFilenameNoise(entry.filename),
           pdfStartPage: 1,
           pageCount,
@@ -876,10 +871,15 @@ export async function applyProjectBookImport({
       // trans is 'C' | 'Bb' | 'Eb' | 'Bass'
       let targetChart = batchChartsBySongId.get(song.id);
       if (!targetChart && entry.existingChartId) {
-        targetChart = await db.charts.get(entry.existingChartId);
+        const candidate = await db.charts.get(entry.existingChartId);
+        if (candidate && !candidate.bookId) {
+          targetChart = candidate;
+        }
       }
       if (!targetChart) {
-        const existingCharts = await db.charts.where('songId').equals(song.id).toArray();
+        const existingCharts = (await db.charts.where('songId').equals(song.id).toArray()).filter(
+          (c) => !c.bookId,
+        );
         targetChart =
           existingCharts.find((c) => c.projectIds.includes(projectId)) ?? existingCharts[0];
       }
@@ -889,7 +889,6 @@ export async function applyProjectBookImport({
           id: crypto.randomUUID(),
           songId: song.id,
           pdfId: entry.hash,
-          pdfFileId: entry.hash,
           writtenFor: trans,
           instrumentTranspositions: {
             [trans]: entry.hash,
@@ -910,8 +909,8 @@ export async function applyProjectBookImport({
           [trans]: entry.hash,
         };
 
-        // If 'C' is present, prefer 'C' as chart.pdfFileId (otherwise keep existing pdfFileId or first hash)
-        let preferredPdfId = targetChart.pdfId ?? targetChart.pdfFileId ?? entry.hash;
+        // If 'C' is present, prefer 'C' as chart.pdfId (otherwise keep existing pdfId or first hash)
+        let preferredPdfId = targetChart.pdfId ?? entry.hash;
         if (mergedTranspositions.C) {
           preferredPdfId = mergedTranspositions.C;
         }
@@ -919,7 +918,6 @@ export async function applyProjectBookImport({
         const updatedChart: Chart = {
           ...targetChart,
           pdfId: preferredPdfId,
-          pdfFileId: preferredPdfId,
           writtenFor: mergedTranspositions.C ? 'C' : (targetChart.writtenFor ?? trans),
           instrumentTranspositions: mergedTranspositions,
           pageCount: trans === 'C' ? pageCount : targetChart.pageCount,

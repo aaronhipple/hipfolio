@@ -89,7 +89,6 @@ export const ChartSchema = z.object({
   songId: z.string(),
   bookId: z.string().optional(),
   pdfId: z.string().optional(),
-  pdfFileId: z.string().optional(),
   label: z.string().optional(),
   key: MusicalKeySchema.optional(),
   writtenFor: InstrumentTranspositionSchema.optional(),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { BookManagerModal } from '../components/BookManagerModal';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
-import type { Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
+import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   booksSignal,
@@ -63,8 +63,9 @@ function pickBestTargetSong(selectedSongs: Song[]): Song {
 }
 
 function getPdfGlobalOffset(pdfFile: PdfFile): number {
-  const firstAnchor = pdfFile.pageAnchors?.[0];
-  if (!firstAnchor) return 0;
+  const anchors = pdfFile.pageAnchors;
+  if (!anchors || anchors.length === 0) return 0;
+  const firstAnchor = [...anchors].sort((a, b) => a.bookPage - b.bookPage)[0];
   return firstAnchor.pdfPage - firstAnchor.bookPage;
 }
 
@@ -78,6 +79,9 @@ export function LibraryView() {
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
   const [isSavingOffset, setIsSavingOffset] = useState(false);
+  const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
+  const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
+  const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
@@ -174,17 +178,17 @@ export function LibraryView() {
 
   const activeBookPdfOffset = activeBookPdf ? getPdfGlobalOffset(activeBookPdf) : 0;
 
-  const handleNudgeBookOffset = async (delta: number) => {
+  const sortedBookAnchors = useMemo(() => {
+    if (!activeBookPdf?.pageAnchors) return [];
+    return [...activeBookPdf.pageAnchors].sort((a, b) => a.bookPage - b.bookPage);
+  }, [activeBookPdf]);
+
+  const saveBookAnchors = async (nextAnchors: PageAnchor[]) => {
     if (!activeBookPdf || isSavingOffset) return;
-    const nextOffset = activeBookPdfOffset + delta;
+    const sorted = [...nextAnchors].sort((a, b) => a.bookPage - b.bookPage);
     const updatedPdf: PdfFile = {
       ...activeBookPdf,
-      pageAnchors: [
-        {
-          bookPage: Math.max(1, 1 - nextOffset),
-          pdfPage: Math.max(1, 1 + nextOffset),
-        },
-      ],
+      pageAnchors: sorted,
     };
     setIsSavingOffset(true);
     try {
@@ -195,6 +199,51 @@ export function LibraryView() {
     } finally {
       setIsSavingOffset(false);
     }
+  };
+
+  const handleNudgeBookOffset = async (delta: number) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const existing = activeBookPdf.pageAnchors ?? [];
+    let nextAnchors: PageAnchor[];
+    if (existing.length > 1) {
+      nextAnchors = existing.map((a) => ({
+        ...a,
+        pdfPage: Math.max(1, a.pdfPage + delta),
+      }));
+    } else {
+      const nextOffset = activeBookPdfOffset + delta;
+      nextAnchors = [
+        {
+          bookPage: Math.max(1, 1 - nextOffset),
+          pdfPage: Math.max(1, 1 + nextOffset),
+        },
+      ];
+    }
+    await saveBookAnchors(nextAnchors);
+  };
+
+  const handleAddBookAnchor = async (e?: Event) => {
+    e?.preventDefault();
+    if (!activeBookPdf || isSavingOffset) return;
+    const bookPage = Number.parseInt(anchorBookPageInput.trim(), 10);
+    const pdfPage = Number.parseInt(anchorPdfPageInput.trim(), 10);
+    if (!Number.isFinite(bookPage) || !Number.isFinite(pdfPage) || pdfPage < 1) return;
+
+    const remaining = (activeBookPdf.pageAnchors ?? []).filter((a) => a.bookPage !== bookPage);
+    await saveBookAnchors([...remaining, { bookPage, pdfPage }]);
+    setAnchorBookPageInput('');
+    setAnchorPdfPageInput('');
+  };
+
+  const handleRemoveBookAnchor = async (bookPage: number) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const remaining = (activeBookPdf.pageAnchors ?? []).filter((a) => a.bookPage !== bookPage);
+    await saveBookAnchors(remaining);
+  };
+
+  const handleResetBookAnchors = async () => {
+    if (!activeBookPdf || isSavingOffset) return;
+    await saveBookAnchors([]);
   };
 
   const pdfMap = useMemo(() => {
@@ -1270,6 +1319,15 @@ export function LibraryView() {
                           +1
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        data-testid="book-anchors-toggle"
+                        className={`${styles.bookAnchorsToggleBtn} ${isAnchorsOpen ? styles.bookAnchorsToggleBtnActive : ''}`}
+                        aria-expanded={isAnchorsOpen}
+                        onClick={() => setIsAnchorsOpen((prev) => !prev)}
+                      >
+                        Anchors ({sortedBookAnchors.length})
+                      </button>
                     </div>
                   </>
                 ) : (
@@ -1286,6 +1344,94 @@ export function LibraryView() {
                   </div>
                 )}
               </div>
+
+              {activeBookPdf && isAnchorsOpen && (
+                <div className={styles.bookAnchorsPanel} data-testid="book-anchors-panel">
+                  <div className={styles.bookAnchorsHeader}>
+                    <span className={styles.bookAnchorsTitle}>Page Anchors</span>
+                    <button
+                      type="button"
+                      data-testid="reset-anchors-btn"
+                      className={styles.bookAnchorsResetBtn}
+                      onClick={handleResetBookAnchors}
+                      disabled={isSavingOffset || sortedBookAnchors.length === 0}
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  {sortedBookAnchors.length === 0 ? (
+                    <div className={styles.bookAnchorsEmpty}>
+                      Default (offset 0 — no custom anchors)
+                    </div>
+                  ) : (
+                    <ul className={styles.bookAnchorsList}>
+                      {sortedBookAnchors.map((anchor) => {
+                        const offset = anchor.pdfPage - anchor.bookPage;
+                        return (
+                          <li key={anchor.bookPage} className={styles.bookAnchorRow}>
+                            <span className={styles.bookAnchorText}>
+                              From book p. {anchor.bookPage} → PDF p. {anchor.pdfPage} (offset{' '}
+                              {formatPageOffset(offset)})
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="remove-anchor-btn"
+                              className={styles.bookAnchorRemoveBtn}
+                              onClick={() => handleRemoveBookAnchor(anchor.bookPage)}
+                              disabled={isSavingOffset}
+                              aria-label={`Remove anchor at book page ${anchor.bookPage}`}
+                            >
+                              ×
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  <form className={styles.bookAnchorForm} onSubmit={handleAddBookAnchor}>
+                    <label className={styles.bookAnchorField}>
+                      <span className={styles.bookAnchorFieldLabel}>Book p.</span>
+                      <input
+                        type="number"
+                        data-testid="anchor-book-page-input"
+                        className={styles.bookAnchorInput}
+                        value={anchorBookPageInput}
+                        onInput={(e) => setAnchorBookPageInput(e.currentTarget.value)}
+                        placeholder="e.g. 200"
+                        step="1"
+                      />
+                    </label>
+                    <label className={styles.bookAnchorField}>
+                      <span className={styles.bookAnchorFieldLabel}>PDF p.</span>
+                      <input
+                        type="number"
+                        data-testid="anchor-pdf-page-input"
+                        className={styles.bookAnchorInput}
+                        value={anchorPdfPageInput}
+                        onInput={(e) => setAnchorPdfPageInput(e.currentTarget.value)}
+                        placeholder="e.g. 213"
+                        min="1"
+                        step="1"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      data-testid="add-anchor-btn"
+                      className={styles.bookAnchorAddBtn}
+                      disabled={
+                        isSavingOffset ||
+                        !anchorBookPageInput.trim() ||
+                        !anchorPdfPageInput.trim() ||
+                        Number.parseInt(anchorPdfPageInput.trim(), 10) < 1
+                      }
+                    >
+                      + Add
+                    </button>
+                  </form>
+                </div>
+              )}
             </section>
           )}
 

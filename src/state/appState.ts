@@ -262,27 +262,10 @@ export async function updateSettings(
 
 export function getChartEffectiveProjectIds(
   chart: Chart,
-  pdfFiles: PdfFile[],
+  _pdfFiles: PdfFile[],
   books: Book[],
 ): string[] {
   const projectIds = new Set<string>(chart.projectIds ?? []);
-
-  if (chart.pdfId) {
-    const pdf = pdfFiles.find((p) => p.id === chart.pdfId);
-    if (pdf?.projectIds) {
-      for (const pid of pdf.projectIds) {
-        projectIds.add(pid);
-      }
-    }
-    if (pdf?.bookId) {
-      const pdfBook = books.find((b) => b.id === pdf.bookId);
-      if (pdfBook?.projectIds) {
-        for (const pid of pdfBook.projectIds) {
-          projectIds.add(pid);
-        }
-      }
-    }
-  }
 
   if (chart.bookId) {
     const book = books.find((b) => b.id === chart.bookId);
