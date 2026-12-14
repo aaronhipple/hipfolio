@@ -11,11 +11,11 @@ import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
   db as defaultDb,
+  type HipFolioDb,
   putChart,
   putPdfFile,
   putSetlist,
   putSong,
-  type StandBookDb,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 
@@ -45,7 +45,7 @@ export interface ImportIgbsetParams {
   pdfFiles: Array<{ name: string; bytes: Uint8Array }>;
   projectId?: string;
   setlistName?: string;
-  db?: StandBookDb;
+  db?: HipFolioDb;
   blobStore?: BlobStore;
   getPageCount?: (bytes: Uint8Array) => Promise<number>;
 }
@@ -319,7 +319,7 @@ export async function analyzeProjectBookImport({
 }: {
   files: Array<{ name: string; bytes: Uint8Array }>;
   projectId: string;
-  db?: StandBookDb;
+  db?: HipFolioDb;
 }): Promise<ProjectBookDiffPlan> {
   const entries: ProjectBookDiffEntry[] = [];
   const summary = { unchanged: 0, stale: 0, updated: 0, new: 0 };
@@ -458,7 +458,7 @@ export async function applyProjectBookImport({
   plan: ProjectBookDiffPlan;
   decisions?: Record<string, 'replace' | 'separate' | 'new' | 'skip'>;
   projectId: string;
-  db?: StandBookDb;
+  db?: HipFolioDb;
   blobStore?: BlobStore;
   getPageCount?: (bytes: Uint8Array) => Promise<number>;
 }): Promise<{ added: number; replaced: number; skipped: number }> {
@@ -669,7 +669,7 @@ export async function createSetlistFromText({
   name: string;
   text: string;
   projectId?: string;
-  db?: StandBookDb;
+  db?: HipFolioDb;
 }): Promise<{
   setlist: Setlist;
   matchedCount: number;

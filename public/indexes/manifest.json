@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "indexes": [
+    {
+      "bookId": "book:pd-jazz-standards-sample",
+      "title": "Public Domain Jazz Standards (Pre-1930)",
+      "filename": "pd-jazz-standards-sample.json",
+      "indexVersion": 1,
+      "description": "10 classic pre-1930 US public-domain standards with verified composer, lyricist, year, and key metadata",
+      "entryCount": 10
+    }
+  ]
+}

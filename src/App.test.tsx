@@ -43,9 +43,9 @@ describe('App', () => {
     container.remove();
   });
 
-  it('renders StandBook title and Import button in LibraryView by default', () => {
+  it('renders HipFolio title and Import button in LibraryView by default', () => {
     render(<App />, container);
-    expect(container.textContent).toContain('StandBook');
+    expect(container.textContent).toContain('HipFolio');
     const importBtn = container.querySelector('[data-testid="import-open-btn"]');
     expect(importBtn).not.toBeNull();
     expect(importBtn?.textContent).toContain('Import');
@@ -64,7 +64,7 @@ describe('App', () => {
 
   it('switches views according to activeView signal', () => {
     render(<App />, container);
-    expect(container.textContent).toContain('StandBook');
+    expect(container.textContent).toContain('HipFolio');
 
     // Switch to Setlist view
     activeView.value = 'setlist';

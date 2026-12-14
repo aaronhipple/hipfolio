@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { IdbBlobStore } from '../storage/blobStore';
-import { createDb, type StandBookDb } from '../storage/db';
+import { createDb, type HipFolioDb } from '../storage/db';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
@@ -11,7 +11,7 @@ import {
 } from './importService';
 
 describe('importService', () => {
-  let testDb: StandBookDb;
+  let testDb: HipFolioDb;
   let blobStore: IdbBlobStore;
 
   beforeEach(async () => {

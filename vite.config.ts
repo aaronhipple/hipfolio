@@ -16,8 +16,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
       manifest: {
-        name: 'StandBook — Sheet Music PWA',
-        short_name: 'StandBook',
+        name: 'HipFolio — Sheet Music PWA',
+        short_name: 'HipFolio',
         description:
           'Offline-first finger-friendly sheet music and fakebook app for stage and desktop.',
         start_url: base,

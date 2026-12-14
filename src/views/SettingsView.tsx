@@ -25,6 +25,21 @@ const INSTRUMENT_OPTIONS: { id: InstrumentTransposition; label: string }[] = [
   { id: 'Bass', label: 'Bass' },
 ];
 
+const DEFAULT_PEDAL_NEXT = ['ArrowRight', 'ArrowDown', 'PageDown', ' '];
+const DEFAULT_PEDAL_PREV = ['ArrowLeft', 'ArrowUp', 'PageUp'];
+
+function formatKeyDisplay(key: string): string {
+  if (key === ' ' || key === 'Space') return 'Space ␣';
+  if (key === 'ArrowRight') return '→ Right';
+  if (key === 'ArrowLeft') return '← Left';
+  if (key === 'ArrowUp') return '↑ Up';
+  if (key === 'ArrowDown') return '↓ Down';
+  if (key === 'PageDown') return 'Page Down';
+  if (key === 'PageUp') return 'Page Up';
+  if (key === 'Enter') return 'Enter ↵';
+  return key;
+}
+
 function formatBytes(bytes?: number): string {
   if (bytes === undefined || Number.isNaN(bytes)) return '—';
   if (bytes === 0) return '0 MB';
@@ -53,6 +68,66 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
     null,
   );
+
+  // Pedal Learn Mode state
+  const [learningTarget, setLearningTarget] = useState<'next' | 'prev' | null>(null);
+
+  useEffect(() => {
+    if (!learningTarget) return;
+
+    const handleLearnKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === 'Escape') {
+        setLearningTarget(null);
+        return;
+      }
+
+      const keyToStore = e.key;
+
+      if (learningTarget === 'next') {
+        const existing = settings.pedalNextKeys ?? DEFAULT_PEDAL_NEXT;
+        if (!existing.includes(keyToStore)) {
+          void updateSettings({ pedalNextKeys: [...existing, keyToStore] });
+        }
+      } else if (learningTarget === 'prev') {
+        const existing = settings.pedalPrevKeys ?? DEFAULT_PEDAL_PREV;
+        if (!existing.includes(keyToStore)) {
+          void updateSettings({ pedalPrevKeys: [...existing, keyToStore] });
+        }
+      }
+
+      setLearningTarget(null);
+    };
+
+    window.addEventListener('keydown', handleLearnKeyDown, true);
+    return () => window.removeEventListener('keydown', handleLearnKeyDown, true);
+  }, [learningTarget, settings.pedalNextKeys, settings.pedalPrevKeys]);
+
+  const handleResetPedalDefaults = async () => {
+    await updateSettings({
+      pedalNextKeys: DEFAULT_PEDAL_NEXT,
+      pedalPrevKeys: DEFAULT_PEDAL_PREV,
+    });
+    setLearningTarget(null);
+  };
+
+  const handleRemoveKey = (target: 'next' | 'prev', keyToRemove: string) => {
+    if (target === 'next') {
+      const current = settings.pedalNextKeys ?? DEFAULT_PEDAL_NEXT;
+      void updateSettings({
+        pedalNextKeys: current.filter((k) => k !== keyToRemove),
+      });
+    } else {
+      const current = settings.pedalPrevKeys ?? DEFAULT_PEDAL_PREV;
+      void updateSettings({
+        pedalPrevKeys: current.filter((k) => k !== keyToRemove),
+      });
+    }
+  };
 
   const refreshStorageInfo = useCallback(async () => {
     if (typeof navigator !== 'undefined' && navigator.storage) {
@@ -134,7 +209,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.updateContent}>
                 <h2 className={styles.updateTitle}>Update available — Reload now</h2>
                 <p className={styles.updateText}>
-                  A new version of StandBook is ready to be applied. Reload to complete the update.
+                  A new version of HipFolio is ready to be applied. Reload to complete the update.
                 </p>
               </div>
               <div className={styles.updateActions}>
@@ -255,6 +330,83 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </button>
             </div>
 
+            {/* White-Margin Auto-Crop toggle */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>White-Margin Auto-Crop</span>
+                <span className={styles.settingHelp}>
+                  Automatically trims blank scanner borders and margins to maximize sheet music size
+                  on stage.
+                </span>
+              </div>
+              <button
+                type="button"
+                className={styles.toggleRow}
+                onClick={() =>
+                  void updateSettings({
+                    autoCropMargins: !settings.autoCropMargins,
+                  })
+                }
+                aria-pressed={settings.autoCropMargins}
+                aria-label="White-Margin Auto-Crop"
+                data-testid="toggle-auto-crop"
+              >
+                <span className={styles.settingHelp}>
+                  {settings.autoCropMargins ? 'Enabled' : 'Disabled'}
+                </span>
+                <div
+                  className={`${styles.toggleSwitch} ${
+                    settings.autoCropMargins ? styles.toggleSwitchChecked : ''
+                  }`}
+                >
+                  <div
+                    className={`${styles.toggleThumb} ${
+                      settings.autoCropMargins ? styles.toggleThumbChecked : ''
+                    }`}
+                  />
+                </div>
+              </button>
+            </div>
+
+            {/* Multi-Page Charts (>2 pages) mode */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Multi-Page Charts (&gt;2 pages)</span>
+                <span className={styles.settingHelp}>
+                  Choose between standard paged turns (portrait 1-page / landscape 2-page spread) or
+                  a continuous vertical scroll.
+                </span>
+              </div>
+              <div
+                className={styles.segmentedGroup}
+                aria-label="Multi-Page Charts mode"
+                data-testid="multipage-scroll-mode"
+              >
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.multiPageScrollMode === 'paged' ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ multiPageScrollMode: 'paged' })}
+                  aria-pressed={settings.multiPageScrollMode === 'paged'}
+                  data-testid="scroll-mode-paged"
+                >
+                  Paged
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.multiPageScrollMode === 'continuous' ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ multiPageScrollMode: 'continuous' })}
+                  aria-pressed={settings.multiPageScrollMode === 'continuous'}
+                  data-testid="scroll-mode-continuous"
+                >
+                  Continuous Scroll
+                </button>
+              </div>
+            </div>
+
             {/* Landscape 2-page spread step selector */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
@@ -286,6 +438,148 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                   2 pages
                 </button>
               </div>
+            </div>
+          </section>
+
+          {/* Section: Bluetooth / USB Pedal Mapping */}
+          <section
+            className={styles.section}
+            aria-labelledby="section-pedal-mapping"
+            data-testid="pedal-mapping-section"
+          >
+            <div className={styles.sectionHeader}>
+              <h2 id="section-pedal-mapping" className={styles.sectionTitle}>
+                Bluetooth / USB Pedal Mapping ("Learn Mode")
+              </h2>
+              <p className={styles.sectionDesc}>
+                Configure foot pedals or wireless remotes (PageFlip, AirTurn, Coda Stomp, Bluetooth
+                keyboards).
+              </p>
+            </div>
+
+            {learningTarget && (
+              <div className={styles.learnBanner} data-testid="learn-banner">
+                <div className={styles.learnBannerText}>
+                  <strong>Listening for pedal or key...</strong> Press any pedal or keyboard key to
+                  map to{' '}
+                  <span className={styles.learnHighlight}>
+                    {learningTarget === 'next' ? 'Next Page' : 'Previous Page'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setLearningTarget(null)}
+                  data-testid="learn-cancel-btn"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {/* Next Page Pedal Mapping */}
+            <div className={styles.pedalGroup}>
+              <div className={styles.pedalGroupHeader}>
+                <div>
+                  <div className={styles.pedalGroupTitle}>Next Page / Advance</div>
+                  <div className={styles.settingHelp}>
+                    Keys that advance to the next page or tune
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles.learnBtn} ${
+                    learningTarget === 'next' ? styles.learnBtnActive : ''
+                  }`}
+                  onClick={() => setLearningTarget((cur) => (cur === 'next' ? null : 'next'))}
+                  data-testid="learn-next-pedal-btn"
+                  aria-pressed={learningTarget === 'next'}
+                >
+                  {learningTarget === 'next' ? 'Listening...' : 'Learn Next Pedal'}
+                </button>
+              </div>
+              <div className={styles.chipList} data-testid="pedal-next-chips">
+                {(settings.pedalNextKeys ?? DEFAULT_PEDAL_NEXT).map((key) => (
+                  <span key={key} className={styles.pedalChip}>
+                    <span className={styles.chipKeyText}>{formatKeyDisplay(key)}</span>
+                    <button
+                      type="button"
+                      className={styles.chipDeleteBtn}
+                      onClick={() => handleRemoveKey('next', key)}
+                      aria-label={`Remove ${key} from Next Page`}
+                      title={`Remove ${key}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {(settings.pedalNextKeys ?? DEFAULT_PEDAL_NEXT).length === 0 && (
+                  <span className={styles.emptyChips}>No keys mapped</span>
+                )}
+              </div>
+            </div>
+
+            {/* Previous Page Pedal Mapping */}
+            <div className={styles.pedalGroup}>
+              <div className={styles.pedalGroupHeader}>
+                <div>
+                  <div className={styles.pedalGroupTitle}>Previous Page / Backward</div>
+                  <div className={styles.settingHelp}>
+                    Keys that return to the previous page or tune
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles.learnBtn} ${
+                    learningTarget === 'prev' ? styles.learnBtnActive : ''
+                  }`}
+                  onClick={() => setLearningTarget((cur) => (cur === 'prev' ? null : 'prev'))}
+                  data-testid="learn-prev-pedal-btn"
+                  aria-pressed={learningTarget === 'prev'}
+                >
+                  {learningTarget === 'prev' ? 'Listening...' : 'Learn Prev Pedal'}
+                </button>
+              </div>
+              <div className={styles.chipList} data-testid="pedal-prev-chips">
+                {(settings.pedalPrevKeys ?? DEFAULT_PEDAL_PREV).map((key) => (
+                  <span key={key} className={styles.pedalChip}>
+                    <span className={styles.chipKeyText}>{formatKeyDisplay(key)}</span>
+                    <button
+                      type="button"
+                      className={styles.chipDeleteBtn}
+                      onClick={() => handleRemoveKey('prev', key)}
+                      aria-label={`Remove ${key} from Previous Page`}
+                      title={`Remove ${key}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {(settings.pedalPrevKeys ?? DEFAULT_PEDAL_PREV).length === 0 && (
+                  <span className={styles.emptyChips}>No keys mapped</span>
+                )}
+              </div>
+            </div>
+
+            {/* Reset Defaults and Cancel footer */}
+            <div className={styles.pedalFooter}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={handleResetPedalDefaults}
+                data-testid="reset-pedal-defaults-btn"
+              >
+                Reset Defaults
+              </button>
+              {learningTarget && (
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setLearningTarget(null)}
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           </section>
 
@@ -368,7 +662,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Device Storage Quota</span>
                 <span className={styles.settingHelp}>
-                  Current storage footprint used by StandBook PDFs and IndexedDB.
+                  Current storage footprint used by HipFolio PDFs and IndexedDB.
                 </span>
               </div>
               <div>

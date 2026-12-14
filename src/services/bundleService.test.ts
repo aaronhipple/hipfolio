@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { IdbBlobStore } from '../storage/blobStore';
-import { createDb, type StandBookDb } from '../storage/db';
+import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import { exportBundle, importBundle, migrateBundle } from './bundleService';
 
 describe('bundleService', () => {
-  let testDb: StandBookDb;
+  let testDb: HipFolioDb;
   let blobStore: IdbBlobStore;
 
   beforeEach(async () => {
@@ -122,6 +122,7 @@ describe('bundleService', () => {
       blobStore,
     });
     expect(jsonExport.mimeType).toBe('application/json');
+    expect(jsonExport.filename).toMatch(/^hipfolio-full-\d{4}-\d{2}-\d{2}\.json$/);
     expect(typeof jsonExport.data).toBe('string');
 
     // Import JSON into fresh DB
@@ -144,6 +145,9 @@ describe('bundleService', () => {
       blobStore,
     });
     expect(zipExport.mimeType).toBe('application/octet-stream');
+    expect(zipExport.filename).toMatch(
+      /^hipfolio-project-test_project-\d{4}-\d{2}-\d{2}\.gigbundle$/,
+    );
     expect(zipExport.data instanceof Uint8Array).toBe(true);
 
     const freshDb2 = createDb(`test-fresh-db-2-${Math.random()}`);

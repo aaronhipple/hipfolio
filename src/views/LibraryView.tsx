@@ -1,6 +1,9 @@
 import { useCallback, useMemo, useState } from 'preact/hooks';
+import { BookManagerModal } from '../components/BookManagerModal';
 import { ImportModal } from '../components/ImportModal';
+import { MetadataModal } from '../components/MetadataModal';
 import type { Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
+import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   activeView,
   booksSignal,
@@ -28,12 +31,6 @@ const PALETTE = [
   '#e879f9',
 ];
 
-function isPublicDomain(song: Song): boolean {
-  if (song.copyrightStatus === 'public-domain') return true;
-  if (song.year && song.year <= new Date().getFullYear() - 96) return true;
-  return false;
-}
-
 interface SongGroup {
   song: Song;
   charts: Chart[];
@@ -41,9 +38,15 @@ interface SongGroup {
 
 export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [isPdOnly, setIsPdOnly] = useState(false);
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
+  const [editingTarget, setEditingTarget] = useState<{
+    songId: string | null;
+    chartId: string | null;
+  } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(new Set());
 
@@ -133,6 +136,11 @@ export function LibraryView() {
     for (const chart of charts) {
       if (!matchesQuery(chart)) continue;
 
+      const song = songMap.get(chart.songId);
+      if (isPdOnly && (!song || !isPublicDomainUS(song))) {
+        continue;
+      }
+
       const effectiveProjectIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
       const inCurrentProject = currentProjectId
         ? effectiveProjectIds.includes(currentProjectId)
@@ -177,7 +185,7 @@ export function LibraryView() {
       otherGroups: groupCharts(otherList),
       totalMainChartCount: mainList.length,
     };
-  }, [charts, currentProjectId, scopeMode, q, pdfFiles, books, matchesQuery, songMap]);
+  }, [charts, currentProjectId, scopeMode, q, pdfFiles, books, matchesQuery, songMap, isPdOnly]);
 
   // Bulk actions handlers
   const handleToggleSelectChart = (chartId: string) => {
@@ -229,6 +237,36 @@ export function LibraryView() {
   };
 
   const handleClearSelection = () => {
+    setSelectedChartIds(new Set());
+  };
+
+  const selectedSongIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const cid of selectedChartIds) {
+      const chart = charts.find((c) => c.id === cid);
+      if (chart?.songId) {
+        ids.add(chart.songId);
+      }
+    }
+    return Array.from(ids);
+  }, [selectedChartIds, charts]);
+
+  const handleMergeSelectedSongs = async () => {
+    if (selectedSongIds.length < 2) return;
+    const [firstId, ...otherIds] = selectedSongIds;
+    const firstSong = songMap.get(firstId);
+    const otherTitles = otherIds.map((id) => songMap.get(id)?.title ?? 'Unknown').join(', ');
+
+    if (
+      !window.confirm(
+        `Merge ${selectedSongIds.length} songs into "${firstSong?.title ?? 'Target Song'}"?\n` +
+          `All charts from ${otherTitles} will be moved into "${firstSong?.title ?? 'Target Song'}".`,
+      )
+    ) {
+      return;
+    }
+
+    await mergeSongs(firstId, otherIds);
     setSelectedChartIds(new Set());
   };
 
@@ -352,8 +390,8 @@ export function LibraryView() {
           </label>
           <div className={styles.titleCell}>
             <span className={styles.songTitleText}>{group.song.title}</span>
-            {isPublicDomain(group.song) && (
-              <span className={styles.pdBadge} title="Public Domain">
+            {isPublicDomainUS(group.song) && (
+              <span className={styles.pdBadge} title="Public Domain (US)">
                 PD
               </span>
             )}
@@ -375,6 +413,16 @@ export function LibraryView() {
             </span>
           </div>
           <div className={styles.actionCell}>
+            <button
+              type="button"
+              data-testid="song-edit-btn"
+              className={styles.rowEditBtn}
+              onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+              title="Edit Song & Edition"
+              aria-label={`Edit metadata for ${group.song.title}`}
+            >
+              ✎
+            </button>
             <button
               type="button"
               data-testid="chart-open-btn"
@@ -424,8 +472,8 @@ export function LibraryView() {
               <span className={styles.songTitleText}>{group.song.title}</span>
               <span className={styles.countBadge}>({group.charts.length})</span>
             </button>
-            {isPublicDomain(group.song) && (
-              <span className={styles.pdBadge} title="Public Domain">
+            {isPublicDomainUS(group.song) && (
+              <span className={styles.pdBadge} title="Public Domain (US)">
                 PD
               </span>
             )}
@@ -441,6 +489,16 @@ export function LibraryView() {
             <span className={styles.multiSourceHint}>{group.charts.length} editions</span>
           </div>
           <div className={styles.actionCell}>
+            <button
+              type="button"
+              data-testid="song-edit-btn"
+              className={styles.rowEditBtn}
+              onClick={() => setEditingTarget({ songId: group.song.id, chartId: null })}
+              title="Edit Song Metadata"
+              aria-label={`Edit metadata for ${group.song.title}`}
+            >
+              ✎
+            </button>
             <button
               type="button"
               className={styles.expandActionBtn}
@@ -495,6 +553,16 @@ export function LibraryView() {
                 <div className={styles.actionCell}>
                   <button
                     type="button"
+                    data-testid="chart-edit-btn"
+                    className={styles.rowEditBtn}
+                    onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+                    title="Edit Edition Metadata"
+                    aria-label={`Edit metadata for ${editionTitle}`}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    type="button"
                     data-testid="chart-open-btn"
                     className={styles.chartOpenBtn}
                     onClick={() => openChartInReader(chart.id)}
@@ -525,7 +593,7 @@ export function LibraryView() {
       {/* Sidebar */}
       <aside className={`${styles.sidebar} ${isDrawerOpen ? styles.sidebarOpen : ''}`}>
         <header className={styles.sidebarHeader}>
-          <h2 className={styles.sidebarTitle}>StandBook</h2>
+          <h2 className={styles.sidebarTitle}>HipFolio</h2>
           <button
             type="button"
             className={styles.closeDrawerBtn}
@@ -707,6 +775,18 @@ export function LibraryView() {
         <div className={styles.sidebarFooter}>
           <button
             type="button"
+            data-testid="books-manager-btn"
+            className={styles.sidebarNavBtn}
+            onClick={() => {
+              setIsBookManagerOpen(true);
+              setIsDrawerOpen(false);
+            }}
+          >
+            <span aria-hidden="true">📖</span>
+            <span>Books &amp; Indexes</span>
+          </button>
+          <button
+            type="button"
             data-testid="nav-transfer-btn"
             className={styles.sidebarNavBtn}
             onClick={() => {
@@ -756,6 +836,17 @@ export function LibraryView() {
             />
           </div>
 
+          <button
+            type="button"
+            data-testid="pd-filter-btn"
+            className={`${styles.filterPill} ${isPdOnly ? styles.filterPillActive : ''}`}
+            onClick={() => setIsPdOnly((v) => !v)}
+            aria-pressed={isPdOnly}
+            title="Filter Public Domain (US) songs"
+          >
+            Public Domain (US)
+          </button>
+
           {currentProjectId !== null && (
             <div className={styles.scopeToggle}>
               <button
@@ -802,6 +893,17 @@ export function LibraryView() {
             </div>
 
             <div className={styles.bulkActions}>
+              {selectedSongIds.length >= 2 && (
+                <button
+                  type="button"
+                  data-testid="bulk-merge-songs-btn"
+                  className={styles.mergeBtn}
+                  onClick={handleMergeSelectedSongs}
+                >
+                  Merge Songs
+                </button>
+              )}
+
               <select
                 className={styles.bulkSelect}
                 value=""
@@ -927,6 +1029,17 @@ export function LibraryView() {
         onClose={() => setIsImportOpen(false)}
         defaultProjectId={currentProjectId}
       />
+
+      {/* Metadata Modal */}
+      <MetadataModal
+        open={editingTarget !== null}
+        songId={editingTarget?.songId ?? null}
+        chartId={editingTarget?.chartId ?? null}
+        onClose={() => setEditingTarget(null)}
+      />
+
+      {/* Book Manager Modal */}
+      <BookManagerModal open={isBookManagerOpen} onClose={() => setIsBookManagerOpen(false)} />
     </div>
   );
 }

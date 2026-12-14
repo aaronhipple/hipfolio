@@ -39,6 +39,7 @@ export const BookSchema = z.object({
   id: z.string(),
   title: z.string(),
   igbBookCode: z.string().optional(),
+  indexVersion: z.number().int().positive().optional(),
   twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
   projectIds: z.array(z.string()).default([]),
   updatedAt: z.number(),
@@ -168,6 +169,47 @@ export const AppSettingsSchema = z.object({
   activeInstrument: InstrumentTranspositionSchema.default('C'),
   cueRotateForMultiPage: z.boolean().default(true),
   landscapeSpreadStep: z.union([z.literal(1), z.literal(2)]).default(2),
+  autoCropMargins: z.boolean().default(false),
+  multiPageScrollMode: z.enum(['paged', 'continuous']).default('paged'),
+  pedalNextKeys: z.array(z.string()).default(['ArrowRight', 'ArrowDown', 'PageDown', ' ']),
+  pedalPrevKeys: z.array(z.string()).default(['ArrowLeft', 'ArrowUp', 'PageUp']),
+});
+
+export const CuratedIndexEntrySchema = z.object({
+  title: z.string(),
+  bookPage: z.number().int(),
+  pageCount: z.number().int().positive().default(1),
+  composer: z.string().optional(),
+  lyricist: z.string().optional(),
+  year: z.number().int().optional(),
+  key: z.union([z.string(), MusicalKeySchema]).optional(),
+  copyrightStatus: SongCopyrightStatusSchema.optional(),
+  aliases: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+});
+
+export const CuratedIndexManifestItemSchema = z.object({
+  bookId: z.string(),
+  title: z.string(),
+  filename: z.string(),
+  indexVersion: z.number().int().positive(),
+  description: z.string().optional(),
+  entryCount: z.number().int().nonnegative().optional(),
+  igbBookCode: z.string().optional(),
+});
+
+export const CuratedIndexManifestSchema = z.object({
+  schemaVersion: z.number().int().positive().default(1),
+  indexes: z.array(CuratedIndexManifestItemSchema).default([]),
+});
+
+export const CuratedBookIndexFileSchema = z.object({
+  bookId: z.string(),
+  title: z.string(),
+  indexVersion: z.number().int().positive().default(1),
+  description: z.string().optional(),
+  igbBookCode: z.string().optional(),
+  entries: z.array(CuratedIndexEntrySchema).default([]),
 });
 
 export const BundleScopeSchema = z.enum(['full', 'project', 'setlist', 'books']);

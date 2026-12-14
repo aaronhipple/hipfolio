@@ -62,7 +62,7 @@ async function verifyCanvasHasPixels(page: Page) {
     .toBe(true);
 }
 
-test.describe('StandBook Phase 1 E2E Suite', () => {
+test.describe('HipFolio Phase 1 E2E Suite', () => {
   test.beforeAll(() => {
     fs.mkdirSync(path.resolve('test-results/qa'), { recursive: true });
   });

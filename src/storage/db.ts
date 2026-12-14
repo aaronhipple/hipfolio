@@ -28,7 +28,7 @@ export interface IdbBlobRecord {
   bytes: Uint8Array;
 }
 
-export class StandBookDb extends Dexie {
+export class HipFolioDb extends Dexie {
   books!: Table<Book, string>;
   pdfFiles!: Table<PdfFile, string>;
   songs!: Table<Song, string>;
@@ -40,7 +40,7 @@ export class StandBookDb extends Dexie {
   settings!: Table<AppSettings, string>;
   blobs!: Table<IdbBlobRecord, string>;
 
-  constructor(dbName = 'standbook') {
+  constructor(dbName = 'HipFolioDb') {
     super(dbName);
     this.version(1).stores({
       books: 'id, title, *projectIds, updatedAt',
@@ -57,15 +57,15 @@ export class StandBookDb extends Dexie {
   }
 }
 
-export function createDb(name?: string): StandBookDb {
-  return new StandBookDb(name);
+export function createDb(name?: string): HipFolioDb {
+  return new HipFolioDb(name);
 }
 
 export const db = createDb();
 
 export async function putBook(
   book: z.input<typeof BookSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = BookSchema.parse(book);
   return await targetDb.books.put(validated);
@@ -73,7 +73,7 @@ export async function putBook(
 
 export async function putPdfFile(
   pdfFile: z.input<typeof PdfFileSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = PdfFileSchema.parse(pdfFile);
   return await targetDb.pdfFiles.put(validated);
@@ -81,7 +81,7 @@ export async function putPdfFile(
 
 export async function putSong(
   song: z.input<typeof SongSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = SongSchema.parse(song);
   return await targetDb.songs.put(validated);
@@ -89,7 +89,7 @@ export async function putSong(
 
 export async function putChart(
   chart: z.input<typeof ChartSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = ChartSchema.parse(chart);
   return await targetDb.charts.put(validated);
@@ -97,7 +97,7 @@ export async function putChart(
 
 export async function putProject(
   project: z.input<typeof ProjectSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = ProjectSchema.parse(project);
   return await targetDb.projects.put(validated);
@@ -105,7 +105,7 @@ export async function putProject(
 
 export async function putSetlist(
   setlist: z.input<typeof SetlistSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = SetlistSchema.parse(setlist);
   return await targetDb.setlists.put(validated);
@@ -113,7 +113,7 @@ export async function putSetlist(
 
 export async function putAudioTrack(
   audioTrack: z.input<typeof AudioTrackSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = AudioTrackSchema.parse(audioTrack);
   return await targetDb.audioTracks.put(validated);
@@ -121,7 +121,7 @@ export async function putAudioTrack(
 
 export async function putAnnotation(
   annotation: z.input<typeof PageAnnotationSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = PageAnnotationSchema.parse(annotation);
   return await targetDb.annotations.put(validated);
@@ -129,7 +129,7 @@ export async function putAnnotation(
 
 export async function putAppSettings(
   settings: z.input<typeof AppSettingsSchema>,
-  targetDb: StandBookDb = db,
+  targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = AppSettingsSchema.parse(settings);
   return await targetDb.settings.put(validated);

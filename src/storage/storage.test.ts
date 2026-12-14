@@ -3,12 +3,12 @@ import { PdfFileSchema, ProjectSchema } from '../model/schemas';
 import { AutoBlobStore, IdbBlobStore } from './blobStore';
 import {
   createDb,
+  type HipFolioDb,
   putBook,
   putChart,
   putPdfFile,
   putSetlist,
   putSong,
-  type StandBookDb,
 } from './db';
 import { sha256Hex } from './hash';
 
@@ -22,8 +22,8 @@ describe('storage & database', () => {
     expect(hash1).toHaveLength(64); // SHA-256 hex string length
   });
 
-  describe('StandBookDb and validated write helpers', () => {
-    let testDb: StandBookDb;
+  describe('HipFolioDb and validated write helpers', () => {
+    let testDb: HipFolioDb;
 
     beforeEach(async () => {
       testDb = createDb(`test-db-${Math.random()}`);
@@ -119,7 +119,7 @@ describe('storage & database', () => {
   });
 
   describe('IdbBlobStore', () => {
-    let testDb: StandBookDb;
+    let testDb: HipFolioDb;
     let blobStore: IdbBlobStore;
 
     beforeEach(async () => {

@@ -1,0 +1,108 @@
+{
+  "bookId": "book:pd-jazz-standards-sample",
+  "title": "Public Domain Jazz Standards (Pre-1930)",
+  "indexVersion": 1,
+  "description": "10 classic pre-1930 US public-domain standards with verified composer, lyricist, year, and key metadata",
+  "entries": [
+    {
+      "title": "After You've Gone",
+      "bookPage": 1,
+      "pageCount": 1,
+      "composer": "Turner Layton",
+      "lyricist": "Henry Creamer",
+      "year": 1918,
+      "key": "Bb",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "St. Louis Blues",
+      "bookPage": 2,
+      "pageCount": 2,
+      "composer": "W. C. Handy",
+      "lyricist": "W. C. Handy",
+      "year": 1914,
+      "key": "G",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Tiger Rag",
+      "bookPage": 4,
+      "pageCount": 1,
+      "composer": "Original Dixieland Jazz Band",
+      "lyricist": "Harry DeCosta",
+      "year": 1917,
+      "key": "Bb",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Ja-Da",
+      "bookPage": 5,
+      "pageCount": 1,
+      "composer": "Bob Carleton",
+      "lyricist": "Bob Carleton",
+      "year": 1918,
+      "key": "F",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "The Darktown Strutters' Ball",
+      "bookPage": 6,
+      "pageCount": 1,
+      "composer": "Shelton Brooks",
+      "lyricist": "Shelton Brooks",
+      "year": 1917,
+      "key": "C",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Indiana (Back Home Again in Indiana)",
+      "bookPage": 7,
+      "pageCount": 1,
+      "composer": "James F. Hanley",
+      "lyricist": "Ballard MacDonald",
+      "year": 1917,
+      "key": "Ab",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Limehouse Blues",
+      "bookPage": 8,
+      "pageCount": 2,
+      "composer": "Philip Braham",
+      "lyricist": "Douglas Furber",
+      "year": 1922,
+      "key": "Ab",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "The Charleston",
+      "bookPage": 10,
+      "pageCount": 1,
+      "composer": "James P. Johnson",
+      "lyricist": "Cecil Mack",
+      "year": 1923,
+      "key": "Bb",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Sweet Georgia Brown",
+      "bookPage": 11,
+      "pageCount": 1,
+      "composer": "Ben Bernie, Maceo Pinkard",
+      "lyricist": "Kenneth Casey",
+      "year": 1925,
+      "key": "Ab",
+      "copyrightStatus": "public-domain"
+    },
+    {
+      "title": "Ain't She Sweet",
+      "bookPage": 12,
+      "pageCount": 1,
+      "composer": "Milton Ager",
+      "lyricist": "Jack Yellen",
+      "year": 1927,
+      "key": "C",
+      "copyrightStatus": "public-domain"
+    }
+  ]
+}

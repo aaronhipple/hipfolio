@@ -16,6 +16,7 @@ import type {
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
   db as defaultDb,
+  type HipFolioDb,
   putAnnotation,
   putAppSettings,
   putAudioTrack,
@@ -25,7 +26,6 @@ import {
   putProject,
   putSetlist,
   putSong,
-  type StandBookDb,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 
@@ -87,7 +87,7 @@ export interface ExportBundleParams {
   scope: BundleScope;
   targetId?: string;
   includeBlobs: boolean;
-  db?: StandBookDb;
+  db?: HipFolioDb;
   blobStore?: BlobStore;
 }
 
@@ -283,7 +283,7 @@ export async function exportBundle({
   const bundle = PortableBundleV1Schema.parse(rawBundle);
 
   const dateStr = new Date().toISOString().slice(0, 10);
-  const baseFilename = `standbook-${filenameSlug}-${dateStr}`;
+  const baseFilename = `hipfolio-${filenameSlug}-${dateStr}`;
 
   if (!includeBlobs) {
     return {
@@ -320,7 +320,7 @@ export async function exportBundle({
 }
 
 export interface ImportBundleParams {
-  db?: StandBookDb;
+  db?: HipFolioDb;
   blobStore?: BlobStore;
 }
 

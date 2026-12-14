@@ -1,4 +1,4 @@
-# StandBook — Sheet Music PWA
+# HipFolio — Sheet Music PWA
 
 A local-first, offline-capable Progressive Web App (PWA) for gigging musicians across **PC, iPad, and Android**. Designed to eliminate duplicate PDFs, make desktop setlist assembly effortless, and provide a finger-first Stage Reader with iGigBook (`.igbset`) compatibility.
 
@@ -75,4 +75,4 @@ npm run preview
 ---
 
 ## Local Test Fixtures
-`e2e/standbook.spec.ts` and `src/engine/igbsetParser.test.ts` use local sample fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) in the repo root. These files are listed in `.gitignore` so copyrighted sheet music is never committed to git.
+`e2e/hipfolio.spec.ts` and `src/engine/igbsetParser.test.ts` use local sample fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) in the repo root. These files are listed in `.gitignore` so copyrighted sheet music is never committed to git.

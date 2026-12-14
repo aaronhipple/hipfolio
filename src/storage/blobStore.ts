@@ -1,4 +1,4 @@
-import { db as defaultDb, type StandBookDb } from './db';
+import { db as defaultDb, type HipFolioDb } from './db';
 
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array): Promise<void>;
@@ -123,9 +123,9 @@ export class OpfsBlobStore implements BlobStore {
 }
 
 export class IdbBlobStore implements BlobStore {
-  private db: StandBookDb;
+  private db: HipFolioDb;
 
-  constructor(dbInstance?: StandBookDb) {
+  constructor(dbInstance?: HipFolioDb) {
     this.db = dbInstance ?? defaultDb;
   }
 
@@ -164,7 +164,7 @@ export class AutoBlobStore implements BlobStore {
   private idbStore: IdbBlobStore;
   private isOpfsPromise: Promise<boolean> | null = null;
 
-  constructor(dbInstance?: StandBookDb) {
+  constructor(dbInstance?: HipFolioDb) {
     this.idbStore = new IdbBlobStore(dbInstance);
   }
 
@@ -230,7 +230,7 @@ export class AutoBlobStore implements BlobStore {
   }
 }
 
-export function createBlobStore(dbInstance?: StandBookDb): BlobStore {
+export function createBlobStore(dbInstance?: HipFolioDb): BlobStore {
   return new AutoBlobStore(dbInstance);
 }
 

@@ -5,6 +5,10 @@ import type {
   BookSchema,
   BundleScopeSchema,
   ChartSchema,
+  CuratedBookIndexFileSchema,
+  CuratedIndexEntrySchema,
+  CuratedIndexManifestItemSchema,
+  CuratedIndexManifestSchema,
   InstrumentTranspositionSchema,
   MusicalKeySchema,
   PageAnchorSchema,
@@ -46,5 +50,9 @@ export type AudioTrack = z.infer<typeof AudioTrackSchema>;
 export type PageAnnotationKind = z.infer<typeof PageAnnotationKindSchema>;
 export type PageAnnotation = z.infer<typeof PageAnnotationSchema>;
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
+export type CuratedIndexEntry = z.infer<typeof CuratedIndexEntrySchema>;
+export type CuratedIndexManifestItem = z.infer<typeof CuratedIndexManifestItemSchema>;
+export type CuratedIndexManifest = z.infer<typeof CuratedIndexManifestSchema>;
+export type CuratedBookIndexFile = z.infer<typeof CuratedBookIndexFileSchema>;
 export type BundleScope = z.infer<typeof BundleScopeSchema>;
 export type PortableBundleV1 = z.infer<typeof PortableBundleV1Schema>;

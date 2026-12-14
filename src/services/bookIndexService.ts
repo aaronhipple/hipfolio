@@ -1,0 +1,791 @@
+import { parseCsvIndex } from '../engine/csvIndexParser';
+import { normalizeTitle } from '../engine/titleMatch';
+import { parseMusicalKey } from '../engine/transposition';
+import { CuratedBookIndexFileSchema, CuratedIndexManifestSchema } from '../model/schemas';
+import type {
+  Book,
+  Chart,
+  CuratedBookIndexFile,
+  CuratedIndexManifest,
+  InstrumentTransposition,
+  MusicalKey,
+  PdfFile,
+  Song,
+} from '../model/types';
+import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
+import type { PdfOutlineItem } from '../pdf/types';
+import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import {
+  db as defaultDb,
+  type HipFolioDb,
+  putBook,
+  putChart,
+  putPdfFile,
+  putSong,
+} from '../storage/db';
+import { sha256Hex } from '../storage/hash';
+import { extractPdfPageCount } from './importService';
+
+export interface ImportFakebookFromCsvParams {
+  bookTitle: string;
+  csvText: string;
+  igbBookCode?: string;
+  pdfFile?: { name: string; bytes: Uint8Array };
+  writtenFor?: InstrumentTransposition;
+  projectId?: string;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
+}
+
+export interface ImportFakebookFromCsvResult {
+  book: Book;
+  pdfFile?: PdfFile;
+  createdSongs: number;
+  reusedSongs: number;
+  createdCharts: number;
+}
+
+/**
+ * Imports a fakebook index from CSV text, creating a Book, Song records, and Chart records.
+ * Optionally attaches a physical PDF scan if provided.
+ */
+export async function importFakebookFromCsv({
+  bookTitle,
+  csvText,
+  igbBookCode,
+  pdfFile,
+  writtenFor = 'C',
+  projectId,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getPageCount,
+}: ImportFakebookFromCsvParams): Promise<ImportFakebookFromCsvResult> {
+  const parsedEntries = parseCsvIndex(csvText);
+
+  let pdfHash: string | undefined;
+  let pdfPageCount = 0;
+
+  if (pdfFile) {
+    pdfHash = await sha256Hex(pdfFile.bytes);
+    if (!(await blobStore.has(pdfHash))) {
+      await blobStore.put(pdfHash, pdfFile.bytes);
+    }
+    pdfPageCount = await extractPdfPageCount(pdfFile.bytes, getPageCount);
+  }
+
+  let book!: Book;
+  let pdfRecord: PdfFile | undefined;
+  let createdSongs = 0;
+  let reusedSongs = 0;
+  let createdCharts = 0;
+
+  await db.transaction('rw', [db.books, db.pdfFiles, db.songs, db.charts], async () => {
+    const bookId = igbBookCode ? `book:${igbBookCode.toLowerCase()}` : crypto.randomUUID();
+    const existingBook = await db.books.get(bookId);
+
+    if (existingBook) {
+      const projectIds =
+        projectId && !existingBook.projectIds.includes(projectId)
+          ? [...existingBook.projectIds, projectId]
+          : existingBook.projectIds;
+      book = {
+        ...existingBook,
+        title: bookTitle,
+        igbBookCode: igbBookCode ?? existingBook.igbBookCode,
+        projectIds,
+        updatedAt: Date.now(),
+      };
+      await putBook(book, db);
+    } else {
+      book = {
+        id: bookId,
+        title: bookTitle,
+        igbBookCode,
+        projectIds: projectId ? [projectId] : [],
+        updatedAt: Date.now(),
+      };
+      await putBook(book, db);
+    }
+
+    if (pdfFile && pdfHash) {
+      const existingPdf = await db.pdfFiles.get(pdfHash);
+      if (existingPdf) {
+        const projectIds =
+          projectId && !existingPdf.projectIds.includes(projectId)
+            ? [...existingPdf.projectIds, projectId]
+            : existingPdf.projectIds;
+        pdfRecord = {
+          ...existingPdf,
+          bookId: book.id,
+          kind: 'fakebook',
+          writtenFor: writtenFor ?? existingPdf.writtenFor,
+          projectIds,
+        };
+        await putPdfFile(pdfRecord, db);
+      } else {
+        pdfRecord = {
+          id: pdfHash,
+          filename: pdfFile.name,
+          aliases: [],
+          pageCount: pdfPageCount,
+          byteSize: pdfFile.bytes.byteLength,
+          bookId: book.id,
+          kind: 'fakebook',
+          writtenFor,
+          projectIds: projectId ? [projectId] : [],
+          pageAnchors: [],
+          createdAt: Date.now(),
+        };
+        await putPdfFile(pdfRecord, db);
+      }
+    }
+
+    const existingSongs = await db.songs.toArray();
+    const songByNormTitle = new Map<string, Song>();
+    for (const s of existingSongs) {
+      songByNormTitle.set(s.normalizedTitle, s);
+    }
+
+    const existingCharts = await db.charts.where('bookId').equals(book.id).toArray();
+    const chartByPage = new Map<number, Chart>();
+    for (const c of existingCharts) {
+      if (c.bookPage !== undefined) {
+        chartByPage.set(c.bookPage, c);
+      }
+    }
+
+    for (const entry of parsedEntries) {
+      const norm = normalizeTitle(entry.title);
+      let song = songByNormTitle.get(norm);
+
+      if (!song) {
+        song = {
+          id: crypto.randomUUID(),
+          title: entry.title,
+          normalizedTitle: norm,
+          composer: entry.composer,
+          lyricist: entry.lyricist,
+          year: entry.year,
+          aliases: [],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putSong(song, db);
+        songByNormTitle.set(norm, song);
+        createdSongs++;
+      } else {
+        reusedSongs++;
+        let songModified = false;
+        const updatedSong = { ...song };
+        if (entry.composer && !updatedSong.composer) {
+          updatedSong.composer = entry.composer;
+          songModified = true;
+        }
+        if (entry.lyricist && !updatedSong.lyricist) {
+          updatedSong.lyricist = entry.lyricist;
+          songModified = true;
+        }
+        if (entry.year && !updatedSong.year) {
+          updatedSong.year = entry.year;
+          songModified = true;
+        }
+        if (songModified) {
+          updatedSong.updatedAt = Date.now();
+          await putSong(updatedSong, db);
+          songByNormTitle.set(norm, updatedSong);
+        }
+      }
+
+      const keyObj = entry.key ? (parseMusicalKey(entry.key) ?? undefined) : undefined;
+      const existingChart = chartByPage.get(entry.startPage);
+
+      if (existingChart) {
+        const updatedChart: Chart = {
+          ...existingChart,
+          songId: song.id,
+          pageCount: entry.pageCount,
+          pdfId: pdfHash ?? existingChart.pdfId,
+          key: keyObj ?? existingChart.key,
+          writtenFor: writtenFor ?? existingChart.writtenFor,
+          projectIds:
+            projectId && !existingChart.projectIds.includes(projectId)
+              ? [...existingChart.projectIds, projectId]
+              : existingChart.projectIds,
+          updatedAt: Date.now(),
+        };
+        await putChart(updatedChart, db);
+      } else {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: song.id,
+          bookId: book.id,
+          pdfId: pdfHash,
+          bookPage: entry.startPage,
+          pageCount: entry.pageCount,
+          writtenFor,
+          key: keyObj,
+          projectIds: projectId ? [projectId] : [],
+          supersededPdfHashes: [],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putChart(newChart, db);
+        createdCharts++;
+        chartByPage.set(entry.startPage, newChart);
+      }
+    }
+  });
+
+  return {
+    book,
+    pdfFile: pdfRecord,
+    createdSongs,
+    reusedSongs,
+    createdCharts,
+  };
+}
+
+export interface ImportFakebookFromOutlineParams {
+  bookTitle: string;
+  pdfBytes: Uint8Array;
+  pdfFilename: string;
+  writtenFor?: InstrumentTransposition;
+  projectId?: string;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  getOutlineAndPageCount?: (bytes: Uint8Array) => Promise<{
+    outline: PdfOutlineItem[];
+    pageCount: number;
+  }>;
+}
+
+export interface ImportFakebookFromOutlineResult {
+  book: Book;
+  pdfFile: PdfFile;
+  createdSongs: number;
+  reusedSongs: number;
+  createdCharts: number;
+}
+
+function flattenOutline(items: PdfOutlineItem[]): Array<{ title: string; pageNumber: number }> {
+  const result: Array<{ title: string; pageNumber: number }> = [];
+
+  function recurse(list: PdfOutlineItem[]) {
+    for (const item of list) {
+      const trimmedTitle = item.title?.trim() ?? '';
+      if (item.pageNumber !== null && item.pageNumber >= 1 && trimmedTitle.length > 0) {
+        result.push({ title: trimmedTitle, pageNumber: item.pageNumber });
+      }
+      if (item.items && item.items.length > 0) {
+        recurse(item.items);
+      }
+    }
+  }
+
+  recurse(items);
+  return result;
+}
+
+/**
+ * Extracts the document bookmarks (outline) from a PDF and imports them as a fakebook index.
+ * Flattens all outline entries with valid page numbers and infers page count between consecutive entries.
+ */
+export async function importFakebookFromOutline({
+  bookTitle,
+  pdfBytes,
+  pdfFilename,
+  writtenFor = 'C',
+  projectId,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getOutlineAndPageCount,
+}: ImportFakebookFromOutlineParams): Promise<ImportFakebookFromOutlineResult> {
+  let outline: PdfOutlineItem[];
+  let pageCount: number;
+
+  if (getOutlineAndPageCount) {
+    const res = await getOutlineAndPageCount(pdfBytes);
+    outline = res.outline;
+    pageCount = res.pageCount;
+  } else {
+    const handle = await pdfJsRenderer.openDocument(pdfBytes);
+    try {
+      outline = await handle.getOutline();
+      pageCount = handle.pageCount;
+    } finally {
+      await handle.dispose();
+    }
+  }
+
+  const flattened = flattenOutline(outline);
+  const entriesWithPageCount = flattened.map((entry, i) => {
+    let inferred: number;
+    if (i < flattened.length - 1) {
+      const diff = flattened[i + 1].pageNumber - entry.pageNumber;
+      inferred = Math.max(1, diff);
+    } else {
+      inferred = Math.max(1, pageCount - entry.pageNumber + 1);
+    }
+    return {
+      title: entry.title,
+      pageNumber: entry.pageNumber,
+      pageCount: inferred,
+    };
+  });
+
+  const pdfHash = await sha256Hex(pdfBytes);
+  if (!(await blobStore.has(pdfHash))) {
+    await blobStore.put(pdfHash, pdfBytes);
+  }
+
+  let book!: Book;
+  let pdfFile!: PdfFile;
+  let createdSongs = 0;
+  let reusedSongs = 0;
+  let createdCharts = 0;
+
+  await db.transaction('rw', [db.books, db.pdfFiles, db.songs, db.charts], async () => {
+    const bookId = crypto.randomUUID();
+    book = {
+      id: bookId,
+      title: bookTitle,
+      projectIds: projectId ? [projectId] : [],
+      updatedAt: Date.now(),
+    };
+    await putBook(book, db);
+
+    pdfFile = {
+      id: pdfHash,
+      filename: pdfFilename,
+      aliases: [],
+      pageCount,
+      byteSize: pdfBytes.byteLength,
+      bookId: book.id,
+      kind: 'fakebook',
+      writtenFor,
+      projectIds: projectId ? [projectId] : [],
+      pageAnchors: [],
+      createdAt: Date.now(),
+    };
+    await putPdfFile(pdfFile, db);
+
+    const existingSongs = await db.songs.toArray();
+    const songByNormTitle = new Map<string, Song>();
+    for (const s of existingSongs) {
+      songByNormTitle.set(s.normalizedTitle, s);
+    }
+
+    for (const entry of entriesWithPageCount) {
+      const norm = normalizeTitle(entry.title);
+      let song = songByNormTitle.get(norm);
+
+      if (!song) {
+        song = {
+          id: crypto.randomUUID(),
+          title: entry.title,
+          normalizedTitle: norm,
+          aliases: [],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putSong(song, db);
+        songByNormTitle.set(norm, song);
+        createdSongs++;
+      } else {
+        reusedSongs++;
+      }
+
+      const chart: Chart = {
+        id: crypto.randomUUID(),
+        songId: song.id,
+        bookId: book.id,
+        pdfId: pdfFile.id,
+        bookPage: entry.pageNumber,
+        pdfStartPage: entry.pageNumber,
+        pageCount: entry.pageCount,
+        writtenFor,
+        projectIds: projectId ? [projectId] : [],
+        supersededPdfHashes: [],
+        tags: [],
+        updatedAt: Date.now(),
+      };
+      await putChart(chart, db);
+      createdCharts++;
+    }
+  });
+
+  return {
+    book,
+    pdfFile,
+    createdSongs,
+    reusedSongs,
+    createdCharts,
+  };
+}
+
+export interface LinkPdfToBookParams {
+  bookId: string;
+  pdfBytes: Uint8Array;
+  pdfFilename: string;
+  writtenFor: InstrumentTransposition;
+  replaceExistingForInstrument?: boolean;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
+}
+
+export interface LinkPdfToBookResult {
+  pdfFile: PdfFile;
+  unlinkedPreviousPdfId?: string;
+  updatedCharts: number;
+}
+
+/**
+ * Links or upgrades a physical PDF scan for a Book.
+ *
+ * If replacing an existing scan for that transposition, unlinks the previous PDF
+ * and updates charts to point to the new hash (recording the old hash in supersededPdfHashes)
+ * while preserving all Chart IDs, Setlists, and PageAnnotations.
+ */
+export async function linkPdfToBook({
+  bookId,
+  pdfBytes,
+  pdfFilename,
+  writtenFor,
+  replaceExistingForInstrument = true,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getPageCount,
+}: LinkPdfToBookParams): Promise<LinkPdfToBookResult> {
+  const book = await db.books.get(bookId);
+  if (!book) {
+    throw new Error(`Book "${bookId}" not found`);
+  }
+
+  const pdfHash = await sha256Hex(pdfBytes);
+  if (!(await blobStore.has(pdfHash))) {
+    await blobStore.put(pdfHash, pdfBytes);
+  }
+  const pageCount = await extractPdfPageCount(pdfBytes, getPageCount);
+
+  let newPdf!: PdfFile;
+  let unlinkedPreviousPdfId: string | undefined;
+  let updatedCharts = 0;
+
+  await db.transaction('rw', [db.pdfFiles, db.charts], async () => {
+    const existingPdfs = await db.pdfFiles.where('bookId').equals(bookId).toArray();
+    const oldPdf = existingPdfs.find((p) => p.writtenFor === writtenFor);
+
+    if (replaceExistingForInstrument && oldPdf && oldPdf.id !== pdfHash) {
+      await putPdfFile(
+        {
+          ...oldPdf,
+          bookId: undefined,
+        },
+        db,
+      );
+      unlinkedPreviousPdfId = oldPdf.id;
+    }
+
+    const existingPdf = await db.pdfFiles.get(pdfHash);
+    if (existingPdf) {
+      const projectIds = Array.from(new Set([...existingPdf.projectIds, ...book.projectIds]));
+      const aliases =
+        existingPdf.filename !== pdfFilename && !existingPdf.aliases.includes(pdfFilename)
+          ? [...existingPdf.aliases, pdfFilename]
+          : existingPdf.aliases;
+      const pageAnchors =
+        existingPdf.pageAnchors.length > 0 ? existingPdf.pageAnchors : (oldPdf?.pageAnchors ?? []);
+
+      newPdf = {
+        ...existingPdf,
+        filename: existingPdf.filename,
+        aliases,
+        bookId,
+        kind: 'fakebook',
+        writtenFor,
+        projectIds,
+        pageAnchors,
+      };
+      await putPdfFile(newPdf, db);
+    } else {
+      newPdf = {
+        id: pdfHash,
+        filename: pdfFilename,
+        aliases: [],
+        pageCount,
+        byteSize: pdfBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor,
+        projectIds: [...book.projectIds],
+        pageAnchors: oldPdf?.pageAnchors ?? [],
+        createdAt: Date.now(),
+      };
+      await putPdfFile(newPdf, db);
+    }
+
+    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    for (const chart of bookCharts) {
+      if (!chart.writtenFor || chart.writtenFor === writtenFor) {
+        if (!chart.pdfId || (oldPdf && chart.pdfId === oldPdf.id)) {
+          const superseded =
+            oldPdf && oldPdf.id !== pdfHash
+              ? Array.from(new Set([...chart.supersededPdfHashes, oldPdf.id]))
+              : chart.supersededPdfHashes;
+
+          const updatedChart: Chart = {
+            ...chart,
+            pdfId: newPdf.id,
+            writtenFor: chart.writtenFor ?? writtenFor,
+            supersededPdfHashes: superseded,
+            updatedAt: Date.now(),
+          };
+          await putChart(updatedChart, db);
+          updatedCharts++;
+        }
+      }
+    }
+  });
+
+  return {
+    pdfFile: newPdf,
+    unlinkedPreviousPdfId,
+    updatedCharts,
+  };
+}
+
+/**
+ * Fetches the curated fakebook index manifest from public/indexes/manifest.json.
+ */
+export async function fetchCuratedIndexManifest(baseUrl?: string): Promise<CuratedIndexManifest> {
+  let url: string;
+  if (!baseUrl) {
+    url = '/indexes/manifest.json';
+  } else if (baseUrl.endsWith('.json')) {
+    url = baseUrl;
+  } else {
+    url = `${baseUrl.replace(/\/$/, '')}/manifest.json`;
+  }
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch curated index manifest: ${response.status} ${response.statusText}`,
+    );
+  }
+  const data = await response.json();
+  return CuratedIndexManifestSchema.parse(data);
+}
+
+/**
+ * Fetches a single curated book index file by filename or URL.
+ */
+export async function fetchCuratedBookIndexFile(
+  filenameOrUrl: string,
+  baseUrl?: string,
+): Promise<CuratedBookIndexFile> {
+  let url: string;
+  if (/^https?:\/\//i.test(filenameOrUrl)) {
+    url = filenameOrUrl;
+  } else if (baseUrl) {
+    url = `${baseUrl.replace(/\/$/, '')}/${filenameOrUrl.replace(/^\//, '')}`;
+  } else {
+    url = `/indexes/${filenameOrUrl.replace(/^\//, '')}`;
+  }
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch curated book index file: ${response.status} ${response.statusText}`,
+    );
+  }
+  const data = await response.json();
+  return CuratedBookIndexFileSchema.parse(data);
+}
+
+export interface InstallOrUpdateCuratedIndexOptions {
+  projectId?: string;
+  db?: HipFolioDb;
+}
+
+export interface InstallCuratedIndexResult {
+  book: Book;
+  installedCharts: number;
+  updatedCharts: number;
+  createdSongs: number;
+  reusedSongs: number;
+}
+
+/**
+ * Installs or updates a curated fakebook index in IndexedDB without modifying existing PDF scan links,
+ * pageAnchors, Setlists, or PageAnnotations.
+ */
+export async function installOrUpdateCuratedIndex(
+  indexFile: CuratedBookIndexFile,
+  options: InstallOrUpdateCuratedIndexOptions = {},
+): Promise<InstallCuratedIndexResult> {
+  const validated = CuratedBookIndexFileSchema.parse(indexFile);
+  const { projectId, db = defaultDb } = options;
+
+  let book!: Book;
+  let installedCharts = 0;
+  let updatedCharts = 0;
+  let createdSongs = 0;
+  let reusedSongs = 0;
+
+  await db.transaction('rw', [db.books, db.pdfFiles, db.songs, db.charts], async () => {
+    const existingBook = await db.books.get(validated.bookId);
+
+    if (existingBook) {
+      const projectIds =
+        projectId && !existingBook.projectIds.includes(projectId)
+          ? [...existingBook.projectIds, projectId]
+          : existingBook.projectIds;
+      book = {
+        ...existingBook,
+        title: validated.title,
+        igbBookCode: validated.igbBookCode ?? existingBook.igbBookCode,
+        indexVersion: validated.indexVersion,
+        projectIds,
+        updatedAt: Date.now(),
+      };
+      await putBook(book, db);
+    } else {
+      book = {
+        id: validated.bookId,
+        title: validated.title,
+        igbBookCode: validated.igbBookCode,
+        indexVersion: validated.indexVersion,
+        projectIds: projectId ? [projectId] : [],
+        updatedAt: Date.now(),
+      };
+      await putBook(book, db);
+    }
+
+    // Inspect existing PDFs for this book without altering them
+    const existingPdfs = await db.pdfFiles.where('bookId').equals(validated.bookId).toArray();
+    const defaultPdf = existingPdfs.find((p) => p.writtenFor === 'C') || existingPdfs[0];
+
+    const existingCharts = await db.charts.where('bookId').equals(validated.bookId).toArray();
+    const chartByPage = new Map<number, Chart>();
+    for (const c of existingCharts) {
+      if (c.bookPage !== undefined) {
+        chartByPage.set(c.bookPage, c);
+      }
+    }
+
+    const allSongs = await db.songs.toArray();
+    const songByNormTitle = new Map<string, Song>();
+    for (const s of allSongs) {
+      songByNormTitle.set(s.normalizedTitle, s);
+    }
+
+    for (const entry of validated.entries) {
+      const normTitle = normalizeTitle(entry.title);
+      let song = songByNormTitle.get(normTitle);
+
+      if (!song) {
+        song = {
+          id: crypto.randomUUID(),
+          title: entry.title,
+          normalizedTitle: normTitle,
+          composer: entry.composer,
+          lyricist: entry.lyricist,
+          year: entry.year,
+          copyrightStatus: entry.copyrightStatus,
+          aliases: entry.aliases ?? [],
+          tags: entry.tags ?? [],
+          updatedAt: Date.now(),
+        };
+        await putSong(song, db);
+        songByNormTitle.set(normTitle, song);
+        createdSongs++;
+      } else {
+        reusedSongs++;
+        let songModified = false;
+        const updatedSong: Song = { ...song };
+        if (entry.composer && !updatedSong.composer) {
+          updatedSong.composer = entry.composer;
+          songModified = true;
+        }
+        if (entry.lyricist && !updatedSong.lyricist) {
+          updatedSong.lyricist = entry.lyricist;
+          songModified = true;
+        }
+        if (entry.year && !updatedSong.year) {
+          updatedSong.year = entry.year;
+          songModified = true;
+        }
+        if (entry.copyrightStatus && !updatedSong.copyrightStatus) {
+          updatedSong.copyrightStatus = entry.copyrightStatus;
+          songModified = true;
+        }
+        if (songModified) {
+          updatedSong.updatedAt = Date.now();
+          await putSong(updatedSong, db);
+          songByNormTitle.set(normTitle, updatedSong);
+        }
+      }
+
+      let parsedKey: MusicalKey | undefined;
+      if (entry.key) {
+        if (typeof entry.key === 'string') {
+          parsedKey = parseMusicalKey(entry.key) ?? undefined;
+        } else {
+          parsedKey = entry.key;
+        }
+      }
+
+      const existingChart = chartByPage.get(entry.bookPage);
+
+      if (existingChart) {
+        // Preserves existingChart.id, pdfId, pdfStartPage, pdfPages, supersededPdfHashes!
+        const updatedChart: Chart = {
+          ...existingChart,
+          songId: song.id,
+          pageCount: entry.pageCount,
+          key: parsedKey ?? existingChart.key,
+          projectIds:
+            projectId && !existingChart.projectIds.includes(projectId)
+              ? [...existingChart.projectIds, projectId]
+              : existingChart.projectIds,
+          tags:
+            entry.tags && entry.tags.length > 0
+              ? Array.from(new Set([...existingChart.tags, ...entry.tags]))
+              : existingChart.tags,
+          updatedAt: Date.now(),
+        };
+        await putChart(updatedChart, db);
+        updatedCharts++;
+      } else {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: song.id,
+          bookId: validated.bookId,
+          pdfId: defaultPdf?.id,
+          bookPage: entry.bookPage,
+          pageCount: entry.pageCount,
+          writtenFor: 'C',
+          key: parsedKey,
+          projectIds: projectId ? [projectId] : [],
+          supersededPdfHashes: [],
+          tags: entry.tags ?? [],
+          updatedAt: Date.now(),
+        };
+        await putChart(newChart, db);
+        installedCharts++;
+        chartByPage.set(entry.bookPage, newChart);
+      }
+    }
+  });
+
+  return {
+    book,
+    installedCharts,
+    updatedCharts,
+    createdSongs,
+    reusedSongs,
+  };
+}

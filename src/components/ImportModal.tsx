@@ -1,6 +1,15 @@
 import { type Unzipped, unzip } from 'fflate';
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import type { InstrumentTransposition } from '../model/types';
+import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
+import type { PdfOutlineItem } from '../pdf/types';
+import {
+  type ImportFakebookFromCsvResult,
+  type ImportFakebookFromOutlineResult,
+  importFakebookFromCsv,
+  importFakebookFromOutline,
+} from '../services/bookIndexService';
 import type { ImportIgbsetResult, ProjectBookDiffPlan } from '../services/importService';
 import {
   analyzeProjectBookImport,
@@ -34,12 +43,24 @@ function asyncUnzip(data: Uint8Array): Promise<Unzipped> {
   });
 }
 
+function hasValidBookmarks(items: PdfOutlineItem[]): boolean {
+  for (const item of items) {
+    if (item.pageNumber !== null && item.pageNumber >= 1 && (item.title?.trim().length ?? 0) > 0) {
+      return true;
+    }
+    if (item.items && hasValidBookmarks(item.items)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book'>('idle');
+  const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book' | 'csv-fakebook'>('idle');
   const [targetProjectId, setTargetProjectId] = useState<string>(
     defaultProjectId ?? projectsSignal.value[0]?.id ?? '',
   );
@@ -61,8 +82,18 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     replaced: number;
     skipped: number;
   } | null>(null);
+  const [outlineResult, setOutlineResult] = useState<ImportFakebookFromOutlineResult | null>(null);
+
+  // CSV Fakebook state
+  const [csvFile, setCsvFile] = useState<LoadedFile | null>(null);
+  const [csvCompanionPdf, setCsvCompanionPdf] = useState<LoadedFile | null>(null);
+  const [csvBookTitle, setCsvBookTitle] = useState('');
+  const [csvIgbBookCode, setCsvIgbBookCode] = useState('');
+  const [csvWrittenFor, setCsvWrittenFor] = useState<InstrumentTransposition>('C');
+  const [csvResult, setCsvResult] = useState<ImportFakebookFromCsvResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const companionPdfInputRef = useRef<HTMLInputElement>(null);
 
   // Synchronize targetProjectId if defaultProjectId changes
   useEffect(() => {
@@ -88,6 +119,13 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setDiffPlan(null);
       setDecisions({});
       setApplyResult(null);
+      setOutlineResult(null);
+      setCsvFile(null);
+      setCsvCompanionPdf(null);
+      setCsvBookTitle('');
+      setCsvIgbBookCode('');
+      setCsvWrittenFor('C');
+      setCsvResult(null);
     }
   }, [open]);
 
@@ -138,28 +176,43 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 continue;
               }
               const name = path.split('/').pop() || path;
-              if (name.toLowerCase().endsWith('.pdf') || name.toLowerCase().endsWith('.igbset')) {
+              const lower = name.toLowerCase();
+              if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
                 extracted.push({ name, bytes: ubytes });
               }
             }
-          } else if (
-            file.name.toLowerCase().endsWith('.pdf') ||
-            file.name.toLowerCase().endsWith('.igbset')
-          ) {
-            extracted.push({ name: file.name, bytes });
+          } else {
+            const lower = file.name.toLowerCase();
+            if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
+              extracted.push({ name: file.name, bytes });
+            }
           }
         }
 
         if (extracted.length === 0) {
-          setError('No valid .pdf or .igbset files found in selection.');
+          setError('No valid .pdf, .igbset, or .csv files found in selection.');
           setIsLoading(false);
           return;
         }
 
+        const csvs = extracted.filter((f) => f.name.toLowerCase().endsWith('.csv'));
         const igbsets = extracted.filter((f) => f.name.toLowerCase().endsWith('.igbset'));
         const pdfs = extracted.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
 
-        if (igbsets.length > 0) {
+        if (csvs.length > 0) {
+          const mainCsv = csvs[0];
+          const companion = pdfs.length > 0 ? pdfs[0] : null;
+          setMode('csv-fakebook');
+          setCsvFile(mainCsv);
+          setCsvCompanionPdf(companion);
+          const defaultTitle = companion
+            ? companion.name.replace(/\.pdf$/i, '')
+            : mainCsv.name.replace(/\.csv$/i, '');
+          setCsvBookTitle(defaultTitle);
+          setCsvIgbBookCode('');
+          setCsvWrittenFor('C');
+          setIsLoading(false);
+        } else if (igbsets.length > 0) {
           const mainIgbset = igbsets[0];
           setMode('igbset');
           setIgbsetFile(mainIgbset);
@@ -176,7 +229,6 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               activeProjId = projectsSignal.value[0].id;
               setTargetProjectId(activeProjId);
             } else {
-              // Create default project so user is not blocked
               const defaultProj = {
                 id: crypto.randomUUID(),
                 name: 'Default Project',
@@ -232,6 +284,18 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     e.currentTarget.value = '';
   };
 
+  const handleCompanionPdfChange = async (e: TargetedEvent<HTMLInputElement>) => {
+    const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
+    if (files.length > 0 && files[0].name.toLowerCase().endsWith('.pdf')) {
+      const buffer = await files[0].arrayBuffer();
+      setCsvCompanionPdf({
+        name: files[0].name,
+        bytes: new Uint8Array(buffer),
+      });
+    }
+    e.currentTarget.value = '';
+  };
+
   const handleProjectChange = async (e: TargetedEvent<HTMLSelectElement>) => {
     const newProjId = e.currentTarget.value;
     setTargetProjectId(newProjId);
@@ -281,6 +345,71 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     }
   };
 
+  const handleImportFromBookmarks = async () => {
+    if (projectBookPdfs.length !== 1) return;
+    const singlePdf = projectBookPdfs[0];
+    setIsLoading(true);
+    setError(null);
+    try {
+      const handle = await pdfJsRenderer.openDocument(singlePdf.bytes);
+      let outline: PdfOutlineItem[] = [];
+      try {
+        outline = await handle.getOutline();
+      } finally {
+        await handle.dispose();
+      }
+
+      if (!outline || outline.length === 0 || !hasValidBookmarks(outline)) {
+        setError(
+          `"${singlePdf.name}" contains no document bookmarks with page destinations. You can import it as a standard project chart instead.`,
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      const bookTitle = singlePdf.name.replace(/\.pdf$/i, '');
+      const res = await importFakebookFromOutline({
+        bookTitle,
+        pdfBytes: singlePdf.bytes,
+        pdfFilename: singlePdf.name,
+        writtenFor: 'C',
+        projectId: targetProjectId || undefined,
+      });
+      setOutlineResult(res);
+    } catch (err) {
+      console.error('Import bookmarks fakebook error:', err);
+      setError(err instanceof Error ? err.message : 'Bookmark import failed');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleImportCsv = async () => {
+    if (!csvFile) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const csvText = new TextDecoder().decode(csvFile.bytes);
+      const title = csvBookTitle.trim() || csvFile.name.replace(/\.csv$/i, '');
+      const res = await importFakebookFromCsv({
+        bookTitle: title,
+        csvText,
+        igbBookCode: csvIgbBookCode.trim() || undefined,
+        pdfFile: csvCompanionPdf
+          ? { name: csvCompanionPdf.name, bytes: csvCompanionPdf.bytes }
+          : undefined,
+        writtenFor: csvWrittenFor,
+        projectId: targetProjectId || undefined,
+      });
+      setCsvResult(res);
+    } catch (err) {
+      console.error('Import CSV fakebook error:', err);
+      setError(err instanceof Error ? err.message : 'CSV import failed');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -299,9 +428,13 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           <h2 id="import-dialog-title" className={styles.title}>
             {mode === 'igbset'
               ? 'Import iGigBook Setlist'
-              : mode === 'project-book'
-                ? 'Import Project Book PDFs'
-                : 'Import Music'}
+              : mode === 'csv-fakebook'
+                ? 'Import CSV Fakebook Index'
+                : mode === 'project-book'
+                  ? outlineResult
+                    ? 'Fakebook Bookmarks Imported'
+                    : 'Import Project Book PDFs'
+                  : 'Import Music'}
           </h2>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
             &times;
@@ -321,7 +454,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.igbset,.zip"
+                accept=".pdf,.igbset,.zip,.csv"
                 multiple
                 data-testid="import-file-input"
                 className={styles.fileInput}
@@ -329,10 +462,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               />
               <div className={styles.dropzoneIcon}>📂</div>
               <h3 className={styles.dropzoneTitle}>
-                Drop PDF files, .igbset, or .zip archive here
+                Drop PDF files, .igbset, .csv, or .zip archive here
               </h3>
               <p className={styles.dropzoneHint}>
-                StandBook will automatically detect iGigBook setlists with companion PDFs, or batch
+                HipFolio will automatically detect iGigBook setlists, CSV fakebook indexes, or batch
                 sync PDFs to a Project Book.
               </p>
               <button
@@ -421,8 +554,193 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               </>
             ))}
 
+          {mode === 'csv-fakebook' &&
+            csvFile &&
+            (csvResult ? (
+              <div className={styles.summaryCard}>
+                <h3 className={styles.summaryTitle}>✓ Fakebook Index Imported</h3>
+                <div className={styles.summaryStats}>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{csvResult.createdCharts}</div>
+                    <div className={styles.statLabel}>Charts Created</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{csvResult.createdSongs}</div>
+                    <div className={styles.statLabel}>Songs Created</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{csvResult.reusedSongs}</div>
+                    <div className={styles.statLabel}>Songs Reused</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>
+                      {csvResult.pdfFile ? `${csvResult.pdfFile.pageCount} pgs` : 'None'}
+                    </div>
+                    <div className={styles.statLabel}>PDF Scan Linked</div>
+                  </div>
+                </div>
+                {csvResult.pdfFile ? (
+                  <p className={styles.diffItemDetail}>
+                    Physical scan linked: {csvResult.pdfFile.filename}
+                  </p>
+                ) : (
+                  <p className={styles.diffItemDetail}>
+                    No physical scan linked. You can link a PDF scan at any time in the Book
+                    Manager.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="csv-file-info" className={styles.fieldLabel}>
+                    Selected CSV Index File
+                  </label>
+                  <div id="csv-file-info" className={styles.diffItemName}>
+                    {csvFile.name} ({Math.round(csvFile.bytes.byteLength / 1024)} KB)
+                  </div>
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="csv-book-title-input" className={styles.fieldLabel}>
+                    Book Title
+                  </label>
+                  <input
+                    id="csv-book-title-input"
+                    type="text"
+                    className={styles.input}
+                    placeholder="e.g. The Real Book 6th Edition"
+                    value={csvBookTitle}
+                    onInput={(e) => setCsvBookTitle(e.currentTarget.value)}
+                  />
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="csv-igb-code-input" className={styles.fieldLabel}>
+                    iGigBook Book Code (Optional)
+                  </label>
+                  <input
+                    id="csv-igb-code-input"
+                    type="text"
+                    className={styles.input}
+                    placeholder="e.g. rb1, jazzltd (enables index linking)"
+                    value={csvIgbBookCode}
+                    onInput={(e) => setCsvIgbBookCode(e.currentTarget.value)}
+                  />
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="csv-written-for-select" className={styles.fieldLabel}>
+                    Instrument Transposition
+                  </label>
+                  <select
+                    id="csv-written-for-select"
+                    className={styles.select}
+                    value={csvWrittenFor}
+                    onChange={(e) =>
+                      setCsvWrittenFor(e.currentTarget.value as InstrumentTransposition)
+                    }
+                  >
+                    <option value="C">Concert Pitch (C)</option>
+                    <option value="Bb">B♭ (Trumpet, Tenor/Soprano Sax)</option>
+                    <option value="Eb">E♭ (Alto/Baritone Sax)</option>
+                    <option value="Bass">Bass Clef (Trombone, Bass)</option>
+                  </select>
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="csv-target-project-select" className={styles.fieldLabel}>
+                    Target Project (Optional)
+                  </label>
+                  <select
+                    id="csv-target-project-select"
+                    className={styles.select}
+                    value={targetProjectId}
+                    onChange={(e) => setTargetProjectId(e.currentTarget.value)}
+                  >
+                    <option value="">No Project (Unassigned)</option>
+                    {projectsSignal.value.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label className={styles.fieldLabel}>Physical PDF Scan (Optional)</label>
+                  {csvCompanionPdf ? (
+                    <div className={styles.diffItem}>
+                      <div className={styles.diffItemInfo}>
+                        <div className={styles.diffItemName}>{csvCompanionPdf.name}</div>
+                        <div className={styles.diffItemDetail}>
+                          {Math.round(csvCompanionPdf.bytes.byteLength / 1024)} KB · Linked as
+                          physical scan
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        style={{ minHeight: '44px' }}
+                        onClick={() => setCsvCompanionPdf(null)}
+                      >
+                        Remove PDF
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={styles.companionPickerRow}>
+                      <span className={styles.diffItemDetail}>
+                        No companion PDF selected (index metadata only).
+                      </span>
+                      <input
+                        ref={companionPdfInputRef}
+                        type="file"
+                        accept=".pdf"
+                        className={styles.fileInput}
+                        onChange={handleCompanionPdfChange}
+                      />
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        style={{ minHeight: '44px' }}
+                        onClick={() => companionPdfInputRef.current?.click()}
+                      >
+                        Attach PDF Scan
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            ))}
+
           {mode === 'project-book' &&
-            (applyResult ? (
+            (outlineResult ? (
+              <div className={styles.summaryCard}>
+                <h3 className={styles.summaryTitle}>✓ Fakebook Created from PDF Bookmarks</h3>
+                <div className={styles.summaryStats}>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{outlineResult.createdCharts}</div>
+                    <div className={styles.statLabel}>Charts Created</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{outlineResult.createdSongs}</div>
+                    <div className={styles.statLabel}>Songs Created</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{outlineResult.reusedSongs}</div>
+                    <div className={styles.statLabel}>Songs Reused</div>
+                  </div>
+                  <div className={styles.statBox}>
+                    <div className={styles.statValue}>{outlineResult.pdfFile.pageCount}</div>
+                    <div className={styles.statLabel}>Pages Indexed</div>
+                  </div>
+                </div>
+                <p className={styles.diffItemDetail}>
+                  Book "{outlineResult.book.title}" created with {outlineResult.createdCharts} chart
+                  bookmarks from physical scan "{outlineResult.pdfFile.filename}".
+                </p>
+              </div>
+            ) : applyResult ? (
               <div className={styles.summaryCard}>
                 <h3 className={styles.summaryTitle}>✓ Batch Import Applied</h3>
                 <div className={styles.summaryStats}>
@@ -459,6 +777,16 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                     ))}
                   </select>
                 </div>
+
+                {projectBookPdfs.length === 1 && (
+                  <div className={styles.bookmarkHintBox}>
+                    <span>
+                      💡 <strong>Single PDF scan detected:</strong> Sync as a standard song chart,
+                      or use <strong>Import as Fakebook (from PDF Bookmarks)</strong> below to index
+                      every chapter/tune bookmark.
+                    </span>
+                  </div>
+                )}
 
                 {diffPlan && (
                   <>
@@ -594,8 +922,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               </>
             ))}
 
-          {mode === 'project-book' &&
-            (applyResult ? (
+          {mode === 'csv-fakebook' &&
+            (csvResult ? (
               <button
                 type="button"
                 className={styles.primaryButton}
@@ -614,6 +942,53 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 >
                   Back
                 </button>
+                <button
+                  type="button"
+                  data-testid="import-submit-btn"
+                  className={styles.primaryButton}
+                  style={{ minHeight: '52px' }}
+                  onClick={handleImportCsv}
+                  disabled={isLoading}
+                >
+                  {isLoading ? <span className={styles.spinner} /> : null}
+                  Import Fakebook Index
+                </button>
+              </>
+            ))}
+
+          {mode === 'project-book' &&
+            (outlineResult || applyResult ? (
+              <button
+                type="button"
+                className={styles.primaryButton}
+                style={{ minHeight: '52px' }}
+                onClick={onClose}
+              >
+                Done
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => setMode('idle')}
+                  disabled={isLoading}
+                >
+                  Back
+                </button>
+                {projectBookPdfs.length === 1 && (
+                  <button
+                    type="button"
+                    data-testid="import-fakebook-bookmarks-btn"
+                    className={styles.secondaryButton}
+                    style={{ minHeight: '52px' }}
+                    onClick={handleImportFromBookmarks}
+                    disabled={isLoading}
+                  >
+                    {isLoading ? <span className={styles.spinner} /> : null}
+                    Import as Fakebook (from PDF Bookmarks)
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="import-submit-btn"

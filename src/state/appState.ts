@@ -1,7 +1,7 @@
 import { effect, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
-import { db, putAppSettings, type StandBookDb } from '../storage/db';
+import { db, type HipFolioDb, putAppSettings } from '../storage/db';
 
 export const projectsSignal = signal<Project[]>([]);
 export const booksSignal = signal<Book[]>([]);
@@ -15,6 +15,10 @@ export const settingsSignal = signal<AppSettings>({
   activeInstrument: 'C',
   cueRotateForMultiPage: true,
   landscapeSpreadStep: 2,
+  autoCropMargins: false,
+  multiPageScrollMode: 'paged',
+  pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
+  pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
 });
 export const dbReadySignal = signal<boolean>(false);
 
@@ -37,7 +41,7 @@ export const readerState = signal<ReaderState>({
   audibleChartId: null,
 });
 
-let activeDb: StandBookDb = db;
+let activeDb: HipFolioDb = db;
 
 export function openChartInReader(chartId: string): void {
   readerState.value = {
@@ -90,7 +94,7 @@ export function closeReader(): void {
 
 export async function updateSettings(
   patch: Partial<AppSettings>,
-  targetDb: StandBookDb = activeDb,
+  targetDb: HipFolioDb = activeDb,
 ): Promise<void> {
   const updated: AppSettings = {
     ...settingsSignal.value,
@@ -137,7 +141,7 @@ export function getChartEffectiveProjectIds(
   return Array.from(projectIds);
 }
 
-export function startAppStateSync(targetDb: StandBookDb = db): () => void {
+export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   activeDb = targetDb;
 
   const subscriptions = [
