@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   width: 100%;
   overflow: hidden;
   background-color: var(--bg-app);
@@ -231,6 +232,7 @@
 
 .splitPane {
   flex: 1;
+  min-height: 0;
   display: flex;
   overflow: hidden;
 }
@@ -239,6 +241,7 @@
   .splitPane {
     display: grid;
     grid-template-columns: 360px 1fr;
+    min-height: 0;
   }
 }
 
@@ -258,6 +261,7 @@
   border-right: 1px solid var(--border-subtle);
   overflow: hidden;
   height: 100%;
+  min-height: 0;
 }
 
 .libraryHeader {
@@ -332,10 +336,14 @@
   border-radius: var(--radius-xs);
 }
 
-.libraryList {
+.libraryList,
+.searchResults {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: var(--space-2);
+  padding-bottom: max(var(--space-8), env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -418,12 +426,16 @@
   background-color: var(--bg-app);
   overflow: hidden;
   height: 100%;
+  min-height: 0;
 }
 
 .itemsList {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: var(--space-3);
+  padding-bottom: max(var(--space-8), env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -523,6 +535,33 @@
   &:focus {
     outline: none;
     background-color: var(--bg-surface);
+    border-color: var(--accent-primary);
+  }
+}
+
+.sectionPresets {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: 2px;
+}
+
+.presetChip {
+  font-size: var(--font-size-xs);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+
+  &:hover {
+    background-color: var(--accent-subtle);
+    color: var(--accent-primary);
     border-color: var(--accent-primary);
   }
 }

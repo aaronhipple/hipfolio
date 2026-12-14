@@ -319,6 +319,27 @@ export function StageReaderView(): JSX.Element {
   // Check if landing directly on a section
   const isSectionLanding = currentItem?.kind === 'section';
 
+  const nextTunePreview = useMemo(() => {
+    if (!currentSetlist) return null;
+    for (let i = itemIndex + 1; i < currentSetlist.items.length; i++) {
+      const it = currentSetlist.items[i];
+      if (it.kind === 'chart') {
+        const c = charts.find((chart) => chart.id === it.chartId);
+        const s = songs.find((song) => song.id === c?.songId);
+        const title = s?.title ?? c?.label ?? 'Chart';
+        const key = it.targetKey?.display ?? c?.key?.display;
+        return { title, key };
+      }
+      if (it.kind === 'placeholder') {
+        return { title: it.title, key: it.key?.display };
+      }
+      if (it.kind === 'section') {
+        return { title: it.title, key: undefined };
+      }
+    }
+    return null;
+  }, [currentSetlist, itemIndex, charts, songs]);
+
   const effectiveChartId = useMemo(() => {
     if (audibleChartId) return audibleChartId;
     if (currentItem) {
@@ -534,23 +555,17 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
-    let nextIdx = itemIndex + 1;
-    while (nextIdx < currentSetlist.items.length) {
-      const item = currentSetlist.items[nextIdx];
-      if (item.kind === 'section') {
-        showToast(item.title, 'Section');
-        nextIdx++;
-      } else {
-        break;
-      }
-    }
-
+    const currentIdx = readerState.value.itemIndex;
+    const nextIdx = currentIdx + 1;
     if (nextIdx < currentSetlist.items.length) {
       const nextItem = currentSetlist.items[nextIdx];
       let toastTitle = '';
       let toastSub = '';
 
-      if (nextItem.kind === 'placeholder') {
+      if (nextItem.kind === 'section') {
+        toastTitle = nextItem.title;
+        toastSub = 'Section';
+      } else if (nextItem.kind === 'placeholder') {
         toastTitle = nextItem.title;
         toastSub = nextItem.key?.display ? `Key: ${nextItem.key.display}` : '';
       } else if (nextItem.kind === 'chart') {
@@ -624,23 +639,17 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
-    let prevIdx = itemIndex - 1;
-    while (prevIdx >= 0) {
-      const item = currentSetlist.items[prevIdx];
-      if (item.kind === 'section') {
-        showToast(item.title, 'Section');
-        prevIdx--;
-      } else {
-        break;
-      }
-    }
-
+    const currentIdx = readerState.value.itemIndex;
+    const prevIdx = currentIdx - 1;
     if (prevIdx >= 0) {
       const prevItem = currentSetlist.items[prevIdx];
       let toastTitle = '';
       let toastSub = '';
 
-      if (prevItem.kind === 'placeholder') {
+      if (prevItem.kind === 'section') {
+        toastTitle = prevItem.title;
+        toastSub = 'Section';
+      } else if (prevItem.kind === 'placeholder') {
         toastTitle = prevItem.title;
         toastSub = prevItem.key?.display ? `Key: ${prevItem.key.display}` : '';
       } else if (prevItem.kind === 'chart') {
@@ -755,6 +764,28 @@ export function StageReaderView(): JSX.Element {
     }
   }, [isAudible, currentSetlist, itemIndex, charts, songs, showToast]);
 
+  // Touch Swipe, Pinch Zoom, Pan & Tap gesture handlers
+  const isContinuousRef = useRef(isContinuous);
+  const goToPrevRef = useRef(goToPrev);
+  const goToNextRef = useRef(goToNext);
+  const isHudVisibleRef = useRef(isHudVisible);
+
+  useEffect(() => {
+    isContinuousRef.current = isContinuous;
+  }, [isContinuous]);
+
+  useEffect(() => {
+    goToPrevRef.current = goToPrev;
+  }, [goToPrev]);
+
+  useEffect(() => {
+    goToNextRef.current = goToNext;
+  }, [goToNext]);
+
+  useEffect(() => {
+    isHudVisibleRef.current = isHudVisible;
+  }, [isHudVisible]);
+
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -780,10 +811,10 @@ export function StageReaderView(): JSX.Element {
 
       if (isPrev) {
         e.preventDefault();
-        goToPrev();
+        goToPrevRef.current();
       } else if (isNext) {
         e.preventDefault();
-        goToNext();
+        goToNextRef.current();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (isDrawerOpen) setIsDrawerOpen(false);
@@ -806,28 +837,6 @@ export function StageReaderView(): JSX.Element {
     settings.pedalNextKeys,
     settings.pedalPrevKeys,
   ]);
-
-  // Touch Swipe, Pinch Zoom, Pan & Tap gesture handlers
-  const isContinuousRef = useRef(isContinuous);
-  const goToPrevRef = useRef(goToPrev);
-  const goToNextRef = useRef(goToNext);
-  const isHudVisibleRef = useRef(isHudVisible);
-
-  useEffect(() => {
-    isContinuousRef.current = isContinuous;
-  }, [isContinuous]);
-
-  useEffect(() => {
-    goToPrevRef.current = goToPrev;
-  }, [goToPrev]);
-
-  useEffect(() => {
-    goToNextRef.current = goToNext;
-  }, [goToNext]);
-
-  useEffect(() => {
-    isHudVisibleRef.current = isHudVisible;
-  }, [isHudVisible]);
 
   const handleTouchStart = (e: TouchEvent) => {
     if (isContinuousRef.current) return;
@@ -1882,16 +1891,41 @@ export function StageReaderView(): JSX.Element {
       >
         {isSectionLanding && (
           <div className={styles.intermissionCard} data-testid="intermission-card">
-            <div className={styles.intermissionBadge}>Intermission / Set Section</div>
+            <div className={styles.intermissionBadge}>Set Section</div>
             <h1 className={styles.intermissionTitle}>{currentItem.title}</h1>
-            <button
-              type="button"
-              className={styles.continueButton}
-              onClick={goToNextTune}
-              data-testid="intermission-continue"
-            >
-              Continue ►
-            </button>
+
+            {nextTunePreview && (
+              <div className={styles.nextTunePreview} data-testid="next-tune-preview">
+                <span className={styles.nextTuneLabel}>Up Next</span>
+                <span className={styles.nextTuneTitle}>{nextTunePreview.title}</span>
+                {nextTunePreview.key && (
+                  <span className={styles.nextTuneKey}>Key: {nextTunePreview.key}</span>
+                )}
+              </div>
+            )}
+
+            <div className={styles.intermissionActions}>
+              <button
+                type="button"
+                className={styles.intermissionPrevButton}
+                onClick={goToPrev}
+                disabled={itemIndex <= 0}
+                data-testid="intermission-prev"
+                aria-label="Previous item"
+              >
+                ◄ Previous
+              </button>
+              <button
+                type="button"
+                className={styles.continueButton}
+                onClick={goToNext}
+                disabled={!currentSetlist || itemIndex >= currentSetlist.items.length - 1}
+                data-testid="intermission-continue"
+                aria-label="Continue to next item"
+              >
+                Continue ►
+              </button>
+            </div>
           </div>
         )}
 

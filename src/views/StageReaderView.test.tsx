@@ -622,4 +622,101 @@ describe('StageReaderView - Search UX & iPadOS First-Rotate Blurry-Page-2 Fix', 
       expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalled();
     });
   });
+
+  it('steps cleanly onto section markers in StageReaderView without skipping them', async () => {
+    const singlePageChart: Chart = {
+      ...mockChart1,
+      id: 'chart-single',
+      pageCount: 1,
+    };
+    chartsSignal.value = [singlePageChart];
+
+    const testSetlist: Setlist = {
+      id: 'setlist-sections',
+      name: 'Gig with Sections',
+      items: [
+        { id: 'item-1', kind: 'chart', chartId: 'chart-single' },
+        { id: 'sec-1', kind: 'section', title: 'Set 2' },
+        {
+          id: 'item-2',
+          kind: 'placeholder',
+          title: 'Encore Tune',
+          key: { pitchClass: 7, quality: 'min', display: 'Gm' },
+        },
+      ],
+      updatedAt: 1,
+    };
+
+    setlistsSignal.value = [testSetlist];
+    readerState.value = {
+      setlistId: 'setlist-sections',
+      itemIndex: 0,
+      chartId: 'chart-single',
+      audibleChartId: null,
+    };
+
+    render(<StageReaderView />, container);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="stage-reader-container"]')).not.toBeNull();
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Initial state: on chart-single (itemIndex 0)
+    expect(readerState.value.itemIndex).toBe(0);
+
+    // Step forward using PageDown (pedal next key)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+
+    // Should land directly on Section "Set 2" (itemIndex 1) instead of skipping to itemIndex 2!
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+
+    // Verify Section Landing Card is rendered
+    const intermissionCard = container.querySelector('[data-testid="intermission-card"]');
+    expect(intermissionCard).not.toBeNull();
+    expect(intermissionCard?.textContent).toContain('Set 2');
+
+    // Verify Up Next preview is displayed
+    const nextPreview = container.querySelector('[data-testid="next-tune-preview"]');
+    expect(nextPreview).not.toBeNull();
+    expect(nextPreview?.textContent).toContain('Encore Tune');
+    expect(nextPreview?.textContent).toContain('Gm');
+
+    // Step forward from Section Card using Continue button
+    const continueBtn = container.querySelector(
+      '[data-testid="intermission-continue"]',
+    ) as HTMLButtonElement;
+    expect(continueBtn).not.toBeNull();
+    continueBtn.click();
+
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(2);
+    });
+
+    const placeholderCard = container.querySelector('[data-testid="placeholder-stage-card"]');
+    expect(placeholderCard).not.toBeNull();
+    expect(placeholderCard?.textContent).toContain('Encore Tune');
+
+    // Step backward using PageUp (pedal prev key)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+
+    // Should step backward cleanly onto the Section Card (itemIndex 1)
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+    expect(container.querySelector('[data-testid="intermission-card"]')).not.toBeNull();
+
+    // Step backward again using Previous button on the Section Card
+    const prevBtn = container.querySelector(
+      '[data-testid="intermission-prev"]',
+    ) as HTMLButtonElement;
+    expect(prevBtn).not.toBeNull();
+    prevBtn.click();
+
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(0);
+    });
+  });
 });

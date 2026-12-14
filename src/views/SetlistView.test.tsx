@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Chart, Project, Setlist, Song } from '../model/types';
+import type { Chart, Project, Setlist, SetlistSectionItem, Song } from '../model/types';
 import {
   booksSignal,
   chartsSignal,
@@ -10,7 +10,7 @@ import {
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
-import { SetlistView } from './SetlistView';
+import { renumberDefaultSections, SetlistView } from './SetlistView';
 
 describe('SetlistView - Ephemeral Project Prioritization', () => {
   let container: HTMLDivElement;
@@ -161,5 +161,130 @@ describe('SetlistView - Ephemeral Project Prioritization', () => {
     );
     expect(stageNoteInputs.length).toBe(0);
     expect(container.querySelector('input[placeholder*="Stage note"]')).toBeNull();
+  });
+});
+
+describe('renumberDefaultSections', () => {
+  it('renumbers default Set N sections sequentially in top-to-bottom order', () => {
+    const items = [
+      { id: '1', kind: 'section' as const, title: 'Set 2' },
+      { id: '2', kind: 'chart' as const, chartId: 'c1' },
+      { id: '3', kind: 'section' as const, title: 'Set 1' },
+      { id: '4', kind: 'section' as const, title: 'Set 99' },
+    ];
+    const renumbered = renumberDefaultSections(items);
+    expect(renumbered[0]).toEqual({ id: '1', kind: 'section', title: 'Set 1' });
+    expect(renumbered[1]).toEqual({ id: '2', kind: 'chart', chartId: 'c1' });
+    expect(renumbered[2]).toEqual({ id: '3', kind: 'section', title: 'Set 2' });
+    expect(renumbered[3]).toEqual({ id: '4', kind: 'section', title: 'Set 3' });
+  });
+
+  it('preserves custom section labels like "Encore", "Extras", "Cocktail Hour" untouched while renumbering default sets', () => {
+    const items = [
+      { id: '1', kind: 'section' as const, title: 'Set 1' },
+      { id: '2', kind: 'chart' as const, chartId: 'c1' },
+      { id: '3', kind: 'section' as const, title: 'Encore' },
+      { id: '4', kind: 'section' as const, title: 'Set 5' },
+      { id: '5', kind: 'section' as const, title: 'Extras' },
+      { id: '6', kind: 'section' as const, title: 'Cocktail Hour' },
+    ];
+    const renumbered = renumberDefaultSections(items);
+    expect((renumbered[0] as SetlistSectionItem).title).toBe('Set 1');
+    expect((renumbered[2] as SetlistSectionItem).title).toBe('Encore');
+    expect((renumbered[3] as SetlistSectionItem).title).toBe('Set 2');
+    expect((renumbered[4] as SetlistSectionItem).title).toBe('Extras');
+    expect((renumbered[5] as SetlistSectionItem).title).toBe('Cocktail Hour');
+  });
+
+  it('renumbers correctly when sections are swapped or reordered', () => {
+    const items = [
+      { id: '1', kind: 'section' as const, title: 'Encore' },
+      { id: '2', kind: 'section' as const, title: 'Set 2' },
+      { id: '3', kind: 'section' as const, title: 'Set 1' },
+    ];
+    const renumbered = renumberDefaultSections(items);
+    expect((renumbered[0] as SetlistSectionItem).title).toBe('Encore');
+    expect((renumbered[1] as SetlistSectionItem).title).toBe('Set 1');
+    expect((renumbered[2] as SetlistSectionItem).title).toBe('Set 2');
+  });
+});
+
+describe('SetlistView - Section Editing and Renaming', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    songsSignal.value = [];
+    chartsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+  });
+
+  it('allows inline editing of section title and updates setlist', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-sec',
+      name: 'Gig with Sections',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'ph-1', kind: 'placeholder', title: 'Tune 1' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+
+    render(<SetlistView />, container);
+
+    const sectionInput = container.querySelector(
+      'input[aria-label="Section title"]',
+    ) as HTMLInputElement | null;
+    expect(sectionInput).not.toBeNull();
+    expect(sectionInput?.value).toBe('Set 1');
+
+    // Rename to "Encore"
+    if (sectionInput) {
+      sectionInput.value = 'Encore';
+      sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    await vi.waitFor(() => {
+      const current = setlistsSignal.value.find((s) => s.id === 'setlist-test-sec');
+      expect((current?.items[0] as SetlistSectionItem)?.title).toBe('Encore');
+    });
+  });
+
+  it('applies preset chips like "Encore" and "Extras" to rename section', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-presets',
+      name: 'Gig with Presets',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'sec-2', kind: 'section', title: 'Set 2' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+
+    render(<SetlistView />, container);
+
+    const encoreChips = container.querySelectorAll('button[title="Convert to Encore"]');
+    expect(encoreChips.length).toBe(2);
+
+    // Click Encore on the second section
+    (encoreChips[1] as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      const current = setlistsSignal.value.find((s) => s.id === 'setlist-test-presets');
+      expect((current?.items[0] as SetlistSectionItem)?.title).toBe('Set 1');
+      expect((current?.items[1] as SetlistSectionItem)?.title).toBe('Encore');
+    });
   });
 });

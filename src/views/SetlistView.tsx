@@ -26,6 +26,25 @@ import {
 import { putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
 
+/**
+ * Automatically renumbers default `Set N` sections sequentially (1-based)
+ * while preserving custom section titles (e.g. "Encore", "Extras", "Dinner Set").
+ */
+export function renumberDefaultSections(items: SetlistItem[]): SetlistItem[] {
+  let defaultSetIndex = 1;
+  return items.map((item) => {
+    if (item.kind !== 'section') {
+      return item;
+    }
+    if (/^set\s+\d+$/i.test(item.title.trim())) {
+      const newTitle = `Set ${defaultSetIndex++}`;
+      if (item.title === newTitle) return item;
+      return { ...item, title: newTitle };
+    }
+    return item;
+  });
+}
+
 export function SetlistView() {
   const selectedId = selectedSetlistId.value;
   const setlists = setlistsSignal.value;
@@ -116,6 +135,7 @@ export function SetlistView() {
   }
 
   const saveSetlist = async (updated: Setlist) => {
+    setlistsSignal.value = setlistsSignal.value.map((s) => (s.id === updated.id ? updated : s));
     await putSetlist(updated);
   };
 
@@ -132,16 +152,16 @@ export function SetlistView() {
     }
   };
 
-  const handleAddSection = async () => {
-    const sectionCount = setlist.items.filter((it) => it.kind === 'section').length;
+  const handleAddSection = async (customTitle?: string) => {
     const newSection: SetlistSectionItem = {
       id: crypto.randomUUID(),
       kind: 'section',
-      title: `Set ${sectionCount + 1}`,
+      title: customTitle ?? 'Set 1',
     };
+    const items = renumberDefaultSections([...setlist.items, newSection]);
     await saveSetlist({
       ...setlist,
-      items: [...setlist.items, newSection],
+      items,
       updatedAt: Date.now(),
     });
   };
@@ -251,9 +271,10 @@ export function SetlistView() {
       };
     });
 
+    const items = renumberDefaultSections([...setlist.items, ...newItems]);
     await saveSetlist({
       ...setlist,
-      items: [...setlist.items, ...newItems],
+      items,
       updatedAt: Date.now(),
     });
 
@@ -279,18 +300,20 @@ export function SetlistView() {
     const newItems = [...setlist.items];
     const [moved] = newItems.splice(fromIndex, 1);
     newItems.splice(toIndex, 0, moved);
+    const items = renumberDefaultSections(newItems);
     await saveSetlist({
       ...setlist,
-      items: newItems,
+      items,
       updatedAt: Date.now(),
     });
   };
 
   const handleRemove = async (index: number) => {
     const newItems = setlist.items.filter((_, i) => i !== index);
+    const items = renumberDefaultSections(newItems);
     await saveSetlist({
       ...setlist,
-      items: newItems,
+      items,
       updatedAt: Date.now(),
     });
   };
@@ -298,9 +321,10 @@ export function SetlistView() {
   const handleUpdateItem = async (index: number, patch: Partial<SetlistItem>) => {
     const newItems = [...setlist.items];
     newItems[index] = { ...newItems[index], ...patch } as SetlistItem;
+    const items = renumberDefaultSections(newItems);
     await saveSetlist({
       ...setlist,
-      items: newItems,
+      items,
       updatedAt: Date.now(),
     });
   };
@@ -444,9 +468,17 @@ export function SetlistView() {
           type="button"
           className={styles.toolbarBtn}
           data-testid="add-section-btn"
-          onClick={handleAddSection}
+          onClick={() => handleAddSection()}
         >
           + Section
+        </button>
+        <button
+          type="button"
+          className={styles.toolbarBtn}
+          data-testid="add-encore-btn"
+          onClick={() => handleAddSection('Encore')}
+        >
+          + Encore
         </button>
         <button
           type="button"
@@ -571,7 +603,7 @@ export function SetlistView() {
               </select>
             </div>
           </div>
-          <div className={styles.libraryList}>
+          <div className={`${styles.libraryList} ${styles.searchResults}`}>
             {filteredCharts.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
             ) : prioritizedProjectId ? (
@@ -636,10 +668,37 @@ export function SetlistView() {
                           type="text"
                           className={styles.sectionTitleInput}
                           value={item.title}
+                          onInput={(e) => handleUpdateItem(idx, { title: e.currentTarget.value })}
                           onChange={(e) => handleUpdateItem(idx, { title: e.currentTarget.value })}
                           aria-label="Section title"
                           placeholder="Section Title"
                         />
+                        <div className={styles.sectionPresets}>
+                          <button
+                            type="button"
+                            className={styles.presetChip}
+                            onClick={() => handleUpdateItem(idx, { title: 'Set 1' })}
+                            title="Convert to Set marker"
+                          >
+                            Set
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.presetChip}
+                            onClick={() => handleUpdateItem(idx, { title: 'Encore' })}
+                            title="Convert to Encore"
+                          >
+                            Encore
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.presetChip}
+                            onClick={() => handleUpdateItem(idx, { title: 'Extras' })}
+                            title="Convert to Extras"
+                          >
+                            Extras
+                          </button>
+                        </div>
                       </div>
                     )}
 
