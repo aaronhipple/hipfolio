@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk2h",
   "title": "The Real Book — Volume II (2nd Edition)",
-  "indexVersion": 3,
+  "indexVersion": 4,
   "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk2h",
   "entries": [
@@ -118,7 +118,7 @@
       "tags": []
     },
     {
-      "title": "Baby,its Cold Outside",
+      "title": "Baby, its Cold Outside",
       "bookPage": 28,
       "pageCount": 1,
       "aliases": [],
@@ -1056,7 +1056,7 @@
       "tags": []
     },
     {
-      "title": "I Dont Stand a Ghost of a Chance",
+      "title": "I Don't Stand a Ghost of a Chance",
       "bookPage": 173,
       "pageCount": 1,
       "aliases": [],
@@ -1581,7 +1581,7 @@
       "tags": []
     },
     {
-      "title": "Love,look Away",
+      "title": "Love, look Away",
       "bookPage": 252,
       "pageCount": 1,
       "aliases": [],
@@ -1644,7 +1644,7 @@
       "tags": []
     },
     {
-      "title": "Mercy,mercy,mercy",
+      "title": "Mercy, mercy, mercy",
       "bookPage": 262,
       "pageCount": 1,
       "aliases": [],

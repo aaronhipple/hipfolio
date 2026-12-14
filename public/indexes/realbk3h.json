@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk3h",
   "title": "The Real Book — Volume III (2nd Edition)",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk3h",
   "entries": [
@@ -27,14 +27,14 @@
       "tags": []
     },
     {
-      "title": "Aint Misbehavin'",
+      "title": "Ain't Misbehavin'",
       "bookPage": 13,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "Aint That a Kick in the Head",
+      "title": "Ain't That a Kick in the Head",
       "bookPage": 14,
       "pageCount": 1,
       "aliases": [],
@@ -181,7 +181,7 @@
       "tags": []
     },
     {
-      "title": "Be Careful,it's My Heart",
+      "title": "Be Careful, it's My Heart",
       "bookPage": 38,
       "pageCount": 1,
       "aliases": [],
@@ -524,7 +524,7 @@
       "tags": []
     },
     {
-      "title": "Dont Know Why",
+      "title": "Don't Know Why",
       "bookPage": 96,
       "pageCount": 1,
       "aliases": [],
@@ -538,7 +538,7 @@
       "tags": []
     },
     {
-      "title": "Dont Worry Bout Me",
+      "title": "Don't Worry Bout Me",
       "bookPage": 98,
       "pageCount": 1,
       "aliases": [],
@@ -664,7 +664,7 @@
       "tags": []
     },
     {
-      "title": "Falling in Love Again (Cant Help It)",
+      "title": "Falling in Love Again (Can't Help It)",
       "bookPage": 118,
       "pageCount": 1,
       "aliases": [],
@@ -867,21 +867,21 @@
       "tags": []
     },
     {
-      "title": "I Aint Got Nobody (and Nobody Cares for Me)",
+      "title": "I Ain't Got Nobody (and Nobody Cares for Me)",
       "bookPage": 151,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "I Aint Got Nothin but the Blues",
+      "title": "I Ain't Got Nothin but the Blues",
       "bookPage": 152,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "I Cant Believe That You're in Love with Me",
+      "title": "I Can't Believe That You're in Love with Me",
       "bookPage": 153,
       "pageCount": 1,
       "aliases": [],
@@ -923,14 +923,14 @@
       "tags": []
     },
     {
-      "title": "I Dont Know Why (I Just Do",
+      "title": "I Don't Know Why (I Just Do",
       "bookPage": 160,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "I Dont Want to Walk Without You",
+      "title": "I Don't Want to Walk Without You",
       "bookPage": 161,
       "pageCount": 1,
       "aliases": [],
@@ -1021,7 +1021,7 @@
       "tags": []
     },
     {
-      "title": "I Wont Dance",
+      "title": "I Won't Dance",
       "bookPage": 174,
       "pageCount": 2,
       "aliases": [],
@@ -1042,7 +1042,7 @@
       "tags": []
     },
     {
-      "title": "Ill Close My Eyes",
+      "title": "I'll Close My Eyes",
       "bookPage": 178,
       "pageCount": 1,
       "aliases": [],
@@ -1532,7 +1532,7 @@
       "tags": []
     },
     {
-      "title": "Lover,come Back to Me",
+      "title": "Lover, come Back to Me",
       "bookPage": 258,
       "pageCount": 2,
       "aliases": [],
@@ -1959,7 +1959,7 @@
       "tags": []
     },
     {
-      "title": "Quizas,quizas, Quizas (Perhaps, Perhaps,perhaps)",
+      "title": "Quizas, quizas, Quizas (Perhaps, Perhaps, perhaps)",
       "bookPage": 329,
       "pageCount": 1,
       "aliases": [],
@@ -2113,7 +2113,7 @@
       "tags": []
     },
     {
-      "title": "Sing,you Sinners",
+      "title": "Sing, you Sinners",
       "bookPage": 353,
       "pageCount": 1,
       "aliases": [],
@@ -2414,14 +2414,14 @@
       "tags": []
     },
     {
-      "title": "Things Aint What They Used to Be",
+      "title": "Things Ain't What They Used to Be",
       "bookPage": 401,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "This Cant Be Love",
+      "title": "This Can't Be Love",
       "bookPage": 402,
       "pageCount": 1,
       "aliases": [],
@@ -2484,7 +2484,7 @@
       "tags": []
     },
     {
-      "title": "Toot,toot,tootsie! (Good-Bye!",
+      "title": "Toot, toot, tootsie! (Good-Bye!",
       "bookPage": 412,
       "pageCount": 1,
       "aliases": [],
@@ -2687,7 +2687,7 @@
       "tags": []
     },
     {
-      "title": "Why Dont You Do Right (Get Me Some Money, Too!)",
+      "title": "Why Don't You Do Right (Get Me Some Money, Too!)",
       "bookPage": 447,
       "pageCount": 1,
       "aliases": [],

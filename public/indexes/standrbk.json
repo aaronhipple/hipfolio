@@ -1,0 +1,2151 @@
+{
+  "bookId": "book:standrbk",
+  "title": "The Standards Real Book",
+  "indexVersion": 1,
+  "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
+  "igbBookCode": "standrbk",
+  "entries": [
+    {
+      "title": "After You",
+      "bookPage": 1,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Again",
+      "bookPage": 3,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Newman & Cochran"
+    },
+    {
+      "title": "Agua De Beber",
+      "bookPage": 5,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Antonio Carlos Jobim"
+    },
+    {
+      "title": "Ain't No Sunshine",
+      "bookPage": 7,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bill Withers"
+    },
+    {
+      "title": "Alice In Wonderland",
+      "bookPage": 9,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Fain & Hilliard/As played by Bill Evans"
+    },
+    {
+      "title": "All About Ronnie",
+      "bookPage": 11,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Joe Green"
+    },
+    {
+      "title": "All My Tomorrows",
+      "bookPage": 13,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Van Heusen"
+    },
+    {
+      "title": "All Of You",
+      "bookPage": 15,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "All Of You",
+      "bookPage": 17,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter/As played by Bill Evans"
+    },
+    {
+      "title": "All The Way",
+      "bookPage": 19,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Van Heusen"
+    },
+    {
+      "title": "All Through The Night",
+      "bookPage": 21,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Alone Together",
+      "bookPage": 23,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dietz & Schwartz"
+    },
+    {
+      "title": "Am I Blue?",
+      "bookPage": 25,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Clarke & Akst"
+    },
+    {
+      "title": "And The Angels Sing",
+      "bookPage": 27,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mercer & Elman"
+    },
+    {
+      "title": "Anything Goes",
+      "bookPage": 29,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "As Time Goes By",
+      "bookPage": 31,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Herman Hupfeld"
+    },
+    {
+      "title": "As We Speak",
+      "bookPage": 33,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dave Sanborn"
+    },
+    {
+      "title": "At Last",
+      "bookPage": 37,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "At Long Last Love",
+      "bookPage": 39,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Autumn Nocturne",
+      "bookPage": 41,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gannon & Myrow"
+    },
+    {
+      "title": "Bags' Groove",
+      "bookPage": 43,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Milt Jackson"
+    },
+    {
+      "title": "Baltimore Oriole",
+      "bookPage": 45,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Carmichael &Webster"
+    },
+    {
+      "title": "A Beautiful Friendship",
+      "bookPage": 47,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Kahn & Styne"
+    },
+    {
+      "title": "Begin The Beguine",
+      "bookPage": 49,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Bess, You Is My Woman",
+      "bookPage": 51,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin, Gershwin & Heyward"
+    },
+    {
+      "title": "The Best Is Yet To Come",
+      "bookPage": 53,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Coleman & Leigh"
+    },
+    {
+      "title": "Bewitched",
+      "bookPage": 55,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Bidin' My Time",
+      "bookPage": 57,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Blackberry Winter",
+      "bookPage": 59,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Wilder & McGlohon"
+    },
+    {
+      "title": "Blue And Sentimental",
+      "bookPage": 61,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Count Basie"
+    },
+    {
+      "title": "Blue Gardenia",
+      "bookPage": 63,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Russell & Lee"
+    },
+    {
+      "title": "Blue Room",
+      "bookPage": 65,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Blues In The Night",
+      "bookPage": 67,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Arlen & Mercer"
+    },
+    {
+      "title": "Bluesette",
+      "bookPage": 69,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Thielemans & Gimbel"
+    },
+    {
+      "title": "Born To Be Blue",
+      "bookPage": 71,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Torme & Wells"
+    },
+    {
+      "title": "But Not For Me",
+      "bookPage": 73,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "But Not For Me",
+      "bookPage": 75,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin/As played by John Coltrane"
+    },
+    {
+      "title": "Caught Up In The Rapture",
+      "bookPage": 77,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Glenn & Quander/As performed by Anita Baker"
+    },
+    {
+      "title": "Charade",
+      "bookPage": 79,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mancini & Mercer"
+    },
+    {
+      "title": "The Christmas Walt",
+      "bookPage": 81,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Styne"
+    },
+    {
+      "title": "Close Enough For Love",
+      "bookPage": 83,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mandel & Williams"
+    },
+    {
+      "title": "Close To You",
+      "bookPage": 85,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & David"
+    },
+    {
+      "title": "Come Fly With Me",
+      "bookPage": 87,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Van Heusen"
+    },
+    {
+      "title": "The Continental",
+      "bookPage": 89,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Magidson & Conrad"
+    },
+    {
+      "title": "Cottontail",
+      "bookPage": 91,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Duke Ellington"
+    },
+    {
+      "title": "Crazy He Calls Me",
+      "bookPage": 93,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Russell & Sigman"
+    },
+    {
+      "title": "Crazy Rhythm",
+      "bookPage": 95,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Caesar, Meyer & Kahn"
+    },
+    {
+      "title": "Cute",
+      "bookPage": 97,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Neal Hefti"
+    },
+    {
+      "title": "Dancing In The Dark",
+      "bookPage": 99,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dietz & Schwartz"
+    },
+    {
+      "title": "Dancing On The Ceiling",
+      "bookPage": 101,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Day In, Day Out",
+      "bookPage": 103,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mercer & Bloom"
+    },
+    {
+      "title": "Days Of Wine And Roses",
+      "bookPage": 105,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mancini & Mercer"
+    },
+    {
+      "title": "Dedicated To You",
+      "bookPage": 107,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn, Chaplin & Zaret"
+    },
+    {
+      "title": "Deep Purple",
+      "bookPage": 109,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Parish & De Rose"
+    },
+    {
+      "title": "The Dock Of The Bay",
+      "bookPage": 111,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Otis Redding"
+    },
+    {
+      "title": "Don't Be Blue",
+      "bookPage": 113,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Franks & Guerin"
+    },
+    {
+      "title": "Don't Worry 'Bout Me",
+      "bookPage": 115,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Koehler & Bloom"
+    },
+    {
+      "title": "Doodlin'",
+      "bookPage": 117,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Horace Silver"
+    },
+    {
+      "title": "Doxy",
+      "bookPage": 121,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Sonny Rollins"
+    },
+    {
+      "title": "Dream Dancing",
+      "bookPage": 123,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Dreamsville",
+      "bookPage": 125,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mancini, Livingston & Evans"
+    },
+    {
+      "title": "Easy To Love",
+      "bookPage": 127,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Embraceable You",
+      "bookPage": 129,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Everything Must Change",
+      "bookPage": 131,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bernard Ighner"
+    },
+    {
+      "title": "Falling In Love With Love",
+      "bookPage": 133,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Fascinating Rhythm",
+      "bookPage": 135,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "A Felicidade",
+      "bookPage": 137,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jobim & De Moraes"
+    },
+    {
+      "title": "A Foggy Day",
+      "bookPage": 139,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Forest Flower",
+      "bookPage": 141,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Charles Lloyd"
+    },
+    {
+      "title": "From This Moment On",
+      "bookPage": 143,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Get Here",
+      "bookPage": 145,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Brenda Russell"
+    },
+    {
+      "title": "Get Out Of Town",
+      "bookPage": 147,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "The Girl From Ipanema",
+      "bookPage": 149,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jobim, De Moraes & Gimbel"
+    },
+    {
+      "title": "Give Me The Simple Life",
+      "bookPage": 151,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ruby & Bloom"
+    },
+    {
+      "title": "Good Bait",
+      "bookPage": 153,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Tadd Dameron"
+    },
+    {
+      "title": "The Good Life",
+      "bookPage": 155,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rearden & Distel"
+    },
+    {
+      "title": "Have You Met Miss Jones?",
+      "bookPage": 157,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "He Was Too Good To Me",
+      "bookPage": 159,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Hello",
+      "bookPage": 161,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Lionel Richie"
+    },
+    {
+      "title": "Hey There",
+      "bookPage": 163,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Adler & Ross"
+    },
+    {
+      "title": "Hot House",
+      "bookPage": 165,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Tadd Dameron"
+    },
+    {
+      "title": "A House Is Not A Home",
+      "bookPage": 167,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & David"
+    },
+    {
+      "title": "How Do You Keep The Music Playing?",
+      "bookPage": 169,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Legrand & Bergman"
+    },
+    {
+      "title": "How Insensitive",
+      "bookPage": 171,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jobim, De Moraes & Gimbel"
+    },
+    {
+      "title": "How Little We Know",
+      "bookPage": 173,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Springer & Leigh"
+    },
+    {
+      "title": "How Long Has This Been Going On?",
+      "bookPage": 175,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "I Can't Get Started",
+      "bookPage": 177,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Duke & Gershwin"
+    },
+    {
+      "title": "I Concentrate On You",
+      "bookPage": 179,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "I Could Write A Book",
+      "bookPage": 181,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "I Cover The Waterfront",
+      "bookPage": 183,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Green & Heyman"
+    },
+    {
+      "title": "I Didn't Know About You",
+      "bookPage": 185,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ellington & Russell"
+    },
+    {
+      "title": "I Didn't Know What Time It Was",
+      "bookPage": 187,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "I Get A Kick Out Of You",
+      "bookPage": 189,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "I Got Rhythm",
+      "bookPage": 191,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "I Gotta Right To Sing The Blues",
+      "bookPage": 193,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Arlen & Koehler"
+    },
+    {
+      "title": "I Guess I'll Have To Change My Plan",
+      "bookPage": 195,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dietz & Schwartz"
+    },
+    {
+      "title": "I Had The Craziest Dream",
+      "bookPage": 197,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "I Have The Feeling I've Been Here Before",
+      "bookPage": 199,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Kellaway & Bergman"
+    },
+    {
+      "title": "I Love Paris",
+      "bookPage": 201,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "I Love You",
+      "bookPage": 203,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "I Loves You Porgy",
+      "bookPage": 205,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin, Gershwin & Heyward"
+    },
+    {
+      "title": "I May Be Wrong",
+      "bookPage": 207,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ruskin & Sullivan"
+    },
+    {
+      "title": "I Only Have Eyes For You",
+      "bookPage": 209,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Dubin"
+    },
+    {
+      "title": "I Say A Little Prayer For You",
+      "bookPage": 211,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & David"
+    },
+    {
+      "title": "I Want To Be Happy",
+      "bookPage": 213,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Youmans & Caesar"
+    },
+    {
+      "title": "I Was Doing All Right",
+      "bookPage": 215,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "I Will Be Here For You",
+      "bookPage": 217,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Al Jarreau"
+    },
+    {
+      "title": "I Will Wait For You",
+      "bookPage": 221,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Legrand, Demy & Gimbel"
+    },
+    {
+      "title": "I Wish I Knew",
+      "bookPage": 223,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "I Wish I Were In Love Again",
+      "bookPage": 225,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "I'm A Fool To Want You",
+      "bookPage": 227,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Sinatra & Herron"
+    },
+    {
+      "title": "I'm Gonna Laugh You Right Out Of My Life",
+      "bookPage": 229,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Coleman & McCarthy"
+    },
+    {
+      "title": "I've Got A Crush On You",
+      "bookPage": 231,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "I've Got You Under My Skin",
+      "bookPage": 233,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "If There Is Someone Lovelier Than You",
+      "bookPage": 235,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dietz & Schwartz"
+    },
+    {
+      "title": "In The Days Of Our Love",
+      "bookPage": 237,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "McPartland & Lee"
+    },
+    {
+      "title": "In The Midnight Hour",
+      "bookPage": 239,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Pickett & Cropper"
+    },
+    {
+      "title": "Indian Summer",
+      "bookPage": 241,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Herbert & Dubin"
+    },
+    {
+      "title": "Isn't It A Pity",
+      "bookPage": 243,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "It Ain't Necessarily So",
+      "bookPage": 245,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin, Gershwin & Heyward"
+    },
+    {
+      "title": "It Had To Be You",
+      "bookPage": 247,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Kahn & Jones"
+    },
+    {
+      "title": "It Never Entered My Mind",
+      "bookPage": 249,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "It Was A Very Good Year",
+      "bookPage": 251,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ervin Drake"
+    },
+    {
+      "title": "It's All Right With Me",
+      "bookPage": 253,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "It's De-Lovely",
+      "bookPage": 255,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "It's Magic",
+      "bookPage": 257,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Styne"
+    },
+    {
+      "title": "It's You Or No One",
+      "bookPage": 259,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Styne"
+    },
+    {
+      "title": "Johnny One Note",
+      "bookPage": 261,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Just One Of Those Things",
+      "bookPage": 263,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "The Lady Is A Tramp",
+      "bookPage": 265,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Lester Leaps In",
+      "bookPage": 267,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Lester Young"
+    },
+    {
+      "title": "Let's Call The Whole Thing Off",
+      "bookPage": 269,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Let's Do It",
+      "bookPage": 271,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Li'l Darlin'",
+      "bookPage": 273,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Neal Hefti"
+    },
+    {
+      "title": "A Lot Of Living To Do",
+      "bookPage": 275,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Strouse & Adams"
+    },
+    {
+      "title": "Love For Sale",
+      "bookPage": 277,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Love Is A Many Splendored Thing",
+      "bookPage": 279,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Fain & Webster/As played by Keith Jarrett"
+    },
+    {
+      "title": "Love Me Or Leave Me",
+      "bookPage": 281,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Kahn & Donaldson"
+    },
+    {
+      "title": "Love Speaks Louder Than Words",
+      "bookPage": 283,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Al Jarreau"
+    },
+    {
+      "title": "Love Walked In",
+      "bookPage": 287,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Lover, Come Back To Me",
+      "bookPage": 289,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Romberg & Hammerstein"
+    },
+    {
+      "title": "Lucky To Be Me",
+      "bookPage": 291,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bernstein, Comden & Green"
+    },
+    {
+      "title": "Lullaby Of Broadway",
+      "bookPage": 293,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Dubin"
+    },
+    {
+      "title": "The Man I Love",
+      "bookPage": 295,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "The Man That Got Away",
+      "bookPage": 297,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Arlen & Gershwin"
+    },
+    {
+      "title": "Meditation",
+      "bookPage": 299,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jobim, Mendonca & Gimbel"
+    },
+    {
+      "title": "Minute By Minute",
+      "bookPage": 301,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "McDonald & Abrams/As performed by The Doobie Bros"
+    },
+    {
+      "title": "Miss Otis Regrets",
+      "bookPage": 305,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Moondance",
+      "bookPage": 307,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Van Morrison"
+    },
+    {
+      "title": "The More I See You",
+      "bookPage": 309,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "Mountain Greenery",
+      "bookPage": 311,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Mr Lucky",
+      "bookPage": 313,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mancini, Livingston & Evans"
+    },
+    {
+      "title": "My Funny Valentine",
+      "bookPage": 315,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers& Hart"
+    },
+    {
+      "title": "My Heart Stood Still",
+      "bookPage": 317,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "My Man's Gone Now",
+      "bookPage": 319,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin/As played by Bill Evans"
+    },
+    {
+      "title": "Nancy (With The Laughing Face)",
+      "bookPage": 321,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Van Heusen & Silvers"
+    },
+    {
+      "title": "Nice Work If You Can Get It",
+      "bookPage": 323,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Night And Day",
+      "bookPage": 325,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Not Like This",
+      "bookPage": 327,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jeremy Lubbock"
+    },
+    {
+      "title": "Of Thee I Sing",
+      "bookPage": 329,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Oh, Lady Be Good",
+      "bookPage": 331,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "The Old Country :",
+      "bookPage": 333,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Adderley & Lewis"
+    },
+    {
+      "title": "Old Folks",
+      "bookPage": 335,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Robison & Hill"
+    },
+    {
+      "title": "On A Clear Day",
+      "bookPage": 337,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Lerner & Lane"
+    },
+    {
+      "title": "On A Misty Night",
+      "bookPage": 339,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Tadd Dameron"
+    },
+    {
+      "title": "One Hundred Ways",
+      "bookPage": 341,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Wakefield, Wright & Coleman"
+    },
+    {
+      "title": "Our Delight",
+      "bookPage": 343,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Tadd Dameron"
+    },
+    {
+      "title": "Love Is Here To Stay (Our)",
+      "bookPage": 345,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "People Make The World Go 'Round",
+      "bookPage": 347,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bell & Creed"
+    },
+    {
+      "title": "Piano In The Dark",
+      "bookPage": 349,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Brenda Russell"
+    },
+    {
+      "title": "Pick Up The Pieces",
+      "bookPage": 353,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Average White Band"
+    },
+    {
+      "title": "Please Don't Talk About Me When I'm Gone",
+      "bookPage": 357,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Clare, Stept & Palmer"
+    },
+    {
+      "title": "Put On A Happy Face",
+      "bookPage": 359,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Strouse & Adams"
+    },
+    {
+      "title": "Real Love",
+      "bookPage": 361,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by the Doobie Bros"
+    },
+    {
+      "title": "Red Clay",
+      "bookPage": 365,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Freddie Hubbard"
+    },
+    {
+      "title": "Rockin' In Rhythm",
+      "bookPage": 367,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ellington, Carney & Mills"
+    },
+    {
+      "title": "'Round Midnight",
+      "bookPage": 369,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Thelonious Monk"
+    },
+    {
+      "title": "'s Wonderful",
+      "bookPage": 371,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Sabia",
+      "bookPage": 373,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Jobim, Buarque & Gimbel"
+    },
+    {
+      "title": "Saving All My Love For You",
+      "bookPage": 375,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Whitney Houston"
+    },
+    {
+      "title": "Secret Love",
+      "bookPage": 377,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Webster & Fain"
+    },
+    {
+      "title": "September In The Rain",
+      "bookPage": 379,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Dubin"
+    },
+    {
+      "title": "Serenade In Blue",
+      "bookPage": 381,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "Shiny Stockings",
+      "bookPage": 383,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Frank Foster"
+    },
+    {
+      "title": "Since I Fell For You",
+      "bookPage": 385,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Buddy Johnson"
+    },
+    {
+      "title": "Slow Hot Wind",
+      "bookPage": 387,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Henry Mancini"
+    },
+    {
+      "title": "So In Love",
+      "bookPage": 389,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter :"
+    },
+    {
+      "title": "So Nice (Summer Samba)",
+      "bookPage": 391,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Valle, Valle & Gimbel"
+    },
+    {
+      "title": "Softly, As In A Morning Sunrise",
+      "bookPage": 393,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Romburg & Hammerstein"
+    },
+    {
+      "title": "Some Other Time",
+      "bookPage": 395,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Leonard Bernstein/As played by Bill Evans"
+    },
+    {
+      "title": "Somebody Loves Me",
+      "bookPage": 397,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Someone To Watch Over Me",
+      "bookPage": 399,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Something To Talk About",
+      "bookPage": 401,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Bonnie Raitt"
+    },
+    {
+      "title": "Sometimes I'm Happy",
+      "bookPage": 405,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Caesar & Youmans"
+    },
+    {
+      "title": "A Song For You",
+      "bookPage": 407,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Leon Russell"
+    },
+    {
+      "title": "Soon",
+      "bookPage": 409,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Soul Man",
+      "bookPage": 411,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Sam & Dave"
+    },
+    {
+      "title": "Stormy Weather",
+      "bookPage": 413,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Arlen & Koehler"
+    },
+    {
+      "title": "Strike Up The Band",
+      "bookPage": 415,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Stuck On You",
+      "bookPage": 417,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Lionel Richie"
+    },
+    {
+      "title": "Suite: Judy Blue Eyes",
+      "bookPage": 419,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Crosby, Still & Nash"
+    },
+    {
+      "title": "The Summer Knows",
+      "bookPage": 423,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Legrand & Bergman"
+    },
+    {
+      "title": "Summer Night",
+      "bookPage": 425,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Dubin"
+    },
+    {
+      "title": "Summertime",
+      "bookPage": 427,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin, Gershwin &Heyward"
+    },
+    {
+      "title": "Sunny",
+      "bookPage": 429,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bobby Hebb"
+    },
+    {
+      "title": "Sure Enough",
+      "bookPage": 431,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As played by Tom Scott"
+    },
+    {
+      "title": "Sweet Georgia Brown",
+      "bookPage": 435,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bernie, Pinkard & Casey"
+    },
+    {
+      "title": "Take Five",
+      "bookPage": 437,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Paul Desmond/As played by Dave Brubeck"
+    },
+    {
+      "title": "Takin' It To The Streets",
+      "bookPage": 439,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "As played by The Doobie Bros"
+    },
+    {
+      "title": "Tea For Two",
+      "bookPage": 441,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Youmans & Caesar"
+    },
+    {
+      "title": "Teach Me Tonight",
+      "bookPage": 443,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & De Paul"
+    },
+    {
+      "title": "That Certain Feeling",
+      "bookPage": 445,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "That Sunday, That Summer",
+      "bookPage": 447,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Sherman & Weiss"
+    },
+    {
+      "title": "That's What Friends Are For",
+      "bookPage": 449,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & Sager"
+    },
+    {
+      "title": "Then I'll Be Tired Of You",
+      "bookPage": 451,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Harburg & Schwartz"
+    },
+    {
+      "title": "There's A Small Hotel",
+      "bookPage": 453,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "There's No You",
+      "bookPage": 455,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Adair & Hopper"
+    },
+    {
+      "title": "They All Laughed",
+      "bookPage": 457,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "They Can't Take That Away From Me",
+      "bookPage": 459,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "This Heart Of Mine",
+      "bookPage": 461,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Freed"
+    },
+    {
+      "title": "This Is Always",
+      "bookPage": 463,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "Those Eyes",
+      "bookPage": 465,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rosa Passos/As performed by Kenny Rankin"
+    },
+    {
+      "title": "Thou Swell",
+      "bookPage": 467,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Through The Fire",
+      "bookPage": 469,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Chaka Khan"
+    },
+    {
+      "title": "Time After Time",
+      "bookPage": 473,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cahn & Styne"
+    },
+    {
+      "title": "A Time For Love",
+      "bookPage": 475,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mandel & Webster"
+    },
+    {
+      "title": "Time On My Hands",
+      "bookPage": 477,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Youmans & Gordon"
+    },
+    {
+      "title": "'Tis Autumn",
+      "bookPage": 479,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Henry Nemo"
+    },
+    {
+      "title": "Tokyo Blues",
+      "bookPage": 481,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Horace Silver"
+    },
+    {
+      "title": "Too Marvelous For Words",
+      "bookPage": 483,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mercer & Whiting"
+    },
+    {
+      "title": "Too Much Sake",
+      "bookPage": 485,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Horace Silver"
+    },
+    {
+      "title": "Trouble Is A Man",
+      "bookPage": 487,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Alec Wilder"
+    },
+    {
+      "title": "Twilight World",
+      "bookPage": 489,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Marian McPartland"
+    },
+    {
+      "title": "Two For The Road",
+      "bookPage": 491,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mancini & Bricusse"
+    },
+    {
+      "title": "The Underdog",
+      "bookPage": 493,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cohn & Frishberg"
+    },
+    {
+      "title": "Until It's Time For You To Go",
+      "bookPage": 495,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Buffy St Marie"
+    },
+    {
+      "title": "Until The Real Thing Comes Along",
+      "bookPage": 497,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Holiner, Cahn, et al"
+    },
+    {
+      "title": "Valdez In The Country",
+      "bookPage": 499,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Donny Hathaway/As played by George Benson"
+    },
+    {
+      "title": "Walk On By",
+      "bookPage": 501,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & David"
+    },
+    {
+      "title": "Walkin'",
+      "bookPage": 503,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "As played by Miles Davis"
+    },
+    {
+      "title": "We're In This Love Together",
+      "bookPage": 505,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Al Jarreau"
+    },
+    {
+      "title": "What A Fool Believes",
+      "bookPage": 509,
+      "pageCount": 6,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by The Doobie Bros"
+    },
+    {
+      "title": "What Am I Here For?",
+      "bookPage": 515,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Ellington & Laine"
+    },
+    {
+      "title": "What Is This Thing Called Love?",
+      "bookPage": 517,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "What The World Need Now Is Love",
+      "bookPage": 519,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bacharach & David"
+    },
+    {
+      "title": "Wheelers And Dealers",
+      "bookPage": 521,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dave Frishberg"
+    },
+    {
+      "title": "When A Man Loves A Woman",
+      "bookPage": 523,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "As performed by Percy Sledge"
+    },
+    {
+      "title": "When The World Was Young",
+      "bookPage": 525,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mercer, Block & Vannier"
+    },
+    {
+      "title": "When Your Lover Has Gone",
+      "bookPage": 527,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "E A Swan"
+    },
+    {
+      "title": "Where Or When",
+      "bookPage": 529,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "Who Cares?",
+      "bookPage": 531,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
+    },
+    {
+      "title": "Why Try To Change Me Now?",
+      "bookPage": 533,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Coleman & McCarthy"
+    },
+    {
+      "title": "With A Song In My Heart",
+      "bookPage": 535,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "You And The Night And The Music",
+      "bookPage": 537,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Dietz & Schwartz"
+    },
+    {
+      "title": "You Are There",
+      "bookPage": 539,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Mandel & Frishberg"
+    },
+    {
+      "title": "You Are Too Beautiful",
+      "bookPage": 541,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "You Do Something To Me",
+      "bookPage": 543,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "You Go To My Head",
+      "bookPage": 545,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gillespie & Coots"
+    },
+    {
+      "title": "You Make Me Feel Brand New",
+      "bookPage": 547,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Bell & Creed"
+    },
+    {
+      "title": "You Make Me Feel So Young",
+      "bookPage": 549,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Gordon & Myrow"
+    },
+    {
+      "title": "You Taught My Heart To Sing",
+      "bookPage": 551,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Tyner & Cahn"
+    },
+    {
+      "title": "You Took Advantage Of Me",
+      "bookPage": 553,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Rodgers & Hart"
+    },
+    {
+      "title": "You'd Be So Nice To Come Home To",
+      "bookPage": 555,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "You'll Never Know",
+      "bookPage": 557,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Warren & Gordon"
+    },
+    {
+      "title": "You're The Top",
+      "bookPage": 559,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Cole Porter"
+    },
+    {
+      "title": "Yours Is My Heart Alone",
+      "bookPage": 561,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Lehar, Lohner & Herzer"
+    },
+    {
+      "title": "APPENDIX I - Sample Drum Parts",
+      "bookPage": 563,
+      "pageCount": 3,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "APPENDIX II - Sources",
+      "bookPage": 566,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    }
+  ]
+}

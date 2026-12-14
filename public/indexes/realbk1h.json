@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk1h",
   "title": "The Real Book — Volume I (6th Edition)",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Hal Leonard Real Book Vol. 1 (6th Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk1h",
   "entries": [
@@ -97,7 +97,7 @@
       "tags": []
     },
     {
-      "title": "Alright, Okay,you Win",
+      "title": "Alright, Okay, you Win",
       "bookPage": 24,
       "pageCount": 2,
       "aliases": [],
@@ -146,7 +146,7 @@
       "tags": []
     },
     {
-      "title": "Arise,her Eyes",
+      "title": "Arise, her Eyes",
       "bookPage": 34,
       "pageCount": 2,
       "aliases": [],
@@ -909,7 +909,7 @@
       "tags": []
     },
     {
-      "title": "Gee Baby, Aint I Good to You",
+      "title": "Gee Baby, Ain't I Good to You",
       "bookPage": 153,
       "pageCount": 1,
       "aliases": [],
@@ -1098,14 +1098,14 @@
       "tags": []
     },
     {
-      "title": "I Cant Get Started with You",
+      "title": "I Can't Get Started with You",
       "bookPage": 184,
       "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "I Cant Give You Anything but Love",
+      "title": "I Can't Give You Anything but Love",
       "bookPage": 185,
       "pageCount": 1,
       "aliases": [],
@@ -1322,7 +1322,7 @@
       "tags": []
     },
     {
-      "title": "Is You Is, or Is You Aint (Ma' Baby)",
+      "title": "Is You Is, or Is You Ain't (Ma' Baby)",
       "bookPage": 220,
       "pageCount": 2,
       "aliases": [],
@@ -1343,7 +1343,7 @@
       "tags": []
     },
     {
-      "title": "It Dont Mean a Thing (If It Ain't Got That Swing)",
+      "title": "It Don't Mean a Thing (If It Ain't Got That Swing)",
       "bookPage": 224,
       "pageCount": 1,
       "aliases": [],
@@ -2106,7 +2106,7 @@
       "tags": []
     },
     {
-      "title": "Ruby,my Dear",
+      "title": "Ruby, my Dear",
       "bookPage": 346,
       "pageCount": 2,
       "aliases": [],
@@ -2778,7 +2778,7 @@
       "tags": []
     },
     {
-      "title": "You Dont Know What Love Is",
+      "title": "You Don't Know What Love Is",
       "bookPage": 459,
       "pageCount": 1,
       "aliases": [],

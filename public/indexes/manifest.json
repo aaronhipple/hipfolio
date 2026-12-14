@@ -58,7 +58,7 @@
       "bookId": "book:realbk1h",
       "title": "The Real Book — Volume I (6th Edition)",
       "filename": "realbk1h.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Hal Leonard Real Book Vol. 1 (6th Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk1h"
@@ -67,7 +67,7 @@
       "bookId": "book:realbk2h",
       "title": "The Real Book — Volume II (2nd Edition)",
       "filename": "realbk2h.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk2h"
@@ -76,7 +76,7 @@
       "bookId": "book:realbk3h",
       "title": "The Real Book — Volume III (2nd Edition)",
       "filename": "realbk3h.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk3h"
@@ -107,6 +107,42 @@
       "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
       "entryCount": 192,
       "igbBookCode": "nrealbk3"
+    },
+    {
+      "bookId": "book:jazzltd",
+      "title": "Jazz LTD",
+      "filename": "jazzltd.json",
+      "indexVersion": 1,
+      "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
+      "entryCount": 533,
+      "igbBookCode": "jazzltd"
+    },
+    {
+      "bookId": "book:colcookbk",
+      "title": "The Colorado Cookbook",
+      "filename": "colcookbk.json",
+      "indexVersion": 1,
+      "description": "The Colorado Cookbook — bebop, hard bop, and jazz standards (CC0 index data)",
+      "entryCount": 278,
+      "igbBookCode": "colcookbk"
+    },
+    {
+      "bookId": "book:standrbk",
+      "title": "The Standards Real Book",
+      "filename": "standrbk.json",
+      "indexVersion": 1,
+      "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
+      "entryCount": 268,
+      "igbBookCode": "standrbk"
+    },
+    {
+      "bookId": "book:ajrealbk",
+      "title": "The All-Jazz Real Book",
+      "filename": "ajrealbk.json",
+      "indexVersion": 1,
+      "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
+      "entryCount": 205,
+      "igbBookCode": "ajrealbk"
     }
   ]
 }
