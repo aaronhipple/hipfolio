@@ -274,6 +274,13 @@ export function StageReaderView(): JSX.Element {
     !isSectionLanding &&
     currentItem?.kind !== 'placeholder';
 
+  const isLandscapeSpread = isLandscape && resolvedPages.length >= 2;
+  const page1Num =
+    resolvedPages.length > 0
+      ? resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)]
+      : undefined;
+  const page2Num = isLandscapeSpread ? resolvedPages[chartPageIndex + 1] : undefined;
+
   // Toast banner trigger
   const showToast = useCallback((title: string, subtitle?: string) => {
     if (toastTimerRef.current !== null) {
@@ -324,7 +331,7 @@ export function StageReaderView(): JSX.Element {
       const step = settings.landscapeSpreadStep ?? 2;
       // If multi-page chart and not on last page
       if (resolvedPages.length > 0) {
-        if (isLandscape && resolvedPages.length >= 2) {
+        if (isLandscapeSpread) {
           if (chartPageIndex + step < resolvedPages.length) {
             setChartPageIndex((p) => Math.min(resolvedPages.length - 1, p + step));
             return;
@@ -385,6 +392,7 @@ export function StageReaderView(): JSX.Element {
     isContinuous,
     resolvedPages.length,
     isLandscape,
+    isLandscapeSpread,
     settings.landscapeSpreadStep,
     chartPageIndex,
     isAudible,
@@ -413,7 +421,7 @@ export function StageReaderView(): JSX.Element {
       const step = settings.landscapeSpreadStep ?? 2;
       // If multi-page chart and not on first page
       if (resolvedPages.length > 0) {
-        if (isLandscape && resolvedPages.length >= 2) {
+        if (isLandscapeSpread) {
           if (chartPageIndex > 0) {
             setChartPageIndex((p) => Math.max(0, p - step));
             return;
@@ -474,6 +482,7 @@ export function StageReaderView(): JSX.Element {
     isContinuous,
     resolvedPages.length,
     isLandscape,
+    isLandscapeSpread,
     settings.landscapeSpreadStep,
     chartPageIndex,
     isAudible,
@@ -677,6 +686,9 @@ export function StageReaderView(): JSX.Element {
     abortControllerRef.current = abortController;
     const signal = abortController.signal;
 
+    const c1 = canvas1Ref.current;
+    const c2 = canvas2Ref.current;
+
     if (
       !currentChart ||
       !currentPdfFile ||
@@ -859,13 +871,11 @@ export function StageReaderView(): JSX.Element {
           }
         }
 
-        const isLandscapeSpread = isLandscape && resolvedPages.length >= 2;
-        const targetPageW = isLandscapeSpread ? containerW / 2 : containerW;
-        const targetPageH = containerH;
+        const availW = Math.max(100, containerW - 16);
+        const availH = Math.max(100, containerH - 16);
+        const targetPageW = isLandscapeSpread ? Math.max(100, (availW - 16) / 2) : availW;
+        const targetPageH = availH;
         const bucket = Math.round(targetPageW);
-
-        const page1Num = resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)];
-        const page2Num = isLandscapeSpread ? resolvedPages[chartPageIndex + 1] : undefined;
 
         // Check for instant cache hits before doing async doc open
         let page1Blitted = false;
@@ -890,7 +900,7 @@ export function StageReaderView(): JSX.Element {
         }
 
         let page2Blitted = false;
-        if (page2Num !== undefined && canvas2Ref.current) {
+        if (isLandscapeSpread && page2Num !== undefined && canvas2Ref.current) {
           const cacheKey2 = PageCache.createKey(currentPdfFile.id, page2Num, bucket);
           const cached2 = sharedPageCache.get(cacheKey2);
           if (cached2 && cached2.width > 0 && cached2.height > 0) {
@@ -908,8 +918,10 @@ export function StageReaderView(): JSX.Element {
             clearCanvas(canvas2Ref.current);
             setCanvas2Ready(false);
           }
-        } else if (canvas2Ref.current) {
-          clearCanvas(canvas2Ref.current);
+        } else {
+          if (canvas2Ref.current) {
+            clearCanvas(canvas2Ref.current);
+          }
           setCanvas2Ready(false);
         }
 
@@ -1035,25 +1047,32 @@ export function StageReaderView(): JSX.Element {
                     });
                     if (nextPagesList.length > 0) {
                       const nextIsSpread = isLandscape && nextPagesList.length >= 2;
-                      const nextTargetW = nextIsSpread ? containerW / 2 : containerW;
+                      const nextTargetW = nextIsSpread ? Math.max(100, (availW - 16) / 2) : availW;
                       const nextBucket = Math.round(nextTargetW);
-                      const p1 = nextPagesList[0];
-                      const p1Key = PageCache.createKey(currentPdfFile.id, p1, nextBucket);
-                      if (!sharedPageCache.has(p1Key)) {
-                        try {
-                          const dims = await handle.getPageDimensions(p1);
-                          if (signal.aborted) break;
-                          const scale = Math.min(
-                            nextTargetW / dims.width,
-                            targetPageH / dims.height,
-                          );
-                          const offscreen = document.createElement('canvas');
-                          await handle.renderPage(p1, offscreen, { scale, signal, maxDpr: 2 });
-                          if (!signal.aborted) {
-                            sharedPageCache.set(p1Key, offscreen);
+                      const pagesToPreRender =
+                        nextIsSpread && nextPagesList.length >= 2
+                          ? [nextPagesList[0], nextPagesList[1]]
+                          : [nextPagesList[0]];
+
+                      for (const p of pagesToPreRender) {
+                        if (signal.aborted) break;
+                        const pKey = PageCache.createKey(currentPdfFile.id, p, nextBucket);
+                        if (!sharedPageCache.has(pKey)) {
+                          try {
+                            const dims = await handle.getPageDimensions(p);
+                            if (signal.aborted) break;
+                            const scale = Math.min(
+                              nextTargetW / dims.width,
+                              targetPageH / dims.height,
+                            );
+                            const offscreen = document.createElement('canvas');
+                            await handle.renderPage(p, offscreen, { scale, signal, maxDpr: 2 });
+                            if (!signal.aborted) {
+                              sharedPageCache.set(pKey, offscreen);
+                            }
+                          } catch {
+                            // Non-fatal pre-render error
                           }
-                        } catch {
-                          // Ignore
                         }
                       }
                     }
@@ -1079,6 +1098,12 @@ export function StageReaderView(): JSX.Element {
     return () => {
       isEffectActive = false;
       abortController.abort();
+      if (c1) {
+        clearCanvas(c1);
+      }
+      if (c2) {
+        clearCanvas(c2);
+      }
     };
   }, [
     currentChart,
@@ -1086,6 +1111,9 @@ export function StageReaderView(): JSX.Element {
     resolvedPages,
     chartPageIndex,
     isLandscape,
+    isLandscapeSpread,
+    page1Num,
+    page2Num,
     viewportSize,
     currentSetlist,
     currentItem,
@@ -1274,30 +1302,24 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.landscapeSpread} data-testid="landscape-spread">
               <canvas
                 ref={canvas1Ref}
-                width={0}
-                height={0}
+                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}`}
                 data-testid="pdf-page-canvas"
                 className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />
-              <canvas
-                ref={canvas2Ref}
-                width={0}
-                height={0}
-                data-testid="pdf-page-canvas"
-                className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
-                style={
-                  resolvedPages.length < 2 || chartPageIndex + 1 >= resolvedPages.length
-                    ? { display: 'none' }
-                    : undefined
-                }
-              />
+              {isLandscapeSpread && page2Num !== undefined && (
+                <canvas
+                  ref={canvas2Ref}
+                  key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}`}
+                  data-testid="pdf-page-canvas"
+                  className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
+                />
+              )}
             </div>
           ) : (
             <div className={styles.singlePageContainer}>
               <canvas
                 ref={canvas1Ref}
-                width={0}
-                height={0}
+                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}`}
                 data-testid="pdf-page-canvas"
                 className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
               />
@@ -1305,7 +1327,7 @@ export function StageReaderView(): JSX.Element {
           ))}
       </div>
 
-      {/* 2. Rotate Cue Pill (Portrait & 2+ pages) */}
+      {/* 2. Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
       {!isLandscape &&
         resolvedPages.length >= 2 &&
         settings.multiPageScrollMode !== 'continuous' &&
@@ -1315,11 +1337,31 @@ export function StageReaderView(): JSX.Element {
             type="button"
             className={`${styles.rotateCue} ${isHudVisible ? styles.rotateCueWithHud : ''}`}
             data-testid="rotate-cue"
-            onClick={() => setRotateCueDismissed(true)}
+            aria-label={`${resolvedPages.length} pages — rotate to landscape for 2-page spread. Tap to dismiss.`}
+            title={`${resolvedPages.length} pages — rotate for 2-page spread`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setRotateCueDismissed(true);
+            }}
           >
-            <span>↻ {resolvedPages.length} pages — rotate for 2-page spread</span>
-            <span className={styles.rotateCueDismiss} aria-label="Dismiss rotate cue">
-              ✕
+            <svg
+              className={styles.rotateCueIcon}
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="7" y="4" width="10" height="16" rx="2" />
+              <path d="M19 9a7 7 0 0 0-3-3.5" />
+              <polyline points="19 5.5 19 9 15.5 9" />
+            </svg>
+            <span className={styles.rotateCueCount} aria-hidden="true">
+              {resolvedPages.length}
             </span>
           </button>
         )}

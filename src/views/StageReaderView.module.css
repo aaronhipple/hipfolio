@@ -100,14 +100,12 @@
   max-height: 100%;
   object-fit: contain;
   background-color: transparent;
-  opacity: 0;
   box-shadow: none;
   border-radius: var(--radius-xs);
   z-index: var(--z-pdf-canvas);
 }
 
 .pageCanvasReady {
-  opacity: 1;
   background-color: #ffffff;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
 }
@@ -264,49 +262,85 @@
 }
 
 /* Rotate Cue Pill */
+@keyframes gentleRotateRock {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(22deg);
+  }
+  50% {
+    transform: rotate(0deg);
+  }
+  70% {
+    transform: rotate(16deg);
+  }
+  85% {
+    transform: rotate(0deg);
+  }
+}
+
 .rotateCue {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + var(--space-4));
-  left: 50%;
-  transform: translateX(-50%);
-  background-color: var(--stage-cue-bg);
-  border: 1px solid var(--accent-primary);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-4));
+  right: calc(env(safe-area-inset-right, 0px) + var(--space-4));
+  width: var(--touch-min);
+  height: var(--touch-min);
+  padding: 0;
+  background-color: rgba(18, 22, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--text-primary);
-  padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-full);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   z-index: var(--z-touch-overlay);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
   cursor: pointer;
-  transition: top var(--transition-fast) ease-out;
+  opacity: 0.85;
+  transition:
+    bottom var(--transition-fast) ease-out,
+    opacity var(--transition-fast) ease-out;
+
+  &:hover,
+  &:active {
+    opacity: 1;
+    border-color: var(--accent-primary);
+  }
 }
 
 .rotateCueWithHud {
-  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
   z-index: var(--z-stage-hud);
 }
 
-.rotateCueDismiss {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: var(--font-size-base);
-  cursor: pointer;
-  padding: 0 var(--space-1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.rotateCueIcon {
+  animation: gentleRotateRock 2.8s ease-in-out 0.4s 2;
+  transform-origin: center;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 
-.rotateCueDismiss:hover {
-  color: var(--text-primary);
+.rotateCueCount {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-primary);
+  color: var(--text-on-accent);
+  font-size: 11px;
+  font-weight: var(--font-weight-bold);
+  line-height: 18px;
+  text-align: center;
 }
 
 /* Toast Banner */
