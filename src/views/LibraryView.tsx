@@ -7,8 +7,9 @@ import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '.
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   booksSignal,
+  buildBookProjectMap,
+  chartBelongsToProject,
   chartsSignal,
-  getChartEffectiveProjectIds,
   openChartInReader,
   openSetlist,
   openSettings,
@@ -38,6 +39,9 @@ const PALETTE = [
 const ROW_HEIGHT = 56;
 const OVERSCAN = 12;
 const FALLBACK_VIEWPORT_HEIGHT = 600;
+const MAX_OTHER_PROJECT_ROWS = 100;
+
+const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = 'hipfolio.sidebar.collapsed';
 
@@ -148,7 +152,7 @@ function pickBestTargetSong(selectedSongs: Song[]): Song {
     if (scoreDiff !== 0) return scoreDiff;
     const lenDiff = a.title.trim().length - b.title.trim().length;
     if (lenDiff !== 0) return lenDiff;
-    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+    return titleCollator.compare(a.title, b.title);
   });
   return sorted[0];
 }
@@ -264,11 +268,28 @@ export function LibraryView() {
     return map;
   }, [songs]);
 
+  const songSearchMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of songs) {
+      const parts: string[] = [s.title, s.normalizedTitle];
+      if (s.composer) parts.push(s.composer);
+      if (s.lyricist) parts.push(s.lyricist);
+      if (s.aliases.length > 0) parts.push(s.aliases.join(' '));
+      if (s.tags.length > 0) parts.push(s.tags.join(' '));
+      map.set(s.id, parts.join('\0').toLowerCase());
+    }
+    return map;
+  }, [songs]);
+
+  const chartMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
+
   const bookMap = useMemo(() => {
     const map = new Map<string, Book>();
     for (const b of books) map.set(b.id, b);
     return map;
   }, [books]);
+
+  const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
 
   const activeBookPdfByBookId = useMemo(() => {
     const map = new Map<string, PdfFile>();
@@ -312,13 +333,28 @@ export function LibraryView() {
   const projectChartCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of visibleLibraryCharts) {
-      const effectiveIds = getChartEffectiveProjectIds(c, pdfFiles, books);
-      for (const pid of effectiveIds) {
-        counts.set(pid, (counts.get(pid) ?? 0) + 1);
+      const bookPids = c.bookId ? bookProjectMap.get(c.bookId) : undefined;
+      if (!bookPids) {
+        for (const pid of c.projectIds) {
+          counts.set(pid, (counts.get(pid) ?? 0) + 1);
+        }
+      } else if (c.projectIds.length === 0) {
+        for (const pid of bookPids) {
+          counts.set(pid, (counts.get(pid) ?? 0) + 1);
+        }
+      } else {
+        for (const pid of c.projectIds) {
+          counts.set(pid, (counts.get(pid) ?? 0) + 1);
+        }
+        for (const pid of bookPids) {
+          if (!c.projectIds.includes(pid)) {
+            counts.set(pid, (counts.get(pid) ?? 0) + 1);
+          }
+        }
       }
     }
     return counts;
-  }, [visibleLibraryCharts, pdfFiles, books]);
+  }, [visibleLibraryCharts, bookProjectMap]);
 
   const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
 
@@ -497,9 +533,8 @@ export function LibraryView() {
     const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
     for (const chart of charts) {
       if (isBookScoped && chart.bookId !== selectedBook.id) continue;
-      if (isProjectScoped) {
-        const eff = getChartEffectiveProjectIds(chart, pdfFiles, books);
-        if (!eff.includes(currentProjectId)) continue;
+      if (isProjectScoped && !chartBelongsToProject(chart, currentProjectId, bookProjectMap)) {
+        continue;
       }
       const song = songMap.get(chart.songId);
       if (song) {
@@ -512,33 +547,27 @@ export function LibraryView() {
       }
     }
     return sortTagsCanonical(tagSet);
-  }, [charts, songMap, selectedBook, currentProjectId, scopeMode, pdfFiles, books]);
+  }, [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap]);
 
   // Query & tag matcher
   const q = searchQuery.trim().toLowerCase();
   const matchesQuery = useCallback(
     (chart: Chart): boolean => {
-      const song = songMap.get(chart.songId);
       if (selectedTag) {
+        const song = songMap.get(chart.songId);
         const hasSongTag = song?.tags.some((t) => t.trim().toLowerCase() === selectedTag) ?? false;
         const hasChartTag = chart.tags.some((t) => t.trim().toLowerCase() === selectedTag);
         if (!hasSongTag && !hasChartTag) return false;
       }
       if (!q) return true;
-      if (song) {
-        if (song.title.toLowerCase().includes(q)) return true;
-        if (song.normalizedTitle.toLowerCase().includes(q)) return true;
-        if (song.composer?.toLowerCase().includes(q)) return true;
-        if (song.lyricist?.toLowerCase().includes(q)) return true;
-        if (song.aliases.some((a) => a.toLowerCase().includes(q))) return true;
-        if (song.tags.some((t) => t.toLowerCase().includes(q))) return true;
-      }
+      const haystack = songSearchMap.get(chart.songId);
+      if (haystack?.includes(q)) return true;
       if (chart.label?.toLowerCase().includes(q)) return true;
       if (chart.tags.some((t) => t.toLowerCase().includes(q))) return true;
       if (chart.key?.display.toLowerCase().includes(q)) return true;
       return false;
     },
-    [q, selectedTag, songMap],
+    [q, selectedTag, songMap, songSearchMap],
   );
 
   // Classification into Main vs Other Projects
@@ -563,9 +592,8 @@ export function LibraryView() {
 
       if (isChartMissingInBookPdf(chart)) continue;
 
-      const effectiveProjectIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
       const inCurrentProject = currentProjectId
-        ? effectiveProjectIds.includes(currentProjectId)
+        ? chartBelongsToProject(chart, currentProjectId, bookProjectMap)
         : true;
 
       if (!isProjectScoped || inCurrentProject) {
@@ -606,16 +634,10 @@ export function LibraryView() {
             Math.min(...a.charts.map(getChartOrderPage)) -
             Math.min(...b.charts.map(getChartOrderPage));
           if (pageDiff !== 0) return pageDiff;
-          return a.song.title.localeCompare(b.song.title, undefined, {
-            sensitivity: 'base',
-          });
+          return titleCollator.compare(a.song.title, b.song.title);
         });
       } else {
-        sorted.sort((a, b) =>
-          a.song.title.localeCompare(b.song.title, undefined, {
-            sensitivity: 'base',
-          }),
-        );
+        sorted.sort((a, b) => titleCollator.compare(a.song.title, b.song.title));
       }
       return sorted;
     };
@@ -634,8 +656,7 @@ export function LibraryView() {
     currentProjectId,
     scopeMode,
     q,
-    pdfFiles,
-    books,
+    bookProjectMap,
     matchesQuery,
     isChartMissingInBookPdf,
     songMap,
@@ -695,9 +716,6 @@ export function LibraryView() {
   };
 
   const selectedDistinctSongIds = useMemo(() => {
-    const chartMap = new Map<string, Chart>();
-    for (const c of charts) chartMap.set(c.id, c);
-
     const ids = new Set<string>();
     for (const cid of selectedChartIds) {
       const chart = chartMap.get(cid);
@@ -706,7 +724,7 @@ export function LibraryView() {
       }
     }
     return Array.from(ids);
-  }, [selectedChartIds, charts]);
+  }, [selectedChartIds, chartMap]);
 
   const selectedSongsForMerge = useMemo(() => {
     const result: Song[] = [];
@@ -808,7 +826,7 @@ export function LibraryView() {
     await db.transaction('rw', db.charts, async () => {
       const chartsToUpdate: Chart[] = [];
       for (const cid of selectedChartIds) {
-        const chart = charts.find((c) => c.id === cid);
+        const chart = chartMap.get(cid);
         if (chart && !chart.projectIds.includes(projId)) {
           chartsToUpdate.push({
             ...chart,
@@ -2030,7 +2048,12 @@ export function LibraryView() {
                   onScroll={(e) => {
                     const nextTop = e.currentTarget.scrollTop;
                     persistedLibraryScrollTop = nextTop;
-                    setScrollTop(nextTop);
+                    if (
+                      (nextTop === 0 && scrollTop !== 0) ||
+                      Math.floor(nextTop / ROW_HEIGHT) !== Math.floor(scrollTop / ROW_HEIGHT)
+                    ) {
+                      setScrollTop(nextTop);
+                    }
                   }}
                 >
                   {topSpacerHeight > 0 && (
@@ -2061,7 +2084,23 @@ export function LibraryView() {
                     </h3>
                   </div>
                   <div className={styles.otherTableWrapper}>
-                    <div className={styles.otherTableBody}>{otherFlatRows.map(renderFlatRow)}</div>
+                    <div className={styles.otherTableBody}>
+                      {otherFlatRows.slice(0, MAX_OTHER_PROJECT_ROWS).map(renderFlatRow)}
+                      {otherFlatRows.length > MAX_OTHER_PROJECT_ROWS && (
+                        <div
+                          data-testid="other-projects-truncated"
+                          style={{
+                            padding: 'var(--space-2) var(--space-3)',
+                            color: 'var(--text-muted)',
+                            fontSize: 'var(--font-size-xs)',
+                            textAlign: 'center',
+                          }}
+                        >
+                          Showing first {MAX_OTHER_PROJECT_ROWS} matches from other projects —
+                          narrow your search to see more
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </section>
               )}

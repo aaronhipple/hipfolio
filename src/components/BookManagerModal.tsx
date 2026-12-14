@@ -1,6 +1,6 @@
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { CuratedIndexManifest, InstrumentTransposition } from '../model/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { CuratedIndexManifest, InstrumentTransposition, PdfFile } from '../model/types';
 import {
   fetchCuratedBookIndexFile,
   fetchCuratedIndexManifest,
@@ -395,11 +395,36 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
     e.currentTarget.value = '';
   };
 
-  if (!open) return null;
-
   const books = booksSignal.value;
   const charts = chartsSignal.value;
   const pdfFiles = pdfFilesSignal.value;
+
+  const chartCountByBookId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of charts) {
+      if (c.bookId) {
+        counts.set(c.bookId, (counts.get(c.bookId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [charts]);
+
+  const pdfsByBookId = useMemo(() => {
+    const map = new Map<string, PdfFile[]>();
+    for (const p of pdfFiles) {
+      if (p.bookId) {
+        const list = map.get(p.bookId);
+        if (list) {
+          list.push(p);
+        } else {
+          map.set(p.bookId, [p]);
+        }
+      }
+    }
+    return map;
+  }, [pdfFiles]);
+
+  if (!open) return null;
 
   return (
     <div
@@ -750,8 +775,8 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
               ) : (
                 <div className={styles.bookList}>
                   {books.map((book) => {
-                    const bookCharts = charts.filter((c) => c.bookId === book.id);
-                    const bookPdfs = pdfFiles.filter((p) => p.bookId === book.id);
+                    const bookChartCount = chartCountByBookId.get(book.id) ?? 0;
+                    const bookPdfs = pdfsByBookId.get(book.id) ?? [];
 
                     return (
                       <div key={book.id} className={styles.bookRow}>
@@ -767,7 +792,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                 .join(' · ')}
                             </span>
                           </div>
-                          <span className={styles.bookStats}>{bookCharts.length} charts</span>
+                          <span className={styles.bookStats}>{bookChartCount} charts</span>
                         </div>
 
                         <div className={styles.slotStrip}>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
@@ -15,8 +15,9 @@ import type {
 } from '../model/types';
 import {
   booksSignal,
+  buildBookProjectMap,
+  chartBelongsToProject,
   chartsSignal,
-  getChartEffectiveProjectIds,
   openLibrary,
   openSetlistInReader,
   pdfFilesSignal,
@@ -104,6 +105,20 @@ export function SetlistView() {
   const [nameInput, setNameInput] = useState(setlist?.name ?? '');
   const setlistName = setlist?.name;
 
+  // Local draft state & debounce timers for inline section title editing
+  const [sectionDrafts, setSectionDrafts] = useState<Record<string, string>>({});
+  const sectionCommitTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = sectionCommitTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
   useEffect(() => {
     if (setlistName) {
       setNameInput(setlistName);
@@ -118,6 +133,7 @@ export function SetlistView() {
   const activeInstrument = settingsSignal.value.activeInstrument;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
+  const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
   const activeBookPdfByBookId = useMemo(() => {
     const map = new Map<string, PdfFile>();
     for (const b of books) {
@@ -227,37 +243,74 @@ export function SetlistView() {
 
     const targetProjectId = prioritizedProjectId || setlist.projectId;
     const projectCharts = targetProjectId
-      ? allCharts.filter((c) =>
-          getChartEffectiveProjectIds(c, pdfFiles, books).includes(targetProjectId),
-        )
+      ? allCharts.filter((c) => chartBelongsToProject(c, targetProjectId, bookProjectMap))
       : allCharts;
     const otherCharts = targetProjectId
-      ? allCharts.filter(
-          (c) => !getChartEffectiveProjectIds(c, pdfFiles, books).includes(targetProjectId),
-        )
+      ? allCharts.filter((c) => !chartBelongsToProject(c, targetProjectId, bookProjectMap))
       : [];
 
-    function matchInCharts(tuneTitle: string, candidates: Chart[]): Chart | null {
-      const norm = normalizeTitle(tuneTitle);
-      for (const c of candidates) {
-        const s = localSongMap.get(c.songId);
-        if (s && (s.normalizedTitle === norm || normalizeTitle(s.title) === norm)) {
-          return c;
-        }
-      }
-      let bestChart: Chart | null = null;
-      let bestSim = 0;
+    interface ChartMatcher {
+      exactByNormTitle: Map<string, Chart[]>;
+      uniqueSongs: Array<{ song: Song; firstChart: Chart }>;
+    }
+
+    function buildMatcher(candidates: Chart[]): ChartMatcher {
+      const exactByNormTitle = new Map<string, Chart[]>();
+      const seenSongIds = new Set<string>();
+      const uniqueSongs: Array<{ song: Song; firstChart: Chart }> = [];
+
       for (const c of candidates) {
         const s = localSongMap.get(c.songId);
         if (!s) continue;
-        const sim = titleSimilarity(tuneTitle, s.title);
+
+        const normFromTitle = normalizeTitle(s.title);
+        const primaryKey = s.normalizedTitle;
+        const primaryBucket = exactByNormTitle.get(primaryKey);
+        if (primaryBucket) {
+          primaryBucket.push(c);
+        } else {
+          exactByNormTitle.set(primaryKey, [c]);
+        }
+
+        if (normFromTitle !== primaryKey) {
+          const altBucket = exactByNormTitle.get(normFromTitle);
+          if (altBucket) {
+            altBucket.push(c);
+          } else {
+            exactByNormTitle.set(normFromTitle, [c]);
+          }
+        }
+
+        if (!seenSongIds.has(s.id)) {
+          seenSongIds.add(s.id);
+          uniqueSongs.push({ song: s, firstChart: c });
+        }
+      }
+
+      return { exactByNormTitle, uniqueSongs };
+    }
+
+    function matchInCharts(tuneTitle: string, matcher: ChartMatcher): Chart | null {
+      const norm = normalizeTitle(tuneTitle);
+      const exactMatches = matcher.exactByNormTitle.get(norm);
+      if (exactMatches && exactMatches.length > 0) {
+        return exactMatches[0];
+      }
+
+      let bestChart: Chart | null = null;
+      let bestSim = 0;
+      for (const { song, firstChart } of matcher.uniqueSongs) {
+        const sim = titleSimilarity(tuneTitle, song.title);
         if (sim >= 0.72 && sim > bestSim) {
           bestSim = sim;
-          bestChart = c;
+          bestChart = firstChart;
         }
       }
       return bestChart;
     }
+
+    const projectMatcher = buildMatcher(projectCharts);
+    const otherMatcher = otherCharts.length > 0 ? buildMatcher(otherCharts) : null;
 
     const newItems: SetlistItem[] = parsedLines.map((line) => {
       if (line.type === 'section') {
@@ -268,9 +321,9 @@ export function SetlistView() {
         };
       }
 
-      let matched = matchInCharts(line.title, projectCharts);
-      if (!matched && otherCharts.length > 0) {
-        matched = matchInCharts(line.title, otherCharts);
+      let matched = matchInCharts(line.title, projectMatcher);
+      if (!matched && otherMatcher) {
+        matched = matchInCharts(line.title, otherMatcher);
       }
 
       if (matched) {
@@ -348,6 +401,46 @@ export function SetlistView() {
       items,
       updatedAt: Date.now(),
     });
+  };
+
+  const clearSectionDraft = (itemId: string) => {
+    const existingTimer = sectionCommitTimersRef.current.get(itemId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      sectionCommitTimersRef.current.delete(itemId);
+    }
+    setSectionDrafts((prev) => {
+      if (!(itemId in prev)) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  };
+
+  const commitSectionTitle = async (itemId: string, index: number, value: string) => {
+    clearSectionDraft(itemId);
+    const currentItem = setlist.items[index];
+    if (currentItem && currentItem.kind === 'section' && currentItem.title !== value) {
+      await handleUpdateItem(index, { title: value });
+    }
+  };
+
+  const handleSectionTitleInput = (itemId: string, index: number, value: string) => {
+    setSectionDrafts((prev) => ({ ...prev, [itemId]: value }));
+    const existingTimer = sectionCommitTimersRef.current.get(itemId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+    const timerId = window.setTimeout(() => {
+      sectionCommitTimersRef.current.delete(itemId);
+      void commitSectionTitle(itemId, index, value);
+    }, 200);
+    sectionCommitTimersRef.current.set(itemId, timerId);
+  };
+
+  const handleSectionPreset = (itemId: string, index: number, title: string) => {
+    clearSectionDraft(itemId);
+    void handleUpdateItem(index, { title });
   };
 
   // Drag and drop handlers
@@ -455,8 +548,7 @@ export function SetlistView() {
     const prioritized: Chart[] = [];
     const other: Chart[] = [];
     for (const chart of filteredCharts) {
-      const effectiveIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
-      if (effectiveIds.includes(prioritizedProjectId)) {
+      if (chartBelongsToProject(chart, prioritizedProjectId, bookProjectMap)) {
         prioritized.push(chart);
       } else {
         other.push(chart);
@@ -469,7 +561,7 @@ export function SetlistView() {
       visibleOtherCharts: other.slice(0, remainingSlots),
       hasTruncatedPicker: isTruncated,
     };
-  }, [filteredCharts, prioritizedProjectId, pdfFiles, books]);
+  }, [filteredCharts, prioritizedProjectId, bookProjectMap]);
 
   const renderChartCard = (chart: Chart) => {
     const song = songsMap.get(chart.songId);
@@ -770,9 +862,16 @@ export function SetlistView() {
                         <input
                           type="text"
                           className={styles.sectionTitleInput}
-                          value={item.title}
-                          onInput={(e) => handleUpdateItem(idx, { title: e.currentTarget.value })}
-                          onChange={(e) => handleUpdateItem(idx, { title: e.currentTarget.value })}
+                          value={sectionDrafts[item.id] ?? item.title}
+                          onInput={(e) =>
+                            handleSectionTitleInput(item.id, idx, e.currentTarget.value)
+                          }
+                          onBlur={(e) =>
+                            void commitSectionTitle(item.id, idx, e.currentTarget.value)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
                           aria-label="Section title"
                           placeholder="Section Title"
                         />
@@ -780,7 +879,7 @@ export function SetlistView() {
                           <button
                             type="button"
                             className={styles.presetChip}
-                            onClick={() => handleUpdateItem(idx, { title: 'Set 1' })}
+                            onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
                             title="Convert to Set marker"
                           >
                             Set
@@ -788,7 +887,7 @@ export function SetlistView() {
                           <button
                             type="button"
                             className={styles.presetChip}
-                            onClick={() => handleUpdateItem(idx, { title: 'Encore' })}
+                            onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
                             title="Convert to Encore"
                           >
                             Encore
@@ -796,7 +895,7 @@ export function SetlistView() {
                           <button
                             type="button"
                             className={styles.presetChip}
-                            onClick={() => handleUpdateItem(idx, { title: 'Extras' })}
+                            onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
                             title="Convert to Extras"
                           >
                             Extras

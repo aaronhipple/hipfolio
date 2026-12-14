@@ -1,7 +1,12 @@
 import { parseCsvIndex } from '../engine/csvIndexParser';
 import { normalizeTitle } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
-import { CuratedBookIndexFileSchema, CuratedIndexManifestSchema } from '../model/schemas';
+import {
+  ChartSchema,
+  CuratedBookIndexFileSchema,
+  CuratedIndexManifestSchema,
+  SongSchema,
+} from '../model/schemas';
 import type {
   Book,
   Chart,
@@ -106,12 +111,15 @@ async function syncBookIndexEntries(
     }
   }
 
+  const songsToPutById = new Map<string, Song>();
+  const chartsToPut: Chart[] = [];
+
   for (const entry of entries) {
     const normTitle = normalizeTitle(entry.title);
     let song = songByNormTitle.get(normTitle);
 
     if (!song) {
-      song = {
+      song = SongSchema.parse({
         id: crypto.randomUUID(),
         title: entry.title,
         normalizedTitle: normTitle,
@@ -122,8 +130,8 @@ async function syncBookIndexEntries(
         aliases: entry.aliases ?? [],
         tags: entry.tags ?? [],
         updatedAt: Date.now(),
-      };
-      await putSong(song, db);
+      });
+      songsToPutById.set(song.id, song);
       songByNormTitle.set(normTitle, song);
       createdSongs++;
     } else {
@@ -134,8 +142,10 @@ async function syncBookIndexEntries(
         entry.composer &&
         (!updatedSong.composer || /as (?:played|performed) by/i.test(updatedSong.composer))
       ) {
-        updatedSong.composer = entry.composer;
-        songModified = true;
+        if (updatedSong.composer !== entry.composer) {
+          updatedSong.composer = entry.composer;
+          songModified = true;
+        }
       } else if (
         !entry.composer &&
         updatedSong.composer &&
@@ -164,10 +174,13 @@ async function syncBookIndexEntries(
         }
       }
       if (songModified) {
-        updatedSong.updatedAt = Date.now();
-        await putSong(updatedSong, db);
-        songByNormTitle.set(normTitle, updatedSong);
-        song = updatedSong;
+        const validatedSong = SongSchema.parse({
+          ...updatedSong,
+          updatedAt: Date.now(),
+        });
+        songsToPutById.set(validatedSong.id, validatedSong);
+        songByNormTitle.set(normTitle, validatedSong);
+        song = validatedSong;
       }
     }
 
@@ -175,28 +188,50 @@ async function syncBookIndexEntries(
     const existingChart = queue?.shift();
 
     if (existingChart) {
-      const updatedChart: Chart = {
-        ...existingChart,
-        bookPage: entry.bookPage,
-        pageCount: entry.pageCount,
-        label: entry.label ?? existingChart.label,
-        key: entry.key ?? existingChart.key,
-        pdfId: undefined,
-        writtenFor: undefined,
-        projectIds:
-          projectId && !existingChart.projectIds.includes(projectId)
-            ? [...existingChart.projectIds, projectId]
-            : existingChart.projectIds,
-        tags:
-          entry.tags && entry.tags.length > 0
-            ? Array.from(new Set([...existingChart.tags, ...entry.tags]))
-            : existingChart.tags,
-        updatedAt: Date.now(),
-      };
-      await putChart(updatedChart, db);
-      updatedCharts++;
+      const nextLabel = entry.label ?? existingChart.label;
+      const nextKey = entry.key ?? existingChart.key;
+      const nextProjectIds =
+        projectId && !existingChart.projectIds.includes(projectId)
+          ? [...existingChart.projectIds, projectId]
+          : existingChart.projectIds;
+      const nextTags =
+        entry.tags && entry.tags.length > 0
+          ? Array.from(new Set([...existingChart.tags, ...entry.tags]))
+          : existingChart.tags;
+
+      const keyChanged =
+        nextKey?.pitchClass !== existingChart.key?.pitchClass ||
+        nextKey?.display !== existingChart.key?.display ||
+        nextKey?.quality !== existingChart.key?.quality;
+
+      const chartModified =
+        existingChart.bookPage !== entry.bookPage ||
+        existingChart.pageCount !== entry.pageCount ||
+        existingChart.label !== nextLabel ||
+        keyChanged ||
+        existingChart.pdfId !== undefined ||
+        existingChart.writtenFor !== undefined ||
+        nextProjectIds !== existingChart.projectIds ||
+        nextTags.length !== existingChart.tags.length;
+
+      if (chartModified) {
+        const updatedChart = ChartSchema.parse({
+          ...existingChart,
+          bookPage: entry.bookPage,
+          pageCount: entry.pageCount,
+          label: nextLabel,
+          key: nextKey,
+          pdfId: undefined,
+          writtenFor: undefined,
+          projectIds: nextProjectIds,
+          tags: nextTags,
+          updatedAt: Date.now(),
+        });
+        chartsToPut.push(updatedChart);
+        updatedCharts++;
+      }
     } else {
-      const newChart: Chart = {
+      const newChart = ChartSchema.parse({
         id: crypto.randomUUID(),
         songId: song.id,
         bookId,
@@ -208,10 +243,17 @@ async function syncBookIndexEntries(
         supersededPdfHashes: [],
         tags: entry.tags ?? [],
         updatedAt: Date.now(),
-      };
-      await putChart(newChart, db);
+      });
+      chartsToPut.push(newChart);
       createdCharts++;
     }
+  }
+
+  if (songsToPutById.size > 0) {
+    await db.songs.bulkPut(Array.from(songsToPutById.values()));
+  }
+  if (chartsToPut.length > 0) {
+    await db.charts.bulkPut(chartsToPut);
   }
 
   const orphanIds: string[] = [];

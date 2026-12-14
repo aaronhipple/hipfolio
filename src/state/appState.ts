@@ -1,4 +1,4 @@
-import { effect, signal } from '@preact/signals';
+import { batch, effect, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
 import {
@@ -265,6 +265,25 @@ export async function updateSettings(
   settingsSignal.value = updated;
 }
 
+export function buildBookProjectMap(books: Book[]): Map<string, ReadonlySet<string>> {
+  const map = new Map<string, ReadonlySet<string>>();
+  for (const book of books) {
+    if (book.projectIds && book.projectIds.length > 0) {
+      map.set(book.id, new Set(book.projectIds));
+    }
+  }
+  return map;
+}
+
+export function chartBelongsToProject(
+  chart: Chart,
+  projectId: string,
+  bookProjectMap: Map<string, ReadonlySet<string>>,
+): boolean {
+  if (chart.projectIds.includes(projectId)) return true;
+  return chart.bookId ? (bookProjectMap.get(chart.bookId)?.has(projectId) ?? false) : false;
+}
+
 export function getChartEffectiveProjectIds(
   chart: Chart,
   _pdfFiles: PdfFile[],
@@ -284,75 +303,122 @@ export function getChartEffectiveProjectIds(
   return Array.from(projectIds);
 }
 
+const MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID = 'migration_instrument_transpositions_v1';
+
 export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   activeDb = targetDb;
 
-  void migrateInstrumentTranspositionsToSiblingCharts(targetDb).catch((err) => {
-    console.error('Failed to migrate instrumentTranspositions:', err);
-  });
+  let disposed = false;
+  let subscriptions: Array<{ unsubscribe(): void }> = [];
 
-  const subscriptions = [
-    liveQuery(() => targetDb.projects.toArray()).subscribe({
-      next: (val) => {
-        projectsSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (projects):', err);
-      },
-    }),
-    liveQuery(() => targetDb.books.toArray()).subscribe({
-      next: (val) => {
-        booksSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (books):', err);
-      },
-    }),
-    liveQuery(() => targetDb.pdfFiles.toArray()).subscribe({
-      next: (val) => {
-        pdfFilesSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (pdfFiles):', err);
-      },
-    }),
-    liveQuery(() => targetDb.songs.toArray()).subscribe({
-      next: (val) => {
-        songsSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (songs):', err);
-      },
-    }),
-    liveQuery(() => targetDb.charts.toArray()).subscribe({
-      next: (val) => {
-        chartsSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (charts):', err);
-      },
-    }),
-    liveQuery(() => targetDb.setlists.toArray()).subscribe({
-      next: (val) => {
-        setlistsSignal.value = val;
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (setlists):', err);
-      },
-    }),
-    liveQuery(async () => {
-      return await targetDb.settings.get('app');
-    }).subscribe({
-      next: (val) => {
-        if (val) {
-          settingsSignal.value = val;
+  void (async () => {
+    try {
+      const migrationDone = await targetDb.settings.get(MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID);
+      if (migrationDone || disposed) return;
+      await migrateInstrumentTranspositionsToSiblingCharts(targetDb);
+      if (disposed) return;
+      await targetDb
+        .table<Record<string, unknown>, string>('settings')
+        .put({ id: MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID, completedAt: Date.now() });
+    } catch (err) {
+      console.error('Failed to migrate instrumentTranspositions:', err);
+    }
+  })();
+
+  const attachSubscriptions = () => {
+    if (disposed) return;
+    subscriptions = [
+      liveQuery(() => targetDb.projects.toArray()).subscribe({
+        next: (val) => {
+          projectsSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (projects):', err);
+        },
+      }),
+      liveQuery(() => targetDb.books.toArray()).subscribe({
+        next: (val) => {
+          booksSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (books):', err);
+        },
+      }),
+      liveQuery(() => targetDb.pdfFiles.toArray()).subscribe({
+        next: (val) => {
+          pdfFilesSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (pdfFiles):', err);
+        },
+      }),
+      liveQuery(() => targetDb.songs.toArray()).subscribe({
+        next: (val) => {
+          songsSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (songs):', err);
+        },
+      }),
+      liveQuery(() => targetDb.charts.toArray()).subscribe({
+        next: (val) => {
+          chartsSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (charts):', err);
+        },
+      }),
+      liveQuery(() => targetDb.setlists.toArray()).subscribe({
+        next: (val) => {
+          setlistsSignal.value = val;
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (setlists):', err);
+        },
+      }),
+      liveQuery(async () => {
+        return await targetDb.settings.get('app');
+      }).subscribe({
+        next: (val) => {
+          if (val) {
+            settingsSignal.value = val;
+          }
+        },
+        error: (err) => {
+          console.error('Dexie liveQuery error (settings):', err);
+        },
+      }),
+    ];
+  };
+
+  void Promise.all([
+    targetDb.projects.toArray(),
+    targetDb.books.toArray(),
+    targetDb.pdfFiles.toArray(),
+    targetDb.songs.toArray(),
+    targetDb.charts.toArray(),
+    targetDb.setlists.toArray(),
+    targetDb.settings.get('app'),
+  ])
+    .then(([projects, books, pdfFiles, songs, charts, setlists, appSettings]) => {
+      if (disposed) return;
+      batch(() => {
+        projectsSignal.value = projects;
+        booksSignal.value = books;
+        pdfFilesSignal.value = pdfFiles;
+        songsSignal.value = songs;
+        chartsSignal.value = charts;
+        setlistsSignal.value = setlists;
+        if (appSettings) {
+          settingsSignal.value = appSettings;
         }
-      },
-      error: (err) => {
-        console.error('Dexie liveQuery error (settings):', err);
-      },
-    }),
-  ];
+      });
+      attachSubscriptions();
+    })
+    .catch((err) => {
+      console.error('Initial Dexie hydration error:', err);
+      attachSubscriptions();
+    });
 
   const disposeThemeEffect = effect(() => {
     const theme = settingsSignal.value.theme;
@@ -364,10 +430,12 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   dbReadySignal.value = true;
 
   return () => {
+    disposed = true;
     disposeThemeEffect();
     for (const sub of subscriptions) {
       sub.unsubscribe();
     }
+    subscriptions = [];
     dbReadySignal.value = false;
   };
 }
