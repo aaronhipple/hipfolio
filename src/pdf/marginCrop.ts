@@ -29,13 +29,39 @@ export interface DetectContentBoundsOptions {
   minCropSavings?: number;
 }
 
+const DOWNSCALE_THRESHOLD = 360;
+const MAX_DETECT_DIM = 320;
+
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
+
+function getScratchContext(): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+} | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement('canvas');
+  }
+  if (!scratchCtx) {
+    scratchCtx = scratchCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!scratchCtx) {
+    return null;
+  }
+  return { canvas: scratchCanvas, ctx: scratchCtx };
+}
+
 /**
  * Fast white-margin auto-crop detector for sheet music pages.
  *
- * Scans offscreen canvas pixel data with a sampling step (default 4px),
- * treating a pixel as ink when alpha > 20 and any of R/G/B < whiteThreshold.
- * Stray scanner specks and dust are ignored by requiring at least 2 ink pixels
- * in a sampled row/column.
+ * For large Retina canvases (> 360px), downscales onto a small reusable
+ * scratch canvas (max 320px, willReadFrequently: true) to avoid multi-megabyte
+ * GPU->CPU readback stalls. Treats a pixel as ink when alpha > 20 and any of
+ * R/G/B < whiteThreshold. Stray scanner specks and dust are ignored by
+ * requiring at least 2 ink pixels in a sampled row/column.
  *
  * Returns normalized bounds [0..1] expanded by paddingRatio, or null if the page
  * is blank, context is unavailable, or area savings is below minCropSavings.
@@ -49,31 +75,62 @@ export function detectContentBounds(
     return null;
   }
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return null;
+  let scanWidth = width;
+  let scanHeight = height;
+  let imgData: ImageData | null = null;
+  let downscaled = false;
+
+  if (width > DOWNSCALE_THRESHOLD || height > DOWNSCALE_THRESHOLD) {
+    const scratch = getScratchContext();
+    if (scratch) {
+      const scale = MAX_DETECT_DIM / Math.max(width, height);
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+      try {
+        if (scratch.canvas.width !== targetW || scratch.canvas.height !== targetH) {
+          scratch.canvas.width = targetW;
+          scratch.canvas.height = targetH;
+        } else {
+          scratch.ctx.clearRect(0, 0, targetW, targetH);
+        }
+        scratch.ctx.imageSmoothingEnabled = true;
+        scratch.ctx.imageSmoothingQuality = 'low';
+        scratch.ctx.drawImage(canvas, 0, 0, targetW, targetH);
+        imgData = scratch.ctx.getImageData(0, 0, targetW, targetH);
+        scanWidth = targetW;
+        scanHeight = targetH;
+        downscaled = true;
+      } catch {
+        imgData = null;
+      }
+    }
   }
 
-  let imgData: ImageData;
-  try {
-    imgData = ctx.getImageData(0, 0, width, height);
-  } catch {
-    return null;
+  if (!imgData) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return null;
+    }
+    try {
+      imgData = ctx.getImageData(0, 0, width, height);
+    } catch {
+      return null;
+    }
   }
 
   const whiteThreshold = options?.whiteThreshold ?? 240;
   const paddingRatio = options?.paddingRatio ?? 0.025;
-  const sampleStep = Math.max(1, Math.floor(options?.sampleStep ?? 4));
+  const sampleStep = downscaled ? 1 : Math.max(1, Math.floor(options?.sampleStep ?? 4));
   const minCropSavings = options?.minCropSavings ?? 0.06;
 
   const data = imgData.data;
 
   // Pass 1: Count ink pixels per sampled row to detect vertical bounds (minY, maxY)
-  const rowCounts = new Uint32Array(height);
-  for (let y = 0; y < height; y += sampleStep) {
-    const rowOffset = y * width;
+  const rowCounts = new Uint32Array(scanHeight);
+  for (let y = 0; y < scanHeight; y += sampleStep) {
+    const rowOffset = y * scanWidth;
     let count = 0;
-    for (let x = 0; x < width; x += sampleStep) {
+    for (let x = 0; x < scanWidth; x += sampleStep) {
       const idx = (rowOffset + x) * 4;
       const a = data[idx + 3] ?? 0;
       if (a > 20) {
@@ -90,7 +147,7 @@ export function detectContentBounds(
 
   // Find top content boundary (first sampled row with >= 2 ink pixels to reject scan dust)
   let minY = -1;
-  for (let y = 0; y < height; y += sampleStep) {
+  for (let y = 0; y < scanHeight; y += sampleStep) {
     if ((rowCounts[y] ?? 0) >= 2) {
       minY = y;
       break;
@@ -102,7 +159,7 @@ export function detectContentBounds(
   }
 
   // Find bottom content boundary (last sampled row with >= 2 ink pixels)
-  const lastY = Math.floor((height - 1) / sampleStep) * sampleStep;
+  const lastY = Math.floor((scanHeight - 1) / sampleStep) * sampleStep;
   let maxY = -1;
   for (let y = lastY; y >= minY; y -= sampleStep) {
     if ((rowCounts[y] ?? 0) >= 2) {
@@ -117,10 +174,10 @@ export function detectContentBounds(
 
   // Pass 2: Count ink pixels per sampled column strictly within [minY, maxY]
   // This prevents stray margin dust in top/bottom borders from corrupting column counts.
-  const colCounts = new Uint32Array(width);
+  const colCounts = new Uint32Array(scanWidth);
   for (let y = minY; y <= maxY; y += sampleStep) {
-    const rowOffset = y * width;
-    for (let x = 0; x < width; x += sampleStep) {
+    const rowOffset = y * scanWidth;
+    for (let x = 0; x < scanWidth; x += sampleStep) {
       const idx = (rowOffset + x) * 4;
       const a = data[idx + 3] ?? 0;
       if (a > 20) {
@@ -136,7 +193,7 @@ export function detectContentBounds(
 
   // Find left content boundary (first sampled column with >= 2 ink pixels)
   let minX = -1;
-  for (let x = 0; x < width; x += sampleStep) {
+  for (let x = 0; x < scanWidth; x += sampleStep) {
     if ((colCounts[x] ?? 0) >= 2) {
       minX = x;
       break;
@@ -148,7 +205,7 @@ export function detectContentBounds(
   }
 
   // Find right content boundary (last sampled column with >= 2 ink pixels)
-  const lastX = Math.floor((width - 1) / sampleStep) * sampleStep;
+  const lastX = Math.floor((scanWidth - 1) / sampleStep) * sampleStep;
   let maxX = -1;
   for (let x = lastX; x >= minX; x -= sampleStep) {
     if ((colCounts[x] ?? 0) >= 2) {
@@ -162,10 +219,10 @@ export function detectContentBounds(
   }
 
   // Convert pixel bounds to normalized coordinates [0..1]
-  const rawX0 = minX / width;
-  const rawY0 = minY / height;
-  const rawX1 = Math.min(width, maxX + sampleStep) / width;
-  const rawY1 = Math.min(height, maxY + sampleStep) / height;
+  const rawX0 = minX / scanWidth;
+  const rawY0 = minY / scanHeight;
+  const rawX1 = Math.min(scanWidth, maxX + sampleStep) / scanWidth;
+  const rawY1 = Math.min(scanHeight, maxY + sampleStep) / scanHeight;
 
   // Expand by paddingRatio, clamped to [0, 1]
   const x = Math.max(0, rawX0 - paddingRatio);
@@ -213,6 +270,7 @@ export function blitCroppedCanvas(
   }
 
   let srcCanvas: HTMLCanvasElement = source;
+  let tempCanvas: HTMLCanvasElement | null = null;
   if (source === target && typeof document !== 'undefined') {
     const temp = document.createElement('canvas');
     temp.width = source.width;
@@ -224,36 +282,44 @@ export function blitCroppedCanvas(
       tempCtx.drawImage(source, 0, 0);
     }
     srcCanvas = temp;
+    tempCanvas = temp;
   }
 
-  if (!bounds) {
-    target.width = srcCanvas.width;
-    target.height = srcCanvas.height;
-    const ctx = target.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(srcCanvas, 0, 0);
+  try {
+    if (!bounds) {
+      target.width = srcCanvas.width;
+      target.height = srcCanvas.height;
+      const ctx = target.getContext('2d');
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(srcCanvas, 0, 0);
+      }
+      return;
     }
-    return;
-  }
 
-  const sx = Math.max(0, Math.floor(bounds.x * srcCanvas.width));
-  const sy = Math.max(0, Math.floor(bounds.y * srcCanvas.height));
-  const maxW = Math.max(0, srcCanvas.width - sx);
-  const maxH = Math.max(0, srcCanvas.height - sy);
-  const sw = Math.min(maxW, Math.max(0, Math.round(bounds.width * srcCanvas.width)));
-  const sh = Math.min(maxH, Math.max(0, Math.round(bounds.height * srcCanvas.height)));
+    const sx = Math.max(0, Math.floor(bounds.x * srcCanvas.width));
+    const sy = Math.max(0, Math.floor(bounds.y * srcCanvas.height));
+    const maxW = Math.max(0, srcCanvas.width - sx);
+    const maxH = Math.max(0, srcCanvas.height - sy);
+    const sw = Math.min(maxW, Math.max(0, Math.round(bounds.width * srcCanvas.width)));
+    const sh = Math.min(maxH, Math.max(0, Math.round(bounds.height * srcCanvas.height)));
 
-  target.width = sw;
-  target.height = sh;
+    target.width = sw;
+    target.height = sh;
 
-  if (sw > 0 && sh > 0) {
-    const ctx = target.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    if (sw > 0 && sh > 0) {
+      const ctx = target.getContext('2d');
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      }
+    }
+  } finally {
+    if (tempCanvas) {
+      tempCanvas.width = 0;
+      tempCanvas.height = 0;
     }
   }
 }

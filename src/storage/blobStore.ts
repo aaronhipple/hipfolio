@@ -197,8 +197,7 @@ export class IdbBlobStore implements BlobStore {
   }
 
   async has(hash: string): Promise<boolean> {
-    const record = await this.db.blobs.get(hash);
-    return record !== undefined;
+    return (await this.db.blobs.where('hash').equals(hash).count()) > 0;
   }
 
   async delete(hash: string): Promise<void> {

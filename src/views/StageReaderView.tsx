@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { useWakeLock } from '../hooks/useWakeLock';
@@ -7,6 +7,7 @@ import type { Chart, InstrumentTransposition, PdfFile, Song } from '../model/typ
 import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import { blitCroppedCanvas, type ContentBounds, detectContentBounds } from '../pdf/marginCrop';
 import { PageCache } from '../pdf/pageCache';
+import type { PdfDocumentHandle } from '../pdf/types';
 import {
   booksSignal,
   chartsSignal,
@@ -59,6 +60,7 @@ interface ToastMessage {
 }
 
 const contentBoundsCache = new Map<string, ContentBounds | null>();
+const MAX_CONTENT_BOUNDS_CACHE = 500;
 
 const TRANSPOSITION_ORDER: Record<InstrumentTransposition, number> = {
   C: 0,
@@ -112,8 +114,38 @@ function getOrDetectContentBounds(
     return contentBoundsCache.get(key) ?? null;
   }
   const bounds = detectContentBounds(canvas);
+  if (contentBoundsCache.size >= MAX_CONTENT_BOUNDS_CACHE) {
+    const oldestKey = contentBoundsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      contentBoundsCache.delete(oldestKey);
+    }
+  }
   contentBoundsCache.set(key, bounds);
   return bounds;
+}
+
+async function renderPageToOffscreenAndCache(
+  handle: PdfDocumentHandle,
+  pageNum: number,
+  scale: number,
+  signal: AbortSignal,
+  cacheKey: string,
+): Promise<HTMLCanvasElement | null> {
+  const offscreen = document.createElement('canvas');
+  try {
+    await handle.renderPage(pageNum, offscreen, { scale, signal, maxDpr: 2 });
+    if (signal.aborted) {
+      offscreen.width = 0;
+      offscreen.height = 0;
+      return null;
+    }
+    sharedPageCache.set(cacheKey, offscreen);
+    return offscreen;
+  } catch (err) {
+    offscreen.width = 0;
+    offscreen.height = 0;
+    throw err;
+  }
 }
 
 export function StageReaderView(): JSX.Element {
@@ -157,9 +189,10 @@ export function StageReaderView(): JSX.Element {
 
   useEffect(() => {
     if (isDrawerOpen) {
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         drawerSearchInputRef.current?.focus();
       }, 50);
+      return () => window.clearTimeout(timer);
     }
   }, [isDrawerOpen]);
 
@@ -1043,8 +1076,6 @@ export function StageReaderView(): JSX.Element {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    goToPrev,
-    goToNext,
     isDrawerOpen,
     isEditionPickerOpen,
     isFixPageOpen,
@@ -1263,7 +1294,7 @@ export function StageReaderView(): JSX.Element {
   };
 
   // Attach touch and wheel listeners to stage container with non-passive flags
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
@@ -1534,27 +1565,28 @@ export function StageReaderView(): JSX.Element {
             if (signal.aborted) break;
 
             const scale = targetPageW / dims.width;
-            const offscreen = document.createElement('canvas');
-            await handle.renderPage(pNum, offscreen, { scale, signal, maxDpr: 2 });
-            if (signal.aborted) break;
+            const offscreen = await renderPageToOffscreenAndCache(
+              handle,
+              pNum,
+              scale,
+              signal,
+              cKey,
+            );
+            if (!offscreen || signal.aborted) break;
 
-            sharedPageCache.set(cKey, offscreen);
-
-            if (!signal.aborted) {
-              const bounds = getOrDetectContentBounds(
-                currentPdfFile.id,
-                pNum,
-                offscreen,
-                settings.autoCropMargins,
-              );
-              blitCroppedCanvas(offscreen, canvas, bounds);
-              applyCanvasSizing(canvas);
-              setContinuousReady((prev) => {
-                const next = [...prev];
-                next[i] = true;
-                return next;
-              });
-            }
+            const bounds = getOrDetectContentBounds(
+              currentPdfFile.id,
+              pNum,
+              offscreen,
+              settings.autoCropMargins,
+            );
+            blitCroppedCanvas(offscreen, canvas, bounds);
+            applyCanvasSizing(canvas);
+            setContinuousReady((prev) => {
+              const next = [...prev];
+              next[i] = true;
+              return next;
+            });
           }
 
           // Pre-render page 1 of next chart if in a setlist
@@ -1578,11 +1610,7 @@ export function StageReaderView(): JSX.Element {
                           const dims = await handle.getPageDimensions(p1);
                           if (signal.aborted) break;
                           const scale = targetPageW / dims.width;
-                          const offscreen = document.createElement('canvas');
-                          await handle.renderPage(p1, offscreen, { scale, signal, maxDpr: 2 });
-                          if (!signal.aborted) {
-                            sharedPageCache.set(p1Key, offscreen);
-                          }
+                          await renderPageToOffscreenAndCache(handle, p1, scale, signal, p1Key);
                         } catch {
                           // Ignore
                         }
@@ -1682,10 +1710,15 @@ export function StageReaderView(): JSX.Element {
                 const dims = await handle.getPageDimensions(pageNum);
                 if (signal.aborted) throw new Error('aborted');
                 const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
-                off = document.createElement('canvas');
-                await handle.renderPage(pageNum, off, { scale, signal, maxDpr: 2 });
-                if (signal.aborted) throw new Error('aborted');
-                sharedPageCache.set(key, off);
+                const rendered = await renderPageToOffscreenAndCache(
+                  handle,
+                  pageNum,
+                  scale,
+                  signal,
+                  key,
+                );
+                if (!rendered || signal.aborted) throw new Error('aborted');
+                off = rendered;
               }
               const bounds = getOrDetectContentBounds(
                 currentPdfFile.id,
@@ -1752,13 +1785,16 @@ export function StageReaderView(): JSX.Element {
               if (signal.aborted) return;
 
               const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
-              const offscreen = document.createElement('canvas');
-              await handle.renderPage(page1Num, offscreen, { scale, signal, maxDpr: 2 });
-              if (signal.aborted) return;
+              const offscreen = await renderPageToOffscreenAndCache(
+                handle,
+                page1Num,
+                scale,
+                signal,
+                cacheKey1,
+              );
+              if (!offscreen || signal.aborted) return;
 
-              sharedPageCache.set(cacheKey1, offscreen);
-
-              if (!signal.aborted && canvas1Ref.current) {
+              if (canvas1Ref.current) {
                 const bounds = getOrDetectContentBounds(
                   currentPdfFile.id,
                   page1Num,
@@ -1806,11 +1842,7 @@ export function StageReaderView(): JSX.Element {
                 const dims = await handle.getPageDimensions(np);
                 if (signal.aborted) break;
                 const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
-                const offscreen = document.createElement('canvas');
-                await handle.renderPage(np, offscreen, { scale, signal, maxDpr: 2 });
-                if (!signal.aborted) {
-                  sharedPageCache.set(npKey, offscreen);
-                }
+                await renderPageToOffscreenAndCache(handle, np, scale, signal, npKey);
               } catch {
                 // Non-fatal pre-render error
               }
@@ -1854,11 +1886,7 @@ export function StageReaderView(): JSX.Element {
                               nextTargetW / dims.width,
                               targetPageH / dims.height,
                             );
-                            const offscreen = document.createElement('canvas');
-                            await handle.renderPage(p, offscreen, { scale, signal, maxDpr: 2 });
-                            if (!signal.aborted) {
-                              sharedPageCache.set(pKey, offscreen);
-                            }
+                            await renderPageToOffscreenAndCache(handle, p, scale, signal, pKey);
                           } catch {
                             // Non-fatal pre-render error
                           }
@@ -1927,6 +1955,7 @@ export function StageReaderView(): JSX.Element {
           clearCanvas(canvas);
         }
       }
+      sharedPageCache.clear();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -2230,11 +2259,6 @@ export function StageReaderView(): JSX.Element {
       ref={containerRef}
       className={styles.stageContainer}
       onClick={handleContainerClick}
-      onWheel={handleWheel}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchCancel}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           setIsHudVisible((v) => !v);
@@ -2352,14 +2376,14 @@ export function StageReaderView(): JSX.Element {
                 <div className={styles.landscapeSpread} data-testid="landscape-spread">
                   <canvas
                     ref={canvas1Ref}
-                    key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
+                    key={`p1-${viewportSize.width}x${viewportSize.height}`}
                     data-testid="pdf-page-canvas"
                     className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
                   />
                   {isLandscapeSpread && page2Num !== undefined && (
                     <canvas
                       ref={canvas2Ref}
-                      key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}-${viewportSize.width}x${viewportSize.height}`}
+                      key={`p2-${viewportSize.width}x${viewportSize.height}`}
                       data-testid="pdf-page-canvas"
                       className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
                     />
@@ -2369,7 +2393,7 @@ export function StageReaderView(): JSX.Element {
                 <div className={styles.singlePageContainer}>
                   <canvas
                     ref={canvas1Ref}
-                    key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
+                    key={`p1-${viewportSize.width}x${viewportSize.height}`}
                     data-testid="pdf-page-canvas"
                     className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
                   />

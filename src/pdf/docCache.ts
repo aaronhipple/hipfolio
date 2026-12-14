@@ -13,6 +13,8 @@ export class DocHandleCache {
   private readonly renderer: PdfRenderer;
   private readonly cache = new Map<string, PdfDocumentHandle>();
   private readonly inFlight = new Map<string, Promise<PdfDocumentHandle>>();
+  private generation = 0;
+  private readonly keyGeneration = new Map<string, number>();
 
   constructor(maxEntries = 2, renderer: PdfRenderer = pdfJsRenderer) {
     this.maxEntries = Math.max(1, maxEntries);
@@ -51,35 +53,46 @@ export class DocHandleCache {
       return pending;
     }
 
+    const clearGen = this.generation;
+    const keyGen = this.keyGeneration.get(pdfId) ?? 0;
+
     const openPromise = (async () => {
-      try {
-        const data = await loadBytesOrBlob();
-        if (!data) {
-          throw new Error(`PDF scan file not found in storage: ${pdfId}`);
-        }
-        let handle: PdfDocumentHandle;
-        if (data instanceof Blob && typeof this.renderer.openBlob === 'function') {
-          try {
-            handle = await this.renderer.openBlob(data);
-          } catch {
-            const buffer = await data.arrayBuffer();
-            handle = await this.renderer.openDocument(new Uint8Array(buffer));
-          }
-        } else if (data instanceof Blob) {
+      const data = await loadBytesOrBlob();
+      if (!data) {
+        throw new Error(`PDF scan file not found in storage: ${pdfId}`);
+      }
+      let handle: PdfDocumentHandle;
+      if (data instanceof Blob && typeof this.renderer.openBlob === 'function') {
+        try {
+          handle = await this.renderer.openBlob(data);
+        } catch {
           const buffer = await data.arrayBuffer();
           handle = await this.renderer.openDocument(new Uint8Array(buffer));
-        } else {
-          handle = await this.renderer.openDocument(data);
         }
-        this.set(pdfId, handle);
-        return handle;
-      } finally {
-        this.inFlight.delete(pdfId);
+      } else if (data instanceof Blob) {
+        const buffer = await data.arrayBuffer();
+        handle = await this.renderer.openDocument(new Uint8Array(buffer));
+      } else {
+        handle = await this.renderer.openDocument(data);
       }
+
+      if (this.generation !== clearGen || (this.keyGeneration.get(pdfId) ?? 0) !== keyGen) {
+        void handle.dispose().catch(() => {});
+        throw new Error(`PDF document open was invalidated before completion: ${pdfId}`);
+      }
+
+      this.set(pdfId, handle);
+      return handle;
     })();
 
-    this.inFlight.set(pdfId, openPromise);
-    return openPromise;
+    const trackedPromise = openPromise.finally(() => {
+      if (this.inFlight.get(pdfId) === trackedPromise) {
+        this.inFlight.delete(pdfId);
+      }
+    });
+
+    this.inFlight.set(pdfId, trackedPromise);
+    return trackedPromise;
   }
 
   async getOrOpenBlob(
@@ -104,7 +117,7 @@ export class DocHandleCache {
       const existing = this.cache.get(pdfId);
       this.cache.delete(pdfId);
       if (existing && existing !== handle) {
-        void existing.dispose();
+        void existing.dispose().catch(() => {});
       }
     }
 
@@ -114,7 +127,7 @@ export class DocHandleCache {
       const evicted = this.cache.get(oldestKey);
       this.cache.delete(oldestKey);
       if (evicted) {
-        void evicted.dispose();
+        void evicted.dispose().catch(() => {});
       }
     }
 
@@ -122,17 +135,22 @@ export class DocHandleCache {
   }
 
   async evict(pdfId: string): Promise<void> {
+    this.keyGeneration.set(pdfId, (this.keyGeneration.get(pdfId) ?? 0) + 1);
+    this.inFlight.delete(pdfId);
     const handle = this.cache.get(pdfId);
     if (handle) {
       this.cache.delete(pdfId);
-      await handle.dispose();
+      await handle.dispose().catch(() => {});
     }
   }
 
   async clear(): Promise<void> {
+    this.generation++;
+    this.keyGeneration.clear();
+    this.inFlight.clear();
     const handles = Array.from(this.cache.values());
     this.cache.clear();
-    await Promise.all(handles.map((h) => h.dispose()));
+    await Promise.all(handles.map((h) => h.dispose().catch(() => {})));
   }
 }
 

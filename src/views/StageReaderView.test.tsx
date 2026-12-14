@@ -27,6 +27,7 @@ vi.mock('../pdf/docCache', () => ({
     get: vi.fn(),
     set: vi.fn(),
     has: vi.fn().mockReturnValue(false),
+    clear: vi.fn(),
   },
 }));
 

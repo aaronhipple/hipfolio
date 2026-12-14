@@ -35,6 +35,7 @@ interface RawOutlineItem {
 export class PdfJsDocumentHandle implements PdfDocumentHandle {
   private doc: PDFDocumentProxy | null;
   private isDisposed = false;
+  private readonly activeRenderTasks = new Set<{ cancel(): void }>();
 
   constructor(doc: PDFDocumentProxy) {
     this.doc = doc;
@@ -74,9 +75,9 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
 
     const page = await doc.getPage(pageNumber);
 
-    if (options.signal?.aborted) {
+    if (this.isDisposed || options.signal?.aborted) {
       page.cleanup();
-      throw options.signal.reason ?? new DOMException('Rendering cancelled', 'AbortError');
+      throw options.signal?.reason ?? new DOMException('Rendering cancelled', 'AbortError');
     }
 
     // iPadOS Safari memory rule: Cap devicePixelRatio at options.maxDpr ?? 2
@@ -105,6 +106,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
       canvasContext: ctx,
       viewport,
     });
+    this.activeRenderTasks.add(renderTask);
 
     let onAbort: (() => void) | undefined;
     if (options.signal) {
@@ -124,6 +126,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
       canvas.height = 0;
       throw err;
     } finally {
+      this.activeRenderTasks.delete(renderTask);
       if (options.signal && onAbort) {
         options.signal.removeEventListener('abort', onAbort);
       }
@@ -145,6 +148,14 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
       return;
     }
     this.isDisposed = true;
+    for (const task of this.activeRenderTasks) {
+      try {
+        task.cancel();
+      } catch {
+        // Ignore cancellation errors on already-completed tasks
+      }
+    }
+    this.activeRenderTasks.clear();
     if (this.doc) {
       const docToDestroy = this.doc;
       this.doc = null;
@@ -213,10 +224,12 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
 class BlobRangeTransport extends PDFDataRangeTransport {
   private blob: Blob;
   private isAborted = false;
+  private onReadError?: (err: unknown) => void;
 
-  constructor(blob: Blob) {
+  constructor(blob: Blob, onReadError?: (err: unknown) => void) {
     super(blob.size, null);
     this.blob = blob;
+    this.onReadError = onReadError;
   }
 
   override requestDataRange(begin: number, end: number): void {
@@ -231,13 +244,19 @@ class BlobRangeTransport extends PDFDataRangeTransport {
           this.onDataRange(begin, new Uint8Array(buf));
         }
       })
-      .catch(() => {
-        // Guard if transport was aborted/destroyed
+      .catch((err: unknown) => {
+        if (this.isAborted) {
+          return;
+        }
+        console.error('BlobRangeTransport failed to read data range:', err);
+        this.abort();
+        this.onReadError?.(err);
       });
   }
 
   override abort(): void {
     this.isAborted = true;
+    super.abort();
   }
 }
 
@@ -263,8 +282,13 @@ export class PdfJsRenderer implements PdfRenderer {
   }
 
   async openBlob(blob: Blob): Promise<PdfDocumentHandle> {
-    const transport = new BlobRangeTransport(blob);
-    const loadingTask = getDocument({
+    let loadingTask: ReturnType<typeof getDocument> | null = null;
+    const transport = new BlobRangeTransport(blob, () => {
+      if (loadingTask) {
+        void loadingTask.destroy().catch(() => {});
+      }
+    });
+    loadingTask = getDocument({
       range: transport,
       length: blob.size,
       disableAutoFetch: true,
