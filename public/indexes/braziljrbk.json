@@ -1,0 +1,1345 @@
+{
+  "bookId": "book:braziljrbk",
+  "title": "Brazilian Jazz Real Book",
+  "indexVersion": 1,
+  "description": "167 Brazilian jazz, bossa nova, and samba lead sheets",
+  "igbBookCode": "braziljrbk",
+  "entries": [
+    {
+      "title": "Ah! Se Eu Pudesse",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 15,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Amanhã",
+      "composer": "Pascoal Meirelles",
+      "bookPage": 16,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Amazonas",
+      "composer": "João Donato & Lysias Ênio",
+      "bookPage": 17,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Amor Certinho",
+      "composer": "Roberto Guimarães",
+      "bookPage": 18,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Amor em Paz",
+      "composer": "Tom & Vinícius",
+      "bookPage": 19,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "A Morte de um Deus do Sal",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 20,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Anos Dourados",
+      "composer": "Tom & Chico Buarque",
+      "bookPage": 21,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "A Paz",
+      "composer": "João Donato & Gilberto Gil",
+      "bookPage": 22,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Aquarela do Brasil",
+      "composer": "Ary Barroso",
+      "bookPage": 23,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Aquela Coisa",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 25,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Aquela Valsa",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 27,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Aqui, Oh!",
+      "composer": "Toninho Horta & Fernando Brant",
+      "bookPage": 29,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "A Rã",
+      "composer": "João Donato & Caetano Veloso",
+      "bookPage": 31,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Arambaré",
+      "composer": "Flavio Goulart",
+      "bookPage": 32,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Arte de Voar",
+      "composer": "Nelson Ayres",
+      "bookPage": 34,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Até quem Sabe",
+      "composer": "João Donato & Lysias Ênio",
+      "bookPage": 36,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Aula de Matemática",
+      "composer": "Tom & Marino Pinto",
+      "bookPage": 37,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Balanço Zona Sul",
+      "composer": "Tito Madi",
+      "bookPage": 39,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Batida Diferente",
+      "composer": "Maurício Einhorn & Durval Ferreira",
+      "bookPage": 40,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Beatriz",
+      "composer": "Edu Lobo & Chico Buarque",
+      "bookPage": 41,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Bebê",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 43,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Beijo Partido",
+      "composer": "Toninho Horta",
+      "bookPage": 45,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Bolinha de Papel",
+      "composer": "Geraldo Pereira",
+      "bookPage": 47,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Bota na Roda",
+      "composer": "Flavio Goulart",
+      "bookPage": 48,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Brigas Nunca Mais",
+      "composer": "Tom & Vinícius",
+      "bookPage": 51,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Brisa do Mar",
+      "composer": "João Donato & Abel Silva",
+      "bookPage": 52,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Bye Bye Brasil",
+      "composer": "Roberto Menescal & Chico Buarque",
+      "bookPage": 53,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Caçador de Mim",
+      "composer": "Milton Nascimento",
+      "bookPage": 54,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Camburi",
+      "composer": "Flavio Goulart",
+      "bookPage": 55,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Caminho de Casa",
+      "composer": "Nelson Ayres",
+      "bookPage": 57,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Caminhos Cruzados",
+      "composer": "Tom & Newton Mendonça",
+      "bookPage": 58,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Canção que Morre No Ar",
+      "composer": "Carlos Lyra & Ronaldo Bôscoli",
+      "bookPage": 60,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Carinhoso",
+      "composer": "Pixinguinha & João de Barro",
+      "bookPage": 61,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Carioca",
+      "composer": "Márcio Montarroyos",
+      "bookPage": 63,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Cego Aderaldo",
+      "composer": "Egberto Gismonti",
+      "bookPage": 65,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Chansong",
+      "composer": "Tom Jobim",
+      "bookPage": 67,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Chega de Saudade",
+      "composer": "Tom Jobim",
+      "bookPage": 69,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Chora Tua Tristeza",
+      "composer": "Oscar Castro Neves & Luvercy Fiorini",
+      "bookPage": 71,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Chorinho Pra Ele",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 73,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Choro Negro",
+      "composer": "Paulinho da Viola",
+      "bookPage": 75,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Chovendo na Roseira",
+      "composer": "Tom Jobim",
+      "bookPage": 77,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Chuva",
+      "composer": "Durval Ferreira & Pedro Camargo",
+      "bookPage": 80,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Ciúme",
+      "composer": "Carlos Lyra",
+      "bookPage": 81,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Coisa Mais Linda",
+      "composer": "Carlos Lyra & Vinícius",
+      "bookPage": 82,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Começaria Tudo Outra Vez",
+      "composer": "Gonzaguinha",
+      "bookPage": 83,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Como Uma Onda",
+      "composer": "Lulu Santos",
+      "bookPage": 85,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Corcovado",
+      "composer": "Tom Jobim",
+      "bookPage": 87,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Da Cor Brasileira",
+      "composer": "Joyce",
+      "bookPage": 88,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Deixa",
+      "composer": "Baden & Vinícius",
+      "bookPage": 89,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Deixa Q'Que Boto",
+      "composer": "Flavio Goulart",
+      "bookPage": 90,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Desafinado",
+      "composer": "Tom & Newton Mendonça",
+      "bookPage": 92,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Desatando o Nó",
+      "composer": "Flavio Goulart",
+      "bookPage": 94,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Descendo a Serra",
+      "composer": "Pixinguinha e Benedito Lacerda",
+      "bookPage": 95,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Deus Brasileiro",
+      "composer": "Marcos & Paulo Sérgio Valle",
+      "bookPage": 97,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Dindi",
+      "composer": "Tom & Aloysio de Oliveira",
+      "bookPage": 98,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Discussão",
+      "composer": "Tom & Newton Mendonça",
+      "bookPage": 99,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Dois Pra Lá, Dois Pra Cá",
+      "composer": "João Bosco & Aldir Blanc",
+      "bookPage": 100,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Dolphin (The)",
+      "composer": "Luiz Eça",
+      "bookPage": 102,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Dom de Iludir",
+      "composer": "Caetano Veloso",
+      "bookPage": 103,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Doralice",
+      "composer": "Dorival Caymmi & Antonio Almeida",
+      "bookPage": 105,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Duas Contas",
+      "composer": "Garoto",
+      "bookPage": 107,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Drão",
+      "composer": "Gilberto Gil",
+      "bookPage": 108,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Ela é Carioca",
+      "composer": "Tom & Vinícius",
+      "bookPage": 109,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Espinha de Bacalhau",
+      "composer": "Severino Araújo",
+      "bookPage": 110,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Esquenta-Por-Dentro",
+      "composer": "Flavio Goulart",
+      "bookPage": 113,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Esquilo Rosa",
+      "composer": "Flavio Goulart",
+      "bookPage": 115,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Essa Mulher",
+      "composer": "Joyce",
+      "bookPage": 117,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Esse Cara",
+      "composer": "Caetano Veloso",
+      "bookPage": 118,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Estamos Aí",
+      "composer": "Maurício Einhorn, Durval Ferreira e Regina Werneck",
+      "bookPage": 119,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Este Seu Olhar",
+      "composer": "Tom Jobim",
+      "bookPage": 120,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Estrada do Sol",
+      "composer": "Tom & Dolores Duran",
+      "bookPage": 121,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Eu e a Brisa",
+      "composer": "Johnny Alf",
+      "bookPage": 122,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Eu Te Amo",
+      "composer": "Tom & Chico Buarque",
+      "bookPage": 124,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Evem o Carangueijo",
+      "composer": "Flavio Goulart",
+      "bookPage": 126,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Falando de Amor",
+      "composer": "Tom Jobim",
+      "bookPage": 129,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Falsa Baiana",
+      "composer": "Geraldo Pereira",
+      "bookPage": 130,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Fátima",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 131,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Ferrovias",
+      "composer": "Chico Medori-Grupo Medusa",
+      "bookPage": 133,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Flora",
+      "composer": "Gilberto Gil",
+      "bookPage": 135,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Flor de Lis",
+      "composer": "Djavan",
+      "bookPage": 137,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Forró Brasil",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 139,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Fotografia",
+      "composer": "Tom Jobim",
+      "bookPage": 140,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Frevo",
+      "composer": "Egberto Gismonti",
+      "bookPage": 141,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Frevo em Maceió",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 144,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Giselle",
+      "composer": "Heraldo do Monte",
+      "bookPage": 146,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Hô-ba-lá-lá",
+      "composer": "João Gilberto",
+      "bookPage": 148,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Igarapé",
+      "composer": "Flavio Goulart",
+      "bookPage": 149,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Iluminada",
+      "composer": "Egberto Gismonti",
+      "bookPage": 152,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Influência do Jazz",
+      "composer": "Carlos Lyra",
+      "bookPage": 154,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Ingênuo",
+      "composer": "Pixinguinha & Benedito Lacerda",
+      "bookPage": 156,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Insensatez",
+      "composer": "Tom & Vinícius",
+      "bookPage": 158,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Inútil Paisagem",
+      "composer": "Tom & Aloysio de Oliveira",
+      "bookPage": 159,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Isaura",
+      "composer": "Herivelto Martins & Roberto Roberti",
+      "bookPage": 160,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Isso é o Boi",
+      "composer": "Flavio Goulart",
+      "bookPage": 161,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Karatê",
+      "composer": "Egberto Gismonti",
+      "bookPage": 164,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Lamentos",
+      "composer": "Pixinguinha & Vinícius",
+      "bookPage": 166,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Lígia",
+      "composer": "Tom Jobim",
+      "bookPage": 168,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Loro",
+      "composer": "Egberto Gismonti",
+      "bookPage": 169,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Louco Por Você",
+      "composer": "Caetano Veloso",
+      "bookPage": 171,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Lua de São Jorge",
+      "composer": "Caetano Veloso",
+      "bookPage": 173,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Lugar Comum",
+      "composer": "João Donato & Gilberto Gil",
+      "bookPage": 174,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Luiza",
+      "composer": "Tom Jobim",
+      "bookPage": 175,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Madrugada",
+      "composer": "Flavio Goulart",
+      "bookPage": 177,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Maracatú",
+      "composer": "Egberto Gismonti",
+      "bookPage": 179,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Melancia",
+      "composer": "Rique Pantoja-Grupo Cama de Gato",
+      "bookPage": 181,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Menino do Rio",
+      "composer": "Caetano Veloso",
+      "bookPage": 182,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Meu Bem, Meu Mal",
+      "composer": "Caetano Veloso",
+      "bookPage": 183,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Meu Bem Querer",
+      "composer": "Djavan",
+      "bookPage": 185,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Minha Saudade",
+      "composer": "João Donato & Gilberto Gil",
+      "bookPage": 187,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Montreux",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 188,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Nada Será Como Antes",
+      "composer": "Milton Nascimento",
+      "bookPage": 189,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Nordestina",
+      "composer": "Olmir Stoclker-\"Alemão\"-Grupo Medusa",
+      "bookPage": 190,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "O Bêbado e a Equilibrista",
+      "composer": "João Bosco & Aldir Blanc",
+      "bookPage": 192,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "O Que é Amar",
+      "composer": "Johnny Alf",
+      "bookPage": 194,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Outra Vez",
+      "composer": "Tom Jobim",
+      "bookPage": 196,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "O Ovo",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 198,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Palhaço",
+      "composer": "Egberto Gismonti",
+      "bookPage": 199,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Pétala",
+      "composer": "Djavan",
+      "bookPage": 200,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Poeira na Pomba",
+      "composer": "Flavio Goulart",
+      "bookPage": 201,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Ponta-de-Lança",
+      "composer": "Flavio Goulart",
+      "bookPage": 203,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 4
+    },
+    {
+      "title": "Ponto de Fusão",
+      "composer": "Claudio Bertrami-Grupo Medusa",
+      "bookPage": 207,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Por Causa de Você",
+      "composer": "Tom & Dolores Duran",
+      "bookPage": 209,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Pra Machucar Meu Coração",
+      "composer": "Ary Barroso",
+      "bookPage": 210,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Prece",
+      "composer": "Durval Ferreira & Tibério Gaspar",
+      "bookPage": 211,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Preciso Aprender a Ser Só",
+      "composer": "Marcos & Paulo Sérgio Valle",
+      "bookPage": 212,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Primavera",
+      "composer": "Carlos Lyra & Vinícius",
+      "bookPage": 213,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Pro Brotinho",
+      "composer": "Flavio Goulart",
+      "bookPage": 215,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Puxa um Pescoço-Gelado",
+      "composer": "Flavio Goulart",
+      "bookPage": 217,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Rancho Fundo (No)",
+      "composer": "Ary Barroso & Lamartine Babo",
+      "bookPage": 219,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Rapaz de Bem",
+      "composer": "Johnny Alf",
+      "bookPage": 220,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Rebuliço",
+      "composer": "Hermeto Pascoal",
+      "bookPage": 222,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Retrato em Branco e Preto",
+      "composer": "Tom & Chico Buarque",
+      "bookPage": 224,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Revendo Amigos",
+      "composer": "Joyce",
+      "bookPage": 225,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Rio",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 226,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Sabe Você",
+      "composer": "Carlos Lyra & Vinícius",
+      "bookPage": 228,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Samba do Avião",
+      "composer": "Tom Jobim",
+      "bookPage": 230,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Samba do Carioca",
+      "composer": "Carlos Lyra & Vinícius",
+      "bookPage": 232,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Samba de Verão",
+      "composer": "Marcos & Paulo Sérgio Valle",
+      "bookPage": 233,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Sangrando",
+      "composer": "Gonzaguinha",
+      "bookPage": 234,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Saudade Fez Um Samba",
+      "composer": "Carlos Lyra & Ronaldo Bôscoli",
+      "bookPage": 236,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Se É Tarde Me Perdoa",
+      "composer": "Carlos Lyra & Ronaldo Bôscoli",
+      "bookPage": 237,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Sete Anéis",
+      "composer": "Egberto Gismonti",
+      "bookPage": 238,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Setembro",
+      "composer": "Ivan Lins, Gilson Peranzzzetta & Vítor Martins",
+      "bookPage": 240,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Se Eu Quiser Falar Com Deus",
+      "composer": "Gilberto Gil",
+      "bookPage": 241,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Sonho de Maria",
+      "composer": "Marcos & Paulo Sérgio Valle",
+      "bookPage": 242,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Sonoroso",
+      "composer": "K.Ximbinho",
+      "bookPage": 244,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Só Tinha de Ser Com Você",
+      "composer": "Tom & Aloysio de Oliveira",
+      "bookPage": 245,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Só Xote",
+      "composer": "Nelson Ayres",
+      "bookPage": 247,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Tardes na Tailândia (part1) e (part2)",
+      "composer": "Toninho Horta",
+      "bookPage": 248,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Telefone",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 249,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Teletema",
+      "composer": "Antonio Adolfo & Tibério Gaspar",
+      "bookPage": 250,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Tintim Por Tintim",
+      "composer": "Haroldo Barbosa & Geraldo Jacques",
+      "bookPage": 251,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Triste",
+      "composer": "Tom Jobim",
+      "bookPage": 253,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Tristeza de Nós Dois",
+      "composer": "Maurício Einhorn, Durval Ferreira e Bebeto",
+      "bookPage": 254,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Trocando em Miúdos",
+      "composer": "Francis Hime & Chico Buarque",
+      "bookPage": 256,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Um a Zero",
+      "composer": "Pixinguinha & Benedito Lacerda",
+      "bookPage": 258,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 3
+    },
+    {
+      "title": "Vagamente",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 261,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Vála-me!",
+      "composer": "Flavio Goulart",
+      "bookPage": 262,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Vidigal",
+      "composer": "Oberdan Magalhães-Grupo Index",
+      "bookPage": 264,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Vivo Sonhando",
+      "composer": "Tom Jobim",
+      "bookPage": 266,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Você é Linda",
+      "composer": "Caetano Veloso",
+      "bookPage": 267,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Você",
+      "composer": "Roberto Menescal & Ronaldo Bôscoli",
+      "bookPage": 268,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Você e Eu",
+      "composer": "Carlos Lyra & Vinícius",
+      "bookPage": 269,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Vôo dos Urubus",
+      "composer": "Toninho Horta",
+      "bookPage": 270,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Vou Vivendo",
+      "composer": "Pixinguinha & Benedito Lacerda",
+      "bookPage": 272,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 2
+    },
+    {
+      "title": "Wave",
+      "composer": "Tom Jobim",
+      "bookPage": 274,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    },
+    {
+      "title": "Zebi",
+      "composer": "Claudio Bertrami-Grupo Medusa",
+      "bookPage": 275,
+      "aliases": [],
+      "tags": [],
+      "pageCount": 1
+    }
+  ]
+}

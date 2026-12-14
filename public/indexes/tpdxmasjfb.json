@@ -1,0 +1,653 @@
+{
+  "bookId": "book:tpdxmasjfb",
+  "title": "The Public Domain Christmas Jazz Fake Book",
+  "indexVersion": 1,
+  "description": "23 classic public-domain Christmas jazz charts arranged for C, Bb, Eb, and Bass Clef instruments (92 charts total)",
+  "igbBookCode": "tpdxmasjfb",
+  "entries": [
+    {
+      "title": "Angels We Have Heard On High",
+      "bookPage": 7,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Auld Lang Syne",
+      "bookPage": 8,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Away In a Manger",
+      "bookPage": 9,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Carol of the Bells",
+      "bookPage": 10,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Deck the Halls",
+      "bookPage": 11,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "God Rest Ye Merry Gentlemen",
+      "bookPage": 12,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Good King Wenceslas",
+      "bookPage": 13,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Go Tell it on the Mountain",
+      "bookPage": 14,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Hark! The Herald Angel Sings",
+      "bookPage": 15,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "The Holly and the Ivy",
+      "bookPage": 16,
+      "pageCount": 1,
+      "aliases": ["Holly and the Ivy, The"],
+      "tags": ["C"]
+    },
+    {
+      "title": "It Came Upon a Midnight Clear",
+      "bookPage": 17,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Jingle Bells",
+      "bookPage": 18,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Joy to the World",
+      "bookPage": 19,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Jolly Old Saint Nicholas",
+      "bookPage": 20,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "O Come, All Ye Faithful",
+      "bookPage": 21,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "O Holy Night",
+      "bookPage": 23,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "O Little Town of Bethlehem",
+      "bookPage": 25,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "O Tannenbaum",
+      "bookPage": 26,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Silent Night",
+      "bookPage": 27,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "The Twelve Days of Christmas",
+      "bookPage": 29,
+      "pageCount": 2,
+      "aliases": ["Twelve Days of Christmas, The"],
+      "tags": ["C"]
+    },
+    {
+      "title": "We Three Kings",
+      "bookPage": 31,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "We Wish You a Merry Christmas",
+      "bookPage": 32,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "What Child is This?",
+      "bookPage": 33,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["C"]
+    },
+    {
+      "title": "Angels We Have Heard On High",
+      "bookPage": 35,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Auld Lang Syne",
+      "bookPage": 36,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Away In a Manger",
+      "bookPage": 37,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Carol of the Bells",
+      "bookPage": 38,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Deck the Halls",
+      "bookPage": 39,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "God Rest Ye Merry Gentlemen",
+      "bookPage": 40,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Good King Wenceslas",
+      "bookPage": 41,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Go Tell it on the Mountain",
+      "bookPage": 42,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Hark! The Herald Angel Sings",
+      "bookPage": 43,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "The Holly and the Ivy",
+      "bookPage": 44,
+      "pageCount": 1,
+      "aliases": ["Holly and the Ivy, The"],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "It Came Upon a Midnight Clear",
+      "bookPage": 45,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Jingle Bells",
+      "bookPage": 46,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Joy to the World",
+      "bookPage": 47,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Jolly Old Saint Nicholas",
+      "bookPage": 48,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "O Come, All Ye Faithful",
+      "bookPage": 49,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "O Holy Night",
+      "bookPage": 51,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "O Little Town of Bethlehem",
+      "bookPage": 53,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "O Tannenbaum",
+      "bookPage": 54,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Silent Night",
+      "bookPage": 55,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "The Twelve Days of Christmas",
+      "bookPage": 57,
+      "pageCount": 2,
+      "aliases": ["Twelve Days of Christmas, The"],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "We Three Kings",
+      "bookPage": 59,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "We Wish You a Merry Christmas",
+      "bookPage": 60,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "What Child is This?",
+      "bookPage": 61,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bb"]
+    },
+    {
+      "title": "Angels We Have Heard On High",
+      "bookPage": 63,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Auld Lang Syne",
+      "bookPage": 64,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Away In a Manger",
+      "bookPage": 65,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Carol of the Bells",
+      "bookPage": 66,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Deck the Halls",
+      "bookPage": 67,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "God Rest Ye Merry Gentlemen",
+      "bookPage": 68,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Good King Wenceslas",
+      "bookPage": 69,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Go Tell it on the Mountain",
+      "bookPage": 70,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Hark! The Herald Angel Sings",
+      "bookPage": 71,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "The Holly and the Ivy",
+      "bookPage": 72,
+      "pageCount": 1,
+      "aliases": ["Holly and the Ivy, The"],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "It Came Upon a Midnight Clear",
+      "bookPage": 73,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Jingle Bells",
+      "bookPage": 74,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Joy to the World",
+      "bookPage": 75,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Jolly Old Saint Nicholas",
+      "bookPage": 76,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "O Come, All Ye Faithful",
+      "bookPage": 77,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "O Holy Night",
+      "bookPage": 79,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "O Little Town of Bethlehem",
+      "bookPage": 81,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "O Tannenbaum",
+      "bookPage": 82,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Silent Night",
+      "bookPage": 83,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "The Twelve Days of Christmas",
+      "bookPage": 85,
+      "pageCount": 2,
+      "aliases": ["Twelve Days of Christmas, The"],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "We Three Kings",
+      "bookPage": 87,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "We Wish You a Merry Christmas",
+      "bookPage": 88,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "What Child is This?",
+      "bookPage": 89,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Eb"]
+    },
+    {
+      "title": "Angels We Have Heard On High",
+      "bookPage": 91,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Auld Lang Syne",
+      "bookPage": 92,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Away In a Manger",
+      "bookPage": 93,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Carol of the Bells",
+      "bookPage": 94,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Deck the Halls",
+      "bookPage": 95,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "God Rest Ye Merry Gentlemen",
+      "bookPage": 96,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Good King Wenceslas",
+      "bookPage": 97,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Go Tell it on the Mountain",
+      "bookPage": 98,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Hark! The Herald Angel Sings",
+      "bookPage": 99,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "The Holly and the Ivy",
+      "bookPage": 100,
+      "pageCount": 1,
+      "aliases": ["Holly and the Ivy, The"],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "It Came Upon a Midnight Clear",
+      "bookPage": 101,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Jingle Bells",
+      "bookPage": 102,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Joy to the World",
+      "bookPage": 103,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Jolly Old Saint Nicholas",
+      "bookPage": 104,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "O Come, All Ye Faithful",
+      "bookPage": 105,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "O Holy Night",
+      "bookPage": 107,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "O Little Town of Bethlehem",
+      "bookPage": 109,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "O Tannenbaum",
+      "bookPage": 110,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "Silent Night",
+      "bookPage": 111,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "The Twelve Days of Christmas",
+      "bookPage": 113,
+      "pageCount": 2,
+      "aliases": ["Twelve Days of Christmas, The"],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "We Three Kings",
+      "bookPage": 115,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "We Wish You a Merry Christmas",
+      "bookPage": 116,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    },
+    {
+      "title": "What Child is This?",
+      "bookPage": 117,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": ["Bass Clef"]
+    }
+  ]
+}

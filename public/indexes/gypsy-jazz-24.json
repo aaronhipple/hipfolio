@@ -1,0 +1,252 @@
+{
+  "bookId": "book:gypsy-jazz-24",
+  "title": "Django in June — 24 Gypsy Jazz Standards (2nd Ed)",
+  "indexVersion": 1,
+  "description": "24 Gypsy Jazz standards and core jam session repertoire from Django in June (2nd Edition)",
+  "igbBookCode": "2nd-edition-standard-24-gypsy-jazz-standards",
+  "entries": [
+    {
+      "title": "All of Me",
+      "bookPage": 4,
+      "pageCount": 1,
+      "composer": "Gerald Marks, Seymour Simons",
+      "key": "C",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Bossa Dorado (Dm)",
+      "bookPage": 5,
+      "pageCount": 1,
+      "composer": "Dorado Schmitt",
+      "key": "Dm",
+      "aliases": ["Bossa Dorado"],
+      "tags": ["bossa"]
+    },
+    {
+      "title": "Bossa Dorado (Em)",
+      "bookPage": 6,
+      "pageCount": 1,
+      "composer": "Dorado Schmitt",
+      "key": "Em",
+      "aliases": ["Bossa Dorado", "Bossa Dorado (Original Key)"],
+      "tags": ["bossa"]
+    },
+    {
+      "title": "Coquette",
+      "bookPage": 7,
+      "pageCount": 1,
+      "composer": "Johnny Green, Carmen Lombardo, Gus Kahn",
+      "key": "D",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Daphne",
+      "bookPage": 8,
+      "pageCount": 1,
+      "composer": "Django Reinhardt, Stéphane Grappelli",
+      "key": "D",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Dark Eyes",
+      "bookPage": 9,
+      "pageCount": 1,
+      "composer": "Traditional",
+      "key": "Dm",
+      "aliases": ["Les Yeux Noirs", "Dark Eyes (Les Yeux Noirs)"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Djangology",
+      "bookPage": 10,
+      "pageCount": 1,
+      "composer": "Django Reinhardt, Stéphane Grappelli",
+      "key": "G",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Douce Ambiance",
+      "bookPage": 11,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "Gm",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Honeysuckle Rose",
+      "bookPage": 12,
+      "pageCount": 1,
+      "composer": "Fats Waller, Andy Razaf",
+      "key": "F",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "I Can't Give You Anything But Love",
+      "bookPage": 13,
+      "pageCount": 1,
+      "composer": "Jimmy McHugh, Dorothy Fields",
+      "key": "G",
+      "aliases": ["I Can't Give You Anything but Love"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "I'll See You in My Dreams",
+      "bookPage": 14,
+      "pageCount": 1,
+      "composer": "Isham Jones, Gus Kahn",
+      "key": "F",
+      "aliases": ["I'll See You in my Dreams"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "It Had to Be You",
+      "bookPage": 15,
+      "pageCount": 1,
+      "composer": "Isham Jones, Gus Kahn",
+      "key": "G",
+      "aliases": ["It Had to be You"],
+      "tags": ["ballad", "swing"]
+    },
+    {
+      "title": "J'Attendrai",
+      "bookPage": 16,
+      "pageCount": 1,
+      "composer": "Dino Olivieri",
+      "key": "C",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Seul Ce Soir",
+      "bookPage": 17,
+      "pageCount": 1,
+      "composer": "Rose Noel, Jean Casanova, Paul Durand",
+      "key": "C",
+      "aliases": ["Je Suis Seul ce Soir", "(Je Suis) Seul Ce Soir"],
+      "tags": ["slow swing"]
+    },
+    {
+      "title": "Joseph Joseph (Modern Chart)",
+      "bookPage": 18,
+      "pageCount": 1,
+      "composer": "Sammy Steinberg, Nellie Casman",
+      "key": "Am",
+      "aliases": ["Joseph Joseph", "Yosl Yosl"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Joseph Joseph (Traditional Chart)",
+      "bookPage": 19,
+      "pageCount": 1,
+      "composer": "Sammy Steinberg, Nellie Casman",
+      "key": "Am",
+      "aliases": ["Joseph Joseph", "Yosl Yosl"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Lady Be Good",
+      "bookPage": 20,
+      "pageCount": 1,
+      "composer": "George Gershwin, Ira Gershwin",
+      "key": "G",
+      "aliases": ["Oh, Lady Be Good!"],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Manoir de Mes Rêves",
+      "bookPage": 21,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "D",
+      "aliases": ["Django's Castle"],
+      "tags": ["ballad"]
+    },
+    {
+      "title": "Minor Blues",
+      "bookPage": 22,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "Gm",
+      "aliases": ["Blues en Mineur"],
+      "tags": ["blues"]
+    },
+    {
+      "title": "Minor Blues (Simplified Melody)",
+      "bookPage": 23,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "Gm",
+      "aliases": ["Blues en Mineur"],
+      "tags": ["blues"]
+    },
+    {
+      "title": "Minor Swing",
+      "bookPage": 25,
+      "pageCount": 1,
+      "composer": "Django Reinhardt, Stéphane Grappelli",
+      "key": "Am",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Nuages",
+      "bookPage": 26,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "G",
+      "aliases": [],
+      "tags": ["ballad"]
+    },
+    {
+      "title": "Sweet Georgia Brown",
+      "bookPage": 27,
+      "pageCount": 1,
+      "composer": "Ben Bernie, Maceo Pinkard, Kenneth Casey",
+      "key": "G",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Swing 39",
+      "bookPage": 28,
+      "pageCount": 2,
+      "composer": "Django Reinhardt, Stéphane Grappelli",
+      "key": "G",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Swing 42",
+      "bookPage": 30,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "C",
+      "aliases": [],
+      "tags": ["swing"]
+    },
+    {
+      "title": "Troublant Bolero",
+      "bookPage": 31,
+      "pageCount": 1,
+      "composer": "Django Reinhardt",
+      "key": "E",
+      "aliases": [],
+      "tags": ["bolero"]
+    },
+    {
+      "title": "What Is This Thing Called Love",
+      "bookPage": 32,
+      "pageCount": 1,
+      "composer": "Cole Porter",
+      "key": "C",
+      "aliases": ["What is This Thing Called Love?"],
+      "tags": ["swing"]
+    }
+  ]
+}

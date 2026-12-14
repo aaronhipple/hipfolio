@@ -25,17 +25,51 @@ describe('BookManagerModal & Pilot Index', () => {
     vi.restoreAllMocks();
   });
 
-  describe('Pilot Index Schemas', () => {
-    it('manifest.json conforms to CuratedIndexManifestSchema and includes realxmasbk', () => {
+  describe('Curated Index Schemas & Manifest', () => {
+    it('manifest.json conforms to CuratedIndexManifestSchema and registers all curated books', () => {
       const raw = JSON.parse(fs.readFileSync('public/indexes/manifest.json', 'utf8'));
       const manifest = CuratedIndexManifestSchema.parse(raw);
       expect(manifest.schemaVersion).toBe(1);
-      const xmasItem = manifest.indexes.find((i) => i.bookId === 'book:realxmasbk');
-      expect(xmasItem).toBeDefined();
-      expect(xmasItem?.title).toBe('The Real Christmas Book');
-      expect(xmasItem?.filename).toBe('realxmasbk.json');
-      expect(xmasItem?.igbBookCode).toBe('realxmasbk');
-      expect(xmasItem?.entryCount).toBe(155);
+      expect(manifest.indexes.length).toBeGreaterThanOrEqual(6);
+
+      const requiredBookIds = [
+        'book:pd-jazz-standards-sample',
+        'book:realxmasbk',
+        'book:wgfakebk',
+        'book:braziljrbk',
+        'book:tpdxmasjfb',
+        'book:gypsy-jazz-24',
+      ];
+      for (const id of requiredBookIds) {
+        const item = manifest.indexes.find((i) => i.bookId === id);
+        expect(item, `manifest should contain index for ${id}`).toBeDefined();
+      }
+    });
+
+    it('all index files in manifest.json exist and conform to CuratedBookIndexFileSchema with sorted entries', () => {
+      const rawManifest = JSON.parse(fs.readFileSync('public/indexes/manifest.json', 'utf8'));
+      const manifest = CuratedIndexManifestSchema.parse(rawManifest);
+
+      for (const item of manifest.indexes) {
+        const filePath = `public/indexes/${item.filename}`;
+        expect(fs.existsSync(filePath), `file ${filePath} must exist`).toBe(true);
+
+        const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const indexFile = CuratedBookIndexFileSchema.parse(raw);
+        expect(indexFile.bookId).toBe(item.bookId);
+        expect(indexFile.title).toBe(item.title);
+        if (item.entryCount !== undefined) {
+          expect(indexFile.entries.length).toBe(item.entryCount);
+        }
+
+        // Verify all entries are sorted by bookPage and have positive pageCount
+        for (let i = 0; i < indexFile.entries.length - 1; i++) {
+          expect(indexFile.entries[i].bookPage).toBeLessThanOrEqual(
+            indexFile.entries[i + 1].bookPage,
+          );
+          expect(indexFile.entries[i].pageCount).toBeGreaterThanOrEqual(1);
+        }
+      }
     });
 
     it('realxmasbk.json conforms to CuratedBookIndexFileSchema with 155 sorted entries', () => {
@@ -45,15 +79,58 @@ describe('BookManagerModal & Pilot Index', () => {
       expect(indexFile.title).toBe('The Real Christmas Book');
       expect(indexFile.igbBookCode).toBe('realxmasbk');
       expect(indexFile.entries).toHaveLength(155);
-
-      // Verify sorted by bookPage
-      for (let i = 0; i < indexFile.entries.length - 1; i++) {
-        expect(indexFile.entries[i].bookPage).toBeLessThanOrEqual(
-          indexFile.entries[i + 1].bookPage,
-        );
-      }
       expect(indexFile.entries[0].bookPage).toBe(1);
       expect(indexFile.entries[indexFile.entries.length - 1].bookPage).toBe(216);
+    });
+
+    it('wgfakebk.json conforms to CuratedBookIndexFileSchema with exact 1-indexed PDF page numbers', () => {
+      const raw = JSON.parse(fs.readFileSync('public/indexes/wgfakebk.json', 'utf8'));
+      const indexFile = CuratedBookIndexFileSchema.parse(raw);
+      expect(indexFile.bookId).toBe('book:wgfakebk');
+      expect(indexFile.title).toBe("The World's Greatest Fake Book");
+      expect(indexFile.igbBookCode).toBe('wgfakebk');
+      expect(indexFile.entries).toHaveLength(207);
+      expect(indexFile.entries[0].title).toBe('After The Love Has Gone');
+      expect(indexFile.entries[0].bookPage).toBe(15); // printed 1 + 14 = 15
+      expect(indexFile.entries[0].composer).toBe('J. Graydon');
+    });
+
+    it('braziljrbk.json conforms to CuratedBookIndexFileSchema with exact 1-indexed PDF page numbers', () => {
+      const raw = JSON.parse(fs.readFileSync('public/indexes/braziljrbk.json', 'utf8'));
+      const indexFile = CuratedBookIndexFileSchema.parse(raw);
+      expect(indexFile.bookId).toBe('book:braziljrbk');
+      expect(indexFile.title).toBe('Brazilian Jazz Real Book');
+      expect(indexFile.igbBookCode).toBe('braziljrbk');
+      expect(indexFile.entries).toHaveLength(167);
+      expect(indexFile.entries[0].title).toBe('Ah! Se Eu Pudesse');
+      expect(indexFile.entries[0].bookPage).toBe(15); // printed 1 + 14 = 15
+      expect(indexFile.entries[0].composer).toBe('Roberto Menescal & Ronaldo Bôscoli');
+    });
+
+    it('tpdxmasjfb.json conforms to CuratedBookIndexFileSchema with exact 1-indexed PDF page numbers', () => {
+      const raw = JSON.parse(fs.readFileSync('public/indexes/tpdxmasjfb.json', 'utf8'));
+      const indexFile = CuratedBookIndexFileSchema.parse(raw);
+      expect(indexFile.bookId).toBe('book:tpdxmasjfb');
+      expect(indexFile.title).toBe('The Public Domain Christmas Jazz Fake Book');
+      expect(indexFile.igbBookCode).toBe('tpdxmasjfb');
+      expect(indexFile.entries).toHaveLength(92);
+      expect(indexFile.entries[0].title).toBe('Angels We Have Heard On High');
+      expect(indexFile.entries[0].bookPage).toBe(7); // printed 1 + 6 = 7
+    });
+
+    it('gypsy-jazz-24.json conforms to CuratedBookIndexFileSchema with exact 1-indexed PDF page numbers', () => {
+      const raw = JSON.parse(fs.readFileSync('public/indexes/gypsy-jazz-24.json', 'utf8'));
+      const indexFile = CuratedBookIndexFileSchema.parse(raw);
+      expect(indexFile.bookId).toBe('book:gypsy-jazz-24');
+      expect(indexFile.title).toBe('Django in June — 24 Gypsy Jazz Standards (2nd Ed)');
+      expect(indexFile.igbBookCode).toBe('2nd-edition-standard-24-gypsy-jazz-standards');
+      expect(indexFile.entries).toHaveLength(27);
+      expect(indexFile.entries[0].title).toBe('All of Me');
+      expect(indexFile.entries[0].bookPage).toBe(4);
+      expect(indexFile.entries[indexFile.entries.length - 1].title).toBe(
+        'What Is This Thing Called Love',
+      );
+      expect(indexFile.entries[indexFile.entries.length - 1].bookPage).toBe(32);
     });
   });
 

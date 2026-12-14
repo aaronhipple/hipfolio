@@ -17,6 +17,42 @@
       "description": "155 holiday songs, carols, and jazz arrangements from The Real Christmas Book",
       "entryCount": 155,
       "igbBookCode": "realxmasbk"
+    },
+    {
+      "bookId": "book:wgfakebk",
+      "title": "The World's Greatest Fake Book",
+      "filename": "wgfakebk.json",
+      "indexVersion": 1,
+      "description": "207 jazz tunes and compositions from The World's Greatest Fake Book (Sher Music Co.)",
+      "entryCount": 207,
+      "igbBookCode": "wgfakebk"
+    },
+    {
+      "bookId": "book:braziljrbk",
+      "title": "Brazilian Jazz Real Book",
+      "filename": "braziljrbk.json",
+      "indexVersion": 1,
+      "description": "167 Brazilian jazz, bossa nova, and samba lead sheets",
+      "entryCount": 167,
+      "igbBookCode": "braziljrbk"
+    },
+    {
+      "bookId": "book:tpdxmasjfb",
+      "title": "The Public Domain Christmas Jazz Fake Book",
+      "filename": "tpdxmasjfb.json",
+      "indexVersion": 1,
+      "description": "23 classic public-domain Christmas jazz charts arranged for C, Bb, Eb, and Bass Clef instruments (92 charts total)",
+      "entryCount": 92,
+      "igbBookCode": "tpdxmasjfb"
+    },
+    {
+      "bookId": "book:gypsy-jazz-24",
+      "title": "Django in June — 24 Gypsy Jazz Standards (2nd Ed)",
+      "filename": "gypsy-jazz-24.json",
+      "indexVersion": 1,
+      "description": "24 Gypsy Jazz standards and core jam session repertoire from Django in June (2nd Edition)",
+      "entryCount": 27,
+      "igbBookCode": "2nd-edition-standard-24-gypsy-jazz-standards"
     }
   ]
 }
