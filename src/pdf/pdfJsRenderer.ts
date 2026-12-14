@@ -1,4 +1,9 @@
-import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
+import {
+  GlobalWorkerOptions,
+  getDocument,
+  PDFDataRangeTransport,
+  type PDFDocumentProxy,
+} from 'pdfjs-dist';
 import type {
   PdfDocumentHandle,
   PdfOutlineItem,
@@ -202,6 +207,37 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
   }
 }
 
+class BlobRangeTransport extends PDFDataRangeTransport {
+  private blob: Blob;
+  private isAborted = false;
+
+  constructor(blob: Blob) {
+    super(blob.size, null);
+    this.blob = blob;
+  }
+
+  override requestDataRange(begin: number, end: number): void {
+    if (this.isAborted) {
+      return;
+    }
+    this.blob
+      .slice(begin, end)
+      .arrayBuffer()
+      .then((buf) => {
+        if (!this.isAborted) {
+          this.onDataRange(begin, new Uint8Array(buf));
+        }
+      })
+      .catch(() => {
+        // Guard if transport was aborted/destroyed
+      });
+  }
+
+  override abort(): void {
+    this.isAborted = true;
+  }
+}
+
 export class PdfJsRenderer implements PdfRenderer {
   readonly name = 'pdfjs';
 
@@ -213,6 +249,25 @@ export class PdfJsRenderer implements PdfRenderer {
       const doc = await loadingTask.promise;
       return new PdfJsDocumentHandle(doc);
     } catch (err) {
+      await loadingTask.destroy().catch(() => {});
+      throw err;
+    }
+  }
+
+  async openBlob(blob: Blob): Promise<PdfDocumentHandle> {
+    const transport = new BlobRangeTransport(blob);
+    const loadingTask = getDocument({
+      range: transport,
+      length: blob.size,
+      disableAutoFetch: true,
+      disableStream: false,
+    } as Parameters<typeof getDocument>[0] & { length?: number });
+
+    try {
+      const doc = await loadingTask.promise;
+      return new PdfJsDocumentHandle(doc);
+    } catch (err) {
+      transport.abort();
       await loadingTask.destroy().catch(() => {});
       throw err;
     }

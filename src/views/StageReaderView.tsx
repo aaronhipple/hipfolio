@@ -743,8 +743,10 @@ export function StageReaderView(): JSX.Element {
             }
           });
 
-          const handle = await sharedDocCache.getOrOpen(currentPdfFile.id, () =>
-            blobStore.get(currentPdfFile.id),
+          const handle = await sharedDocCache.getOrOpenBlob(
+            currentPdfFile.id,
+            () => blobStore.getBlob(currentPdfFile.id),
+            () => blobStore.get(currentPdfFile.id),
           );
           if (!isEffectActive || signal.aborted) return;
 
@@ -903,8 +905,10 @@ export function StageReaderView(): JSX.Element {
         }
 
         // Open or reuse PDF Document Handle via sharedDocCache
-        const handle = await sharedDocCache.getOrOpen(currentPdfFile.id, () =>
-          blobStore.get(currentPdfFile.id),
+        const handle = await sharedDocCache.getOrOpenBlob(
+          currentPdfFile.id,
+          () => blobStore.getBlob(currentPdfFile.id),
+          () => blobStore.get(currentPdfFile.id),
         );
         if (!isEffectActive || signal.aborted) return;
 

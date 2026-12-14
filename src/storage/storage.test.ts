@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PdfFileSchema, ProjectSchema } from '../model/schemas';
-import { AutoBlobStore, IdbBlobStore } from './blobStore';
+import { AutoBlobStore, IdbBlobStore, OpfsBlobStore } from './blobStore';
 import {
   createDb,
   type HipFolioDb,
@@ -148,6 +148,25 @@ describe('storage & database', () => {
       expect(await blobStore.get(hash)).toBeNull();
     });
 
+    it('performs putBlob and getBlob operations correctly', async () => {
+      const hash = 'blobhash123';
+      const bytes = new Uint8Array([11, 22, 33, 44]);
+      const blob = new Blob([bytes]);
+
+      expect(await blobStore.getBlob(hash)).toBeNull();
+
+      await blobStore.putBlob(hash, blob);
+      expect(await blobStore.has(hash)).toBe(true);
+
+      const retrievedBlob = await blobStore.getBlob(hash);
+      expect(retrievedBlob).not.toBeNull();
+      expect(retrievedBlob).toBeInstanceOf(Blob);
+      expect(retrievedBlob?.size).toBe(4);
+
+      const buffer = await retrievedBlob?.arrayBuffer();
+      expect(new Uint8Array(buffer ?? new ArrayBuffer(0))).toEqual(bytes);
+    });
+
     it('AutoBlobStore falls back to IdbBlobStore when item exists in IDB', async () => {
       const idbStore = new IdbBlobStore(testDb);
       const hash = 'fallbackhash';
@@ -157,6 +176,132 @@ describe('storage & database', () => {
       const autoStore = new AutoBlobStore(testDb);
       expect(await autoStore.has(hash)).toBe(true);
       expect(await autoStore.get(hash)).toEqual(bytes);
+
+      const retrievedBlob = await autoStore.getBlob(hash);
+      expect(retrievedBlob).not.toBeNull();
+      const arrayBuffer = (await retrievedBlob?.arrayBuffer()) ?? new ArrayBuffer(0);
+      expect(new Uint8Array(arrayBuffer)).toEqual(bytes);
+    });
+
+    it('AutoBlobStore delegates putBlob and getBlob correctly', async () => {
+      const autoStore = new AutoBlobStore(testDb);
+      const hash = 'autoblob123';
+      const bytes = new Uint8Array([5, 6, 7, 8]);
+      const blob = new Blob([bytes]);
+
+      await autoStore.putBlob(hash, blob);
+      expect(await autoStore.has(hash)).toBe(true);
+
+      const retrievedBlob = await autoStore.getBlob(hash);
+      expect(retrievedBlob).not.toBeNull();
+      const arrayBuffer = (await retrievedBlob?.arrayBuffer()) ?? new ArrayBuffer(0);
+      expect(new Uint8Array(arrayBuffer)).toEqual(bytes);
+    });
+  });
+
+  describe('OpfsBlobStore', () => {
+    it('handles getBlob returning null when file is missing or 0 bytes', async () => {
+      const files = new Map<string, File>();
+      const mockDir = {
+        async getDirectoryHandle() {
+          return mockDir;
+        },
+        async getFileHandle(name: string) {
+          const file = files.get(name);
+          if (!file) {
+            throw new Error('Not found');
+          }
+          return {
+            async getFile() {
+              return file;
+            },
+          };
+        },
+      };
+
+      const originalStorage = navigator.storage;
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          getDirectory: async () => mockDir,
+        },
+        configurable: true,
+      });
+
+      try {
+        const opfsStore = new OpfsBlobStore();
+        expect(await opfsStore.getBlob('non-existent')).toBeNull();
+
+        // 0-byte file
+        files.set('empty', new File([], 'empty'));
+        expect(await opfsStore.getBlob('empty')).toBeNull();
+
+        // Non-empty file
+        const normalFile = new File(['hello opfs'], 'normal');
+        files.set('normal', normalFile);
+        const retrieved = await opfsStore.getBlob('normal');
+        expect(retrieved).not.toBeNull();
+        expect(retrieved?.size).toBe(normalFile.size);
+      } finally {
+        Object.defineProperty(navigator, 'storage', {
+          value: originalStorage,
+          configurable: true,
+        });
+      }
+    });
+
+    it('streams via putBlob and cleans up on stream error so 0-byte ghost files do not remain', async () => {
+      const removedEntries: string[] = [];
+      let abortCalled = false;
+
+      const mockWritable = new WritableStream({
+        abort() {
+          abortCalled = true;
+        },
+      });
+
+      const mockDir = {
+        async getDirectoryHandle() {
+          return mockDir;
+        },
+        async getFileHandle() {
+          return {
+            createWritable: async () => mockWritable,
+          };
+        },
+        async removeEntry(name: string) {
+          removedEntries.push(name);
+        },
+      };
+
+      const originalStorage = navigator.storage;
+      Object.defineProperty(navigator, 'storage', {
+        value: {
+          getDirectory: async () => mockDir,
+        },
+        configurable: true,
+      });
+
+      try {
+        const opfsStore = new OpfsBlobStore();
+        // A blob stream that throws an error mid-stream
+        const failingStream = new ReadableStream({
+          start(controller) {
+            controller.error(new Error('Stream failure'));
+          },
+        });
+        const faultyBlob = {
+          stream: () => failingStream,
+        } as unknown as Blob;
+
+        await expect(opfsStore.putBlob('ghost-hash', faultyBlob)).rejects.toThrow('Stream failure');
+        expect(abortCalled).toBe(true);
+        expect(removedEntries).toContain('ghost-hash');
+      } finally {
+        Object.defineProperty(navigator, 'storage', {
+          value: originalStorage,
+          configurable: true,
+        });
+      }
     });
   });
 

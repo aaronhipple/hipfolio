@@ -2,7 +2,9 @@ import { db as defaultDb, type HipFolioDb } from './db';
 
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array): Promise<void>;
+  putBlob(hash: string, blob: Blob): Promise<void>;
   get(hash: string): Promise<Uint8Array | null>;
+  getBlob(hash: string): Promise<Blob | null>;
   has(hash: string): Promise<boolean>;
   delete(hash: string): Promise<void>;
   listHashes(): Promise<string[]>;
@@ -76,6 +78,29 @@ export class OpfsBlobStore implements BlobStore {
     }
   }
 
+  async putBlob(hash: string, blob: Blob): Promise<void> {
+    const dir = await this.getBlobsDir();
+    const fileHandle = await dir.getFileHandle(hash, { create: true });
+    if (typeof fileHandle.createWritable !== 'function') {
+      await dir.removeEntry(hash).catch(() => {});
+      throw new Error('FileSystemFileHandle.createWritable is not supported');
+    }
+    let writable: FileSystemWritableFileStream;
+    try {
+      writable = await fileHandle.createWritable();
+    } catch (err) {
+      await dir.removeEntry(hash).catch(() => {});
+      throw err;
+    }
+    try {
+      await blob.stream().pipeTo(writable);
+    } catch (err) {
+      await writable.abort().catch(() => {});
+      await dir.removeEntry(hash).catch(() => {});
+      throw err;
+    }
+  }
+
   async get(hash: string): Promise<Uint8Array | null> {
     try {
       const dir = await this.getBlobsDir();
@@ -86,6 +111,20 @@ export class OpfsBlobStore implements BlobStore {
       }
       const buffer = await file.arrayBuffer();
       return new Uint8Array(buffer);
+    } catch {
+      return null;
+    }
+  }
+
+  async getBlob(hash: string): Promise<Blob | null> {
+    try {
+      const dir = await this.getBlobsDir();
+      const fileHandle = await dir.getFileHandle(hash);
+      const file = await fileHandle.getFile();
+      if (file.size === 0) {
+        return null;
+      }
+      return file;
     } catch {
       return null;
     }
@@ -133,6 +172,11 @@ export class IdbBlobStore implements BlobStore {
     await this.db.blobs.put({ hash, bytes });
   }
 
+  async putBlob(hash: string, blob: Blob): Promise<void> {
+    const buffer = await blob.arrayBuffer();
+    await this.put(hash, new Uint8Array(buffer));
+  }
+
   async get(hash: string): Promise<Uint8Array | null> {
     const record = await this.db.blobs.get(hash);
     if (!record) {
@@ -142,6 +186,14 @@ export class IdbBlobStore implements BlobStore {
       return record.bytes;
     }
     return new Uint8Array(record.bytes);
+  }
+
+  async getBlob(hash: string): Promise<Blob | null> {
+    const bytes = await this.get(hash);
+    if (!bytes) {
+      return null;
+    }
+    return new Blob([bytes as BlobPart]);
   }
 
   async has(hash: string): Promise<boolean> {
@@ -189,6 +241,13 @@ export class AutoBlobStore implements BlobStore {
     return this.idbStore.put(hash, bytes);
   }
 
+  async putBlob(hash: string, blob: Blob): Promise<void> {
+    if (await this.isOpfs()) {
+      return this.getOpfs().putBlob(hash, blob);
+    }
+    return this.idbStore.putBlob(hash, blob);
+  }
+
   async get(hash: string): Promise<Uint8Array | null> {
     if (await this.isOpfs()) {
       const result = await this.getOpfs().get(hash);
@@ -198,6 +257,17 @@ export class AutoBlobStore implements BlobStore {
       return this.idbStore.get(hash);
     }
     return this.idbStore.get(hash);
+  }
+
+  async getBlob(hash: string): Promise<Blob | null> {
+    if (await this.isOpfs()) {
+      const result = await this.getOpfs().getBlob(hash);
+      if (result !== null) {
+        return result;
+      }
+      return this.idbStore.getBlob(hash);
+    }
+    return this.idbStore.getBlob(hash);
   }
 
   async has(hash: string): Promise<boolean> {

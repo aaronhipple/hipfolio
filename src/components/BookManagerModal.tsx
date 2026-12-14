@@ -1,4 +1,4 @@
-import type { TargetedEvent } from 'preact';
+import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { CuratedIndexManifest, InstrumentTransposition } from '../model/types';
 import {
@@ -8,6 +8,7 @@ import {
   linkPdfToBook,
 } from '../services/bookIndexService';
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
+import { db } from '../storage/db';
 import styles from './BookManagerModal.module.css';
 
 export interface BookManagerModalProps {
@@ -42,7 +43,15 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   const [linkingBookId, setLinkingBookId] = useState<string | null>(null);
   const [bookLinkFeedback, setBookLinkFeedback] = useState<Record<string, string>>({});
 
+  // Auto-Match state
+  const [isAutoMatching, setIsAutoMatching] = useState(false);
+  const [isDraggingAutoMatch, setIsDraggingAutoMatch] = useState(false);
+  const [autoMatchSummaries, setAutoMatchSummaries] = useState<
+    Array<{ status: 'success' | 'warning' | 'error'; message: string }>
+  >([]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoMatchInputRef = useRef<HTMLInputElement>(null);
 
   const loadManifest = useCallback(async () => {
     setManifestLoading(true);
@@ -73,8 +82,99 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
       setInstallingId(null);
       setLinkingBookId(null);
       setTargetBookIdForFile(null);
+      setAutoMatchSummaries([]);
+      setIsDraggingAutoMatch(false);
     }
   }, [open]);
+
+  const handleAutoMatchFiles = async (fileList: File[]) => {
+    const pdfs = fileList.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+    if (pdfs.length === 0) return;
+
+    setIsAutoMatching(true);
+    const newSummaries: Array<{ status: 'success' | 'warning' | 'error'; message: string }> = [];
+
+    let currentManifest = manifest;
+
+    for (const file of pdfs) {
+      try {
+        const stem = file.name
+          .replace(/\.pdf$/i, '')
+          .trim()
+          .toLowerCase();
+        const buffer = await file.arrayBuffer();
+        const pdfBytes = new Uint8Array(buffer);
+
+        // 1. Check existing booksSignal.value by book.igbBookCode
+        let matchedBook = booksSignal.value.find(
+          (b) =>
+            (b.igbBookCode && b.igbBookCode.trim().toLowerCase() === stem) ||
+            b.id.toLowerCase() === `book:${stem}` ||
+            b.id.toLowerCase() === stem,
+        );
+
+        // 2. If not found, match against available curated indexes from manifest
+        if (!matchedBook) {
+          if (!currentManifest) {
+            try {
+              currentManifest = await fetchCuratedIndexManifest();
+              setManifest(currentManifest);
+            } catch (err) {
+              console.error('Failed to fetch manifest for automatch:', err);
+            }
+          }
+
+          const manifestMatch = currentManifest?.indexes.find(
+            (idx) =>
+              (idx.igbBookCode && idx.igbBookCode.trim().toLowerCase() === stem) ||
+              idx.bookId.toLowerCase() === `book:${stem}` ||
+              idx.bookId.toLowerCase() === stem ||
+              idx.filename
+                .replace(/\.json$/i, '')
+                .trim()
+                .toLowerCase() === stem,
+          );
+
+          if (manifestMatch) {
+            const indexFile = await fetchCuratedBookIndexFile(manifestMatch.filename);
+            const installResult = await installOrUpdateCuratedIndex(indexFile);
+            matchedBook = installResult.book;
+          }
+        }
+
+        if (matchedBook) {
+          await linkPdfToBook({
+            bookId: matchedBook.id,
+            pdfBytes,
+            pdfFilename: file.name,
+            writtenFor: 'C',
+            replaceExistingForInstrument: true,
+          });
+
+          const totalCharts = await db.charts.where('bookId').equals(matchedBook.id).count();
+
+          newSummaries.push({
+            status: 'success',
+            message: `Matched & linked \`${file.name}\` → ${matchedBook.title} (${totalCharts} charts)`,
+          });
+        } else {
+          newSummaries.push({
+            status: 'warning',
+            message: `No pre-built index found for \`${file.name}\` — use CSV or PDF Bookmarks in Import`,
+          });
+        }
+      } catch (err) {
+        console.error(`Auto-match error for ${file.name}:`, err);
+        newSummaries.push({
+          status: 'error',
+          message: `Error matching ${file.name}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        });
+      }
+    }
+
+    setAutoMatchSummaries(newSummaries);
+    setIsAutoMatching(false);
+  };
 
   const handleInstallIndex = async (item: CuratedIndexManifest['indexes'][number]) => {
     setInstallingId(item.bookId);
@@ -197,131 +297,214 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
         </nav>
 
         <div className={styles.body}>
-          {activeTab === 'my-books' &&
-            (books.length === 0 ? (
-              <div className={styles.emptyState}>
-                <div className={styles.emptyIcon}>📖</div>
-                <h3 className={styles.emptyTitle}>No Fakebooks in Library</h3>
-                <p className={styles.emptyHint}>
-                  Install a curated index from the <strong>Shared Indexes</strong> tab, or import an
-                  index CSV or PDF with bookmarks from the library.
-                </p>
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  style={{ minHeight: '52px' }}
-                  onClick={() => setActiveTab('shared-indexes')}
-                >
-                  Browse Shared Indexes
-                </button>
-              </div>
-            ) : (
-              <div className={styles.bookList}>
-                {books.map((book) => {
-                  const bookCharts = charts.filter((c) => c.bookId === book.id);
-                  const bookPdfs = pdfFiles.filter((p) => p.bookId === book.id);
-                  const currentWrittenFor = selectedTranspositions[book.id] ?? 'C';
-                  const isLinking = linkingBookId === book.id;
-
-                  return (
-                    <div key={book.id} className={styles.bookCard}>
-                      <div className={styles.bookCardHeader}>
-                        <div className={styles.bookTitleGroup}>
-                          <h3 className={styles.bookTitle}>{book.title}</h3>
-                          {book.igbBookCode && (
-                            <span className={`${styles.badge} ${styles.badgeCode}`}>
-                              [{book.igbBookCode}]
-                            </span>
-                          )}
-                          {book.indexVersion && (
-                            <span className={`${styles.badge} ${styles.badgeVersion}`}>
-                              v{book.indexVersion}
-                            </span>
-                          )}
-                        </div>
-                        <div className={styles.bookStats}>
-                          <strong>{bookCharts.length}</strong> indexed charts
-                        </div>
-                      </div>
-
-                      <div className={styles.scansSection}>
-                        <div className={styles.scansLabel}>Linked Physical PDF Scans</div>
-                        <div className={styles.scansGrid}>
-                          {TRANSPOSITIONS.map((inst) => {
-                            const linked = bookPdfs.find((p) => p.writtenFor === inst);
-                            return (
-                              <div
-                                key={inst}
-                                className={`${styles.scanItem} ${linked ? styles.scanItemLinked : ''}`}
-                              >
-                                <div className={styles.scanInst}>
-                                  {inst} ({TRANSPOSITION_LABELS[inst].split(' ')[0]})
-                                </div>
-                                <div className={styles.scanFile}>
-                                  {linked
-                                    ? `${linked.filename} (${linked.pageCount} pgs)`
-                                    : 'Not linked'}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className={styles.linkForm}>
-                        <p className={styles.linkExplainer}>
-                          💡 Linking or upgrading a physical scan preserves all existing chart IDs,
-                          setlists, and stage annotations intact.
-                        </p>
-
-                        <div className={styles.linkControlsRow}>
-                          <select
-                            className={styles.select}
-                            value={currentWrittenFor}
-                            aria-label={`Transposition for ${book.title}`}
-                            onChange={(e) =>
-                              setSelectedTranspositions((prev) => ({
-                                ...prev,
-                                [book.id]: e.currentTarget.value as InstrumentTransposition,
-                              }))
-                            }
-                          >
-                            {TRANSPOSITIONS.map((inst) => (
-                              <option key={inst} value={inst}>
-                                {TRANSPOSITION_LABELS[inst]}
-                              </option>
-                            ))}
-                          </select>
-
-                          <button
-                            type="button"
-                            className={styles.secondaryButton}
-                            style={{ minHeight: '52px' }}
-                            onClick={() => handleTriggerFileInput(book.id)}
-                            disabled={isLinking}
-                          >
-                            {isLinking ? <span className={styles.spinner} /> : null}
-                            Link / Upgrade PDF
-                          </button>
-                        </div>
-
-                        {bookLinkFeedback[book.id] && (
-                          <div
-                            className={
-                              bookLinkFeedback[book.id].startsWith('✓')
-                                ? styles.feedbackSuccess
-                                : styles.feedbackError
-                            }
-                          >
-                            {bookLinkFeedback[book.id]}
-                          </div>
-                        )}
-                      </div>
+          {activeTab === 'my-books' && (
+            <>
+              <div
+                className={`${styles.autoMatchDropzone} ${isDraggingAutoMatch ? styles.autoMatchDropzoneActive : ''}`}
+                onDragOver={(e: TargetedDragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAutoMatch(true);
+                }}
+                onDragLeave={(e: TargetedDragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAutoMatch(false);
+                }}
+                onDrop={(e: TargetedDragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingAutoMatch(false);
+                  if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                    handleAutoMatchFiles(Array.from<File>(e.dataTransfer.files));
+                  }
+                }}
+              >
+                <input
+                  ref={autoMatchInputRef}
+                  type="file"
+                  accept=".pdf"
+                  multiple
+                  data-testid="book-automatch-input"
+                  className={styles.fileInput}
+                  onChange={(e) => {
+                    const files = e.currentTarget.files
+                      ? Array.from<File>(e.currentTarget.files)
+                      : [];
+                    if (files.length > 0) {
+                      handleAutoMatchFiles(files);
+                    }
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <div className={styles.autoMatchDropzoneContent}>
+                  <div className={styles.autoMatchIcon}>📚</div>
+                  <div className={styles.autoMatchTextGroup}>
+                    <div className={styles.autoMatchTitle}>Auto-Match Fakebook PDFs</div>
+                    <div className={styles.autoMatchHint}>
+                      Drop PDF scans here or pick files to automatically detect book codes and
+                      attach indexes
                     </div>
-                  );
-                })}
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.primaryButton}
+                    style={{ minHeight: '52px' }}
+                    onClick={() => autoMatchInputRef.current?.click()}
+                    disabled={isAutoMatching}
+                  >
+                    {isAutoMatching ? <span className={styles.spinner} /> : null}
+                    Drop / Pick Fakebook PDFs (Auto-Match)
+                  </button>
+                </div>
               </div>
-            ))}
+
+              {autoMatchSummaries.length > 0 && (
+                <div className={styles.autoMatchResults} data-testid="book-automatch-results">
+                  {autoMatchSummaries.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className={
+                        item.status === 'success'
+                          ? styles.feedbackSuccess
+                          : item.status === 'warning'
+                            ? styles.feedbackWarning
+                            : styles.feedbackError
+                      }
+                    >
+                      {item.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {books.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <div className={styles.emptyIcon}>📖</div>
+                  <h3 className={styles.emptyTitle}>No Fakebooks in Library</h3>
+                  <p className={styles.emptyHint}>
+                    Install a curated index from the <strong>Shared Indexes</strong> tab, drop a
+                    known PDF scan above to auto-match, or import an index CSV or PDF with bookmarks
+                    from the library.
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    style={{ minHeight: '52px' }}
+                    onClick={() => setActiveTab('shared-indexes')}
+                  >
+                    Browse Shared Indexes
+                  </button>
+                </div>
+              ) : (
+                <div className={styles.bookList}>
+                  {books.map((book) => {
+                    const bookCharts = charts.filter((c) => c.bookId === book.id);
+                    const bookPdfs = pdfFiles.filter((p) => p.bookId === book.id);
+                    const currentWrittenFor = selectedTranspositions[book.id] ?? 'C';
+                    const isLinking = linkingBookId === book.id;
+
+                    return (
+                      <div key={book.id} className={styles.bookCard}>
+                        <div className={styles.bookCardHeader}>
+                          <div className={styles.bookTitleGroup}>
+                            <h3 className={styles.bookTitle}>{book.title}</h3>
+                            {book.igbBookCode && (
+                              <span className={`${styles.badge} ${styles.badgeCode}`}>
+                                [{book.igbBookCode}]
+                              </span>
+                            )}
+                            {book.indexVersion && (
+                              <span className={`${styles.badge} ${styles.badgeVersion}`}>
+                                v{book.indexVersion}
+                              </span>
+                            )}
+                          </div>
+                          <div className={styles.bookStats}>
+                            <strong>{bookCharts.length}</strong> indexed charts
+                          </div>
+                        </div>
+
+                        <div className={styles.scansSection}>
+                          <div className={styles.scansLabel}>Linked Physical PDF Scans</div>
+                          <div className={styles.scansGrid}>
+                            {TRANSPOSITIONS.map((inst) => {
+                              const linked = bookPdfs.find((p) => p.writtenFor === inst);
+                              return (
+                                <div
+                                  key={inst}
+                                  className={`${styles.scanItem} ${linked ? styles.scanItemLinked : ''}`}
+                                >
+                                  <div className={styles.scanInst}>
+                                    {inst} ({TRANSPOSITION_LABELS[inst].split(' ')[0]})
+                                  </div>
+                                  <div className={styles.scanFile}>
+                                    {linked
+                                      ? `${linked.filename} (${linked.pageCount} pgs)`
+                                      : 'Not linked'}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className={styles.linkForm}>
+                          <p className={styles.linkExplainer}>
+                            💡 Linking or upgrading a physical scan preserves all existing chart
+                            IDs, setlists, and stage annotations intact.
+                          </p>
+
+                          <div className={styles.linkControlsRow}>
+                            <select
+                              className={styles.select}
+                              value={currentWrittenFor}
+                              aria-label={`Transposition for ${book.title}`}
+                              onChange={(e) =>
+                                setSelectedTranspositions((prev) => ({
+                                  ...prev,
+                                  [book.id]: e.currentTarget.value as InstrumentTransposition,
+                                }))
+                              }
+                            >
+                              {TRANSPOSITIONS.map((inst) => (
+                                <option key={inst} value={inst}>
+                                  {TRANSPOSITION_LABELS[inst]}
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              className={styles.secondaryButton}
+                              style={{ minHeight: '52px' }}
+                              onClick={() => handleTriggerFileInput(book.id)}
+                              disabled={isLinking}
+                            >
+                              {isLinking ? <span className={styles.spinner} /> : null}
+                              Link / Upgrade PDF
+                            </button>
+                          </div>
+
+                          {bookLinkFeedback[book.id] && (
+                            <div
+                              className={
+                                bookLinkFeedback[book.id].startsWith('✓')
+                                  ? styles.feedbackSuccess
+                                  : styles.feedbackError
+                              }
+                            >
+                              {bookLinkFeedback[book.id]}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
 
           {activeTab === 'shared-indexes' && (
             <>

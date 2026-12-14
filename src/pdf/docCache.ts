@@ -39,7 +39,7 @@ export class DocHandleCache {
 
   async getOrOpen(
     pdfId: string,
-    loadBytes: () => Promise<Uint8Array | null | undefined>,
+    loadBytesOrBlob: () => Promise<Blob | Uint8Array | null | undefined>,
   ): Promise<PdfDocumentHandle> {
     const cached = this.get(pdfId);
     if (cached) {
@@ -53,11 +53,24 @@ export class DocHandleCache {
 
     const openPromise = (async () => {
       try {
-        const bytes = await loadBytes();
-        if (!bytes) {
+        const data = await loadBytesOrBlob();
+        if (!data) {
           throw new Error(`PDF scan file not found in storage: ${pdfId}`);
         }
-        const handle = await this.renderer.openDocument(bytes);
+        let handle: PdfDocumentHandle;
+        if (data instanceof Blob && typeof this.renderer.openBlob === 'function') {
+          try {
+            handle = await this.renderer.openBlob(data);
+          } catch {
+            const buffer = await data.arrayBuffer();
+            handle = await this.renderer.openDocument(new Uint8Array(buffer));
+          }
+        } else if (data instanceof Blob) {
+          const buffer = await data.arrayBuffer();
+          handle = await this.renderer.openDocument(new Uint8Array(buffer));
+        } else {
+          handle = await this.renderer.openDocument(data);
+        }
         this.set(pdfId, handle);
         return handle;
       } finally {
@@ -67,6 +80,23 @@ export class DocHandleCache {
 
     this.inFlight.set(pdfId, openPromise);
     return openPromise;
+  }
+
+  async getOrOpenBlob(
+    pdfId: string,
+    loadBlob: () => Promise<Blob | null | undefined>,
+    fallbackLoadBytes?: () => Promise<Uint8Array | null | undefined>,
+  ): Promise<PdfDocumentHandle> {
+    return this.getOrOpen(pdfId, async () => {
+      const blob = await loadBlob();
+      if (blob) {
+        return blob;
+      }
+      if (fallbackLoadBytes) {
+        return fallbackLoadBytes();
+      }
+      return null;
+    });
   }
 
   set(pdfId: string, handle: PdfDocumentHandle): void {

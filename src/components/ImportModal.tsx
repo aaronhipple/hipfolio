@@ -373,7 +373,6 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
         pdfBytes: singlePdf.bytes,
         pdfFilename: singlePdf.name,
         writtenFor: 'C',
-        projectId: targetProjectId || undefined,
       });
       setOutlineResult(res);
     } catch (err) {
@@ -399,7 +398,6 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           ? { name: csvCompanionPdf.name, bytes: csvCompanionPdf.bytes }
           : undefined,
         writtenFor: csvWrittenFor,
-        projectId: targetProjectId || undefined,
       });
       setCsvResult(res);
     } catch (err) {
@@ -645,25 +643,6 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                     <option value="Bb">B♭ (Trumpet, Tenor/Soprano Sax)</option>
                     <option value="Eb">E♭ (Alto/Baritone Sax)</option>
                     <option value="Bass">Bass Clef (Trombone, Bass)</option>
-                  </select>
-                </div>
-
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="csv-target-project-select" className={styles.fieldLabel}>
-                    Target Project (Optional)
-                  </label>
-                  <select
-                    id="csv-target-project-select"
-                    className={styles.select}
-                    value={targetProjectId}
-                    onChange={(e) => setTargetProjectId(e.currentTarget.value)}
-                  >
-                    <option value="">No Project (Unassigned)</option>
-                    {projectsSignal.value.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
                   </select>
                 </div>
 

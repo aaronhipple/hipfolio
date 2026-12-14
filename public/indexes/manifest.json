@@ -8,6 +8,15 @@
       "indexVersion": 1,
       "description": "10 classic pre-1930 US public-domain standards with verified composer, lyricist, year, and key metadata",
       "entryCount": 10
+    },
+    {
+      "bookId": "book:realxmasbk",
+      "title": "The Real Christmas Book",
+      "filename": "realxmasbk.json",
+      "indexVersion": 1,
+      "description": "155 holiday songs, carols, and jazz arrangements from The Real Christmas Book",
+      "entryCount": 155,
+      "igbBookCode": "realxmasbk"
     }
   ]
 }

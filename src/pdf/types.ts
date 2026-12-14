@@ -73,4 +73,5 @@ export interface PdfDocumentHandle {
 export interface PdfRenderer {
   readonly name: string;
   openDocument(bytes: Uint8Array): Promise<PdfDocumentHandle>;
+  openBlob?(blob: Blob): Promise<PdfDocumentHandle>;
 }

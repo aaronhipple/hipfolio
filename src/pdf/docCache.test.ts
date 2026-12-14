@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DocHandleCache } from './docCache';
+import { createPdfJsRenderer } from './pdfJsRenderer';
 import type { PdfDocumentHandle, PdfRenderer } from './types';
 
 function createMockHandle(_id: string): PdfDocumentHandle & { disposed: boolean } {
@@ -142,5 +145,101 @@ describe('DocHandleCache', () => {
     expect(cache.size).toBe(0);
     expect(h1.disposed).toBe(true);
     expect(h2.disposed).toBe(true);
+  });
+
+  describe('Blob streaming support (openBlob & getOrOpenBlob)', () => {
+    it('uses renderer.openBlob when available and loads from blob', async () => {
+      const handle = createMockHandle('blobDoc');
+      const mockRenderer: PdfRenderer = {
+        name: 'mock',
+        openDocument: vi.fn(async () => createMockHandle('bytesDoc')),
+        openBlob: vi.fn(async () => handle),
+      };
+
+      const cache = new DocHandleCache(2, mockRenderer);
+      const testBlob = new Blob(['sample-blob-data']);
+
+      const result = await cache.getOrOpen('docBlob1', async () => testBlob);
+      expect(result).toBe(handle);
+      expect(mockRenderer.openBlob).toHaveBeenCalledTimes(1);
+      expect(mockRenderer.openDocument).not.toHaveBeenCalled();
+    });
+
+    it('falls back to renderer.openDocument if renderer.openBlob fails', async () => {
+      const fallbackHandle = createMockHandle('fallbackDoc');
+      const mockRenderer: PdfRenderer = {
+        name: 'mock',
+        openDocument: vi.fn(async () => fallbackHandle),
+        openBlob: vi.fn(async () => {
+          throw new Error('Range transport failure');
+        }),
+      };
+
+      const cache = new DocHandleCache(2, mockRenderer);
+      const testBlob = new Blob(['fallback-blob-data']);
+
+      const result = await cache.getOrOpen('docBlobFallback', async () => testBlob);
+      expect(result).toBe(fallbackHandle);
+      expect(mockRenderer.openBlob).toHaveBeenCalledTimes(1);
+      expect(mockRenderer.openDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to renderer.openDocument if renderer does not implement openBlob', async () => {
+      const fallbackHandle = createMockHandle('noOpenBlobDoc');
+      const mockRenderer: PdfRenderer = {
+        name: 'mock',
+        openDocument: vi.fn(async () => fallbackHandle),
+      };
+
+      const cache = new DocHandleCache(2, mockRenderer);
+      const testBlob = new Blob(['no-openblob-data']);
+
+      const result = await cache.getOrOpen('docNoOpenBlob', async () => testBlob);
+      expect(result).toBe(fallbackHandle);
+      expect(mockRenderer.openDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('getOrOpenBlob uses loadBlob and falls back to fallbackLoadBytes when loadBlob returns null', async () => {
+      const bytesHandle = createMockHandle('bytesOnly');
+      const mockRenderer: PdfRenderer = {
+        name: 'mock',
+        openDocument: vi.fn(async () => bytesHandle),
+      };
+
+      const cache = new DocHandleCache(2, mockRenderer);
+      const result = await cache.getOrOpenBlob(
+        'docNullBlob',
+        async () => null,
+        async () => new Uint8Array([1, 2, 3]),
+      );
+
+      expect(result).toBe(bytesHandle);
+      expect(mockRenderer.openDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('PdfJsRenderer.openBlob opens a real PDF via BlobRangeTransport', async () => {
+      const pdfPath = path.resolve(process.cwd(), 'set-dec-2026.pdf');
+      if (!fs.existsSync(pdfPath)) {
+        return;
+      }
+      const buffer = fs.readFileSync(pdfPath);
+      const blob = new Blob([buffer]);
+
+      const renderer = createPdfJsRenderer();
+      expect(typeof renderer.openBlob).toBe('function');
+
+      const handle = await renderer.openBlob?.(blob);
+      expect(handle).toBeDefined();
+      if (!handle) {
+        throw new Error('Expected handle to be defined');
+      }
+      expect(handle.pageCount).toBe(31);
+
+      const dims = await handle.getPageDimensions(1);
+      expect(dims.width).toBeGreaterThan(0);
+      expect(dims.height).toBeGreaterThan(0);
+
+      await handle.dispose();
+    });
   });
 });
