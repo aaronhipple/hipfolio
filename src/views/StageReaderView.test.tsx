@@ -87,6 +87,10 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     pdfFilesSignal.value = [mockPdf];
     chartsSignal.value = [mockChart];
     setlistsSignal.value = [mockSetlist];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      readerMode: 'paged',
+    };
     readerState.value = {
       setlistId: 'setlist-1',
       itemIndex: 0,
@@ -1300,7 +1304,7 @@ describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
     settingsSignal.value = {
       ...settingsSignal.value,
       activeInstrument: 'C',
-      multiPageScrollMode: 'paged',
+      readerMode: 'paged',
       pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
       pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
     };
@@ -1525,5 +1529,178 @@ describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
     });
 
     putPdfSpy.mockRestore();
+  });
+});
+
+describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
+  let container: HTMLDivElement;
+
+  const mockSong1: Song = {
+    id: 'song-h-1',
+    title: 'Giant Steps',
+    normalizedTitle: 'giant steps',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const mockPdf: PdfFile = {
+    id: 'pdf-h-1',
+    filename: 'MultiPage.pdf',
+    aliases: [],
+    byteSize: 2000,
+    kind: 'standalone',
+    pageCount: 10,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const mockChart4Pages: Chart = {
+    id: 'chart-h-1',
+    songId: 'song-h-1',
+    pdfId: 'pdf-h-1',
+    pageCount: 4,
+    pdfStartPage: 1,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const mockSetlist: Setlist = {
+    id: 'setlist-h-1',
+    name: 'Horizontal Gig',
+    items: [
+      { id: 'item-h-1', kind: 'chart', chartId: 'chart-h-1' },
+      { id: 'item-h-2', kind: 'placeholder', title: 'Next Song' },
+    ],
+    updatedAt: 1,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    window.innerWidth = 1024;
+    window.innerHeight = 768;
+
+    songsSignal.value = [mockSong1];
+    pdfFilesSignal.value = [mockPdf];
+    chartsSignal.value = [mockChart4Pages];
+    setlistsSignal.value = [mockSetlist];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      readerMode: 'horizontal',
+      horizontalScrollSnap: 'proximity',
+      pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
+      pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
+    };
+    readerState.value = {
+      setlistId: 'setlist-h-1',
+      itemIndex: 0,
+      chartId: 'chart-h-1',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('renders horizontal filmstrip with proximity/mandatory snap classes and 50% slots in landscape', () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    expect(filmstrip).not.toBeNull();
+    expect(filmstrip.className).toContain('horizontalSnapProximity');
+
+    const slots = filmstrip.querySelectorAll('[data-page-slot-index]');
+    expect(slots.length).toBe(4);
+    expect((slots[0] as HTMLElement).className).toContain('horizontalPageSlotLandscape');
+
+    // Switch snap to mandatory
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      horizontalScrollSnap: 'mandatory',
+    };
+    render(<StageReaderView />, container);
+    expect(filmstrip.className).toContain('horizontalSnapMandatory');
+  });
+
+  it('steps 1 page at a time in landscape horizontal scroll (1|2 -> 2|3 -> 3|4 -> next tune) and steps back cleanly', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+    const scrollToSpy = vi.fn();
+    filmstrip.scrollTo = scrollToSpy;
+
+    // Allow Preact effects (keydown listener) to flush before dispatching keyboard events
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+    await flush();
+
+    // Initial pageIndex = 0 (showing 1|2). Step 1 -> pageIndex = 1 (showing 2|3, left = 500)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 500, behavior: 'smooth' });
+    });
+    await flush();
+
+    // Step 2 -> pageIndex = 2 (showing 3|4, left = 1000)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
+    });
+    await flush();
+
+    // Step back -> pageIndex = 1 (showing 2|3, left = 500)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 500, behavior: 'smooth' });
+    });
+    await flush();
+
+    // Step forward to maxScrollIndex (2) then once more -> advances to next tune (itemIndex 1)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
+    });
+    await flush();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+  });
+
+  it('toggles between Horizontal and Paged modes from the Stage Reader HUD', async () => {
+    render(<StageReaderView />, container);
+
+    // Reveal HUD via Enter key
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="hud-reader-mode-toggle"]')).not.toBeNull();
+    });
+
+    const toggleBtn = container.querySelector(
+      '[data-testid="hud-reader-mode-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggleBtn.textContent?.trim()).toBe('Horizontal');
+
+    toggleBtn.click();
+
+    await vi.waitFor(() => {
+      expect(settingsSignal.value.readerMode).toBe('paged');
+      expect(container.querySelector('[data-testid="zoom-pan-wrapper"]')).not.toBeNull();
+    });
   });
 });

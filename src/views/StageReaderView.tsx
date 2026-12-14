@@ -28,6 +28,7 @@ import {
   settingsSignal,
   songsSignal,
   switchChartInReader,
+  updateSettings,
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
 import { putChart, putPdfFile, putSetlist } from '../storage/db';
@@ -327,9 +328,12 @@ export function StageReaderView(): JSX.Element {
   // Refs for rendering
   const canvas1Ref = useRef<HTMLCanvasElement | null>(null);
   const canvas2Ref = useRef<HTMLCanvasElement | null>(null);
-  const continuousCanvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
-  const continuousContainerRef = useRef<HTMLDivElement | null>(null);
-  const [continuousReady, setContinuousReady] = useState<boolean[]>([]);
+  const horizontalCanvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const horizontalSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const horizontalContainerRef = useRef<HTMLDivElement | null>(null);
+  const [horizontalReady, setHorizontalReady] = useState<boolean[]>([]);
+  const [observedHorizontalIndices, setObservedHorizontalIndices] = useState<number[]>([]);
+  const programmaticScrollTargetRef = useRef<{ idx: number; until: number } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -583,9 +587,8 @@ export function StageReaderView(): JSX.Element {
     fixPageMaxPdfPage,
   ]);
 
-  const isContinuous =
-    settings.multiPageScrollMode === 'continuous' &&
-    displayPages.length >= 2 &&
+  const isHorizontalMode =
+    settings.readerMode === 'horizontal' &&
     !isSectionLanding &&
     currentItem?.kind !== 'placeholder';
 
@@ -595,6 +598,106 @@ export function StageReaderView(): JSX.Element {
       ? displayPages[Math.min(chartPageIndex, displayPages.length - 1)]
       : undefined;
   const page2Num = isLandscapeSpread ? displayPages[chartPageIndex + 1] : undefined;
+
+  const horizontalRenderIndices = useMemo(() => {
+    if (!isHorizontalMode || displayPages.length === 0) return [];
+    const set = new Set<number>();
+    for (const idx of observedHorizontalIndices) {
+      if (idx >= 0 && idx < displayPages.length) {
+        set.add(idx);
+      }
+    }
+    for (let i = chartPageIndex - 1; i <= chartPageIndex + 2; i++) {
+      if (i >= 0 && i < displayPages.length) {
+        set.add(i);
+      }
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [isHorizontalMode, displayPages.length, observedHorizontalIndices, chartPageIndex]);
+
+  const horizontalRenderKey = horizontalRenderIndices.join(',');
+
+  useEffect(() => {
+    if (!isHorizontalMode || displayPages.length === 0) {
+      setObservedHorizontalIndices([]);
+      return;
+    }
+    const root = horizontalContainerRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') {
+      setObservedHorizontalIndices([]);
+      return;
+    }
+
+    const activeSet = new Set<number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let changed = false;
+        for (const entry of entries) {
+          const idxAttr = (entry.target as HTMLElement).dataset.pageSlotIndex;
+          const idx = idxAttr !== undefined ? Number(idxAttr) : Number.NaN;
+          if (Number.isNaN(idx)) continue;
+          if (entry.isIntersecting) {
+            if (!activeSet.has(idx)) {
+              activeSet.add(idx);
+              changed = true;
+            }
+          } else if (activeSet.has(idx)) {
+            activeSet.delete(idx);
+            changed = true;
+          }
+        }
+        if (changed) {
+          setObservedHorizontalIndices(Array.from(activeSet).sort((a, b) => a - b));
+        }
+      },
+      {
+        root,
+        rootMargin: '0px 100% 0px 100%',
+        threshold: 0,
+      },
+    );
+
+    for (let i = 0; i < displayPages.length; i++) {
+      const slotEl = horizontalSlotRefs.current[i];
+      if (slotEl) {
+        observer.observe(slotEl);
+      }
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isHorizontalMode, displayPages.length, effectiveChartId, currentPdfFile?.id, isLandscape]);
+
+  const handleHorizontalScroll = useCallback(() => {
+    const container = horizontalContainerRef.current;
+    if (!container || !isHorizontalMode || displayPages.length === 0) return;
+
+    const slotWidth =
+      isLandscape && displayPages.length >= 2 ? container.clientWidth / 2 : container.clientWidth;
+    if (slotWidth <= 0) return;
+
+    const maxScrollIndex =
+      isLandscape && displayPages.length >= 2
+        ? Math.max(0, displayPages.length - 2)
+        : Math.max(0, displayPages.length - 1);
+
+    const scrollIdx = Math.max(
+      0,
+      Math.min(maxScrollIndex, Math.round(container.scrollLeft / slotWidth)),
+    );
+
+    const progTarget = programmaticScrollTargetRef.current;
+    if (progTarget && Date.now() < progTarget.until) {
+      if (scrollIdx === progTarget.idx) {
+        programmaticScrollTargetRef.current = null;
+      }
+      return;
+    }
+    programmaticScrollTargetRef.current = null;
+
+    setChartPageIndex((prev) => (prev === scrollIdx ? prev : scrollIdx));
+  }, [isHorizontalMode, isLandscape, displayPages.length]);
 
   const resetZoom = useCallback(() => {
     setZoom(1.0);
@@ -662,13 +765,20 @@ export function StageReaderView(): JSX.Element {
     setIsFixPageOpen(false);
     setFixPageDelta(0);
     setRotateCueDismissed(false);
-    if (continuousContainerRef.current) {
-      continuousContainerRef.current.scrollTop = 0;
+    programmaticScrollTargetRef.current = null;
+    if (horizontalContainerRef.current) {
+      const container = horizontalContainerRef.current;
+      const slotWidth =
+        isLandscape && resolvedPages.length >= 2
+          ? container.clientWidth / 2
+          : container.clientWidth;
+      container.scrollLeft =
+        initialPageIndex > 0 && slotWidth > 0 ? initialPageIndex * slotWidth : 0;
     }
   }, [effectiveChartId, itemIndex]);
 
   useEffect(() => {
-    setContinuousReady(new Array(resolvedPages.length).fill(false));
+    setHorizontalReady(new Array(resolvedPages.length).fill(false));
   }, [resolvedPages.length, effectiveChartId]);
 
   const switchToBookChart = useCallback(
@@ -713,12 +823,23 @@ export function StageReaderView(): JSX.Element {
     setFixPageDelta(0);
     setIsEditionPickerOpen(false);
 
-    if (isContinuous && continuousContainerRef.current) {
-      const container = continuousContainerRef.current;
-      const canScrollDown =
-        container.scrollTop + container.clientHeight < container.scrollHeight - 30;
-      if (canScrollDown) {
-        container.scrollBy({ top: container.clientHeight * 0.8, behavior: 'smooth' });
+    if (isHorizontalMode) {
+      const maxScrollIndex =
+        isLandscape && displayPages.length >= 2
+          ? Math.max(0, displayPages.length - 2)
+          : Math.max(0, displayPages.length - 1);
+      if (chartPageIndex < maxScrollIndex) {
+        const nextIdx = chartPageIndex + 1;
+        setChartPageIndex(nextIdx);
+        const container = horizontalContainerRef.current;
+        if (container) {
+          const slotWidth =
+            isLandscape && displayPages.length >= 2
+              ? container.clientWidth / 2
+              : container.clientWidth;
+          programmaticScrollTargetRef.current = { idx: nextIdx, until: Date.now() + 450 };
+          container.scrollTo?.({ left: nextIdx * slotWidth, behavior: 'smooth' });
+        }
         return;
       }
     } else {
@@ -784,7 +905,9 @@ export function StageReaderView(): JSX.Element {
       }
     }
   }, [
-    isContinuous,
+    isHorizontalMode,
+    isLandscape,
+    displayPages.length,
     resolvedPages.length,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
@@ -807,11 +930,19 @@ export function StageReaderView(): JSX.Element {
     setFixPageDelta(0);
     setIsEditionPickerOpen(false);
 
-    if (isContinuous && continuousContainerRef.current) {
-      const container = continuousContainerRef.current;
-      const canScrollUp = container.scrollTop > 30;
-      if (canScrollUp) {
-        container.scrollBy({ top: -container.clientHeight * 0.8, behavior: 'smooth' });
+    if (isHorizontalMode) {
+      if (chartPageIndex > 0) {
+        const prevIdx = chartPageIndex - 1;
+        setChartPageIndex(prevIdx);
+        const container = horizontalContainerRef.current;
+        if (container) {
+          const slotWidth =
+            isLandscape && displayPages.length >= 2
+              ? container.clientWidth / 2
+              : container.clientWidth;
+          programmaticScrollTargetRef.current = { idx: prevIdx, until: Date.now() + 450 };
+          container.scrollTo?.({ left: prevIdx * slotWidth, behavior: 'smooth' });
+        }
         return;
       }
     } else {
@@ -877,7 +1008,9 @@ export function StageReaderView(): JSX.Element {
       }
     }
   }, [
-    isContinuous,
+    isHorizontalMode,
+    isLandscape,
+    displayPages.length,
     resolvedPages.length,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
@@ -1020,26 +1153,17 @@ export function StageReaderView(): JSX.Element {
   ]);
 
   // Touch Swipe, Pinch Zoom, Pan & Tap gesture handlers
-  const isContinuousRef = useRef(isContinuous);
+  const isHorizontalModeRef = useRef(isHorizontalMode);
   const goToPrevRef = useRef(goToPrev);
   const goToNextRef = useRef(goToNext);
   const isHudVisibleRef = useRef(isHudVisible);
 
-  useEffect(() => {
-    isContinuousRef.current = isContinuous;
-  }, [isContinuous]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    isHorizontalModeRef.current = isHorizontalMode;
     goToPrevRef.current = goToPrev;
-  }, [goToPrev]);
-
-  useEffect(() => {
     goToNextRef.current = goToNext;
-  }, [goToNext]);
-
-  useEffect(() => {
     isHudVisibleRef.current = isHudVisible;
-  }, [isHudVisible]);
+  });
 
   // Keyboard navigation
   useEffect(() => {
@@ -1092,7 +1216,21 @@ export function StageReaderView(): JSX.Element {
   ]);
 
   const handleTouchStart = (e: TouchEvent) => {
-    if (isContinuousRef.current) return;
+    if (isHorizontalModeRef.current) {
+      didPanRef.current = false;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, textarea, [data-interactive="true"]')) {
+        touchStartRef.current = null;
+        return;
+      }
+      if (e.touches.length === 1) {
+        const touch = e.touches[0];
+        touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+      } else {
+        touchStartRef.current = null;
+      }
+      return;
+    }
 
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, select, textarea, [data-interactive="true"]')) {
@@ -1127,7 +1265,17 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleTouchMove = (e: TouchEvent) => {
-    if (isContinuousRef.current) return;
+    if (isHorizontalModeRef.current) {
+      if (e.touches.length === 1 && touchStartRef.current) {
+        const touch = e.touches[0];
+        const dx = touch.clientX - touchStartRef.current.x;
+        const dy = touch.clientY - touchStartRef.current.y;
+        if (Math.hypot(dx, dy) > 10) {
+          didPanRef.current = true;
+        }
+      }
+      return;
+    }
 
     // 1. Two-finger Pinch Zoom
     if (e.touches.length === 2 && pinchStartRef.current) {
@@ -1212,7 +1360,18 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleTouchEnd = (e: TouchEvent) => {
-    if (isContinuousRef.current) return;
+    if (isHorizontalModeRef.current) {
+      if (touchStartRef.current && e.changedTouches[0]) {
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - touchStartRef.current.x;
+        const dy = touch.clientY - touchStartRef.current.y;
+        if (Math.hypot(dx, dy) > 10) {
+          didPanRef.current = true;
+        }
+      }
+      touchStartRef.current = null;
+      return;
+    }
 
     if (isPinchingRef.current) {
       if (e.touches.length === 0) {
@@ -1266,7 +1425,7 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleWheel = (e: WheelEvent) => {
-    if (isContinuousRef.current) return;
+    if (isHorizontalModeRef.current) return;
     if (!e.ctrlKey && !e.metaKey) return;
 
     e.preventDefault();
@@ -1347,10 +1506,10 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
-    if (isContinuousRef.current) {
+    if (isHorizontalModeRef.current) {
       const rect = containerRef.current?.getBoundingClientRect();
-      const width = rect ? rect.width : window.innerWidth || 1024;
-      const clickX = rect ? e.clientX - rect.left : e.clientX;
+      const width = rect && rect.width > 0 ? rect.width : window.innerWidth || 1024;
+      const clickX = rect && rect.width > 0 ? e.clientX - rect.left : e.clientX;
       const ratio = clickX / width;
 
       if (ratio < 0.25) {
@@ -1475,14 +1634,14 @@ export function StageReaderView(): JSX.Element {
       if (canvas2Ref.current) {
         clearCanvas(canvas2Ref.current);
       }
-      for (const canvas of continuousCanvasRefs.current) {
+      for (const canvas of horizontalCanvasRefs.current) {
         if (canvas) {
           clearCanvas(canvas);
         }
       }
       setCanvas1Ready(false);
       setCanvas2Ready(false);
-      setContinuousReady(new Array(displayPages.length).fill(false));
+      setHorizontalReady(new Array(displayPages.length).fill(false));
       return;
     }
 
@@ -1493,13 +1652,13 @@ export function StageReaderView(): JSX.Element {
         setErrorMsg(null);
 
         // Determine available container dimensions
-        const container = isContinuous
-          ? continuousContainerRef.current || containerRef.current
+        const container = isHorizontalMode
+          ? horizontalContainerRef.current || containerRef.current
           : containerRef.current;
         const containerW = container ? container.clientWidth : viewportSize.width;
         const containerH = container ? container.clientHeight : viewportSize.height;
 
-        if (isContinuous) {
+        if (isHorizontalMode) {
           if (canvas1Ref.current) {
             clearCanvas(canvas1Ref.current);
           }
@@ -1509,13 +1668,52 @@ export function StageReaderView(): JSX.Element {
           setCanvas1Ready(false);
           setCanvas2Ready(false);
 
-          const targetPageW = Math.min(containerW > 0 ? containerW : 800, 960);
-          const bucket = Math.round(targetPageW);
+          const renderSet = new Set(horizontalRenderIndices);
 
-          // Fast cache check for all pages in continuous view
-          displayPages.forEach((pNum, idx) => {
-            const canvas = continuousCanvasRefs.current[idx];
-            if (!canvas) return;
+          // Release GPU memory for pages scrolled far out of view
+          for (let i = 0; i < displayPages.length; i++) {
+            if (!renderSet.has(i)) {
+              const farCanvas = horizontalCanvasRefs.current[i];
+              if (farCanvas && (farCanvas.width > 0 || farCanvas.height > 0)) {
+                clearCanvas(farCanvas);
+              }
+            }
+          }
+          setHorizontalReady((prev) => {
+            let changed = prev.length !== displayPages.length;
+            const next = new Array<boolean>(displayPages.length).fill(false);
+            for (let i = 0; i < displayPages.length; i++) {
+              next[i] = renderSet.has(i) ? Boolean(prev[i]) : false;
+              if (next[i] !== prev[i]) changed = true;
+            }
+            return changed ? next : prev;
+          });
+
+          const effW = containerW > 0 ? containerW : viewportSize.width || 1024;
+          const effH = containerH > 0 ? containerH : viewportSize.height || 768;
+          const slotW = isLandscapeSpread ? Math.max(100, effW / 2) : Math.max(100, effW);
+          const targetPageW = Math.max(100, slotW - 16);
+          const targetPageH = Math.max(100, effH - 16);
+          const effectiveDpr = Math.min(
+            typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+            2,
+          );
+          const bucket = `${Math.round(targetPageW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
+
+          // Prioritize currently visible pages first, then neighbors
+          const prioritizedIndices = [...horizontalRenderIndices].sort((a, b) => {
+            const distA = Math.abs(a - chartPageIndex);
+            const distB = Math.abs(b - chartPageIndex);
+            return distA - distB;
+          });
+
+          const missingIndices: number[] = [];
+
+          // Fast cache check for pages in the active horizontal window
+          for (const idx of prioritizedIndices) {
+            const pNum = displayPages[idx];
+            const canvas = horizontalCanvasRefs.current[idx];
+            if (!canvas || pNum === undefined) continue;
             const cKey = PageCache.createKey(currentPdfFile.id, pNum, bucket);
             const cached = sharedPageCache.get(cKey);
             if (cached && cached.width > 0 && cached.height > 0) {
@@ -1527,106 +1725,117 @@ export function StageReaderView(): JSX.Element {
               );
               blitCroppedCanvas(cached, canvas, bounds);
               applyCanvasSizing(canvas);
-              setContinuousReady((prev) => {
+              setHorizontalReady((prev) => {
+                if (prev[idx]) return prev;
                 const next = [...prev];
                 next[idx] = true;
                 return next;
               });
             } else {
-              clearCanvasPixels(canvas);
+              missingIndices.push(idx);
             }
-          });
+          }
 
-          const handle = await sharedDocCache.getOrOpenBlob(
-            currentPdfFile.id,
-            () => blobStore.getBlob(currentPdfFile.id),
-            () => blobStore.get(currentPdfFile.id),
-          );
-          if (!isEffectActive || signal.aborted) return;
+          if (
+            missingIndices.length > 0 ||
+            (currentSetlist && itemIndex < currentSetlist.items.length - 1)
+          ) {
+            const handle = await sharedDocCache.getOrOpenBlob(
+              currentPdfFile.id,
+              () => blobStore.getBlob(currentPdfFile.id),
+              () => blobStore.get(currentPdfFile.id),
+            );
+            if (!isEffectActive || signal.aborted) return;
 
-          for (let i = 0; i < displayPages.length; i++) {
-            if (signal.aborted) break;
-            const pNum = displayPages[i];
-            const canvas = continuousCanvasRefs.current[i];
-            if (!canvas) continue;
+            for (const idx of missingIndices) {
+              if (signal.aborted) break;
+              const pNum = displayPages[idx];
+              const canvas = horizontalCanvasRefs.current[idx];
+              if (!canvas || pNum === undefined) continue;
 
-            const cKey = PageCache.createKey(currentPdfFile.id, pNum, bucket);
-            const cached = sharedPageCache.get(cKey);
-            if (cached && cached.width > 0 && cached.height > 0) {
+              const cKey = PageCache.createKey(currentPdfFile.id, pNum, bucket);
+              const cached = sharedPageCache.get(cKey);
+              if (cached && cached.width > 0 && cached.height > 0) {
+                const bounds = getOrDetectContentBounds(
+                  currentPdfFile.id,
+                  pNum,
+                  cached,
+                  settings.autoCropMargins,
+                );
+                blitCroppedCanvas(cached, canvas, bounds);
+                applyCanvasSizing(canvas);
+                setHorizontalReady((prev) => {
+                  if (prev[idx]) return prev;
+                  const next = [...prev];
+                  next[idx] = true;
+                  return next;
+                });
+                continue;
+              }
+
+              const dims = await handle.getPageDimensions(pNum);
+              if (signal.aborted) break;
+
+              const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+              const offscreen = await renderPageToOffscreenAndCache(
+                handle,
+                pNum,
+                scale,
+                signal,
+                cKey,
+              );
+              if (!offscreen || signal.aborted) break;
+
               const bounds = getOrDetectContentBounds(
                 currentPdfFile.id,
                 pNum,
-                cached,
+                offscreen,
                 settings.autoCropMargins,
               );
-              blitCroppedCanvas(cached, canvas, bounds);
+              blitCroppedCanvas(offscreen, canvas, bounds);
               applyCanvasSizing(canvas);
-              setContinuousReady((prev) => {
+              setHorizontalReady((prev) => {
+                if (prev[idx]) return prev;
                 const next = [...prev];
-                next[i] = true;
+                next[idx] = true;
                 return next;
               });
-              continue;
             }
 
-            const dims = await handle.getPageDimensions(pNum);
-            if (signal.aborted) break;
-
-            const scale = targetPageW / dims.width;
-            const offscreen = await renderPageToOffscreenAndCache(
-              handle,
-              pNum,
-              scale,
-              signal,
-              cKey,
-            );
-            if (!offscreen || signal.aborted) break;
-
-            const bounds = getOrDetectContentBounds(
-              currentPdfFile.id,
-              pNum,
-              offscreen,
-              settings.autoCropMargins,
-            );
-            blitCroppedCanvas(offscreen, canvas, bounds);
-            applyCanvasSizing(canvas);
-            setContinuousReady((prev) => {
-              const next = [...prev];
-              next[i] = true;
-              return next;
-            });
-          }
-
-          // Pre-render page 1 of next chart if in a setlist
-          if (currentSetlist && itemIndex < currentSetlist.items.length - 1) {
-            for (let idx = itemIndex + 1; idx < currentSetlist.items.length; idx++) {
-              const it = currentSetlist.items[idx];
-              if (it.kind === 'chart') {
-                const nextChart = charts.find((c) => c.id === it.chartId);
-                if (nextChart) {
-                  const nextPdf = resolvePdfForChart(nextChart);
-                  if (nextPdf && nextPdf.id === currentPdfFile.id) {
-                    const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
-                      targetKey: it.targetKey,
-                      activeInstrument: settings.activeInstrument,
-                    });
-                    if (nextPagesList.length > 0) {
-                      const p1 = nextPagesList[0];
-                      const p1Key = PageCache.createKey(currentPdfFile.id, p1, bucket);
-                      if (!sharedPageCache.has(p1Key)) {
-                        try {
-                          const dims = await handle.getPageDimensions(p1);
-                          if (signal.aborted) break;
-                          const scale = targetPageW / dims.width;
-                          await renderPageToOffscreenAndCache(handle, p1, scale, signal, p1Key);
-                        } catch {
-                          // Ignore
+            // Pre-render page 1 of next chart if in a setlist
+            if (currentSetlist && itemIndex < currentSetlist.items.length - 1) {
+              for (let idx = itemIndex + 1; idx < currentSetlist.items.length; idx++) {
+                const it = currentSetlist.items[idx];
+                if (it.kind === 'chart') {
+                  const nextChart = charts.find((c) => c.id === it.chartId);
+                  if (nextChart) {
+                    const nextPdf = resolvePdfForChart(nextChart);
+                    if (nextPdf && nextPdf.id === currentPdfFile.id) {
+                      const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
+                        targetKey: it.targetKey,
+                        activeInstrument: settings.activeInstrument,
+                      });
+                      if (nextPagesList.length > 0) {
+                        const p1 = nextPagesList[0];
+                        const p1Key = PageCache.createKey(currentPdfFile.id, p1, bucket);
+                        if (!sharedPageCache.has(p1Key)) {
+                          try {
+                            const dims = await handle.getPageDimensions(p1);
+                            if (signal.aborted) break;
+                            const scale = Math.min(
+                              targetPageW / dims.width,
+                              targetPageH / dims.height,
+                            );
+                            await renderPageToOffscreenAndCache(handle, p1, scale, signal, p1Key);
+                          } catch {
+                            // Ignore
+                          }
                         }
                       }
                     }
                   }
+                  break;
                 }
-                break;
               }
             }
           }
@@ -1635,7 +1844,7 @@ export function StageReaderView(): JSX.Element {
         }
 
         // Paged mode rendering
-        for (const canvas of continuousCanvasRefs.current) {
+        for (const canvas of horizontalCanvasRefs.current) {
           if (canvas) {
             clearCanvas(canvas);
           }
@@ -1938,13 +2147,14 @@ export function StageReaderView(): JSX.Element {
     currentSetlist,
     currentItem,
     isSectionLanding,
-    isContinuous,
+    isHorizontalMode,
+    horizontalRenderKey,
     itemIndex,
     charts,
     settings.landscapeSpreadStep,
     activeWrittenFor,
     settings.autoCropMargins,
-    settings.multiPageScrollMode,
+    settings.readerMode,
     resolvePdfForChart,
   ]);
 
@@ -1958,7 +2168,7 @@ export function StageReaderView(): JSX.Element {
       if (canvas2Ref.current) {
         clearCanvas(canvas2Ref.current);
       }
-      for (const canvas of continuousCanvasRefs.current) {
+      for (const canvas of horizontalCanvasRefs.current) {
         if (canvas) {
           clearCanvas(canvas);
         }
@@ -2277,7 +2487,7 @@ export function StageReaderView(): JSX.Element {
     >
       {/* 1. Stage Canvas & Card Area */}
       <div
-        className={`${styles.stageCanvasArea} ${!isContinuous ? styles.stageCanvasAreaPaged : ''}`}
+        className={`${styles.stageCanvasArea} ${!isHorizontalMode ? styles.stageCanvasAreaPaged : ''}`}
       >
         {isSectionLanding && (
           <div className={styles.intermissionCard} data-testid="intermission-card">
@@ -2346,25 +2556,40 @@ export function StageReaderView(): JSX.Element {
           currentItem?.kind !== 'placeholder' &&
           (errorMsg ? (
             <div className={styles.emptyStateMessage}>{errorMsg}</div>
-          ) : isContinuous ? (
+          ) : isHorizontalMode ? (
             <div
-              ref={continuousContainerRef}
-              className={styles.continuousScrollContainer}
-              data-testid="continuous-scroll-container"
+              ref={horizontalContainerRef}
+              onScroll={handleHorizontalScroll}
+              className={`${styles.horizontalScrollContainer} ${
+                settings.horizontalScrollSnap === 'mandatory'
+                  ? styles.horizontalSnapMandatory
+                  : styles.horizontalSnapProximity
+              }`}
+              data-testid="horizontal-scroll-container"
             >
               {displayPages.map((pageNum, idx) => (
                 <div
                   key={`${currentPdfFile?.id ?? ''}-${pageNum}-${idx}`}
-                  className={styles.continuousPageWrapper}
+                  ref={(el) => {
+                    horizontalSlotRefs.current[idx] = el;
+                  }}
+                  data-page-slot-index={idx}
+                  className={`${styles.horizontalPageSlot} ${
+                    isLandscape && displayPages.length >= 2
+                      ? styles.horizontalPageSlotLandscape
+                      : ''
+                  }`}
                 >
                   <canvas
                     ref={(el) => {
-                      continuousCanvasRefs.current[idx] = el;
+                      horizontalCanvasRefs.current[idx] = el;
                     }}
                     width={0}
                     height={0}
                     data-testid="pdf-page-canvas"
-                    className={`${styles.continuousCanvas} ${continuousReady[idx] ? styles.continuousCanvasReady : ''}`}
+                    className={`${styles.horizontalCanvas} ${
+                      horizontalReady[idx] ? styles.horizontalCanvasReady : ''
+                    }`}
                   />
                 </div>
               ))}
@@ -2433,7 +2658,6 @@ export function StageReaderView(): JSX.Element {
       {/* 2. Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
       {!isLandscape &&
         resolvedPages.length >= 2 &&
-        settings.multiPageScrollMode !== 'continuous' &&
         settings.cueRotateForMultiPage &&
         !rotateCueDismissed && (
           <button
@@ -2589,6 +2813,21 @@ export function StageReaderView(): JSX.Element {
                   Fix Page
                 </button>
               )}
+
+              <button
+                type="button"
+                className={styles.hudButton}
+                onClick={() => {
+                  const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
+                  void updateSettings({ readerMode: nextMode });
+                  showToast(nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode');
+                }}
+                data-testid="hud-reader-mode-toggle"
+                aria-label={`Reading mode: ${settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
+                title="Switch Reading Mode"
+              >
+                {settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+              </button>
 
               {canFullscreen && (
                 <button

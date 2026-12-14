@@ -1,5 +1,6 @@
 import { batch, effect, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
+import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from '../model/schemas';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
 import {
   db,
@@ -8,23 +9,18 @@ import {
   putAppSettings,
 } from '../storage/db';
 
+function normalizeAppSettings(raw: unknown): AppSettings {
+  const parsed = AppSettingsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { ...DEFAULT_APP_SETTINGS };
+}
+
 export const projectsSignal = signal<Project[]>([]);
 export const booksSignal = signal<Book[]>([]);
 export const pdfFilesSignal = signal<PdfFile[]>([]);
 export const songsSignal = signal<Song[]>([]);
 export const chartsSignal = signal<Chart[]>([]);
 export const setlistsSignal = signal<Setlist[]>([]);
-export const settingsSignal = signal<AppSettings>({
-  id: 'app',
-  theme: 'stage',
-  activeInstrument: 'C',
-  cueRotateForMultiPage: true,
-  landscapeSpreadStep: 2,
-  autoCropMargins: false,
-  multiPageScrollMode: 'paged',
-  pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
-  pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
-});
+export const settingsSignal = signal<AppSettings>({ ...DEFAULT_APP_SETTINGS });
 export const dbReadySignal = signal<boolean>(false);
 
 export type AppView = 'library' | 'setlist' | 'reader' | 'transfer' | 'settings';
@@ -381,7 +377,7 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
       }).subscribe({
         next: (val) => {
           if (val) {
-            settingsSignal.value = val;
+            settingsSignal.value = normalizeAppSettings(val);
           }
         },
         error: (err) => {
@@ -410,7 +406,7 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
         chartsSignal.value = charts;
         setlistsSignal.value = setlists;
         if (appSettings) {
-          settingsSignal.value = appSettings;
+          settingsSignal.value = normalizeAppSettings(appSettings);
         }
       });
       attachSubscriptions();

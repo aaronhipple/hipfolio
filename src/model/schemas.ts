@@ -171,10 +171,15 @@ export const AppSettingsSchema = z.object({
   cueRotateForMultiPage: z.boolean().default(true),
   landscapeSpreadStep: z.union([z.literal(1), z.literal(2)]).default(2),
   autoCropMargins: z.boolean().default(false),
-  multiPageScrollMode: z.enum(['paged', 'continuous']).default('paged'),
+  readerMode: z
+    .preprocess((v) => (v === 'continuous' ? 'horizontal' : v), z.enum(['horizontal', 'paged']))
+    .default('horizontal'),
+  horizontalScrollSnap: z.enum(['proximity', 'mandatory']).default('proximity'),
   pedalNextKeys: z.array(z.string()).default(['ArrowRight', 'ArrowDown', 'PageDown', ' ']),
   pedalPrevKeys: z.array(z.string()).default(['ArrowLeft', 'ArrowUp', 'PageUp']),
 });
+
+export const DEFAULT_APP_SETTINGS: z.infer<typeof AppSettingsSchema> = AppSettingsSchema.parse({});
 
 export const CuratedIndexEntrySchema = z.object({
   title: z.string(),

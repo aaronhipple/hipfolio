@@ -357,43 +357,83 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </button>
             </div>
 
-            {/* Multi-Page Charts (>2 pages) mode */}
+            {/* Reading Mode */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Multi-Page Charts (&gt;2 pages)</span>
+                <span className={styles.settingLabel}>Reading Mode</span>
                 <span className={styles.settingHelp}>
-                  Paged turns or continuous vertical scroll.
+                  Continuous horizontal filmstrip or classic paged turns.
                 </span>
               </div>
               <div
                 className={styles.segmentedGroup}
-                aria-label="Multi-Page Charts mode"
-                data-testid="multipage-scroll-mode"
+                aria-label="Reading Mode"
+                data-testid="reader-mode-setting"
               >
                 <button
                   type="button"
                   className={`${styles.segmentedBtn} ${
-                    settings.multiPageScrollMode === 'paged' ? styles.segmentedBtnActive : ''
+                    settings.readerMode === 'horizontal' ? styles.segmentedBtnActive : ''
                   }`}
-                  onClick={() => void updateSettings({ multiPageScrollMode: 'paged' })}
-                  aria-pressed={settings.multiPageScrollMode === 'paged'}
-                  data-testid="scroll-mode-paged"
+                  onClick={() => void updateSettings({ readerMode: 'horizontal' })}
+                  aria-pressed={settings.readerMode === 'horizontal'}
+                  data-testid="reader-mode-horizontal"
                 >
-                  Paged
+                  Horizontal Scroll
                 </button>
                 <button
                   type="button"
                   className={`${styles.segmentedBtn} ${
-                    settings.multiPageScrollMode === 'continuous' ? styles.segmentedBtnActive : ''
+                    settings.readerMode === 'paged' ? styles.segmentedBtnActive : ''
                   }`}
-                  onClick={() => void updateSettings({ multiPageScrollMode: 'continuous' })}
-                  aria-pressed={settings.multiPageScrollMode === 'continuous'}
-                  data-testid="scroll-mode-continuous"
+                  onClick={() => void updateSettings({ readerMode: 'paged' })}
+                  aria-pressed={settings.readerMode === 'paged'}
+                  data-testid="reader-mode-paged"
                 >
-                  Continuous Scroll
+                  Paged
                 </button>
               </div>
             </div>
+
+            {/* Horizontal Scroll Snap */}
+            {settings.readerMode === 'horizontal' && (
+              <div className={styles.settingRow} data-testid="scroll-snap-row">
+                <div className={styles.settingMeta}>
+                  <span className={styles.settingLabel}>Scroll Snap</span>
+                  <span className={styles.settingHelp}>
+                    Gentle settles near page edges; Page-by-Page locks onto each page.
+                  </span>
+                </div>
+                <div
+                  className={styles.segmentedGroup}
+                  aria-label="Scroll Snap"
+                  data-testid="horizontal-scroll-snap"
+                >
+                  <button
+                    type="button"
+                    className={`${styles.segmentedBtn} ${
+                      settings.horizontalScrollSnap === 'proximity' ? styles.segmentedBtnActive : ''
+                    }`}
+                    onClick={() => void updateSettings({ horizontalScrollSnap: 'proximity' })}
+                    aria-pressed={settings.horizontalScrollSnap === 'proximity'}
+                    data-testid="scroll-snap-proximity"
+                  >
+                    Gentle
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.segmentedBtn} ${
+                      settings.horizontalScrollSnap === 'mandatory' ? styles.segmentedBtnActive : ''
+                    }`}
+                    onClick={() => void updateSettings({ horizontalScrollSnap: 'mandatory' })}
+                    aria-pressed={settings.horizontalScrollSnap === 'mandatory'}
+                    data-testid="scroll-snap-mandatory"
+                  >
+                    Page-by-Page
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Landscape 2-page spread step selector */}
             <div className={styles.settingRow}>

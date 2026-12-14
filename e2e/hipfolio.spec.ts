@@ -212,9 +212,9 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
         path: 'test-results/qa/stage-reader-portrait-hud.png',
       });
     } else {
-      // iPad landscape (1180x820) / Desktop: verify landscape spread renders 2 pages
-      await expect(page.getByTestId('landscape-spread')).toBeVisible();
-      const canvases = page.locator('[data-testid="landscape-spread"] canvas');
+      // iPad landscape (1180x820) / Desktop: verify horizontal filmstrip renders 2-page spread
+      await expect(page.getByTestId('horizontal-scroll-container')).toBeVisible();
+      const canvases = page.locator('[data-testid="horizontal-scroll-container"] canvas');
       await expect(canvases).toHaveCount(2);
       await expect(canvases.nth(0)).toBeVisible();
       await expect(canvases.nth(1)).toBeVisible();

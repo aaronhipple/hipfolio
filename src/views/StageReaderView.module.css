@@ -55,33 +55,54 @@
   box-sizing: border-box;
 }
 
-/* Continuous Scroll Mode for >2-page charts */
-.continuousScrollContainer {
-  width: 100%;
+/* Continuous Horizontal Scroll Filmstrip Mode */
+.horizontalScrollContainer {
+  display: flex;
+  flex-direction: row;
+  overflow-x: auto;
+  overflow-y: hidden;
   height: 100%;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-2);
-  box-sizing: border-box;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-
-.continuousPageWrapper {
-  display: flex;
-  justify-content: center;
-  align-items: center;
   width: 100%;
-  flex-shrink: 0;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  box-sizing: border-box;
 }
 
-.continuousCanvas {
-  max-width: min(100%, 960px);
-  height: auto;
+.horizontalScrollContainer::-webkit-scrollbar {
+  display: none;
+}
+
+.horizontalSnapProximity {
+  scroll-snap-type: x proximity;
+}
+
+.horizontalSnapMandatory {
+  scroll-snap-type: x mandatory;
+}
+
+.horizontalPageSlot {
+  scroll-snap-align: start;
+  height: 100%;
+  flex: 0 0 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: var(--space-2);
+  box-sizing: border-box;
+}
+
+.horizontalPageSlotLandscape {
+  flex: 0 0 50%;
+  width: 50%;
+}
+
+.horizontalCanvas {
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
   background-color: transparent;
   opacity: 0;
@@ -91,7 +112,7 @@
   z-index: var(--z-pdf-canvas);
 }
 
-.continuousCanvasReady {
+.horizontalCanvasReady {
   opacity: 1;
   background-color: #ffffff;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
