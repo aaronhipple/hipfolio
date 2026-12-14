@@ -114,6 +114,7 @@ export const SetlistChartItemSchema = z.object({
   kind: z.literal('chart'),
   chartId: z.string(),
   targetKey: MusicalKeySchema.optional(),
+  tempo: z.string().optional(),
   note: z.string().optional(),
 });
 

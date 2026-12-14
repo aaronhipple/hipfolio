@@ -1,6 +1,14 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Chart, Project, Setlist, SetlistSectionItem, Song } from '../model/types';
+import type {
+  Chart,
+  Project,
+  Setlist,
+  SetlistChartItem,
+  SetlistPlaceholderItem,
+  SetlistSectionItem,
+  Song,
+} from '../model/types';
 import {
   booksSignal,
   chartsSignal,
@@ -286,5 +294,296 @@ describe('SetlistView - Section Editing and Renaming', () => {
       expect((current?.items[0] as SetlistSectionItem)?.title).toBe('Set 1');
       expect((current?.items[1] as SetlistSectionItem)?.title).toBe('Encore');
     });
+  });
+});
+
+describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Manual Link', () => {
+  let container: HTMLDivElement;
+
+  const mockProjects: Project[] = [
+    { id: 'proj-1', name: 'Wedding Band', color: '#38bdf8' },
+    { id: 'proj-2', name: 'Jazz Quartet', color: '#f472b6' },
+  ];
+
+  const mockSongs: Song[] = [
+    {
+      id: 'song-1',
+      title: 'Autumn Leaves',
+      normalizedTitle: 'autumn leaves',
+      aliases: [],
+      tags: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'song-2',
+      title: 'Blue Bossa',
+      normalizedTitle: 'blue bossa',
+      aliases: [],
+      tags: [],
+      updatedAt: 1,
+    },
+  ];
+
+  const mockCharts: Chart[] = [
+    {
+      id: 'chart-autumn-p2',
+      songId: 'song-1',
+      label: 'Quartet Chart',
+      pageCount: 1,
+      projectIds: ['proj-2'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-autumn-p1',
+      songId: 'song-1',
+      label: 'Wedding Chart',
+      pageCount: 1,
+      projectIds: ['proj-1'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-bossa',
+      songId: 'song-2',
+      pageCount: 1,
+      projectIds: ['proj-2'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+  ];
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = mockProjects;
+    songsSignal.value = mockSongs;
+    chartsSignal.value = mockCharts;
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+  });
+
+  it('renders single-line rows without always-visible key/tempo inputs and opens inline details drawer on pencil click', async () => {
+    const setlist: Setlist = {
+      id: 'sl-single-line',
+      name: 'Single Line Gig',
+      items: [
+        {
+          id: 'ph-1',
+          kind: 'placeholder',
+          title: 'Autumn Leaves',
+          key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+          tempo: '140',
+          note: 'Bass intro',
+        },
+        {
+          id: 'ch-1',
+          kind: 'chart',
+          chartId: 'chart-bossa',
+          note: 'Vamp',
+        },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlist];
+    selectedSetlistId.value = setlist.id;
+
+    render(<SetlistView />, container);
+
+    // No always-visible key/tempo/title inputs on rows
+    expect(container.querySelector('input[aria-label="Placeholder key"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Placeholder tempo"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Placeholder title"]')).toBeNull();
+    expect(container.querySelector('[data-testid="item-details-drawer"]')).toBeNull();
+
+    // Summary text renders cleanly inline
+    const rows = container.querySelectorAll('[data-testid="setlist-item-row"]');
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('Autumn Leaves');
+    expect(rows[0].textContent).toContain('Gm · 140 · Bass intro');
+    expect(rows[1].textContent).toContain('Blue Bossa');
+    expect(rows[1].textContent).toContain('Vamp');
+
+    // Click pencil on placeholder row
+    const editButtons = container.querySelectorAll('[data-testid="edit-item-details-btn"]');
+    expect(editButtons.length).toBe(2);
+    (editButtons[0] as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="item-details-drawer"]')).not.toBeNull();
+    });
+
+    const titleInput = container.querySelector(
+      'input[aria-label="Edit title"]',
+    ) as HTMLInputElement;
+    const keyInput = container.querySelector('input[aria-label="Edit key"]') as HTMLInputElement;
+    const tempoInput = container.querySelector(
+      'input[aria-label="Edit tempo"]',
+    ) as HTMLInputElement;
+    const noteInput = container.querySelector('input[aria-label="Edit note"]') as HTMLInputElement;
+    expect(titleInput).not.toBeNull();
+    expect(keyInput.value).toBe('Gm');
+    expect(tempoInput.value).toBe('140');
+    expect(noteInput.value).toBe('Bass intro');
+
+    titleInput.value = 'Autumn Leaves (Vocal)';
+    titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+    keyInput.value = 'Eb';
+    keyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    tempoInput.value = '160';
+    tempoInput.dispatchEvent(new Event('input', { bubbles: true }));
+    noteInput.value = 'Drum intro';
+    noteInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // Wait for Preact to flush controlled input state updates before submitting
+    await vi.waitFor(() => {
+      expect(
+        (container.querySelector('input[aria-label="Edit note"]') as HTMLInputElement).value,
+      ).toBe('Drum intro');
+    });
+
+    const doneBtn = container.querySelector(
+      '[data-testid="edit-details-done-btn"]',
+    ) as HTMLButtonElement;
+    doneBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="item-details-drawer"]')).toBeNull();
+      const updated = setlistsSignal.value.find((s) => s.id === 'sl-single-line');
+      const ph = updated?.items[0] as SetlistPlaceholderItem;
+      expect(ph.title).toBe('Autumn Leaves (Vocal)');
+      expect(ph.key?.display).toBe('Eb');
+      expect(ph.tempo).toBe('160');
+      expect(ph.note).toBe('Drum intro');
+    });
+  });
+
+  it('auto-matches chartless placeholders preferring prioritizedProjectId and preserves metadata', async () => {
+    const setlist: Setlist = {
+      id: 'sl-auto-match',
+      name: 'Auto Match Gig',
+      items: [
+        {
+          id: 'ph-match',
+          kind: 'placeholder',
+          title: 'Autumn Leaves!',
+          key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+          tempo: '132',
+          note: 'Rubato',
+        },
+        {
+          id: 'ph-miss',
+          kind: 'placeholder',
+          title: 'Totally Unknown Tune',
+        },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlist];
+    selectedSetlistId.value = setlist.id;
+
+    render(<SetlistView />, container);
+
+    // Prioritize Wedding Band ('proj-1') so chart-autumn-p1 is preferred over chart-autumn-p2
+    const prioritizeSelect = container.querySelector(
+      'select[aria-label="Prioritize project"]',
+    ) as HTMLSelectElement;
+    prioritizeSelect.value = 'proj-1';
+    prioritizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Wait for Preact to flush prioritizedProjectId state update
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="other-projects-divider"]')).not.toBeNull();
+    });
+
+    const matchBtn = container.querySelector(
+      '[data-testid="auto-match-placeholders-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(matchBtn).not.toBeNull();
+    matchBtn?.click();
+
+    await vi.waitFor(() => {
+      const status = container.querySelector('[data-testid="auto-match-status"]');
+      expect(status?.textContent?.trim()).toBe('Matched 1 of 2');
+    });
+
+    const updated = setlistsSignal.value.find((s) => s.id === 'sl-auto-match');
+    const upgraded = updated?.items[0] as SetlistChartItem;
+    expect(upgraded.id).toBe('ph-match');
+    expect(upgraded.kind).toBe('chart');
+    expect(upgraded.chartId).toBe('chart-autumn-p1');
+    expect(upgraded.targetKey?.display).toBe('Gm');
+    expect(upgraded.tempo).toBe('132');
+    expect(upgraded.note).toBe('Rubato');
+    expect(updated?.items[1].kind).toBe('placeholder');
+  });
+
+  it('supports manual 1-tap linking of a chartless placeholder from the library picker', async () => {
+    const setlist: Setlist = {
+      id: 'sl-manual-link',
+      name: 'Manual Link Gig',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        {
+          id: 'ph-link',
+          kind: 'placeholder',
+          title: 'Blue Bossa',
+          key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+          tempo: 'Med Bossa',
+          note: 'Percussion intro',
+        },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlist];
+    selectedSetlistId.value = setlist.id;
+
+    render(<SetlistView />, container);
+
+    const linkBtn = container.querySelector(
+      '[data-testid="link-placeholder-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(linkBtn).not.toBeNull();
+    linkBtn?.click();
+
+    await vi.waitFor(() => {
+      const banner = container.querySelector('[data-testid="linking-banner"]');
+      expect(banner).not.toBeNull();
+      expect(banner?.textContent).toContain('Linking #1 · Blue Bossa — pick a chart');
+    });
+
+    const searchInput = container.querySelector(
+      'input[aria-label="Search charts"]',
+    ) as HTMLInputElement;
+    expect(searchInput.value).toBe('Blue Bossa');
+
+    // Click the chart's + button to bind in-place
+    const bindChartBtn = container.querySelector(
+      'button[aria-label="Link Blue Bossa to placeholder"]',
+    ) as HTMLButtonElement | null;
+    expect(bindChartBtn).not.toBeNull();
+    bindChartBtn?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="linking-banner"]')).toBeNull();
+      const updated = setlistsSignal.value.find((s) => s.id === 'sl-manual-link');
+      const linked = updated?.items[1] as SetlistChartItem;
+      expect(linked.id).toBe('ph-link');
+      expect(linked.kind).toBe('chart');
+      expect(linked.chartId).toBe('chart-bossa');
+      expect(linked.targetKey?.display).toBe('Cm');
+      expect(linked.tempo).toBe('Med Bossa');
+      expect(linked.note).toBe('Percussion intro');
+    });
+
+    expect(searchInput.value).toBe('');
   });
 });
