@@ -18,6 +18,7 @@ import {
   setlistsSignal,
   settingsSignal,
   songsSignal,
+  switchChartInReader,
   updateSettings,
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
@@ -379,8 +380,9 @@ export function StageReaderView(): JSX.Element {
 
   // Resolve PDF for chart via chart.instrumentTranspositions, chart.pdfId, or chart.bookId + effectiveTransposition
   const resolvePdfForChart = useCallback(
-    (chart: Chart): PdfFile | undefined => {
-      const activeTransPdfId = chart.instrumentTranspositions?.[effectiveTransposition];
+    (chart: Chart, instrumentOverride?: InstrumentTransposition): PdfFile | undefined => {
+      const targetInst = instrumentOverride ?? effectiveTransposition;
+      const activeTransPdfId = chart.instrumentTranspositions?.[targetInst];
       if (activeTransPdfId) {
         const transMatch = pdfFiles.find((p) => p.id === activeTransPdfId);
         if (transMatch) return transMatch;
@@ -392,8 +394,7 @@ export function StageReaderView(): JSX.Element {
       if (chart.bookId) {
         const matching = pdfFiles.filter((p) => p.bookId === chart.bookId);
         if (matching.length > 0) {
-          const activeInst = effectiveTransposition;
-          const instMatch = matching.find((p) => p.writtenFor === activeInst);
+          const instMatch = matching.find((p) => p.writtenFor === targetInst);
           if (instMatch) return instMatch;
           const cMatch = matching.find((p) => p.writtenFor === 'C');
           if (cMatch) return cMatch;
@@ -427,6 +428,28 @@ export function StageReaderView(): JSX.Element {
     if (!currentChart?.bookId) return undefined;
     return books.find((b) => b.id === currentChart.bookId);
   }, [currentChart, books]);
+
+  const isBookMode = Boolean(currentChart?.bookId && (!currentSetlist || isAudible));
+
+  const bookCharts = useMemo(() => {
+    if (!isBookMode || !currentChart?.bookId) return [];
+    const bookId = currentChart.bookId;
+    return charts
+      .filter((c) => c.bookId === bookId)
+      .sort((a, b) => {
+        const pageA = a.bookPage ?? a.pdfStartPage ?? 0;
+        const pageB = b.bookPage ?? b.pdfStartPage ?? 0;
+        if (pageA !== pageB) return pageA - pageB;
+        return a.id.localeCompare(b.id);
+      });
+  }, [isBookMode, currentChart?.bookId, charts]);
+
+  const currentBookChartIdx = useMemo(() => {
+    if (!currentChart || bookCharts.length === 0) return -1;
+    return bookCharts.findIndex((c) => c.id === currentChart.id);
+  }, [currentChart, bookCharts]);
+
+  const pendingStartPageIndexRef = useRef<number | null>(null);
 
   const effectiveTwelveKeyLayout = useMemo(() => {
     return currentPdfFile?.twelveKeyLayout ?? currentBook?.twelveKeyLayout;
@@ -552,7 +575,9 @@ export function StageReaderView(): JSX.Element {
     if (effectiveChartId) {
       // Trigger reset on chart change
     }
-    setChartPageIndex(0);
+    const initialPageIndex = pendingStartPageIndexRef.current ?? 0;
+    pendingStartPageIndexRef.current = null;
+    setChartPageIndex(initialPageIndex);
     setTransientKey(null);
     setTransientTransposition(null);
     setIsFixPageOpen(false);
@@ -566,6 +591,41 @@ export function StageReaderView(): JSX.Element {
   useEffect(() => {
     setContinuousReady(new Array(resolvedPages.length).fill(false));
   }, [resolvedPages.length, effectiveChartId]);
+
+  const switchToBookChart = useCallback(
+    (targetChart: Chart, landOnLastPage: boolean) => {
+      const s = songs.find((song) => song.id === targetChart.songId);
+      const toastTitle = s?.title ?? targetChart.label ?? 'Chart';
+      const toastSub = targetChart.key?.display ? `Key: ${targetChart.key.display}` : '';
+      showToast(toastTitle, toastSub);
+
+      let targetPageIndex = 0;
+      if (landOnLastPage) {
+        const targetPdf = resolvePdfForChart(targetChart, settings.activeInstrument);
+        if (targetPdf) {
+          const targetPages = resolveChartPdfPages(targetChart, targetPdf, {
+            targetKey: targetChart.key ?? undefined,
+            activeInstrument: settings.activeInstrument,
+          });
+          if (targetPages.length > 1) {
+            targetPageIndex = isLandscape
+              ? Math.max(0, targetPages.length - 2)
+              : targetPages.length - 1;
+          }
+        }
+      }
+
+      pendingStartPageIndexRef.current = targetPageIndex;
+      setChartPageIndex(targetPageIndex);
+      setTransientKey(null);
+      setTransientTransposition(null);
+      setFixPageDelta(0);
+      setIsFixPageOpen(false);
+      resetZoom();
+      switchChartInReader(targetChart.id);
+    },
+    [songs, showToast, resolvePdfForChart, settings.activeInstrument, isLandscape, resetZoom],
+  );
 
   // Navigation handlers
   const goToNext = useCallback(() => {
@@ -602,57 +662,66 @@ export function StageReaderView(): JSX.Element {
       }
     }
 
-    // End of chart reached -> step to next item in setlist
-    if (isAudible || !currentSetlist) {
+    // End of chart reached -> step to next item in setlist, or next chart in book
+    if (currentSetlist && !isAudible) {
+      const currentIdx = readerState.value.itemIndex;
+      const nextIdx = currentIdx + 1;
+      if (nextIdx < currentSetlist.items.length) {
+        const nextItem = currentSetlist.items[nextIdx];
+        let toastTitle = '';
+        let toastSub = '';
+
+        if (nextItem.kind === 'section') {
+          toastTitle = nextItem.title;
+          toastSub = 'Section';
+        } else if (nextItem.kind === 'placeholder') {
+          toastTitle = nextItem.title;
+          toastSub = nextItem.key?.display ? `Key: ${nextItem.key.display}` : '';
+        } else if (nextItem.kind === 'chart') {
+          const c = charts.find((chart) => chart.id === nextItem.chartId);
+          const s = songs.find((song) => song.id === c?.songId);
+          toastTitle = s?.title ?? c?.label ?? 'Chart';
+          const keyDisplay = nextItem.targetKey?.display ?? c?.key?.display;
+          toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+        }
+
+        showToast(toastTitle, toastSub);
+        setChartPageIndex(0);
+        setTransientKey(null);
+        setTransientTransposition(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: nextIdx,
+          chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
+        };
+      } else {
+        showToast('End of Setlist');
+      }
       return;
     }
 
-    const currentIdx = readerState.value.itemIndex;
-    const nextIdx = currentIdx + 1;
-    if (nextIdx < currentSetlist.items.length) {
-      const nextItem = currentSetlist.items[nextIdx];
-      let toastTitle = '';
-      let toastSub = '';
-
-      if (nextItem.kind === 'section') {
-        toastTitle = nextItem.title;
-        toastSub = 'Section';
-      } else if (nextItem.kind === 'placeholder') {
-        toastTitle = nextItem.title;
-        toastSub = nextItem.key?.display ? `Key: ${nextItem.key.display}` : '';
-      } else if (nextItem.kind === 'chart') {
-        const c = charts.find((chart) => chart.id === nextItem.chartId);
-        const s = songs.find((song) => song.id === c?.songId);
-        toastTitle = s?.title ?? c?.label ?? 'Chart';
-        const keyDisplay = nextItem.targetKey?.display ?? c?.key?.display;
-        toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+    if (isBookMode && bookCharts.length > 1) {
+      if (currentBookChartIdx >= 0 && currentBookChartIdx < bookCharts.length - 1) {
+        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      } else {
+        showToast('End of Book');
       }
-
-      showToast(toastTitle, toastSub);
-      setChartPageIndex(0);
-      setTransientKey(null);
-      setTransientTransposition(null);
-      readerState.value = {
-        ...readerState.value,
-        itemIndex: nextIdx,
-        chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
-      };
-    } else {
-      showToast('End of Setlist');
     }
   }, [
     isContinuous,
     resolvedPages.length,
-    isLandscape,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
     chartPageIndex,
     isAudible,
     currentSetlist,
-    itemIndex,
     charts,
     songs,
     showToast,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
   ]);
 
   const goToPrev = useCallback(() => {
@@ -688,142 +757,195 @@ export function StageReaderView(): JSX.Element {
       }
     }
 
-    // Beginning of chart reached -> step to prev item in setlist
-    if (isAudible || !currentSetlist) {
+    // Beginning of chart reached -> step to prev item in setlist, or prev chart in book
+    if (currentSetlist && !isAudible) {
+      const currentIdx = readerState.value.itemIndex;
+      const prevIdx = currentIdx - 1;
+      if (prevIdx >= 0) {
+        const prevItem = currentSetlist.items[prevIdx];
+        let toastTitle = '';
+        let toastSub = '';
+
+        if (prevItem.kind === 'section') {
+          toastTitle = prevItem.title;
+          toastSub = 'Section';
+        } else if (prevItem.kind === 'placeholder') {
+          toastTitle = prevItem.title;
+          toastSub = prevItem.key?.display ? `Key: ${prevItem.key.display}` : '';
+        } else if (prevItem.kind === 'chart') {
+          const c = charts.find((chart) => chart.id === prevItem.chartId);
+          const s = songs.find((song) => song.id === c?.songId);
+          toastTitle = s?.title ?? c?.label ?? 'Chart';
+          const keyDisplay = prevItem.targetKey?.display ?? c?.key?.display;
+          toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+        }
+
+        showToast(toastTitle, toastSub);
+        setChartPageIndex(0);
+        setTransientKey(null);
+        setTransientTransposition(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: prevIdx,
+          chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
+        };
+      } else {
+        showToast('Start of Setlist');
+      }
       return;
     }
 
-    const currentIdx = readerState.value.itemIndex;
-    const prevIdx = currentIdx - 1;
-    if (prevIdx >= 0) {
-      const prevItem = currentSetlist.items[prevIdx];
-      let toastTitle = '';
-      let toastSub = '';
-
-      if (prevItem.kind === 'section') {
-        toastTitle = prevItem.title;
-        toastSub = 'Section';
-      } else if (prevItem.kind === 'placeholder') {
-        toastTitle = prevItem.title;
-        toastSub = prevItem.key?.display ? `Key: ${prevItem.key.display}` : '';
-      } else if (prevItem.kind === 'chart') {
-        const c = charts.find((chart) => chart.id === prevItem.chartId);
-        const s = songs.find((song) => song.id === c?.songId);
-        toastTitle = s?.title ?? c?.label ?? 'Chart';
-        const keyDisplay = prevItem.targetKey?.display ?? c?.key?.display;
-        toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+    if (isBookMode && bookCharts.length > 1) {
+      if (currentBookChartIdx > 0) {
+        switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+      } else {
+        showToast('Start of Book');
       }
-
-      showToast(toastTitle, toastSub);
-      setChartPageIndex(0);
-      setTransientKey(null);
-      setTransientTransposition(null);
-      readerState.value = {
-        ...readerState.value,
-        itemIndex: prevIdx,
-        chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
-      };
-    } else {
-      showToast('Start of Setlist');
     }
   }, [
     isContinuous,
     resolvedPages.length,
-    isLandscape,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
     chartPageIndex,
+    isAudible,
+    currentSetlist,
+    charts,
+    songs,
+    showToast,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+  ]);
+
+  const goToNextTune = useCallback(() => {
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
+
+    if (currentSetlist && !isAudible) {
+      let nextIdx = itemIndex + 1;
+      while (nextIdx < currentSetlist.items.length) {
+        const item = currentSetlist.items[nextIdx];
+        if (item.kind === 'section') {
+          showToast(item.title, 'Section');
+          nextIdx++;
+        } else {
+          break;
+        }
+      }
+      if (nextIdx < currentSetlist.items.length) {
+        const nextItem = currentSetlist.items[nextIdx];
+        let toastTitle = '';
+        let toastSub = '';
+        if (nextItem.kind === 'placeholder') {
+          toastTitle = nextItem.title;
+          toastSub = nextItem.key?.display ? `Key: ${nextItem.key.display}` : '';
+        } else if (nextItem.kind === 'chart') {
+          const c = charts.find((chart) => chart.id === nextItem.chartId);
+          const s = songs.find((song) => song.id === c?.songId);
+          toastTitle = s?.title ?? c?.label ?? 'Chart';
+          const keyDisplay = nextItem.targetKey?.display ?? c?.key?.display;
+          toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+        }
+        showToast(toastTitle, toastSub);
+        setChartPageIndex(0);
+        setTransientKey(null);
+        setTransientTransposition(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: nextIdx,
+          chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
+        };
+      } else {
+        showToast('End of Setlist');
+      }
+      return;
+    }
+
+    if (isBookMode && bookCharts.length > 1) {
+      if (currentBookChartIdx >= 0 && currentBookChartIdx < bookCharts.length - 1) {
+        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      } else {
+        showToast('End of Book');
+      }
+    }
+  }, [
     isAudible,
     currentSetlist,
     itemIndex,
     charts,
     songs,
     showToast,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
   ]);
 
-  const goToNextTune = useCallback(() => {
-    if (isAudible || !currentSetlist) return;
-    setIsFixPageOpen(false);
-    setFixPageDelta(0);
-    let nextIdx = itemIndex + 1;
-    while (nextIdx < currentSetlist.items.length) {
-      const item = currentSetlist.items[nextIdx];
-      if (item.kind === 'section') {
-        showToast(item.title, 'Section');
-        nextIdx++;
-      } else {
-        break;
-      }
-    }
-    if (nextIdx < currentSetlist.items.length) {
-      const nextItem = currentSetlist.items[nextIdx];
-      let toastTitle = '';
-      let toastSub = '';
-      if (nextItem.kind === 'placeholder') {
-        toastTitle = nextItem.title;
-        toastSub = nextItem.key?.display ? `Key: ${nextItem.key.display}` : '';
-      } else if (nextItem.kind === 'chart') {
-        const c = charts.find((chart) => chart.id === nextItem.chartId);
-        const s = songs.find((song) => song.id === c?.songId);
-        toastTitle = s?.title ?? c?.label ?? 'Chart';
-        const keyDisplay = nextItem.targetKey?.display ?? c?.key?.display;
-        toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
-      }
-      showToast(toastTitle, toastSub);
-      setChartPageIndex(0);
-      setTransientKey(null);
-      setTransientTransposition(null);
-      readerState.value = {
-        ...readerState.value,
-        itemIndex: nextIdx,
-        chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
-      };
-    } else {
-      showToast('End of Setlist');
-    }
-  }, [isAudible, currentSetlist, itemIndex, charts, songs, showToast]);
-
   const goToPrevTune = useCallback(() => {
-    if (isAudible || !currentSetlist) return;
     setIsFixPageOpen(false);
     setFixPageDelta(0);
-    let prevIdx = itemIndex - 1;
-    while (prevIdx >= 0) {
-      const item = currentSetlist.items[prevIdx];
-      if (item.kind === 'section') {
-        showToast(item.title, 'Section');
-        prevIdx--;
+
+    if (currentSetlist && !isAudible) {
+      let prevIdx = itemIndex - 1;
+      while (prevIdx >= 0) {
+        const item = currentSetlist.items[prevIdx];
+        if (item.kind === 'section') {
+          showToast(item.title, 'Section');
+          prevIdx--;
+        } else {
+          break;
+        }
+      }
+      if (prevIdx >= 0) {
+        const prevItem = currentSetlist.items[prevIdx];
+        let toastTitle = '';
+        let toastSub = '';
+        if (prevItem.kind === 'placeholder') {
+          toastTitle = prevItem.title;
+          toastSub = prevItem.key?.display ? `Key: ${prevItem.key.display}` : '';
+        } else if (prevItem.kind === 'chart') {
+          const c = charts.find((chart) => chart.id === prevItem.chartId);
+          const s = songs.find((song) => song.id === c?.songId);
+          toastTitle = s?.title ?? c?.label ?? 'Chart';
+          const keyDisplay = prevItem.targetKey?.display ?? c?.key?.display;
+          toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
+        }
+        showToast(toastTitle, toastSub);
+        setChartPageIndex(0);
+        setTransientKey(null);
+        setTransientTransposition(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: prevIdx,
+          chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
+        };
       } else {
-        break;
+        showToast('Start of Setlist');
+      }
+      return;
+    }
+
+    if (isBookMode && bookCharts.length > 1) {
+      if (currentBookChartIdx > 0) {
+        switchToBookChart(bookCharts[currentBookChartIdx - 1], false);
+      } else {
+        showToast('Start of Book');
       }
     }
-    if (prevIdx >= 0) {
-      const prevItem = currentSetlist.items[prevIdx];
-      let toastTitle = '';
-      let toastSub = '';
-      if (prevItem.kind === 'placeholder') {
-        toastTitle = prevItem.title;
-        toastSub = prevItem.key?.display ? `Key: ${prevItem.key.display}` : '';
-      } else if (prevItem.kind === 'chart') {
-        const c = charts.find((chart) => chart.id === prevItem.chartId);
-        const s = songs.find((song) => song.id === c?.songId);
-        toastTitle = s?.title ?? c?.label ?? 'Chart';
-        const keyDisplay = prevItem.targetKey?.display ?? c?.key?.display;
-        toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
-      }
-      showToast(toastTitle, toastSub);
-      setChartPageIndex(0);
-      setTransientKey(null);
-      setTransientTransposition(null);
-      readerState.value = {
-        ...readerState.value,
-        itemIndex: prevIdx,
-        chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
-      };
-    } else {
-      showToast('Start of Setlist');
-    }
-  }, [isAudible, currentSetlist, itemIndex, charts, songs, showToast]);
+  }, [
+    isAudible,
+    currentSetlist,
+    itemIndex,
+    charts,
+    songs,
+    showToast,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+  ]);
 
   // Touch Swipe, Pinch Zoom, Pan & Tap gesture handlers
   const isContinuousRef = useRef(isContinuous);
@@ -2002,6 +2124,19 @@ export function StageReaderView(): JSX.Element {
     setFixPageDelta(0);
   };
 
+  const canGoPrevTune =
+    currentSetlist && !isAudible
+      ? itemIndex > 0
+      : isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0;
+
+  const canGoNextTune =
+    currentSetlist && !isAudible
+      ? itemIndex < currentSetlist.items.length - 1
+      : isBookMode &&
+        bookCharts.length > 1 &&
+        currentBookChartIdx >= 0 &&
+        currentBookChartIdx < bookCharts.length - 1;
+
   // Tune title for top bar HUD
   const topBarTitle = useMemo(() => {
     if (isAudible) {
@@ -2389,7 +2524,7 @@ export function StageReaderView(): JSX.Element {
               className={styles.hudButton}
               onClick={goToPrevTune}
               data-testid="prev-tune-button"
-              disabled={!currentSetlist || itemIndex <= 0}
+              disabled={!canGoPrevTune}
             >
               ◄ Prev Tune
             </button>
@@ -2410,7 +2545,7 @@ export function StageReaderView(): JSX.Element {
               className={styles.hudButton}
               onClick={goToNextTune}
               data-testid="next-tune-button"
-              disabled={!currentSetlist || itemIndex >= currentSetlist.items.length - 1}
+              disabled={!canGoNextTune}
             >
               Next Tune ►
             </button>

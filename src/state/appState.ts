@@ -189,6 +189,21 @@ export function openChartInReader(chartId: string): void {
   pushHistoryState();
 }
 
+export function switchChartInReader(chartId: string): void {
+  if (readerState.value.audibleChartId) {
+    readerState.value = {
+      ...readerState.value,
+      audibleChartId: chartId,
+    };
+  } else {
+    readerState.value = {
+      ...readerState.value,
+      chartId,
+    };
+  }
+  replaceHistoryState();
+}
+
 export function openSetlistInReader(setlistId: string, startIndex = 0): void {
   selectedSetlistId.value = setlistId;
   const setlist = setlistsSignal.value.find((s) => s.id === setlistId);

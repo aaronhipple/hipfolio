@@ -25,6 +25,7 @@ vi.mock('../pdf/docCache', () => ({
   sharedPageCache: {
     get: vi.fn(),
     set: vi.fn(),
+    has: vi.fn().mockReturnValue(false),
   },
 }));
 
@@ -1222,6 +1223,275 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
     await vi.waitFor(async () => {
       const savedChart = await db.charts.get('chart-book-12');
       expect(savedChart?.pdfStartPage).toBe(25);
+    });
+  });
+});
+
+describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
+  let container: HTMLDivElement;
+
+  const mockFakebookPdf: PdfFile = {
+    id: 'pdf-realbook-1',
+    bookId: 'book-realbook-1',
+    filename: 'RealBook5.pdf',
+    aliases: [],
+    byteSize: 10000,
+    kind: 'fakebook',
+    pageCount: 400,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const songAfroBlue: Song = {
+    id: 'song-afro-blue',
+    title: 'Afro Blue',
+    normalizedTitle: 'afro blue',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const songAfternoonInParis: Song = {
+    id: 'song-afternoon',
+    title: 'Afternoon in Paris',
+    normalizedTitle: 'afternoon in paris',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const songAiregin: Song = {
+    id: 'song-airegin',
+    title: 'Airegin',
+    normalizedTitle: 'airegin',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const chartAfroBlue: Chart = {
+    id: 'chart-afro-blue',
+    songId: 'song-afro-blue',
+    bookId: 'book-realbook-1',
+    pageCount: 1,
+    bookPage: 11,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chartAfternoonInParis: Chart = {
+    id: 'chart-afternoon',
+    songId: 'song-afternoon',
+    bookId: 'book-realbook-1',
+    pageCount: 1,
+    bookPage: 12,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chartAiregin: Chart = {
+    id: 'chart-airegin',
+    songId: 'song-airegin',
+    bookId: 'book-realbook-1',
+    pageCount: 1,
+    bookPage: 13,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    window.innerWidth = 768;
+    window.innerHeight = 1024;
+
+    songsSignal.value = [songAfroBlue, songAfternoonInParis, songAiregin];
+    pdfFilesSignal.value = [mockFakebookPdf];
+    // Intentionally supply unsorted charts to verify bookPage sorting
+    chartsSignal.value = [chartAiregin, chartAfroBlue, chartAfternoonInParis];
+    setlistsSignal.value = [];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      multiPageScrollMode: 'paged',
+      pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
+      pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
+    };
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-afternoon',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('switches smoothly between adjacent Fakebook charts with ArrowRight / ArrowLeft and renders their PDF pages without pushing history', async () => {
+    const { sharedDocCache } = await import('../pdf/docCache');
+    const mockHandle = await sharedDocCache.getOrOpenBlob(
+      'pdf-realbook-1',
+      async () => null,
+      async () => null,
+    );
+    const renderPageSpy = mockHandle.renderPage as ReturnType<typeof vi.fn>;
+    renderPageSpy.mockClear();
+
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+    render(<StageReaderView />, container);
+
+    // Initial render: Afternoon in Paris (bookPage 12 -> PDF page 12)
+    await vi.waitFor(() => {
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
+    });
+
+    // Advance Next via ArrowRight -> Airegin (bookPage 13 -> PDF page 13)
+    renderPageSpy.mockClear();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-airegin');
+      expect(renderPageSpy).toHaveBeenCalledWith(13, expect.anything(), expect.anything());
+    });
+
+    // Step Prev via ArrowLeft -> back to Afternoon in Paris (bookPage 12 -> PDF page 12)
+    renderPageSpy.mockClear();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afternoon');
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
+    });
+
+    // Another Prev via ArrowLeft -> Afro Blue (bookPage 11 -> PDF page 11)
+    renderPageSpy.mockClear();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afro-blue');
+      expect(renderPageSpy).toHaveBeenCalledWith(11, expect.anything(), expect.anything());
+    });
+
+    // Verify history was replaced, not spammed with pushState
+    expect(pushStateSpy).not.toHaveBeenCalled();
+    expect(replaceStateSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('wires HUD Prev Tune / Next Tune buttons in Book Mode and disables them at book boundaries', async () => {
+    render(<StageReaderView />, container);
+
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="stage-hud"]')).not.toBeNull();
+    });
+
+    const prevTuneBtn = container.querySelector(
+      '[data-testid="prev-tune-button"]',
+    ) as HTMLButtonElement;
+    const nextTuneBtn = container.querySelector(
+      '[data-testid="next-tune-button"]',
+    ) as HTMLButtonElement;
+
+    // On middle chart (Afternoon in Paris), both buttons are enabled
+    expect(prevTuneBtn.disabled).toBe(false);
+    expect(nextTuneBtn.disabled).toBe(false);
+
+    // Click Next Tune -> Airegin (last chart in book)
+    nextTuneBtn.click();
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-airegin');
+      expect(
+        (container.querySelector('[data-testid="next-tune-button"]') as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (container.querySelector('[data-testid="prev-tune-button"]') as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+
+    // Click Prev Tune twice -> Afternoon in Paris -> Afro Blue (first chart in book)
+    (container.querySelector('[data-testid="prev-tune-button"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afternoon');
+    });
+
+    (container.querySelector('[data-testid="prev-tune-button"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afro-blue');
+      expect(
+        (container.querySelector('[data-testid="prev-tune-button"]') as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(
+        (container.querySelector('[data-testid="next-tune-button"]') as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+  });
+
+  it('lands on the last page of a multi-page Fakebook chart when stepping Prev from the following chart', async () => {
+    const multiPageAfternoon: Chart = {
+      ...chartAfternoonInParis,
+      pageCount: 2,
+      bookPage: 12,
+    };
+    const nextAiregin: Chart = {
+      ...chartAiregin,
+      bookPage: 14,
+    };
+    chartsSignal.value = [chartAfroBlue, multiPageAfternoon, nextAiregin];
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-airegin',
+      audibleChartId: null,
+    };
+
+    const { sharedDocCache } = await import('../pdf/docCache');
+    const mockHandle = await sharedDocCache.getOrOpenBlob(
+      'pdf-realbook-1',
+      async () => null,
+      async () => null,
+    );
+    const renderPageSpy = mockHandle.renderPage as ReturnType<typeof vi.fn>;
+    renderPageSpy.mockClear();
+
+    render(<StageReaderView />, container);
+
+    // Initially on Airegin (PDF page 14)
+    await vi.waitFor(() => {
+      expect(renderPageSpy).toHaveBeenCalledWith(14, expect.anything(), expect.anything());
+    });
+
+    // Step Prev -> Afternoon in Paris, landing on its last page (PDF page 13)
+    renderPageSpy.mockClear();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afternoon');
+      expect(renderPageSpy).toHaveBeenCalledWith(13, expect.anything(), expect.anything());
+    });
+
+    // Another Prev -> page 1 of Afternoon in Paris (PDF page 12)
+    renderPageSpy.mockClear();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afternoon');
+      expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
     });
   });
 });
