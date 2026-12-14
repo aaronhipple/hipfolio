@@ -3,7 +3,8 @@
   inset: 0;
   z-index: var(--z-modal);
   background-color: var(--bg-overlay);
-  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -136,8 +137,8 @@
 
   &:focus {
     outline: none;
-    border-color: var(--color-primary-500);
-    box-shadow: 0 0 0 2px var(--color-primary-500);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px var(--focus-ring);
   }
 
   &:hover:not(:focus) {
@@ -170,9 +171,9 @@
   min-height: var(--touch-min);
   padding: 0 var(--space-4);
   background-color: transparent;
-  border: 1px dashed var(--color-primary-400);
+  border: 1px dashed var(--accent-primary);
   border-radius: var(--radius-md);
-  color: var(--color-primary-400);
+  color: var(--accent-primary);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
@@ -186,8 +187,8 @@
     border-color 150ms ease;
 
   &:hover {
-    background-color: rgba(56, 189, 248, 0.1);
-    border-color: var(--color-primary-300);
+    background-color: var(--accent-subtle);
+    border-color: var(--accent-hover);
   }
 
   &:focus-visible {
@@ -237,10 +238,10 @@
 .splitConfirmBtn {
   min-height: var(--touch-min);
   padding: 0 var(--space-4);
-  background-color: rgba(56, 189, 248, 0.15);
-  border: 1px solid var(--color-primary-400);
+  background-color: var(--accent-subtle);
+  border: 1px solid var(--accent-primary);
   border-radius: var(--radius-md);
-  color: var(--color-primary-400);
+  color: var(--accent-primary);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
@@ -249,9 +250,9 @@
     color 150ms ease;
 
   &:hover:not(:disabled) {
-    background-color: var(--color-primary-500);
-    border-color: var(--color-primary-500);
-    color: #ffffff;
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent);
   }
 
   &:disabled {
@@ -310,10 +311,10 @@
 .saveBtn {
   min-height: var(--touch-min);
   padding: 0 var(--space-6);
-  background-color: var(--color-primary-500);
-  border: 1px solid var(--color-primary-600);
+  background-color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
   border-radius: var(--radius-md);
-  color: #ffffff;
+  color: var(--text-on-accent);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
@@ -322,7 +323,8 @@
     transform 100ms ease;
 
   &:hover {
-    background-color: var(--color-primary-600);
+    background-color: var(--accent-hover);
+    border-color: var(--accent-hover);
   }
 
   &:active {
@@ -336,5 +338,27 @@
 
   &:focus-visible {
     outline: 2px solid var(--focus-ring);
+  }
+}
+
+@media (max-width: 640px) {
+  .backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .dialog {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
+  }
+
+  .footer {
+    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom, 0px));
   }
 }

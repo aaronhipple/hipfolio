@@ -50,6 +50,12 @@ export function App(): JSX.Element {
     return cleanup;
   }, []);
 
+  useEffect(() => {
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', currentView === 'reader' ? '#000000' : '#0b0d11');
+  }, [currentView]);
+
   const showUpdateBanner = needRefresh && currentView !== 'reader';
 
   return (
