@@ -1,3 +1,4 @@
+import { batch } from '@preact/signals';
 import { normalizeTitle } from '../engine/titleMatch';
 import { ChartSchema, SetlistSchema, SongSchema } from '../model/schemas';
 import type { Chart, MusicalKey, Setlist, Song } from '../model/types';
@@ -138,7 +139,14 @@ export async function mergeSongs(
       const survivingNormalizedTitle = normalizeTitle(survivingTitle);
 
       if (uniqueSourceIds.length === 0 && survivingTitle === targetSong.title) {
-        return { survivingSong: targetSong, movedChartsCount: 0, deletedSongsCount: 0 };
+        return {
+          survivingSong: targetSong,
+          movedChartsCount: 0,
+          deletedSongsCount: 0,
+          deletedIds: new Set<string>(),
+          updatedChartsMap: new Map<string, Chart>(),
+          updatedSetlistsMap: new Map<string, Setlist>(),
+        };
       }
 
       const now = Date.now();
@@ -227,6 +235,7 @@ export async function mergeSongs(
           ? await targetDb.charts.where('songId').anyOf(uniqueSourceIds).toArray()
           : [];
 
+      const updatedChartsMap = new Map<string, Chart>();
       for (const chart of chartsToMove) {
         let nextLabel = chart.label;
         if (!nextLabel?.trim()) {
@@ -250,9 +259,11 @@ export async function mergeSongs(
         };
         const validatedChart = ChartSchema.parse(updatedChart);
         await putChart(validatedChart, targetDb);
+        updatedChartsMap.set(validatedChart.id, validatedChart);
       }
 
       // 3. Update any SetlistItem pointing to any sourceSongId
+      const updatedSetlistsMap = new Map<string, Setlist>();
       if (uniqueSourceIds.length > 0) {
         const sourceIdSet = new Set(uniqueSourceIds);
         const setlists = await targetDb.setlists.toArray();
@@ -277,40 +288,59 @@ export async function mergeSongs(
             };
             const validatedSetlist = SetlistSchema.parse(updatedSetlist);
             await putSetlist(validatedSetlist, targetDb);
+            updatedSetlistsMap.set(validatedSetlist.id, validatedSetlist);
           }
         }
       }
 
       // 4. Delete all sourceSongIds from targetDb.songs
-      let deletedSongsCount = 0;
+      const deletedIds = new Set<string>();
       for (const id of uniqueSourceIds) {
         const exists = await targetDb.songs.get(id);
         if (exists) {
           await targetDb.songs.delete(id);
-          deletedSongsCount++;
+          deletedIds.add(id);
         }
       }
 
       return {
         survivingSong: validatedTargetSong,
         movedChartsCount: chartsToMove.length,
-        deletedSongsCount,
+        deletedSongsCount: deletedIds.size,
+        deletedIds,
+        updatedChartsMap,
+        updatedSetlistsMap,
       };
     },
   );
 
   if (targetDb === db) {
-    const [songs, charts, setlists] = await Promise.all([
-      targetDb.songs.toArray(),
-      targetDb.charts.toArray(),
-      targetDb.setlists.toArray(),
-    ]);
-    songsSignal.value = songs;
-    chartsSignal.value = charts;
-    setlistsSignal.value = setlists;
+    batch(() => {
+      const currentSongs = songsSignal.value;
+      const hasTarget = currentSongs.some((s) => s.id === result.survivingSong.id);
+      const nextSongs = currentSongs
+        .filter((s) => !result.deletedIds.has(s.id))
+        .map((s) => (s.id === result.survivingSong.id ? result.survivingSong : s));
+      if (!hasTarget) nextSongs.push(result.survivingSong);
+      songsSignal.value = nextSongs;
+
+      if (result.updatedChartsMap.size > 0) {
+        chartsSignal.value = chartsSignal.value.map((c) => result.updatedChartsMap.get(c.id) ?? c);
+      }
+
+      if (result.updatedSetlistsMap.size > 0) {
+        setlistsSignal.value = setlistsSignal.value.map(
+          (sl) => result.updatedSetlistsMap.get(sl.id) ?? sl,
+        );
+      }
+    });
   }
 
-  return result;
+  return {
+    survivingSong: result.survivingSong,
+    movedChartsCount: result.movedChartsCount,
+    deletedSongsCount: result.deletedSongsCount,
+  };
 }
 
 /**
