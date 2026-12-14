@@ -57,6 +57,7 @@ export function SetlistView() {
 
   const [mobileTab, setMobileTab] = useState<'setlist' | 'add-charts'>('setlist');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -379,6 +380,38 @@ export function SetlistView() {
     setDragOverIndex(null);
   };
 
+  const availableTags = useMemo(() => {
+    const order = [
+      'swing',
+      'ballad',
+      'bossa',
+      'latin',
+      'waltz',
+      'blues',
+      'funk',
+      'bebop',
+      'trad',
+      'holiday',
+    ];
+    const rank = new Map(order.map((t, i) => [t, i]));
+    const set = new Set<string>();
+    for (const s of songs) {
+      for (const t of s.tags) {
+        if (t.trim()) set.add(t.trim().toLowerCase());
+      }
+    }
+    for (const c of charts) {
+      for (const t of c.tags) {
+        if (t.trim()) set.add(t.trim().toLowerCase());
+      }
+    }
+    return Array.from(set).sort((a, b) => {
+      const ra = rank.get(a) ?? 999;
+      const rb = rank.get(b) ?? 999;
+      return ra !== rb ? ra - rb : a.localeCompare(b);
+    });
+  }, [songs, charts]);
+
   // Filter library charts for chart picker
   const filteredCharts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -391,16 +424,23 @@ export function SetlistView() {
       }
       const song = songsMap.get(chart.songId);
       if (!song) return false;
+      if (selectedTag) {
+        const hasTag =
+          song.tags?.some((t) => t.trim().toLowerCase() === selectedTag) ||
+          chart.tags?.some((t) => t.trim().toLowerCase() === selectedTag);
+        if (!hasTag) return false;
+      }
       if (!q) return true;
       const titleMatch = song.title.toLowerCase().includes(q);
+      const composerMatch = song.composer?.toLowerCase().includes(q);
       const aliasMatch = song.aliases?.some((a) => a.toLowerCase().includes(q));
       const tagMatch =
         song.tags?.some((t) => t.toLowerCase().includes(q)) ||
         chart.tags?.some((t) => t.toLowerCase().includes(q));
       const labelMatch = chart.label?.toLowerCase().includes(q);
-      return Boolean(titleMatch || aliasMatch || tagMatch || labelMatch);
+      return Boolean(titleMatch || composerMatch || aliasMatch || tagMatch || labelMatch);
     });
-  }, [searchQuery, charts, songsMap, activeBookPdfByBookId]);
+  }, [searchQuery, selectedTag, charts, songsMap, activeBookPdfByBookId]);
 
   // Partition charts if a project is prioritized
   const { visiblePrioritizedCharts, visibleOtherCharts, hasTruncatedPicker } = useMemo(() => {
@@ -620,7 +660,7 @@ export function SetlistView() {
               <input
                 type="search"
                 className={styles.librarySearchInput}
-                placeholder="Search charts by title, tags..."
+                placeholder="Search title, composer, tags..."
                 value={searchQuery}
                 onInput={(e) => setSearchQuery(e.currentTarget.value)}
                 aria-label="Search charts"
@@ -639,6 +679,27 @@ export function SetlistView() {
                 ))}
               </select>
             </div>
+            {availableTags.length > 0 && (
+              <div className={styles.tagFilterStrip}>
+                <button
+                  type="button"
+                  className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
+                  onClick={() => setSelectedTag(null)}
+                >
+                  All
+                </button>
+                {availableTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
+                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
             {filteredCharts.length === 0 ? (

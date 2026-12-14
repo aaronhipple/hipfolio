@@ -146,6 +146,13 @@ async function syncBookIndexEntries(
         updatedSong.copyrightStatus = entry.copyrightStatus;
         songModified = true;
       }
+      if (entry.tags && entry.tags.length > 0) {
+        const mergedTags = Array.from(new Set([...updatedSong.tags, ...entry.tags]));
+        if (mergedTags.length !== updatedSong.tags.length) {
+          updatedSong.tags = mergedTags;
+          songModified = true;
+        }
+      }
       if (songModified) {
         updatedSong.updatedAt = Date.now();
         await putSong(updatedSong, db);

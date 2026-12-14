@@ -57,9 +57,33 @@ function loadCollapsedSections(): Record<'projects' | 'books' | 'setlists', bool
   }
   return { projects: false, books: false, setlists: false };
 }
+const CANONICAL_TAG_ORDER = [
+  'swing',
+  'ballad',
+  'bossa',
+  'latin',
+  'waltz',
+  'blues',
+  'funk',
+  'bebop',
+  'trad',
+  'holiday',
+];
+
+function sortTagsCanonical(tags: Iterable<string>): string[] {
+  const rank = new Map(CANONICAL_TAG_ORDER.map((t, i) => [t, i]));
+  return Array.from(tags).sort((a, b) => {
+    const ra = rank.get(a.toLowerCase()) ?? 999;
+    const rb = rank.get(b.toLowerCase()) ?? 999;
+    if (ra !== rb) return ra - rb;
+    return a.localeCompare(b);
+  });
+}
+
 let persistedLibraryScrollTop = 0;
 let persistedLibraryScrollKey: string | null = null;
 let persistedLibrarySearchQuery = '';
+let persistedLibrarySelectedTag: string | null = null;
 let persistedCollapsedSongIds: Set<string> = new Set();
 
 interface SongGroup {
@@ -143,6 +167,7 @@ function formatPageOffset(offset: number): string {
 
 export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
+  const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
   const [showMissing, setShowMissing] = useState(false);
@@ -465,12 +490,41 @@ export function LibraryView() {
     return '';
   };
 
-  // Query matcher
+  // Available tags in current scope (for sleek filter pills)
+  const availableTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    const isBookScoped = selectedBook !== null;
+    const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
+    for (const chart of charts) {
+      if (isBookScoped && chart.bookId !== selectedBook.id) continue;
+      if (isProjectScoped) {
+        const eff = getChartEffectiveProjectIds(chart, pdfFiles, books);
+        if (!eff.includes(currentProjectId)) continue;
+      }
+      const song = songMap.get(chart.songId);
+      if (song) {
+        for (const t of song.tags) {
+          if (t.trim()) tagSet.add(t.trim().toLowerCase());
+        }
+      }
+      for (const t of chart.tags) {
+        if (t.trim()) tagSet.add(t.trim().toLowerCase());
+      }
+    }
+    return sortTagsCanonical(tagSet);
+  }, [charts, songMap, selectedBook, currentProjectId, scopeMode, pdfFiles, books]);
+
+  // Query & tag matcher
   const q = searchQuery.trim().toLowerCase();
   const matchesQuery = useCallback(
     (chart: Chart): boolean => {
-      if (!q) return true;
       const song = songMap.get(chart.songId);
+      if (selectedTag) {
+        const hasSongTag = song?.tags.some((t) => t.trim().toLowerCase() === selectedTag) ?? false;
+        const hasChartTag = chart.tags.some((t) => t.trim().toLowerCase() === selectedTag);
+        if (!hasSongTag && !hasChartTag) return false;
+      }
+      if (!q) return true;
       if (song) {
         if (song.title.toLowerCase().includes(q)) return true;
         if (song.normalizedTitle.toLowerCase().includes(q)) return true;
@@ -484,7 +538,7 @@ export function LibraryView() {
       if (chart.key?.display.toLowerCase().includes(q)) return true;
       return false;
     },
-    [q, songMap],
+    [q, selectedTag, songMap],
   );
 
   // Classification into Main vs Other Projects
@@ -853,6 +907,7 @@ export function LibraryView() {
 
   useEffect(() => {
     persistedLibrarySearchQuery = searchQuery;
+    persistedLibrarySelectedTag = selectedTag;
   }, [searchQuery]);
 
   useEffect(() => {
@@ -897,11 +952,13 @@ export function LibraryView() {
 
   const renderFlatRow = (row: FlatRow) => {
     const { group } = row;
-    const metaText = group.song.composer
+    const composerPart = group.song.composer
       ? `${group.song.composer}${group.song.year ? ` (${group.song.year})` : ''}`
       : group.song.year
         ? `${group.song.year}`
         : '';
+    const tagPart = group.song.tags.slice(0, 2).join(' · ');
+    const metaText = [composerPart, tagPart].filter(Boolean).join(' · ');
 
     if (row.kind === 'single') {
       const { chart } = row;
@@ -1581,6 +1638,28 @@ export function LibraryView() {
             + Import
           </button>
         </div>
+
+        {availableTags.length > 0 && (
+          <div className={styles.tagFilterBar} data-testid="library-tag-filter-bar">
+            <button
+              type="button"
+              className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
+              onClick={() => setSelectedTag(null)}
+            >
+              All
+            </button>
+            {availableTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
+                onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Bulk Action Bar */}
         {selectedChartIds.size > 0 && (
