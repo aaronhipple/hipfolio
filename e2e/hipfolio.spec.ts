@@ -82,7 +82,7 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     // Verify compact Library rows render cleanly with no "Standard Edition" text
     await expect(page.getByText('Standard Edition')).toHaveCount(0);
 
-    // Verify Pensativa is grouped under 1 Song with 2 distinct chart editions
+    // Verify Pensativa is grouped under 1 Song (collapsed by default) with 2 distinct chart editions when expanded
     const pensativaSong = page.locator('[data-testid="song-row"]', { hasText: 'Pensativa' });
     await expect(pensativaSong).toHaveCount(1);
     const pensativaSongId = await pensativaSong.getAttribute('data-song-id');
@@ -90,6 +90,8 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     const pensativaCharts = page.locator(
       `div[class*="chartRow"][data-parent-song-id="${pensativaSongId}"]`,
     );
+    await expect(pensativaCharts).toHaveCount(0);
+    await pensativaSong.click();
     await expect(pensativaCharts).toHaveCount(2);
 
     // Capture Visual QA screenshot of Library View

@@ -679,7 +679,35 @@
 }
 
 .headerTitle {
-  padding-left: var(--space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: 24px;
+  min-width: 0;
+}
+
+.expandAllBtn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  padding: 2px 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover {
+    color: var(--accent-primary);
+    background-color: var(--accent-subtle);
+    border-color: rgba(56, 189, 248, 0.3);
+  }
 }
 
 .headerKey {
@@ -808,10 +836,6 @@
       min-height: 44px;
       padding: 0 var(--space-1);
     }
-
-    .expandActionBtn {
-      min-width: 44px;
-    }
   }
 }
 
@@ -868,10 +892,15 @@
 .titleCell {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
   padding-right: var(--space-2);
+}
+
+.disclosureSpacer {
+  width: 18px;
+  flex-shrink: 0;
 }
 
 .songTitleText {
@@ -885,25 +914,13 @@
   white-space: nowrap;
 }
 
-.expandToggleBtn {
+.expandIcon {
+  width: 18px;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  max-width: 100%;
-  flex: 1;
-  padding: 0;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-}
-
-.expandIcon {
-  font-size: var(--font-size-xs);
+  justify-content: center;
   color: var(--text-secondary);
-  width: 12px;
-  flex-shrink: 0;
 }
 
 .countBadge {
@@ -915,9 +932,8 @@
 
 .subRowIndent {
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
-  margin-left: var(--space-3);
-  margin-right: var(--space-1);
+  font-size: var(--font-size-xs);
+  line-height: 1;
   flex-shrink: 0;
 }
 
@@ -1056,28 +1072,6 @@
   &:hover {
     background-color: var(--bg-surface-elevated);
     border-color: var(--border-medium);
-    color: var(--text-primary);
-  }
-}
-
-.expandActionBtn {
-  min-height: 28px;
-  min-width: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-
-  @media (pointer: coarse) {
-    min-height: var(--touch-min);
-    min-width: var(--touch-min);
-  }
-
-  &:hover {
     color: var(--text-primary);
   }
 }

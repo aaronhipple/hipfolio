@@ -3,6 +3,8 @@ import { BookManagerModal } from '../components/BookManagerModal';
 import {
   IconArrowLeftRight,
   IconBookOpen,
+  IconChevronDown,
+  IconChevronRight,
   IconCircleSlash,
   IconLayers,
   IconListMusic,
@@ -129,7 +131,7 @@ let persistedLibraryScrollTop = 0;
 let persistedLibraryScrollKey: string | null = null;
 let persistedLibrarySearchQuery = '';
 let persistedLibrarySelectedTag: string | null = null;
-let persistedCollapsedSongIds: Set<string> = new Set();
+let persistedExpandedSongIds: Set<string> = new Set();
 
 interface SongGroup {
   song: Song;
@@ -141,7 +143,7 @@ type FlatRow =
   | { kind: 'group'; key: string; group: SongGroup; isExpanded: boolean }
   | { kind: 'subchart'; key: string; group: SongGroup; chart: Chart; idx: number };
 
-function flattenSongGroups(groups: SongGroup[], collapsedIds: Set<string>): FlatRow[] {
+function flattenSongGroups(groups: SongGroup[], expandedIds: Set<string>): FlatRow[] {
   const rows: FlatRow[] = [];
   for (const group of groups) {
     if (group.charts.length === 1) {
@@ -152,7 +154,7 @@ function flattenSongGroups(groups: SongGroup[], collapsedIds: Set<string>): Flat
         chart: group.charts[0],
       });
     } else {
-      const isExpanded = !collapsedIds.has(group.song.id);
+      const isExpanded = expandedIds.has(group.song.id);
       rows.push({
         kind: 'group',
         key: `group:${group.song.id}`,
@@ -241,8 +243,8 @@ export function LibraryView() {
       return next;
     });
   };
-  const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(
-    () => new Set(persistedCollapsedSongIds),
+  const [expandedSongIds, setExpandedSongIds] = useState<Set<string>>(
+    () => new Set(persistedExpandedSongIds),
   );
 
   // Virtual windowing state
@@ -731,8 +733,8 @@ export function LibraryView() {
     });
   };
 
-  const toggleSongCollapse = (songId: string) => {
-    setCollapsedSongIds((prev) => {
+  const toggleSongExpand = (songId: string) => {
+    setExpandedSongIds((prev) => {
       const next = new Set(prev);
       if (next.has(songId)) {
         next.delete(songId);
@@ -741,6 +743,22 @@ export function LibraryView() {
       }
       return next;
     });
+  };
+
+  const multiEditionSongIds = useMemo(
+    () => mainGroups.filter((g) => g.charts.length > 1).map((g) => g.song.id),
+    [mainGroups],
+  );
+
+  const allExpanded =
+    multiEditionSongIds.length > 0 && multiEditionSongIds.every((id) => expandedSongIds.has(id));
+
+  const handleToggleExpandAll = () => {
+    if (allExpanded) {
+      setExpandedSongIds(new Set());
+    } else {
+      setExpandedSongIds(new Set(multiEditionSongIds));
+    }
   };
 
   const handleSelectAll = () => {
@@ -830,10 +848,10 @@ export function LibraryView() {
       const result = await mergeSongs(targetId, sourceIds, { canonicalTitle: trimmedTitle });
       setIsMergeModalOpen(false);
       setSelectedChartIds(new Set());
-      setCollapsedSongIds((prev) => {
-        if (!prev.has(result.survivingSong.id)) return prev;
+      setExpandedSongIds((prev) => {
+        if (prev.has(result.survivingSong.id)) return prev;
         const next = new Set(prev);
-        next.delete(result.survivingSong.id);
+        next.add(result.survivingSong.id);
         return next;
       });
       showToast(`Merged ${totalCount} songs into "${result.survivingSong.title}"`);
@@ -933,13 +951,13 @@ export function LibraryView() {
   };
 
   const flatRows = useMemo(
-    () => flattenSongGroups(mainGroups, collapsedSongIds),
-    [mainGroups, collapsedSongIds],
+    () => flattenSongGroups(mainGroups, expandedSongIds),
+    [mainGroups, expandedSongIds],
   );
 
   const otherFlatRows = useMemo(
-    () => flattenSongGroups(otherGroups, collapsedSongIds),
-    [otherGroups, collapsedSongIds],
+    () => flattenSongGroups(otherGroups, expandedSongIds),
+    [otherGroups, expandedSongIds],
   );
 
   const hasMainTable = totalMainChartCount > 0 || otherGroups.length > 0;
@@ -971,8 +989,8 @@ export function LibraryView() {
   }, [searchQuery]);
 
   useEffect(() => {
-    persistedCollapsedSongIds = new Set(collapsedSongIds);
-  }, [collapsedSongIds]);
+    persistedExpandedSongIds = new Set(expandedSongIds);
+  }, [expandedSongIds]);
 
   const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${bookSortMode}`;
 
@@ -1053,6 +1071,7 @@ export function LibraryView() {
             />
           </label>
           <div className={styles.titleCell}>
+            <span className={styles.disclosureSpacer} aria-hidden="true" />
             <span className={styles.songTitleText}>{group.song.title}</span>
             {isMissingInScan && (
               <span className={styles.missingBadge} title="Missing in scan">
@@ -1142,11 +1161,13 @@ export function LibraryView() {
       return (
         <div
           key={row.key}
-          className={`${styles.row} ${styles.parentRow}`}
+          className={`${styles.row} ${styles.parentRow} ${styles.clickableRow}`}
           data-testid="song-row"
           data-song-id={group.song.id}
+          aria-expanded={isExpanded}
+          onClick={() => toggleSongExpand(group.song.id)}
         >
-          <label className={styles.checkboxCell}>
+          <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
             <input
               type="checkbox"
               className={styles.rowCheckbox}
@@ -1159,20 +1180,11 @@ export function LibraryView() {
             />
           </label>
           <div className={styles.titleCell}>
-            <button
-              type="button"
-              className={styles.expandToggleBtn}
-              onClick={() => toggleSongCollapse(group.song.id)}
-              aria-label={
-                isExpanded
-                  ? `Collapse editions for ${group.song.title}`
-                  : `Expand editions for ${group.song.title}`
-              }
-            >
-              <span className={styles.expandIcon}>{isExpanded ? '▾' : '▸'}</span>
-              <span className={styles.songTitleText}>{group.song.title}</span>
-              <span className={styles.countBadge}>({group.charts.length})</span>
-            </button>
+            <span className={styles.expandIcon} aria-hidden="true">
+              {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+            </span>
+            <span className={styles.songTitleText}>{group.song.title}</span>
+            <span className={styles.countBadge}>({group.charts.length})</span>
             {isPublicDomainUS(group.song) && (
               <span className={styles.pdBadge} title="Public Domain (US)">
                 PD
@@ -1189,24 +1201,19 @@ export function LibraryView() {
           <div className={styles.sourceCell}>
             <span className={styles.multiSourceHint}>{group.charts.length} editions</span>
           </div>
-          <div className={styles.actionCell}>
+          <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               data-testid="song-edit-btn"
               className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-              onClick={() => openMetadataModal({ songId: group.song.id, chartId: null })}
+              onClick={(e) => {
+                e.stopPropagation();
+                openMetadataModal({ songId: group.song.id, chartId: null });
+              }}
               title="Edit Song Metadata"
               aria-label={`Edit metadata for ${group.song.title}`}
             >
               <IconPencil size={14} />
-            </button>
-            <button
-              type="button"
-              className={styles.expandActionBtn}
-              onClick={() => toggleSongCollapse(group.song.id)}
-              aria-label={isExpanded ? 'Collapse' : 'Expand'}
-            >
-              {isExpanded ? '▾' : '▸'}
             </button>
           </div>
         </div>
@@ -1264,6 +1271,7 @@ export function LibraryView() {
           />
         </label>
         <div className={styles.titleCell}>
+          <span className={styles.disclosureSpacer} aria-hidden="true" />
           <span className={styles.subRowIndent} aria-hidden="true">
             ↳
           </span>
@@ -2091,7 +2099,19 @@ export function LibraryView() {
                       aria-label="Select all charts"
                     />
                   </label>
-                  <div className={styles.headerTitle}>Title</div>
+                  <div className={styles.headerTitle}>
+                    <span>Title</span>
+                    {multiEditionSongIds.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="toggle-expand-all-btn"
+                        className={styles.expandAllBtn}
+                        onClick={handleToggleExpandAll}
+                      >
+                        {allExpanded ? 'Collapse All' : 'Expand All'}
+                      </button>
+                    )}
+                  </div>
                   <div className={styles.headerKey}>Key</div>
                   <div className={styles.headerPages}>Pages</div>
                   <div className={styles.headerSource}>{selectedBook ? 'Book Page' : 'Source'}</div>

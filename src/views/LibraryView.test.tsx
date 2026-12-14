@@ -739,3 +739,147 @@ describe('LibraryView - Virtualized Row Windowing', () => {
     expect(scrolledRows.length).toBeLessThan(60);
   });
 });
+
+describe('LibraryView - Multi-Edition Expand/Collapse & Alignment', () => {
+  let container: HTMLDivElement;
+
+  const songMulti1: Song = {
+    id: 'song-multi-1',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const songMulti2: Song = {
+    id: 'song-multi-2',
+    title: 'Blue Bossa',
+    normalizedTitle: 'blue bossa',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const songSingle: Song = {
+    id: 'song-single-1',
+    title: 'All The Things You Are',
+    normalizedTitle: 'all the things you are',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartsFixture: Chart[] = [
+    {
+      id: 'chart-m1-a',
+      songId: 'song-multi-1',
+      label: 'Real Book C',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'chart-m1-b',
+      songId: 'song-multi-1',
+      label: 'Vocal Key Eb',
+      pageCount: 2,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'chart-m2-a',
+      songId: 'song-multi-2',
+      label: 'Real Book 6th',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'chart-m2-b',
+      songId: 'song-multi-2',
+      label: 'Lead Sheet Bb',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'chart-s1',
+      songId: 'song-single-1',
+      label: 'Standard',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+  ];
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    songsSignal.value = [songMulti1, songMulti2, songSingle];
+    chartsSignal.value = chartsFixture;
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('starts multi-edition songs collapsed by default, toggles inline on row click, and supports Expand/Collapse All', async () => {
+    render(<LibraryView />, container);
+
+    // Collapsed by default: no sub-edition rows rendered
+    expect(container.querySelectorAll('[data-parent-song-id]').length).toBe(0);
+
+    // Header shows "Expand All" button
+    const expandAllBtn = container.querySelector(
+      '[data-testid="toggle-expand-all-btn"]',
+    ) as HTMLButtonElement;
+    expect(expandAllBtn).not.toBeNull();
+    expect(expandAllBtn.textContent).toBe('Expand All');
+
+    // Click parent row for Autumn Leaves -> expands its 2 editions
+    const autumnRow = container.querySelector('[data-song-id="song-multi-1"]') as HTMLDivElement;
+    expect(autumnRow).not.toBeNull();
+    autumnRow.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelectorAll('[data-parent-song-id="song-multi-1"]').length).toBe(2);
+    expect(container.querySelectorAll('[data-parent-song-id="song-multi-2"]').length).toBe(0);
+    // Still "Expand All" because Blue Bossa is collapsed
+    expect(expandAllBtn.textContent).toBe('Expand All');
+
+    // Click "Expand All" -> expands both multi-edition songs
+    expandAllBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelectorAll('[data-parent-song-id="song-multi-1"]').length).toBe(2);
+    expect(container.querySelectorAll('[data-parent-song-id="song-multi-2"]').length).toBe(2);
+    expect(expandAllBtn.textContent).toBe('Collapse All');
+
+    // Click "Collapse All" -> collapses everything back to 0 sub-rows
+    expandAllBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelectorAll('[data-parent-song-id]').length).toBe(0);
+    expect(expandAllBtn.textContent).toBe('Expand All');
+  });
+});
