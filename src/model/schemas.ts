@@ -126,6 +126,13 @@ export const SetlistPlaceholderItemSchema = z.object({
   key: MusicalKeySchema.optional(),
   tempo: z.string().optional(),
   note: z.string().optional(),
+  sourceHint: z
+    .object({
+      pdfFilename: z.string(),
+      startPage: z.number().int().positive(),
+      pageCount: z.number().int().positive(),
+    })
+    .optional(),
 });
 
 export const SetlistItemSchema = z.discriminatedUnion('kind', [

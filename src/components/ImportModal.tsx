@@ -1,7 +1,8 @@
 import { type Unzipped, unzip } from 'fflate';
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
+import { parseIgbset } from '../engine/igbsetParser';
+import { normalizeFilenameKey, normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
 import type { InstrumentTransposition } from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
@@ -23,7 +24,7 @@ import {
   applyProjectBookImport,
   importIgbsetWithPdfs,
 } from '../services/importService';
-import { openSetlist, projectsSignal, songsSignal } from '../state/appState';
+import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
@@ -132,6 +133,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const companionPdfInputRef = useRef<HTMLInputElement>(null);
+  const igbsetCompanionPdfInputRef = useRef<HTMLInputElement>(null);
 
   const activeTargetProjectId =
     targetProjectId ||
@@ -524,6 +526,60 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     e.currentTarget.value = '';
   };
 
+  const existingPdfFiles = pdfFilesSignal.value;
+
+  const missingCompanionPdfs = useMemo(() => {
+    if (mode !== 'igbset' || !igbsetFile || igbsetResult) return [];
+    try {
+      const igbsetText = new TextDecoder().decode(igbsetFile.bytes);
+      const parsedEntries = parseIgbset(igbsetText);
+
+      const availableKeys = new Set<string>();
+      for (const pdf of companionPdfs) {
+        const key = normalizeFilenameKey(pdf.name);
+        if (key) availableKeys.add(key);
+      }
+      for (const pdf of existingPdfFiles) {
+        const key = normalizeFilenameKey(pdf.filename);
+        if (key) availableKeys.add(key);
+        for (const alias of pdf.aliases) {
+          const aliasKey = normalizeFilenameKey(alias);
+          if (aliasKey) availableKeys.add(aliasKey);
+        }
+      }
+
+      const missingByKey = new Map<string, string>();
+      for (const entry of parsedEntries) {
+        if (!entry.pdfFilename) continue;
+        const key = normalizeFilenameKey(entry.pdfFilename);
+        if (key && !availableKeys.has(key) && !missingByKey.has(key)) {
+          missingByKey.set(key, entry.pdfFilename);
+        }
+      }
+      return Array.from(missingByKey.values());
+    } catch {
+      return [];
+    }
+  }, [mode, igbsetFile, igbsetResult, companionPdfs, existingPdfFiles]);
+
+  const handleIgbsetCompanionPdfChange = async (e: TargetedEvent<HTMLInputElement>) => {
+    const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
+    const addedPdfs: LoadedFile[] = [];
+    for (const file of files) {
+      if (file.name.toLowerCase().endsWith('.pdf')) {
+        const buffer = await file.arrayBuffer();
+        addedPdfs.push({
+          name: file.name,
+          bytes: new Uint8Array(buffer),
+        });
+      }
+    }
+    if (addedPdfs.length > 0) {
+      setCompanionPdfs((prev) => [...prev, ...addedPdfs]);
+    }
+    e.currentTarget.value = '';
+  };
+
   const handleCompanionPdfChange = async (e: TargetedEvent<HTMLInputElement>) => {
     const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
     if (files.length > 0 && files[0].name.toLowerCase().endsWith('.pdf')) {
@@ -818,6 +874,41 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                     {companionPdfs.length === 1 ? '' : 's'} found)
                   </div>
                 </div>
+
+                {missingCompanionPdfs.length > 0 && (
+                  <div
+                    className={styles.missingPdfCallout}
+                    data-testid="igbset-missing-pdf-callout"
+                  >
+                    <div className={styles.missingPdfInfo}>
+                      <div className={styles.missingPdfTitle}>
+                        Missing companion PDF{missingCompanionPdfs.length === 1 ? '' : 's'}:{' '}
+                        <strong>{missingCompanionPdfs.join(', ')}</strong>
+                      </div>
+                      <div className={styles.diffItemDetail}>
+                        Add it now to link charts immediately, or import anyway — placeholders will
+                        auto-link when you upload the PDF later.
+                      </div>
+                    </div>
+                    <input
+                      ref={igbsetCompanionPdfInputRef}
+                      type="file"
+                      accept=".pdf"
+                      multiple
+                      data-testid="igbset-companion-pdf-input"
+                      className={styles.fileInput}
+                      onChange={handleIgbsetCompanionPdfChange}
+                    />
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      style={{ minHeight: '44px' }}
+                      onClick={() => igbsetCompanionPdfInputRef.current?.click()}
+                    >
+                      Add Companion PDF…
+                    </button>
+                  </div>
+                )}
 
                 <div className={styles.fieldGroup}>
                   <label htmlFor="setlist-name-input" className={styles.fieldLabel}>

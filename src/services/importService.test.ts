@@ -9,6 +9,7 @@ import {
   applyProjectBookImport,
   createSetlistFromText,
   importIgbsetWithPdfs,
+  resolvePlaceholdersForPdf,
 } from './importService';
 
 describe('importService', () => {
@@ -436,5 +437,105 @@ describe('importService', () => {
 
     const pdfFiles = await testDb.pdfFiles.toArray();
     expect(pdfFiles).toHaveLength(2);
+  });
+
+  it('attaches sourceHint to unmatched .igbset placeholders and auto-heals them when companion PDF is uploaded later', async () => {
+    const projectId = 'proj-auto-heal';
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<array>
+  <string>1~70~gig_set 2026.pdf~2263~0~0~1~  Pensativa||DAus Book 22</string>
+  <string>2~70~gig_set 2026.pdf~335~0~0~2~Along Came Betty</string>
+  <string>5~70~other_book.pdf~60~0~0~1~Unrelated Tune</string>
+</array>
+</plist>`;
+
+    // 1. Import .igbset WITHOUT any companion PDF
+    const igbRes = await importIgbsetWithPdfs({
+      igbsetText: sampleXml,
+      igbsetFilename: 'gig-set.igbset',
+      pdfFiles: [],
+      projectId,
+      db: testDb,
+      blobStore,
+    });
+
+    expect(igbRes.unmatchedEntries).toHaveLength(3);
+    expect(igbRes.setlist.items).toHaveLength(3);
+
+    const [p0, p1, p2] = igbRes.setlist.items;
+    expect(p0.kind).toBe('placeholder');
+    if (p0.kind === 'placeholder') {
+      expect(p0.sourceHint).toEqual({
+        pdfFilename: 'gig_set 2026.pdf',
+        startPage: 1,
+        pageCount: 1,
+      });
+      expect(p0.note).toBe('DAus Book 22');
+    }
+    expect(p1.kind).toBe('placeholder');
+    if (p1.kind === 'placeholder') {
+      expect(p1.sourceHint).toEqual({
+        pdfFilename: 'gig_set 2026.pdf',
+        startPage: 2,
+        pageCount: 2,
+      });
+    }
+    expect(p2.kind).toBe('placeholder');
+
+    // 2. Later upload the matching PDF (normalized filename variant) via applyProjectBookImport
+    const pdfBytes = new Uint8Array([9, 8, 7, 6]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const plan = await analyzeProjectBookImport({
+      files: [{ name: 'gig-set-2026.pdf', bytes: pdfBytes }],
+      projectId,
+      db: testDb,
+    });
+
+    await applyProjectBookImport({
+      plan,
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 10,
+    });
+
+    // 3. Verify the two matching placeholders were upgraded in-place to real page-sliced charts
+    const healedSetlist = await testDb.setlists.get(igbRes.setlist.id);
+    expect(healedSetlist).toBeDefined();
+    expect(healedSetlist?.items).toHaveLength(3);
+
+    const [h0, h1, h2] = healedSetlist?.items ?? [];
+    expect(h0.id).toBe(p0.id);
+    expect(h0.kind).toBe('chart');
+    if (h0.kind === 'chart') {
+      expect(h0.note).toBe('DAus Book 22');
+      const c0 = await testDb.charts.get(h0.chartId);
+      expect(c0?.pdfId).toBe(pdfHash);
+      expect(c0?.pdfStartPage).toBe(1);
+      expect(c0?.pageCount).toBe(1);
+      expect(c0?.projectIds).toContain(projectId);
+    }
+
+    expect(h1.id).toBe(p1.id);
+    expect(h1.kind).toBe('chart');
+    if (h1.kind === 'chart') {
+      const c1 = await testDb.charts.get(h1.chartId);
+      expect(c1?.pdfId).toBe(pdfHash);
+      expect(c1?.pdfStartPage).toBe(2);
+      expect(c1?.pageCount).toBe(2);
+      expect(c1?.projectIds).toContain(projectId);
+    }
+
+    // Unrelated placeholder remains a placeholder
+    expect(h2.kind).toBe('placeholder');
+
+    // Calling resolvePlaceholdersForPdf again is idempotent (0 remaining)
+    const pdfFile = await testDb.pdfFiles.get(pdfHash);
+    expect(pdfFile).toBeDefined();
+    if (pdfFile) {
+      const resolvedAgain = await resolvePlaceholdersForPdf(pdfFile, { db: testDb, projectId });
+      expect(resolvedAgain).toBe(0);
+    }
   });
 });

@@ -158,6 +158,7 @@ export async function importIgbsetWithPdfs({
   }
 
   let setlist!: Setlist;
+  const touchedPdfFiles = new Map<string, PdfFile>();
 
   // 2. Wrap all Dexie metadata reads and writes inside a single transaction
   await db.transaction('rw', [db.pdfFiles, db.songs, db.charts, db.setlists], async () => {
@@ -188,6 +189,7 @@ export async function importIgbsetWithPdfs({
           };
           await putPdfFile(existingPdf, db);
         }
+        touchedPdfFiles.set(existingPdf.id, existingPdf);
       } else {
         importedPdfs++;
         const newPdf: PdfFile = {
@@ -203,6 +205,7 @@ export async function importIgbsetWithPdfs({
           createdAt: Date.now(),
         };
         await putPdfFile(newPdf, db);
+        touchedPdfFiles.set(newPdf.id, newPdf);
       }
     }
 
@@ -309,6 +312,15 @@ export async function importIgbsetWithPdfs({
           title: entry.title,
           songId: song.id,
           note: entry.subtitle,
+          ...(entry.pdfFilename
+            ? {
+                sourceHint: {
+                  pdfFilename: entry.pdfFilename,
+                  startPage: entry.startPage > 0 ? entry.startPage : 1,
+                  pageCount: entry.pageCount > 0 ? entry.pageCount : 1,
+                },
+              }
+            : {}),
         });
       }
     }
@@ -328,6 +340,11 @@ export async function importIgbsetWithPdfs({
     await putSetlist(setlist, db);
   });
 
+  // Auto-heal any placeholders in previously imported setlists that match the newly imported/reused PDFs
+  for (const pdfFile of touchedPdfFiles.values()) {
+    await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
+  }
+
   return {
     setlist,
     importedPdfs,
@@ -336,6 +353,147 @@ export async function importIgbsetWithPdfs({
     createdSongs,
     unmatchedEntries,
   };
+}
+
+/**
+ * Scans all setlists for `kind: 'placeholder'` items whose `sourceHint.pdfFilename` matches
+ * `pdfFile.filename` or any of `pdfFile.aliases` (via `normalizeFilenameKey`), creating or
+ * reusing the canonical Song and page-sliced Chart and upgrading each placeholder in-place
+ * to a real `kind: 'chart'` item.
+ */
+export async function resolvePlaceholdersForPdf(
+  pdfFile: PdfFile,
+  params?: { db?: HipFolioDb; projectId?: string },
+): Promise<number> {
+  const targetDb = params?.db ?? defaultDb;
+  const projectId = params?.projectId;
+
+  const pdfKeys = new Set<string>();
+  const mainKey = normalizeFilenameKey(pdfFile.filename);
+  if (mainKey) pdfKeys.add(mainKey);
+  for (const alias of pdfFile.aliases) {
+    const aliasKey = normalizeFilenameKey(alias);
+    if (aliasKey) pdfKeys.add(aliasKey);
+  }
+  if (pdfKeys.size === 0) return 0;
+
+  let resolvedCount = 0;
+
+  await targetDb.transaction(
+    'rw',
+    [targetDb.songs, targetDb.charts, targetDb.setlists],
+    async () => {
+      const setlists = await targetDb.setlists.toArray();
+      const matchingSetlists = setlists.filter((sl) =>
+        sl.items.some(
+          (item) =>
+            item.kind === 'placeholder' &&
+            item.sourceHint?.pdfFilename &&
+            pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename)),
+        ),
+      );
+      if (matchingSetlists.length === 0) return;
+
+      const existingSongs = await targetDb.songs.toArray();
+      const songCache = new Map<string, Song>();
+      for (const song of existingSongs) {
+        songCache.set(song.normalizedTitle, song);
+      }
+      const existingCharts = await targetDb.charts.toArray();
+
+      for (const setlist of matchingSetlists) {
+        let setlistModified = false;
+        const updatedItems: SetlistItem[] = [];
+
+        for (const item of setlist.items) {
+          if (
+            item.kind !== 'placeholder' ||
+            !item.sourceHint?.pdfFilename ||
+            !pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename))
+          ) {
+            updatedItems.push(item);
+            continue;
+          }
+
+          const { startPage, pageCount } = item.sourceHint;
+          const normTitle = normalizeTitle(item.title);
+          let song = songCache.get(normTitle);
+          if (!song) {
+            song = {
+              id: crypto.randomUUID(),
+              title: item.title,
+              normalizedTitle: normTitle,
+              aliases: [],
+              tags: [],
+              updatedAt: Date.now(),
+            };
+            await putSong(song, targetDb);
+            songCache.set(normTitle, song);
+          }
+
+          const chartIdx = existingCharts.findIndex(
+            (c) =>
+              c.songId === song.id &&
+              c.pdfId === pdfFile.id &&
+              (c.pdfStartPage ?? 1) === startPage &&
+              c.pageCount === pageCount,
+          );
+          let chart = chartIdx >= 0 ? existingCharts[chartIdx] : undefined;
+
+          if (chart) {
+            if (projectId && !chart.projectIds.includes(projectId)) {
+              chart = {
+                ...chart,
+                projectIds: [...chart.projectIds, projectId],
+                updatedAt: Date.now(),
+              };
+              await putChart(chart, targetDb);
+              existingCharts[chartIdx] = chart;
+            }
+          } else {
+            chart = {
+              id: crypto.randomUUID(),
+              songId: song.id,
+              pdfId: pdfFile.id,
+              ...(item.note ? { label: item.note } : {}),
+              pdfStartPage: startPage,
+              pageCount,
+              supersededPdfHashes: [],
+              projectIds: projectId ? [projectId] : [],
+              tags: [],
+              updatedAt: Date.now(),
+            };
+            await putChart(chart, targetDb);
+            existingCharts.push(chart);
+          }
+
+          updatedItems.push({
+            id: item.id,
+            kind: 'chart',
+            chartId: chart.id,
+            ...(item.key ? { targetKey: item.key } : {}),
+            ...(item.tempo ? { tempo: item.tempo } : {}),
+            ...(item.note ? { note: item.note } : {}),
+          });
+          setlistModified = true;
+          resolvedCount++;
+        }
+
+        if (setlistModified) {
+          await putSetlist(
+            {
+              ...setlist,
+              items: updatedItems,
+              updatedAt: Date.now(),
+            },
+            targetDb,
+          );
+        }
+      }
+    },
+  );
+
+  return resolvedCount;
 }
 
 export type LoosePdfTranspositionChoice = InstrumentTransposition | 'edition';
@@ -644,6 +802,7 @@ export async function applyProjectBookImport({
   }
 
   // 2. Wrap all Dexie metadata writes inside a single transaction
+  const touchedPdfFiles = new Map<string, PdfFile>();
   await db.transaction('rw', [db.pdfFiles, db.songs, db.charts], async () => {
     const batchSongsByNormTitle = new Map<string, Song>();
 
@@ -700,6 +859,7 @@ export async function applyProjectBookImport({
               await putPdfFile(pdfFile, db);
             }
           }
+          touchedPdfFiles.set(pdfFile.id, pdfFile);
 
           const superseded = [...existingChart.supersededPdfHashes];
           if (
@@ -758,6 +918,7 @@ export async function applyProjectBookImport({
               await putPdfFile(pdfFile, db);
             }
           }
+          touchedPdfFiles.set(pdfFile.id, pdfFile);
 
           const newChart: Chart = {
             id: crypto.randomUUID(),
@@ -807,6 +968,7 @@ export async function applyProjectBookImport({
           await putPdfFile(pdfFile, db);
         }
       }
+      touchedPdfFiles.set(pdfFile.id, pdfFile);
 
       const cleanTitle = entry.cleanTitle ?? stripFilenameNoise(entry.filename);
       const normTitle = normalizeTitle(cleanTitle);
@@ -871,6 +1033,11 @@ export async function applyProjectBookImport({
       added++;
     }
   });
+
+  // Auto-heal any setlist placeholders referencing the imported/reused PDFs
+  for (const pdfFile of touchedPdfFiles.values()) {
+    await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
+  }
 
   return { added, replaced, skipped };
 }
