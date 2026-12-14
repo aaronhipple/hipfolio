@@ -112,6 +112,41 @@
   padding: var(--space-1) var(--space-2);
 }
 
+.sectionToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-muted);
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast);
+
+  &:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-surface-hover);
+  }
+}
+
+.sectionChevron {
+  font-size: 11px;
+  line-height: 1;
+  width: 10px;
+  display: inline-flex;
+  justify-content: center;
+}
+
+.sectionCount {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  font-weight: var(--font-weight-normal);
+}
+
 .sectionLabel {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
