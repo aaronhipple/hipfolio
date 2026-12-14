@@ -44,11 +44,13 @@ export function StageReaderView(): JSX.Element {
   const books = booksSignal.value;
   const settings = settingsSignal.value;
 
-  const [isHudVisible, setIsHudVisible] = useState(true);
+  const [isHudVisible, setIsHudVisible] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isKeyPickerOpen, setIsKeyPickerOpen] = useState(false);
   const [isFixPageOpen, setIsFixPageOpen] = useState(false);
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
+  const [canFullscreen, setCanFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [chartPageIndex, setChartPageIndex] = useState(0);
@@ -76,6 +78,39 @@ export function StageReaderView(): JSX.Element {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  // Fullscreen support & tracking
+  useEffect(() => {
+    const isStandalone =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+    const enabled =
+      typeof document !== 'undefined' && Boolean(document.fullscreenEnabled) && !isStandalone;
+    setCanFullscreen(enabled);
+    setIsFullscreen(typeof document !== 'undefined' && Boolean(document.fullscreenElement));
+
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } else {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      }
+    } catch (err) {
+      console.warn('Fullscreen toggle failed:', err);
+    }
+  };
 
   const isLandscape = viewportSize.width >= viewportSize.height;
 
@@ -222,6 +257,12 @@ export function StageReaderView(): JSX.Element {
 
   // Navigation handlers
   const goToNext = useCallback(() => {
+    setIsHudVisible(false);
+    setIsDrawerOpen(false);
+    setIsKeyPickerOpen(false);
+    setIsFixPageOpen(false);
+    setIsEditionPickerOpen(false);
+
     const step = settings.landscapeSpreadStep ?? 2;
     // If multi-page chart and not on last page
     if (resolvedPages.length > 0) {
@@ -295,6 +336,12 @@ export function StageReaderView(): JSX.Element {
   ]);
 
   const goToPrev = useCallback(() => {
+    setIsHudVisible(false);
+    setIsDrawerOpen(false);
+    setIsKeyPickerOpen(false);
+    setIsFixPageOpen(false);
+    setIsEditionPickerOpen(false);
+
     const step = settings.landscapeSpreadStep ?? 2;
     // If multi-page chart and not on first page
     if (resolvedPages.length > 0) {
@@ -1082,6 +1129,19 @@ export function StageReaderView(): JSX.Element {
                   data-testid="fix-page-button"
                 >
                   Fix Page
+                </button>
+              )}
+
+              {canFullscreen && (
+                <button
+                  type="button"
+                  className={styles.hudButton}
+                  onClick={handleToggleFullscreen}
+                  data-testid="fullscreen-btn"
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                >
+                  {isFullscreen ? '⛶ Exit' : '⛶ Fullscreen'}
                 </button>
               )}
             </div>

@@ -13,8 +13,11 @@ import type {
 } from '../model/types';
 import {
   activeView,
+  booksSignal,
   chartsSignal,
+  getChartEffectiveProjectIds,
   openSetlistInReader,
+  pdfFilesSignal,
   projectsSignal,
   selectedSetlistId,
   setlistsSignal,
@@ -30,6 +33,7 @@ export function SetlistView() {
 
   const [mobileTab, setMobileTab] = useState<'setlist' | 'add-charts'>('setlist');
   const [searchQuery, setSearchQuery] = useState('');
+  const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -57,6 +61,8 @@ export function SetlistView() {
   // Lookup maps for songs and charts
   const songs = songsSignal.value;
   const charts = chartsSignal.value;
+  const pdfFiles = pdfFilesSignal.value;
+  const books = booksSignal.value;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
 
@@ -97,14 +103,6 @@ export function SetlistView() {
     } else {
       setNameInput(setlist.name);
     }
-  };
-
-  const handleProjectChange = async (projectId: string | undefined) => {
-    await saveSetlist({
-      ...setlist,
-      projectId,
-      updatedAt: Date.now(),
-    });
   };
 
   const handleAddSection = async () => {
@@ -159,12 +157,16 @@ export function SetlistView() {
     const allSongs = songsSignal.value;
     const localSongMap = new Map(allSongs.map((s) => [s.id, s]));
 
-    const setlistProjectId = setlist.projectId;
-    const projectCharts = setlistProjectId
-      ? allCharts.filter((c) => c.projectIds.includes(setlistProjectId))
+    const targetProjectId = prioritizedProjectId || setlist.projectId;
+    const projectCharts = targetProjectId
+      ? allCharts.filter((c) =>
+          getChartEffectiveProjectIds(c, pdfFiles, books).includes(targetProjectId),
+        )
       : allCharts;
-    const otherCharts = setlistProjectId
-      ? allCharts.filter((c) => !c.projectIds.includes(setlistProjectId))
+    const otherCharts = targetProjectId
+      ? allCharts.filter(
+          (c) => !getChartEffectiveProjectIds(c, pdfFiles, books).includes(targetProjectId),
+        )
       : [];
 
     function matchInCharts(tuneTitle: string, candidates: Chart[]): Chart | null {
@@ -323,6 +325,51 @@ export function SetlistView() {
     });
   }, [searchQuery, charts, songsMap]);
 
+  // Partition charts if a project is prioritized
+  const { prioritizedCharts, otherCharts } = useMemo(() => {
+    if (!prioritizedProjectId) {
+      return { prioritizedCharts: filteredCharts, otherCharts: [] };
+    }
+    const prioritized: Chart[] = [];
+    const other: Chart[] = [];
+    for (const chart of filteredCharts) {
+      const effectiveIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
+      if (effectiveIds.includes(prioritizedProjectId)) {
+        prioritized.push(chart);
+      } else {
+        other.push(chart);
+      }
+    }
+    return { prioritizedCharts: prioritized, otherCharts: other };
+  }, [filteredCharts, prioritizedProjectId, pdfFiles, books]);
+
+  const renderChartCard = (chart: Chart) => {
+    const song = songsMap.get(chart.songId);
+    const title = song?.title ?? 'Untitled Chart';
+    const keyDisplay = chart.key?.display;
+    return (
+      <div key={chart.id} className={styles.chartCard}>
+        <div className={styles.chartInfo}>
+          <span className={styles.chartTitle}>{title}</span>
+          <div className={styles.chartMeta}>
+            {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
+            {chart.writtenFor && <span>{chart.writtenFor}</span>}
+            {chart.label && <span className={styles.editionLabel}>{chart.label}</span>}
+          </div>
+        </div>
+        <button
+          type="button"
+          className={styles.addChartBtn}
+          onClick={() => handleAddChartToSetlist(chart.id)}
+          aria-label={`Add ${title} to setlist`}
+          title="Add to setlist"
+        >
+          +
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className={styles.container}>
       {/* Header */}
@@ -353,20 +400,6 @@ export function SetlistView() {
         </div>
 
         <div className={styles.headerRight}>
-          <select
-            className={styles.projectSelect}
-            value={setlist.projectId ?? ''}
-            onChange={(e) => handleProjectChange(e.currentTarget.value || undefined)}
-            aria-label="Assign to Project"
-          >
-            <option value="">No Project</option>
-            {projectsSignal.value.map((proj) => (
-              <option key={proj.id} value={proj.id}>
-                {proj.name}
-              </option>
-            ))}
-          </select>
-
           <button
             type="button"
             className={styles.playGigBtn}
@@ -487,45 +520,50 @@ export function SetlistView() {
         >
           <div className={styles.libraryHeader}>
             <span className={styles.libraryTitle}>Library Charts</span>
-            <input
-              type="search"
-              className={styles.librarySearchInput}
-              placeholder="Search charts by title, tags..."
-              value={searchQuery}
-              onInput={(e) => setSearchQuery(e.currentTarget.value)}
-              aria-label="Search charts"
-            />
+            <div className={styles.librarySearchControls}>
+              <input
+                type="search"
+                className={styles.librarySearchInput}
+                placeholder="Search charts by title, tags..."
+                value={searchQuery}
+                onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                aria-label="Search charts"
+              />
+              <select
+                className={styles.prioritizeSelect}
+                value={prioritizedProjectId}
+                onChange={(e) => setPrioritizedProjectId(e.currentTarget.value)}
+                aria-label="Prioritize project"
+              >
+                <option value="">All Projects</option>
+                {projectsSignal.value.map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <div className={styles.libraryList}>
             {filteredCharts.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
-            ) : (
-              filteredCharts.map((chart) => {
-                const song = songsMap.get(chart.songId);
-                const title = song?.title ?? 'Untitled Chart';
-                const keyDisplay = chart.key?.display;
-                return (
-                  <div key={chart.id} className={styles.chartCard}>
-                    <div className={styles.chartInfo}>
-                      <span className={styles.chartTitle}>{title}</span>
-                      <div className={styles.chartMeta}>
-                        {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
-                        {chart.writtenFor && <span>{chart.writtenFor}</span>}
-                        {chart.label && <span className={styles.editionLabel}>{chart.label}</span>}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.addChartBtn}
-                      onClick={() => handleAddChartToSetlist(chart.id)}
-                      aria-label={`Add ${title} to setlist`}
-                      title="Add to setlist"
+            ) : prioritizedProjectId ? (
+              <>
+                {prioritizedCharts.map((chart) => renderChartCard(chart))}
+                {otherCharts.length > 0 && (
+                  <>
+                    <div
+                      className={styles.otherProjectsDivider}
+                      data-testid="other-projects-divider"
                     >
-                      +
-                    </button>
-                  </div>
-                );
-              })
+                      Other Projects
+                    </div>
+                    {otherCharts.map((chart) => renderChartCard(chart))}
+                  </>
+                )}
+              </>
+            ) : (
+              filteredCharts.map((chart) => renderChartCard(chart))
             )}
           </div>
         </section>

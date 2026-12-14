@@ -276,6 +276,12 @@
   letter-spacing: 0.05em;
 }
 
+.librarySearchControls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .librarySearchInput {
   width: 100%;
   min-height: var(--touch-min);
@@ -285,11 +291,45 @@
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-size: var(--font-size-sm);
+  box-sizing: border-box;
 
   &:focus {
     outline: none;
     border-color: var(--accent-primary);
   }
+}
+
+.prioritizeSelect {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  box-sizing: border-box;
+  cursor: pointer;
+
+  &:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+  }
+}
+
+.otherProjectsDivider {
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0 var(--space-2) 0;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  background-color: var(--bg-surface-elevated);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
 }
 
 .libraryList {

@@ -102,12 +102,6 @@ export function LibraryView() {
     return '';
   };
 
-  // Filtered Setlists
-  const visibleSetlists = useMemo(() => {
-    if (!currentProjectId) return setlists;
-    return setlists.filter((s) => s.projectId === currentProjectId);
-  }, [setlists, currentProjectId]);
-
   // Query matcher
   const q = searchQuery.trim().toLowerCase();
   const matchesQuery = useCallback(
@@ -318,7 +312,6 @@ export function LibraryView() {
     const newSetlist: Setlist = {
       id: crypto.randomUUID(),
       name,
-      projectId: currentProjectId ?? undefined,
       items: [],
       updatedAt: Date.now(),
     };
@@ -676,7 +669,7 @@ export function LibraryView() {
             )}
 
             <div className={styles.navList}>
-              {visibleSetlists.map((setlist) => (
+              {setlists.map((setlist) => (
                 <button
                   key={setlist.id}
                   type="button"
@@ -695,7 +688,7 @@ export function LibraryView() {
                   <span className={styles.itemCountBadge}>{setlist.items.length}</span>
                 </button>
               ))}
-              {visibleSetlists.length === 0 && (
+              {setlists.length === 0 && (
                 <div
                   style={{
                     padding: 'var(--space-2) var(--space-3)',

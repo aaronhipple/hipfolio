@@ -116,19 +116,47 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
     await expect(page.getByTestId('setlist-item-row')).toHaveCount(29);
   });
 
-  test('2. Stage Reader PDF Rendering & Navigation & HUD', async ({ page }) => {
+  test('2. Stage Reader PDF Rendering & Navigation & HUD', async ({ page }, testInfo) => {
     await performImport(page);
 
     // Open the imported setlist
     await page.getByRole('button', { name: 'Open Setlist' }).click();
     await expect(page.getByTestId('setlist-item-row')).toHaveCount(29);
 
+    // Verify Setlists are independent of Projects (no project assign dropdown in header)
+    await expect(page.locator('select[aria-label="Assign to Project"]')).toHaveCount(0);
+
+    // Verify ephemeral Prioritize Project select exists in search pane
+    const prioritizeSelect = page.locator('select[aria-label="Prioritize project"]');
+    if (testInfo.project.name === 'desktop-chromium') {
+      await expect(prioritizeSelect).toBeVisible();
+      await expect(prioritizeSelect.locator('option')).toHaveText(['All Projects']);
+    }
+
     // Launch Stage Reader via play-setlist-btn
     await page.getByTestId('play-setlist-btn').click();
-    await expect(page.getByTestId('stage-hud')).toBeVisible();
+    await expect(page.getByTestId('stage-hud')).toBeHidden();
 
     // Verify PDF canvas renders non-blank pixels
     await verifyCanvasHasPixels(page);
+
+    // Tap center of viewport to reveal stage-hud
+    const stageContainer = page.getByTestId('stage-reader-container');
+    const box = await stageContainer.boundingBox();
+    expect(box).not.toBeNull();
+    const cx = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+    const cy = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+    await page.mouse.click(cx, cy);
+    await expect(page.getByTestId('stage-hud')).toBeVisible();
+
+    // Verify fullscreen toggle button if fullscreenEnabled
+    const fsEnabled = await page.evaluate(() => Boolean(document.fullscreenEnabled));
+    if (fsEnabled) {
+      const fsBtn = page.getByTestId('fullscreen-btn');
+      await expect(fsBtn).toBeVisible();
+      const fsBox = await fsBtn.boundingBox();
+      expect(fsBox?.height).toBeGreaterThanOrEqual(52);
+    }
 
     // Navigate to "Along Came Betty" (item index 4, a 2-page chart)
     for (let i = 0; i < 4; i++) {
@@ -166,12 +194,6 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
     }
 
     // Toggle HUD by tapping center of screen
-    const stageContainer = page.getByTestId('stage-reader-container');
-    const box = await stageContainer.boundingBox();
-    expect(box).not.toBeNull();
-    const cx = (box?.x ?? 0) + (box?.width ?? 0) / 2;
-    const cy = (box?.y ?? 0) + (box?.height ?? 0) / 2;
-
     // Click center -> HUD hides
     await page.mouse.click(cx, cy);
     await expect(page.getByTestId('stage-hud')).toBeHidden();
@@ -243,6 +265,16 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
     const itemRows = page.getByTestId('setlist-item-row');
     const beforeSectionRow = itemRows.nth(28);
     await beforeSectionRow.locator('button[title*="Open in Stage Reader"]').click();
+
+    await expect(page.getByTestId('stage-hud')).toBeHidden();
+
+    // Tap center of viewport to reveal stage-hud
+    const stageContainer = page.getByTestId('stage-reader-container');
+    const box = await stageContainer.boundingBox();
+    expect(box).not.toBeNull();
+    const cx = (box?.x ?? 0) + (box?.width ?? 0) / 2;
+    const cy = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+    await page.mouse.click(cx, cy);
 
     await expect(page.getByTestId('stage-hud')).toBeVisible();
     await expect(page.getByText("Trane's Blues").first()).toBeVisible();
