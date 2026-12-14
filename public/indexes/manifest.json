@@ -179,6 +179,24 @@
       "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
       "entryCount": 528,
       "igbBookCode": "fjfakebk"
+    },
+    {
+      "bookId": "book:crealbk1",
+      "title": "The Real Book — Volume I (5th Edition)",
+      "filename": "crealbk1.json",
+      "indexVersion": 1,
+      "description": "Classic Real Book Vol. 1 (5th Edition, C / Bb / Eb / Bass) — 445 jazz standards verified against 5th Ed PDFs (CC0 index data)",
+      "entryCount": 445,
+      "igbBookCode": "crealbk1"
+    },
+    {
+      "bookId": "book:crealbk2",
+      "title": "The Real Book — Volume II (5th Edition)",
+      "filename": "crealbk2.json",
+      "indexVersion": 1,
+      "description": "Classic Real Book Vol. 2 (5th Edition, C / Bb / Eb / Bass) — 424 jazz standards verified against 5th Ed PDFs (CC0 index data)",
+      "entryCount": 424,
+      "igbBookCode": "crealbk2"
     }
   ]
 }
