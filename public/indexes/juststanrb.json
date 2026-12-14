@@ -1,21 +1,21 @@
 {
   "bookId": "book:juststanrb",
   "title": "Just Standards Real Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
   "igbBookCode": "juststanrb",
   "entries": [
     {
-      "title": "After You",
-      "bookPage": 8,
-      "pageCount": 3,
+      "title": "Ain't Misbehavin'",
+      "bookPage": 9,
+      "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
-      "title": "Ain't Misbehavin'",
-      "bookPage": 11,
-      "pageCount": 1,
+      "title": "After You",
+      "bookPage": 10,
+      "pageCount": 2,
       "aliases": [],
       "tags": []
     },
