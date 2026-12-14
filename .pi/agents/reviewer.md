@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only code reviewer auditing diffs for simplicity, correctness, performance, and finger-first iPad/stage UX
-model: google/gemini-3.8-flash
+model: google/gemini-4-neon
 tools: read, bash
 ---
 
