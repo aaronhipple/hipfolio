@@ -1494,4 +1494,57 @@ describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
       expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
     });
   });
+
+  it('persists missingBookPages from Fix Page dock and skips missing pages in Book Mode', async () => {
+    const putPdfSpy = vi.spyOn(db.pdfFiles, 'put').mockResolvedValue('pdf-realbook-1');
+
+    // Start on middle chart: Afternoon in Paris (bookPage: 12)
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-afternoon',
+      audibleChartId: null,
+    };
+
+    render(<StageReaderView />, container);
+
+    // Open HUD and click Fix Page
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-button"]')).not.toBeNull();
+    });
+
+    (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="fix-page-mark-missing"]')).not.toBeNull();
+    });
+
+    // Click "Missing in PDF"
+    (container.querySelector('[data-testid="fix-page-mark-missing"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Persisted on PdfFile and updated in pdfFilesSignal
+    const persistedPdf = putPdfSpy.mock.calls[0][0];
+    expect(persistedPdf.missingBookPages).toEqual([12]);
+
+    // Dock closed, pdfFilesSignal updated, and Book Mode advanced to next available chart (chart-airegin)
+    await vi.waitFor(() => {
+      expect(pdfFilesSignal.value[0].missingBookPages).toEqual([12]);
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
+      expect(readerState.value.chartId).toBe('chart-airegin');
+    });
+
+    // Pressing Prev in Book Mode skips missing chart-afternoon (p. 12) and lands on chart-afro-blue (p. 11)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-afro-blue');
+    });
+
+    putPdfSpy.mockRestore();
+  });
 });

@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
@@ -411,11 +412,20 @@ export function StageReaderView(): JSX.Element {
     return resolvePdfForChart(currentChart);
   }, [currentChart, resolvePdfForChart]);
 
+  const isChartMissingInBookPdf = useCallback(
+    (chart: Chart): boolean => {
+      if (!chart.bookId) return false;
+      const resolvedBookPdf = resolveActiveBookPdf(chart.bookId, pdfFiles, effectiveTransposition);
+      return isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf);
+    },
+    [pdfFiles, effectiveTransposition],
+  );
+
   // Available editions for switch edition popover
   const editions = useMemo(() => {
     if (!currentSong) return [];
-    return charts.filter((c) => c.songId === currentSong.id);
-  }, [currentSong, charts]);
+    return charts.filter((c) => c.songId === currentSong.id && !isChartMissingInBookPdf(c));
+  }, [currentSong, charts, isChartMissingInBookPdf]);
 
   const sameSongCharts = editions;
 
@@ -435,14 +445,14 @@ export function StageReaderView(): JSX.Element {
     if (!isBookMode || !currentChart?.bookId) return [];
     const bookId = currentChart.bookId;
     return charts
-      .filter((c) => c.bookId === bookId)
+      .filter((c) => c.bookId === bookId && !isChartMissingInBookPdf(c))
       .sort((a, b) => {
         const pageA = a.bookPage ?? a.pdfStartPage ?? 0;
         const pageB = b.bookPage ?? b.pdfStartPage ?? 0;
         if (pageA !== pageB) return pageA - pageB;
         return a.id.localeCompare(b.id);
       });
-  }, [isBookMode, currentChart?.bookId, charts]);
+  }, [isBookMode, currentChart?.bookId, charts, isChartMissingInBookPdf]);
 
   const currentBookChartIdx = useMemo(() => {
     if (!currentChart || bookCharts.length === 0) return -1;
@@ -1984,6 +1994,7 @@ export function StageReaderView(): JSX.Element {
 
     for (const chart of charts) {
       if (matchedChartIds.has(chart.id)) continue;
+      if (isChartMissingInBookPdf(chart)) continue;
 
       const song = songs.find((s) => s.id === chart.songId);
       const book = books.find((b) => b.id === chart.bookId);
@@ -2011,7 +2022,7 @@ export function StageReaderView(): JSX.Element {
     }
 
     return { setlistMatches: setlistResults, libraryMatches: libResults };
-  }, [searchQuery, currentSetlist, charts, songs, books]);
+  }, [searchQuery, currentSetlist, charts, songs, books, isChartMissingInBookPdf]);
 
   // Fix Page calibration actions
   const openFixPage = () => {
@@ -2122,6 +2133,51 @@ export function StageReaderView(): JSX.Element {
     showToast(`This song pinned to PDF p. ${previewStartPage}`);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
+  };
+
+  const handleMarkCurrentPageMissing = async () => {
+    if (!currentChart || !currentPdfFile || currentChart.bookPage === undefined) return;
+    const bookPage = currentChart.bookPage;
+    const existing = currentPdfFile.missingBookPages ?? [];
+    const nextMissing = Array.from(new Set([...existing, bookPage])).sort((a, b) => a - b);
+    const updatedPdf: PdfFile = {
+      ...currentPdfFile,
+      missingBookPages: nextMissing,
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    setFixPageDelta(0);
+    setIsFixPageOpen(false);
+
+    if (isBookMode) {
+      const nextChart = bookCharts
+        .slice(currentBookChartIdx + 1)
+        .find((c) => !isBookPageMissingInPdf(c.bookPage, updatedPdf));
+      const prevChart =
+        currentBookChartIdx > 0
+          ? [...bookCharts.slice(0, currentBookChartIdx)]
+              .reverse()
+              .find((c) => !isBookPageMissingInPdf(c.bookPage, updatedPdf))
+          : undefined;
+      const targetChart = nextChart ?? prevChart;
+      if (targetChart) {
+        pendingStartPageIndexRef.current = 0;
+        setChartPageIndex(0);
+        setTransientKey(null);
+        setTransientTransposition(null);
+        resetZoom();
+        switchChartInReader(targetChart.id);
+        showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+      } else {
+        showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+        closeReader();
+      }
+    } else {
+      showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+    }
   };
 
   const canGoPrevTune =
@@ -2898,6 +2954,16 @@ export function StageReaderView(): JSX.Element {
                 >
                   This Song Only
                 </button>
+                {currentChart.bookPage !== undefined && (
+                  <button
+                    type="button"
+                    className={styles.fixPageMissingBtn}
+                    onClick={() => void handleMarkCurrentPageMissing()}
+                    data-testid="fix-page-mark-missing"
+                  >
+                    Missing in PDF
+                  </button>
+                )}
                 <button
                   type="button"
                   className={styles.fixPageCancelBtn}

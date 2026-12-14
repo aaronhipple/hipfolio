@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { BookManagerModal } from '../components/BookManagerModal';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
+import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
@@ -78,6 +79,7 @@ export function LibraryView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
+  const [showMissing, setShowMissing] = useState(false);
   const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
@@ -153,28 +155,59 @@ export function LibraryView() {
     return map;
   }, [books]);
 
+  const activeBookPdfByBookId = useMemo(() => {
+    const map = new Map<string, PdfFile>();
+    for (const b of books) {
+      const pdf = resolveActiveBookPdf(b.id, pdfFiles, activeInstrument);
+      if (pdf) map.set(b.id, pdf);
+    }
+    for (const p of pdfFiles) {
+      if (p.bookId && !map.has(p.bookId)) {
+        const pdf = resolveActiveBookPdf(p.bookId, pdfFiles, activeInstrument);
+        if (pdf) map.set(p.bookId, pdf);
+      }
+    }
+    return map;
+  }, [books, pdfFiles, activeInstrument]);
+
+  const isChartMissingInBookPdf = useCallback(
+    (chart: Chart): boolean => {
+      if (!chart.bookId) return false;
+      const resolvedPdf = activeBookPdfByBookId.get(chart.bookId);
+      return isBookPageMissingInPdf(chart.bookPage, resolvedPdf);
+    },
+    [activeBookPdfByBookId],
+  );
+
+  const visibleLibraryCharts = useMemo(
+    () => charts.filter((c) => !isChartMissingInBookPdf(c)),
+    [charts, isChartMissingInBookPdf],
+  );
+
   const bookChartCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const c of charts) {
+    for (const c of visibleLibraryCharts) {
       if (c.bookId) {
         counts.set(c.bookId, (counts.get(c.bookId) ?? 0) + 1);
       }
     }
     return counts;
-  }, [charts]);
+  }, [visibleLibraryCharts]);
 
   const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
 
-  const activeBookPdf = useMemo(() => {
-    if (!selectedBook) return null;
-    const linked = pdfFiles.filter((p) => p.bookId === selectedBook.id);
-    if (linked.length === 0) return null;
-    return (
-      linked.find((p) => p.writtenFor === activeInstrument) ??
-      linked.find((p) => p.writtenFor === 'C') ??
-      linked[0]
-    );
-  }, [selectedBook, pdfFiles, activeInstrument]);
+  useEffect(() => {
+    setShowMissing(false);
+  }, [currentBookId]);
+
+  const activeBookPdf = selectedBook ? (activeBookPdfByBookId.get(selectedBook.id) ?? null) : null;
+
+  const activeBookMissingPages = useMemo(() => {
+    if (!activeBookPdf?.missingBookPages || activeBookPdf.missingBookPages.length === 0) {
+      return [];
+    }
+    return Array.from(new Set(activeBookPdf.missingBookPages)).sort((a, b) => a - b);
+  }, [activeBookPdf]);
 
   const activeBookPdfOffset = activeBookPdf ? getPdfGlobalOffset(activeBookPdf) : 0;
 
@@ -246,6 +279,41 @@ export function LibraryView() {
     await saveBookAnchors([]);
   };
 
+  const saveMissingBookPages = async (nextPages: number[]) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const normalized = Array.from(new Set(nextPages)).sort((a, b) => a - b);
+    const updatedPdf: PdfFile = {
+      ...activeBookPdf,
+      missingBookPages: normalized.length > 0 ? normalized : undefined,
+    };
+    setIsSavingOffset(true);
+    try {
+      await putPdfFile(updatedPdf);
+      pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+        p.id === updatedPdf.id ? updatedPdf : p,
+      );
+      if (normalized.length === 0) {
+        setShowMissing(false);
+      }
+    } finally {
+      setIsSavingOffset(false);
+    }
+  };
+
+  const handleMarkPageMissing = async (bookPage: number) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const existing = activeBookPdf.missingBookPages ?? [];
+    await saveMissingBookPages([...existing, bookPage]);
+    showToast(`Marked book p. ${bookPage} missing in ${activeBookPdf.filename}`);
+  };
+
+  const handleRestoreMissingPage = async (bookPage: number) => {
+    if (!activeBookPdf || isSavingOffset) return;
+    const remaining = (activeBookPdf.missingBookPages ?? []).filter((p) => p !== bookPage);
+    await saveMissingBookPages(remaining);
+    showToast(`Restored book p. ${bookPage} in ${activeBookPdf.filename}`);
+  };
+
   const pdfMap = useMemo(() => {
     const map = new Map<string, PdfFile>();
     for (const p of pdfFiles) map.set(p.id, p);
@@ -305,10 +373,15 @@ export function LibraryView() {
 
       if (isBookScoped) {
         if (chart.bookId === selectedBook.id) {
+          if (!showMissing && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined)) {
+            continue;
+          }
           mainList.push(chart);
         }
         continue;
       }
+
+      if (isChartMissingInBookPdf(chart)) continue;
 
       const effectiveProjectIds = getChartEffectiveProjectIds(chart, pdfFiles, books);
       const inCurrentProject = currentProjectId
@@ -375,6 +448,8 @@ export function LibraryView() {
   }, [
     charts,
     selectedBook,
+    activeBookPdf,
+    showMissing,
     bookSortMode,
     currentProjectId,
     scopeMode,
@@ -382,6 +457,7 @@ export function LibraryView() {
     pdfFiles,
     books,
     matchesQuery,
+    isChartMissingInBookPdf,
     songMap,
   ]);
 
@@ -611,11 +687,14 @@ export function LibraryView() {
             : '';
       const source = selectedBook ? bookPageLabel || '—' : getChartSource(chart);
       const isSelected = selectedChartIds.has(chart.id);
+      const isMissingInScan = Boolean(
+        selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
+      );
 
       return (
         <div
           key={group.song.id}
-          className={`${styles.row} ${styles.songRow}`}
+          className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : ''}`}
           data-testid="song-row"
         >
           <label className={styles.checkboxCell}>
@@ -629,6 +708,7 @@ export function LibraryView() {
           </label>
           <div className={styles.titleCell}>
             <span className={styles.songTitleText}>{group.song.title}</span>
+            {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
             {isPublicDomainUS(group.song) && (
               <span className={styles.pdBadge} title="Public Domain (US)">
                 PD
@@ -652,25 +732,53 @@ export function LibraryView() {
             </span>
           </div>
           <div className={styles.actionCell}>
-            <button
-              type="button"
-              data-testid="song-edit-btn"
-              className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-              onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
-              title="Edit Song & Edition"
-              aria-label={`Edit metadata for ${group.song.title}`}
-            >
-              ✎
-            </button>
-            <button
-              type="button"
-              data-testid="chart-open-btn"
-              className={`${styles.chartOpenBtn} ${styles.openBtn}`}
-              onClick={() => openChartInReader(chart.id)}
-              title="Open in Stage Reader"
-            >
-              Open
-            </button>
+            {isMissingInScan && chart.bookPage !== undefined ? (
+              <button
+                type="button"
+                data-testid="restore-missing-page-btn"
+                className={styles.restoreMissingBtn}
+                onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
+                disabled={isSavingOffset}
+                title="Restore page in this PDF scan"
+              >
+                Restore
+              </button>
+            ) : (
+              <>
+                {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
+                  <button
+                    type="button"
+                    data-testid="mark-page-missing-btn"
+                    className={styles.markMissingBtn}
+                    onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
+                    disabled={isSavingOffset}
+                    title="Mark page missing in this PDF scan"
+                    aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
+                  >
+                    ⊘
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="song-edit-btn"
+                  className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
+                  onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+                  title="Edit Song & Edition"
+                  aria-label={`Edit metadata for ${group.song.title}`}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  data-testid="chart-open-btn"
+                  className={`${styles.chartOpenBtn} ${styles.openBtn}`}
+                  onClick={() => openChartInReader(chart.id)}
+                  title="Open in Stage Reader"
+                >
+                  Open
+                </button>
+              </>
+            )}
           </div>
         </div>
       );
@@ -775,9 +883,15 @@ export function LibraryView() {
                 ? detailParts.join(' · ') || '—'
                 : chartSource;
             const isSelected = selectedChartIds.has(chart.id);
+            const isMissingInScan = Boolean(
+              selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
+            );
 
             return (
-              <div key={chart.id} className={`${styles.row} ${styles.subRow} ${styles.chartRow}`}>
+              <div
+                key={chart.id}
+                className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : ''}`}
+              >
                 <label className={styles.checkboxCell}>
                   <input
                     type="checkbox"
@@ -792,6 +906,7 @@ export function LibraryView() {
                     ↳
                   </span>
                   <span className={styles.editionTitleText}>{editionTitle}</span>
+                  {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
                 </div>
                 <div className={styles.keyCell}>
                   {chart.key ? (
@@ -809,25 +924,55 @@ export function LibraryView() {
                   </span>
                 </div>
                 <div className={styles.actionCell}>
-                  <button
-                    type="button"
-                    data-testid="chart-edit-btn"
-                    className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                    onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
-                    title="Edit Edition Metadata"
-                    aria-label={`Edit metadata for ${editionTitle}`}
-                  >
-                    ✎
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="chart-open-btn"
-                    className={`${styles.chartOpenBtn} ${styles.openBtn}`}
-                    onClick={() => openChartInReader(chart.id)}
-                    title="Open in Stage Reader"
-                  >
-                    Open
-                  </button>
+                  {isMissingInScan && chart.bookPage !== undefined ? (
+                    <button
+                      type="button"
+                      data-testid="restore-missing-page-btn"
+                      className={styles.restoreMissingBtn}
+                      onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
+                      disabled={isSavingOffset}
+                      title="Restore page in this PDF scan"
+                    >
+                      Restore
+                    </button>
+                  ) : (
+                    <>
+                      {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
+                        <button
+                          type="button"
+                          data-testid="mark-page-missing-btn"
+                          className={styles.markMissingBtn}
+                          onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
+                          disabled={isSavingOffset}
+                          title="Mark page missing in this PDF scan"
+                          aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
+                        >
+                          ⊘
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="chart-edit-btn"
+                        className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
+                        onClick={() =>
+                          setEditingTarget({ songId: group.song.id, chartId: chart.id })
+                        }
+                        title="Edit Edition Metadata"
+                        aria-label={`Edit metadata for ${editionTitle}`}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="chart-open-btn"
+                        className={`${styles.chartOpenBtn} ${styles.openBtn}`}
+                        onClick={() => openChartInReader(chart.id)}
+                        title="Open in Stage Reader"
+                      >
+                        Open
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -922,11 +1067,11 @@ export function LibraryView() {
                   <span>📚</span>
                   <span className={styles.navItemText}>All Projects</span>
                 </div>
-                <span className={styles.itemCountBadge}>{charts.length}</span>
+                <span className={styles.itemCountBadge}>{visibleLibraryCharts.length}</span>
               </button>
 
               {projects.map((proj) => {
-                const count = charts.filter((c) =>
+                const count = visibleLibraryCharts.filter((c) =>
                   getChartEffectiveProjectIds(c, pdfFiles, books).includes(proj.id),
                 ).length;
                 return (
@@ -1328,6 +1473,19 @@ export function LibraryView() {
                       >
                         Anchors ({sortedBookAnchors.length})
                       </button>
+                      {activeBookMissingPages.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="book-show-missing-toggle"
+                          className={`${styles.bookShowMissingBtn} ${showMissing ? styles.bookShowMissingBtnActive : ''}`}
+                          aria-pressed={showMissing}
+                          onClick={() => setShowMissing((prev) => !prev)}
+                        >
+                          {showMissing
+                            ? `Hide ${activeBookMissingPages.length} missing`
+                            : `Show ${activeBookMissingPages.length} missing`}
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -1430,6 +1588,31 @@ export function LibraryView() {
                       + Add
                     </button>
                   </form>
+
+                  {activeBookMissingPages.length > 0 && (
+                    <div
+                      className={styles.bookMissingPagesSection}
+                      data-testid="book-missing-pages-row"
+                    >
+                      <span className={styles.bookAnchorsTitle}>Missing Pages</span>
+                      <div className={styles.bookMissingPills}>
+                        {activeBookMissingPages.map((page) => (
+                          <button
+                            key={page}
+                            type="button"
+                            data-testid="panel-restore-missing-page-btn"
+                            className={styles.bookMissingPill}
+                            onClick={() => void handleRestoreMissingPage(page)}
+                            disabled={isSavingOffset}
+                            title={`Restore book page ${page}`}
+                            aria-label={`Restore missing book page ${page}`}
+                          >
+                            p. {page} ×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </section>

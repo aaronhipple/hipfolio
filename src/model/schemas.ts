@@ -66,6 +66,7 @@ export const PdfFileSchema = z.object({
   twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
   projectIds: z.array(z.string()).default([]),
   pageAnchors: z.array(PageAnchorSchema).default([]),
+  missingBookPages: z.array(z.number().int().min(1)).optional(),
   createdAt: z.number(),
 });
 

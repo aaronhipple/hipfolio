@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
@@ -21,6 +22,7 @@ import {
   projectsSignal,
   selectedSetlistId,
   setlistsSignal,
+  settingsSignal,
   songsSignal,
 } from '../state/appState';
 import { putSetlist } from '../storage/db';
@@ -109,6 +111,7 @@ export function SetlistView() {
   const charts = chartsSignal.value;
   const pdfFiles = pdfFilesSignal.value;
   const books = booksSignal.value;
+  const activeInstrument = settingsSignal.value.activeInstrument;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
 
@@ -363,6 +366,12 @@ export function SetlistView() {
   const filteredCharts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return charts.filter((chart) => {
+      if (chart.bookId) {
+        const resolvedBookPdf = resolveActiveBookPdf(chart.bookId, pdfFiles, activeInstrument);
+        if (isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf)) {
+          return false;
+        }
+      }
       const song = songsMap.get(chart.songId);
       if (!song) return false;
       if (!q) return true;
@@ -374,7 +383,7 @@ export function SetlistView() {
       const labelMatch = chart.label?.toLowerCase().includes(q);
       return Boolean(titleMatch || aliasMatch || tagMatch || labelMatch);
     });
-  }, [searchQuery, charts, songsMap]);
+  }, [searchQuery, charts, songsMap, pdfFiles, activeInstrument]);
 
   // Partition charts if a project is prioritized
   const { prioritizedCharts, otherCharts } = useMemo(() => {

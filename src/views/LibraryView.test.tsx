@@ -519,4 +519,141 @@ describe('LibraryView - Books Sidebar & Book View', () => {
       );
     });
   });
+
+  it('marks a Book View chart missing, hides it from All Songs & default Book View, and restores it via Show 1 missing', async () => {
+    const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-nrb1');
+
+    const book: Book = {
+      id: 'book-nrb1',
+      title: 'New Real Book 1',
+      igbBookCode: 'nrealbk1',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const bookPdf: PdfFile = {
+      id: 'pdf-nrb1',
+      filename: 'nrealbk1.pdf',
+      aliases: [],
+      pageCount: 400,
+      byteSize: 2048,
+      bookId: 'book-nrb1',
+      kind: 'fakebook',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1000,
+    };
+    const songMissing: Song = {
+      id: 'song-missing-p3',
+      title: 'A Child Is Born',
+      normalizedTitle: 'a child is born',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const songPresent: Song = {
+      id: 'song-present-p10',
+      title: 'All Blues',
+      normalizedTitle: 'all blues',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chartMissing: Chart = {
+      id: 'chart-p3',
+      songId: 'song-missing-p3',
+      bookId: 'book-nrb1',
+      bookPage: 3,
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chartPresent: Chart = {
+      id: 'chart-p10',
+      songId: 'song-present-p10',
+      bookId: 'book-nrb1',
+      bookPage: 10,
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [bookPdf];
+    songsSignal.value = [songMissing, songPresent];
+    chartsSignal.value = [chartMissing, chartPresent];
+    selectedBookId.value = 'book-nrb1';
+
+    render(<LibraryView />, container);
+
+    // Initially both charts are visible in Book View and toggle pill is hidden
+    expect(container.textContent).toContain('A Child Is Born');
+    expect(container.textContent).toContain('All Blues');
+    expect(container.querySelector('[data-testid="book-show-missing-toggle"]')).toBeNull();
+
+    // Mark first row (p. 3) missing
+    const markMissingBtns = container.querySelectorAll('[data-testid="mark-page-missing-btn"]');
+    expect(markMissingBtns.length).toBe(2);
+    (markMissingBtns[0] as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(putPdfSpy.mock.calls[0][0].missingBookPages).toEqual([3]);
+    expect(pdfFilesSignal.value[0].missingBookPages).toEqual([3]);
+
+    // Hidden from default Book View, and "Show 1 missing" pill appears
+    await vi.waitFor(() => {
+      expect(container.textContent).not.toContain('A Child Is Born');
+      expect(container.textContent).toContain('All Blues');
+      const toggle = container.querySelector('[data-testid="book-show-missing-toggle"]');
+      expect(toggle?.textContent).toBe('Show 1 missing');
+    });
+
+    // Switch to All Projects -> missing book page is also hidden from All Songs
+    selectedBookId.value = null;
+    selectedProjectId.value = null;
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-view-banner"]')).toBeNull();
+      expect(container.textContent).not.toContain('A Child Is Born');
+      expect(container.textContent).toContain('All Blues');
+    });
+
+    // Switch back to Book View and toggle "Show 1 missing"
+    selectedBookId.value = 'book-nrb1';
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-show-missing-toggle"]')).not.toBeNull();
+    });
+    (
+      container.querySelector('[data-testid="book-show-missing-toggle"]') as HTMLButtonElement
+    ).click();
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('A Child Is Born');
+      expect(container.textContent).toContain('Missing in scan');
+      expect(container.querySelector('[data-testid="restore-missing-page-btn"]')).not.toBeNull();
+    });
+
+    // Click Restore button
+    (
+      container.querySelector('[data-testid="restore-missing-page-btn"]') as HTMLButtonElement
+    ).click();
+
+    await vi.waitFor(() => {
+      expect(putPdfSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(putPdfSpy.mock.calls[1][0].missingBookPages).toBeUndefined();
+    expect(pdfFilesSignal.value[0].missingBookPages).toBeUndefined();
+
+    // Restored in default Book View and toggle pill disappears
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-show-missing-toggle"]')).toBeNull();
+      expect(container.textContent).toContain('A Child Is Born');
+      expect(container.textContent).not.toContain('Missing in scan');
+    });
+  });
 });

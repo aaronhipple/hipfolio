@@ -970,6 +970,33 @@
   }
 }
 
+.fixPageMissingBtn {
+  flex: 1 1 130px;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  background-color: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  border-radius: var(--radius-md);
+  color: var(--color-warning);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover,
+  &:active {
+    background-color: rgba(245, 158, 11, 0.24);
+    border-color: var(--color-warning);
+  }
+}
+
 .fixPageCancelBtn {
   min-height: var(--touch-min);
   min-width: 84px;
