@@ -4,6 +4,13 @@
   "indexVersion": 3,
   "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
   "igbBookCode": "standrbk",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 593,
+      "pageOffset": 15
+    }
+  ],
   "entries": [
     {
       "title": "After You",

@@ -1,6 +1,12 @@
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { CuratedIndexManifest, InstrumentTransposition, PdfFile } from '../model/types';
+import type {
+  CuratedBookIndexFile,
+  CuratedIndexManifest,
+  InstrumentTransposition,
+  KnownPdfScan,
+  PdfFile,
+} from '../model/types';
 import {
   fetchCuratedBookIndexFile,
   fetchCuratedIndexManifest,
@@ -8,6 +14,7 @@ import {
   importUnindexedBook,
   installOrUpdateCuratedIndex,
   linkPdfToBook,
+  matchFilenameToCuratedBook,
 } from '../services/bookIndexService';
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
 import { db } from '../storage/db';
@@ -35,6 +42,26 @@ const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
   Eb: 'E♭ (Alto/Bari)',
   Bass: 'Bass Clef',
 };
+
+function formatAutoMatchTag(
+  writtenFor: InstrumentTransposition,
+  transpositionDetected: boolean,
+  appliedKnownScan?: KnownPdfScan,
+): string {
+  if (!transpositionDetected && !appliedKnownScan) {
+    return '';
+  }
+  const parts: string[] = [writtenFor];
+  if (appliedKnownScan) {
+    if (appliedKnownScan.pageOffset !== undefined) {
+      const sign = appliedKnownScan.pageOffset >= 0 ? '+' : '';
+      parts.push(`offset ${sign}${appliedKnownScan.pageOffset}`);
+    } else if (appliedKnownScan.pageAnchors.length > 0) {
+      parts.push(`${appliedKnownScan.pageAnchors.length} anchors`);
+    }
+  }
+  return ` [${parts.join(', ')}]`;
+}
 
 export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   const [activeTab, setActiveTab] = useState<'my-books' | 'shared-indexes'>('my-books');
@@ -113,76 +140,80 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
     const newUnmatched: UnmatchedPdfItem[] = [];
 
     let currentManifest = manifest;
+    if (!currentManifest) {
+      try {
+        currentManifest = await fetchCuratedIndexManifest();
+        setManifest(currentManifest);
+      } catch (err) {
+        console.error('Failed to fetch manifest for automatch:', err);
+      }
+    }
+
+    const knownBooks = [...booksSignal.value];
+    const indexFileCache = new Map<string, CuratedBookIndexFile>();
+
+    const getCachedIndexFile = async (filename: string): Promise<CuratedBookIndexFile | null> => {
+      const cached = indexFileCache.get(filename);
+      if (cached) return cached;
+      try {
+        const loaded = await fetchCuratedBookIndexFile(filename);
+        indexFileCache.set(filename, loaded);
+        return loaded;
+      } catch (err) {
+        console.error(`Failed to fetch curated index file ${filename}:`, err);
+        return null;
+      }
+    };
 
     for (const file of pdfs) {
       try {
-        const stem = file.name
-          .replace(/\.pdf$/i, '')
-          .trim()
-          .toLowerCase();
         const buffer = await file.arrayBuffer();
         const pdfBytes = new Uint8Array(buffer);
 
-        // 1. Check existing booksSignal.value by book.igbBookCode
-        let matchedBook = booksSignal.value.find(
-          (b) =>
-            (b.igbBookCode && b.igbBookCode.trim().toLowerCase() === stem) ||
-            b.id.toLowerCase() === `book:${stem}` ||
-            b.id.toLowerCase() === stem,
-        );
+        const match = matchFilenameToCuratedBook(file.name, currentManifest, knownBooks);
+        let matchedBook = match.matchedBook;
+        let indexFile: CuratedBookIndexFile | null = null;
 
-        // 2. If not found, match against available curated indexes from manifest
-        if (!matchedBook) {
-          if (!currentManifest) {
-            try {
-              currentManifest = await fetchCuratedIndexManifest();
-              setManifest(currentManifest);
-            } catch (err) {
-              console.error('Failed to fetch manifest for automatch:', err);
-            }
-          }
-
-          const manifestMatch = currentManifest?.indexes.find(
-            (idx) =>
-              (idx.igbBookCode && idx.igbBookCode.trim().toLowerCase() === stem) ||
-              idx.bookId.toLowerCase() === `book:${stem}` ||
-              idx.bookId.toLowerCase() === stem ||
-              idx.filename
-                .replace(/\.json$/i, '')
-                .trim()
-                .toLowerCase() === stem,
-          );
-
-          if (manifestMatch) {
-            const indexFile = await fetchCuratedBookIndexFile(manifestMatch.filename);
+        if (match.manifestMatch) {
+          indexFile = await getCachedIndexFile(match.manifestMatch.filename);
+          if (!matchedBook && indexFile) {
             const installResult = await installOrUpdateCuratedIndex(indexFile);
             matchedBook = installResult.book;
+            if (!knownBooks.some((b) => b.id === matchedBook?.id)) {
+              knownBooks.push(matchedBook);
+            }
           }
         }
 
         if (matchedBook) {
-          await linkPdfToBook({
+          const linkResult = await linkPdfToBook({
             bookId: matchedBook.id,
             pdfBytes,
             pdfFilename: file.name,
-            writtenFor: 'C',
+            writtenFor: match.writtenFor,
             replaceExistingForInstrument: true,
+            knownScans: indexFile?.knownScans,
           });
 
           const totalCharts = await db.charts.where('bookId').equals(matchedBook.id).count();
+          const tag = formatAutoMatchTag(
+            match.writtenFor,
+            match.transpositionDetected,
+            linkResult.appliedKnownScan,
+          );
 
           newSummaries.push({
             status: 'success',
-            message: `Matched & linked \`${file.name}\` → ${matchedBook.title} (${totalCharts} charts)`,
+            message: `Matched & linked \`${file.name}\`${tag} → ${matchedBook.title} (${totalCharts} charts)`,
           });
         } else {
-          const defaultKey = booksSignal.value[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';
+          const defaultKey = knownBooks[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';
           newUnmatched.push({
             id: crypto.randomUUID(),
             file,
             bytes: pdfBytes,
             selectedBookKey: defaultKey,
-            writtenFor: 'C',
+            writtenFor: match.writtenFor,
           });
         }
       } catch (err) {
@@ -208,13 +239,31 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
 
     setProcessingActionId(item.id);
     try {
+      let currentManifest = manifest;
+      if (!currentManifest) {
+        try {
+          currentManifest = await fetchCuratedIndexManifest();
+          setManifest(currentManifest);
+        } catch {
+          // Non-fatal: manual link can proceed without curated manifest
+        }
+      }
+
       let targetBook = booksSignal.value.find((b) => b.id === targetKey);
+      let indexFile: CuratedBookIndexFile | null = null;
+      const manifestItem = currentManifest?.indexes.find((idx) => idx.bookId === targetKey);
+
       if (!targetBook) {
-        const manifestItem = manifest?.indexes.find((idx) => idx.bookId === targetKey);
         if (manifestItem) {
-          const indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
+          indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
           const installResult = await installOrUpdateCuratedIndex(indexFile);
           targetBook = installResult.book;
+        }
+      } else if (manifestItem) {
+        try {
+          indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
+        } catch {
+          // Non-fatal: proceed without knownScans if offline
         }
       }
 
@@ -228,6 +277,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
         pdfFilename: item.file.name,
         writtenFor: item.writtenFor,
         replaceExistingForInstrument: true,
+        knownScans: indexFile?.knownScans,
       });
 
       const totalCharts = await db.charts.where('bookId').equals(targetBook.id).count();
@@ -376,12 +426,30 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
       try {
         const buffer = await file.arrayBuffer();
         const pdfBytes = new Uint8Array(buffer);
+
+        let knownScans: KnownPdfScan[] | undefined;
+        try {
+          let currentManifest = manifest;
+          if (!currentManifest) {
+            currentManifest = await fetchCuratedIndexManifest();
+            setManifest(currentManifest);
+          }
+          const manifestItem = currentManifest.indexes.find((idx) => idx.bookId === bookId);
+          if (manifestItem) {
+            const indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
+            knownScans = indexFile.knownScans;
+          }
+        } catch {
+          // Non-fatal: proceed without knownScans if offline or non-curated
+        }
+
         await linkPdfToBook({
           bookId,
           pdfBytes,
           pdfFilename: file.name,
           writtenFor,
           replaceExistingForInstrument: true,
+          knownScans,
         });
       } catch (err) {
         console.error('Link PDF error:', err);

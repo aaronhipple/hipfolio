@@ -4,6 +4,13 @@
   "indexVersion": 2,
   "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
   "igbBookCode": "befakebk",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 106,
+      "pageOffset": 3
+    }
+  ],
   "entries": [
     {
       "title": "B Minor Waltz",

@@ -1,6 +1,7 @@
 import { parseCsvIndex } from '../engine/csvIndexParser';
 import { normalizeTitle } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
+import { detectTranspositionFromPath } from '../engine/transpositionDetector';
 import {
   ChartSchema,
   CuratedBookIndexFileSchema,
@@ -12,8 +13,11 @@ import type {
   Chart,
   CuratedBookIndexFile,
   CuratedIndexManifest,
+  CuratedIndexManifestItem,
   InstrumentTransposition,
+  KnownPdfScan,
   MusicalKey,
+  PageAnchor,
   PdfFile,
   Song,
 } from '../model/types';
@@ -585,12 +589,201 @@ export async function importFakebookFromOutline({
   };
 }
 
+function normalizeBookMatchKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function getBookMatchKeys(book: Book): Set<string> {
+  const keys = new Set<string>();
+  const add = (val?: string) => {
+    if (!val) return;
+    const norm = normalizeBookMatchKey(val);
+    if (norm) keys.add(norm);
+  };
+  add(book.igbBookCode);
+  add(book.id);
+  add(book.id.replace(/^book:/i, ''));
+  add(book.title);
+  return keys;
+}
+
+function getManifestItemMatchKeys(item: CuratedIndexManifestItem): Set<string> {
+  const keys = new Set<string>();
+  const add = (val?: string) => {
+    if (!val) return;
+    const norm = normalizeBookMatchKey(val);
+    if (norm) keys.add(norm);
+  };
+  add(item.igbBookCode);
+  add(item.bookId);
+  add(item.bookId.replace(/^book:/i, ''));
+  add(item.filename.replace(/\.json$/i, ''));
+  add(item.title);
+  if (item.filenameAliases) {
+    for (const alias of item.filenameAliases) {
+      add(alias);
+    }
+  }
+  return keys;
+}
+
+export interface FilenameBookMatchResult {
+  matchedBook?: Book;
+  manifestMatch?: CuratedIndexManifestItem;
+  writtenFor: InstrumentTransposition;
+  transpositionDetected: boolean;
+}
+
+/**
+ * Matches a dropped PDF filename (or path) to an installed Book and/or curated manifest entry,
+ * detecting the instrument transposition and stripping transposition tokens before matching.
+ */
+export function matchFilenameToCuratedBook(
+  filename: string,
+  manifest: CuratedIndexManifest | null,
+  existingBooks: Book[],
+): FilenameBookMatchResult {
+  const detection = detectTranspositionFromPath(filename);
+  const transpositionDetected = detection.transposition !== null;
+  const writtenFor: InstrumentTransposition = detection.transposition ?? 'C';
+
+  const cleanKey = normalizeBookMatchKey(detection.cleanTitle);
+  const rawStem = filename.replace(/\.pdf$/i, '').trim();
+  const rawKey = normalizeBookMatchKey(rawStem);
+
+  const candidateKeys = cleanKey ? [cleanKey] : [];
+  if (rawKey && rawKey !== cleanKey) {
+    candidateKeys.push(rawKey);
+  }
+
+  let matchedBook: Book | undefined;
+  let manifestMatch: CuratedIndexManifestItem | undefined;
+
+  for (const key of candidateKeys) {
+    if (!matchedBook) {
+      matchedBook = existingBooks.find((b) => getBookMatchKeys(b).has(key));
+    }
+    if (!manifestMatch && manifest) {
+      manifestMatch = manifest.indexes.find((idx) => getManifestItemMatchKeys(idx).has(key));
+    }
+    if (matchedBook || manifestMatch) {
+      break;
+    }
+  }
+
+  // Cross-link matchedBook and manifestMatch so callers always get both when available
+  if (matchedBook && !manifestMatch && manifest) {
+    const targetBookId = matchedBook.id;
+    manifestMatch = manifest.indexes.find((idx) => idx.bookId === targetBookId);
+  } else if (manifestMatch && !matchedBook) {
+    const targetBookId = manifestMatch.bookId;
+    matchedBook = existingBooks.find((b) => b.id === targetBookId);
+  }
+
+  return {
+    matchedBook,
+    manifestMatch,
+    writtenFor,
+    transpositionDetected,
+  };
+}
+
+/**
+ * Finds the best matching KnownPdfScan calibration profile for a given transposition and pageCount.
+ * Prefers an exact (writtenFor, pageCount) match; otherwise falls back to a unique pageCount match.
+ */
+export function findMatchingKnownScan(
+  knownScans: KnownPdfScan[] | undefined,
+  writtenFor: InstrumentTransposition,
+  pageCount: number,
+): KnownPdfScan | undefined {
+  if (!knownScans || knownScans.length === 0) return undefined;
+
+  const exact = knownScans.find(
+    (scan) => scan.writtenFor === writtenFor && scan.pageCount === pageCount,
+  );
+  if (exact) return exact;
+
+  const samePageCount = knownScans.filter((scan) => scan.pageCount === pageCount);
+  if (samePageCount.length === 1) return samePageCount[0];
+
+  return undefined;
+}
+
+function resolveSeededCalibration(params: {
+  pageOffset?: number;
+  pageAnchors?: PageAnchor[];
+  missingBookPages?: number[];
+  matchedKnownScan?: KnownPdfScan;
+}): {
+  pageAnchors: PageAnchor[];
+  missingBookPages: number[] | undefined;
+  usedKnownScan: boolean;
+} {
+  const { pageOffset, pageAnchors, missingBookPages, matchedKnownScan } = params;
+
+  const hasExplicitAnchors = pageAnchors !== undefined && pageAnchors.length > 0;
+  const hasExplicitOffset = pageOffset !== undefined;
+  const hasExplicitMissing = missingBookPages !== undefined;
+
+  let resolvedAnchors: PageAnchor[] = [];
+  let usedKnownScan = false;
+
+  if (hasExplicitAnchors) {
+    resolvedAnchors = [...pageAnchors].sort((a, b) => a.bookPage - b.bookPage);
+  } else if (hasExplicitOffset) {
+    if (pageOffset !== 0) {
+      resolvedAnchors = [
+        {
+          bookPage: Math.max(1, 1 - pageOffset),
+          pdfPage: Math.max(1, 1 + pageOffset),
+        },
+      ];
+    }
+  } else if (matchedKnownScan) {
+    usedKnownScan = true;
+    if (matchedKnownScan.pageAnchors.length > 0) {
+      resolvedAnchors = [...matchedKnownScan.pageAnchors].sort((a, b) => a.bookPage - b.bookPage);
+    } else if (matchedKnownScan.pageOffset !== undefined && matchedKnownScan.pageOffset !== 0) {
+      resolvedAnchors = [
+        {
+          bookPage: Math.max(1, 1 - matchedKnownScan.pageOffset),
+          pdfPage: Math.max(1, 1 + matchedKnownScan.pageOffset),
+        },
+      ];
+    }
+  }
+
+  let rawMissing: number[] | undefined;
+  if (hasExplicitMissing) {
+    rawMissing = missingBookPages;
+  } else if (matchedKnownScan && matchedKnownScan.missingBookPages.length > 0) {
+    rawMissing = matchedKnownScan.missingBookPages;
+    usedKnownScan = true;
+  }
+
+  const normalizedMissing =
+    rawMissing && rawMissing.length > 0
+      ? Array.from(new Set(rawMissing)).sort((a, b) => a - b)
+      : undefined;
+
+  return {
+    pageAnchors: resolvedAnchors,
+    missingBookPages: normalizedMissing,
+    usedKnownScan,
+  };
+}
+
 export interface LinkPdfToBookParams {
   bookId: string;
   pdfBytes: Uint8Array;
   pdfFilename: string;
   writtenFor: InstrumentTransposition;
   replaceExistingForInstrument?: boolean;
+  pageOffset?: number;
+  pageAnchors?: PageAnchor[];
+  missingBookPages?: number[];
+  knownScans?: KnownPdfScan[];
   db?: HipFolioDb;
   blobStore?: BlobStore;
   getPageCount?: (bytes: Uint8Array) => Promise<number>;
@@ -600,6 +793,7 @@ export interface LinkPdfToBookResult {
   pdfFile: PdfFile;
   unlinkedPreviousPdfId?: string;
   updatedCharts: number;
+  appliedKnownScan?: KnownPdfScan;
 }
 
 /**
@@ -615,6 +809,10 @@ export async function linkPdfToBook({
   pdfFilename,
   writtenFor,
   replaceExistingForInstrument = true,
+  pageOffset,
+  pageAnchors,
+  missingBookPages,
+  knownScans,
   db = defaultDb,
   blobStore = defaultBlobStore,
   getPageCount,
@@ -630,9 +828,18 @@ export async function linkPdfToBook({
   }
   const pageCount = await extractPdfPageCount(pdfBytes, getPageCount);
 
+  const matchedKnownScan = findMatchingKnownScan(knownScans, writtenFor, pageCount);
+  const seeded = resolveSeededCalibration({
+    pageOffset,
+    pageAnchors,
+    missingBookPages,
+    matchedKnownScan,
+  });
+
   let newPdf!: PdfFile;
   let unlinkedPreviousPdfId: string | undefined;
   let updatedCharts = 0;
+  let appliedKnownScan: KnownPdfScan | undefined;
 
   await db.transaction('rw', [db.pdfFiles, db.charts], async () => {
     const existingPdfs = await db.pdfFiles.where('bookId').equals(bookId).toArray();
@@ -656,8 +863,23 @@ export async function linkPdfToBook({
         existingPdf.filename !== pdfFilename && !existingPdf.aliases.includes(pdfFilename)
           ? [...existingPdf.aliases, pdfFilename]
           : existingPdf.aliases;
-      const pageAnchors =
-        existingPdf.pageAnchors.length > 0 ? existingPdf.pageAnchors : (oldPdf?.pageAnchors ?? []);
+
+      const hasExistingCalibration =
+        existingPdf.pageAnchors.length > 0 || (existingPdf.missingBookPages?.length ?? 0) > 0;
+
+      const resolvedAnchors = hasExistingCalibration
+        ? existingPdf.pageAnchors
+        : seeded.pageAnchors.length > 0
+          ? seeded.pageAnchors
+          : (oldPdf?.pageAnchors ?? []);
+
+      const resolvedMissingPages = hasExistingCalibration
+        ? existingPdf.missingBookPages
+        : (seeded.missingBookPages ?? oldPdf?.missingBookPages);
+
+      if (!hasExistingCalibration && seeded.usedKnownScan && matchedKnownScan) {
+        appliedKnownScan = matchedKnownScan;
+      }
 
       newPdf = {
         ...existingPdf,
@@ -667,10 +889,19 @@ export async function linkPdfToBook({
         kind: 'fakebook',
         writtenFor,
         projectIds,
-        pageAnchors,
+        pageAnchors: resolvedAnchors,
+        ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
       };
       await putPdfFile(newPdf, db);
     } else {
+      const resolvedAnchors =
+        seeded.pageAnchors.length > 0 ? seeded.pageAnchors : (oldPdf?.pageAnchors ?? []);
+      const resolvedMissingPages = seeded.missingBookPages ?? oldPdf?.missingBookPages;
+
+      if (seeded.usedKnownScan && matchedKnownScan) {
+        appliedKnownScan = matchedKnownScan;
+      }
+
       newPdf = {
         id: pdfHash,
         filename: pdfFilename,
@@ -681,7 +912,8 @@ export async function linkPdfToBook({
         kind: 'fakebook',
         writtenFor,
         projectIds: [...book.projectIds],
-        pageAnchors: oldPdf?.pageAnchors ?? [],
+        pageAnchors: resolvedAnchors,
+        ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
         createdAt: Date.now(),
       };
       await putPdfFile(newPdf, db);
@@ -706,6 +938,7 @@ export async function linkPdfToBook({
     pdfFile: newPdf,
     unlinkedPreviousPdfId,
     updatedCharts,
+    appliedKnownScan,
   };
 }
 

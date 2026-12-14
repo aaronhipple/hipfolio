@@ -88,14 +88,25 @@ function stripTranspositionFromFilename(baseName: string): {
     }
   }
 
-  // 2. Suffix with separator: e.g. "Title - Bb", "Title_Concert", "Song_Bass", "Title - C"
+  // 2. Suffix with separator: e.g. "Title - Bb", "Title_Concert", "Song_Bass", "Title - C", "realbook-5th-bb"
+  // Scan separator positions from rightmost to leftmost so hyphenated stems (e.g. "realbook-5th-ii-bass")
+  // match their trailing transposition token while still supporting hyphenated tokens like "B-flat".
   if (!detectedTransposition) {
-    const suffixSepMatch = clean.match(/\s*[-_–—]\s*([a-zA-Z0-9♭\s-]+)$/);
-    if (suffixSepMatch && suffixSepMatch.index !== undefined) {
-      const trans = matchTokenToTransposition(suffixSepMatch[1]);
+    const sepRegex = /\s*[-_–—]\s*/g;
+    const sepMatches: Array<{ index: number; end: number }> = [];
+    for (const m of clean.matchAll(sepRegex)) {
+      if (m.index !== undefined && m.index > 0) {
+        sepMatches.push({ index: m.index, end: m.index + m[0].length });
+      }
+    }
+    for (let i = sepMatches.length - 1; i >= 0; i--) {
+      const { index, end } = sepMatches[i];
+      const suffix = clean.slice(end);
+      const trans = matchTokenToTransposition(suffix);
       if (trans) {
         detectedTransposition = trans;
-        clean = clean.slice(0, suffixSepMatch.index);
+        clean = clean.slice(0, index);
+        break;
       }
     }
   }

@@ -203,6 +203,15 @@ export const CuratedIndexEntrySchema = z.object({
   tags: z.array(z.string()).default([]),
 });
 
+export const KnownPdfScanSchema = z.object({
+  writtenFor: InstrumentTranspositionSchema,
+  pageCount: z.number().int().min(1),
+  pageOffset: z.number().int().optional(),
+  pageAnchors: z.array(PageAnchorSchema).default([]),
+  missingBookPages: z.array(z.number().int().min(1)).default([]),
+  note: z.string().optional(),
+});
+
 export const CuratedIndexManifestItemSchema = z.object({
   bookId: z.string(),
   title: z.string(),
@@ -211,6 +220,7 @@ export const CuratedIndexManifestItemSchema = z.object({
   description: z.string().optional(),
   entryCount: z.number().int().nonnegative().optional(),
   igbBookCode: z.string().optional(),
+  filenameAliases: z.array(z.string().min(1)).optional(),
 });
 
 export const CuratedIndexManifestSchema = z.object({
@@ -224,6 +234,7 @@ export const CuratedBookIndexFileSchema = z.object({
   indexVersion: z.number().int().positive().default(1),
   description: z.string().optional(),
   igbBookCode: z.string().optional(),
+  knownScans: z.array(KnownPdfScanSchema).optional(),
   entries: z.array(CuratedIndexEntrySchema).default([]),
 });
 

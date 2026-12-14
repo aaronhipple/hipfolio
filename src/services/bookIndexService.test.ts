@@ -1,12 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { CuratedBookIndexFile } from '../model/types';
+import type {
+  Book,
+  CuratedBookIndexFile,
+  CuratedIndexManifest,
+  KnownPdfScan,
+} from '../model/types';
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import {
+  findMatchingKnownScan,
   importFakebookFromCsv,
   importFakebookFromOutline,
   installOrUpdateCuratedIndex,
   linkPdfToBook,
+  matchFilenameToCuratedBook,
 } from './bookIndexService';
 
 describe('bookIndexService', () => {
@@ -319,6 +326,246 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
 
       // Protected chart still exists
       expect(v2Charts.some((c) => c.id === protectedChartV1?.id)).toBe(true);
+    });
+  });
+
+  describe('matchFilenameToCuratedBook', () => {
+    const manifest: CuratedIndexManifest = {
+      schemaVersion: 1,
+      indexes: [
+        {
+          bookId: 'book:crealbk1',
+          title: 'The Real Book — Volume I (5th Edition)',
+          filename: 'crealbk1.json',
+          indexVersion: 1,
+          igbBookCode: 'crealbk1',
+          filenameAliases: [
+            'crealbk1',
+            'realbook-5th',
+            'real-book-5th',
+            'realbook5th',
+            'realbook-5th-i',
+          ],
+        },
+        {
+          bookId: 'book:crealbk2',
+          title: 'The Real Book — Volume II (5th Edition)',
+          filename: 'crealbk2.json',
+          indexVersion: 1,
+          igbBookCode: 'crealbk2',
+          filenameAliases: [
+            'crealbk2',
+            'realbook-5th-ii',
+            'real-book-5th-ii',
+            'realbook5thii',
+            'realbook-5th-2',
+          ],
+        },
+        {
+          bookId: 'book:standrbk',
+          title: 'The Standards Real Book',
+          filename: 'standrbk.json',
+          indexVersion: 3,
+          igbBookCode: 'standrbk',
+          filenameAliases: ['standards real book', 'standardsrb', 'stanrb'],
+        },
+        {
+          bookId: 'book:ajrealbk',
+          title: 'The All-Jazz Real Book',
+          filename: 'ajrealbk.json',
+          indexVersion: 3,
+          igbBookCode: 'ajrealbk',
+          filenameAliases: ['ajrealbk', 'alljazzrb'],
+        },
+      ],
+    };
+
+    it('matches all 8 Real Book 5th Edition Vol I & II filenames with exact transpositions', () => {
+      const cases: Array<[string, string, 'C' | 'Bb' | 'Eb' | 'Bass']> = [
+        ['realbook-5th-c.pdf', 'book:crealbk1', 'C'],
+        ['realbook-5th-bb.pdf', 'book:crealbk1', 'Bb'],
+        ['realbook-5th-eb.pdf', 'book:crealbk1', 'Eb'],
+        ['realbook-5th-bass.pdf', 'book:crealbk1', 'Bass'],
+        ['realbook-5th-ii-c.pdf', 'book:crealbk2', 'C'],
+        ['realbook-5th-ii-bb.pdf', 'book:crealbk2', 'Bb'],
+        ['realbook-5th-ii-eb.pdf', 'book:crealbk2', 'Eb'],
+        ['realbook-5th-ii-bass.pdf', 'book:crealbk2', 'Bass'],
+      ];
+
+      for (const [filename, expectedBookId, expectedHorn] of cases) {
+        const res = matchFilenameToCuratedBook(filename, manifest, []);
+        expect(res.manifestMatch?.bookId, filename).toBe(expectedBookId);
+        expect(res.writtenFor, filename).toBe(expectedHorn);
+        expect(res.transpositionDetected, filename).toBe(true);
+        expect(res.matchedBook).toBeUndefined();
+      }
+    });
+
+    it('matches aliases with spaces/punctuation and cross-links already installed books', () => {
+      const installedCrealbk1: Book = {
+        id: 'book:crealbk1',
+        title: 'The Real Book — Volume I (5th Edition)',
+        igbBookCode: 'crealbk1',
+        projectIds: [],
+        updatedAt: Date.now(),
+      };
+
+      // Alias match resolves BOTH existing Book and manifest entry
+      const resBb = matchFilenameToCuratedBook('realbook-5th-bb.pdf', manifest, [
+        installedCrealbk1,
+      ]);
+      expect(resBb.matchedBook?.id).toBe('book:crealbk1');
+      expect(resBb.manifestMatch?.filename).toBe('crealbk1.json');
+      expect(resBb.writtenFor).toBe('Bb');
+
+      // Spaced alias & alternate code alias
+      const resStan = matchFilenameToCuratedBook('Standards Real Book.pdf', manifest, []);
+      expect(resStan.manifestMatch?.bookId).toBe('book:standrbk');
+      expect(resStan.writtenFor).toBe('C');
+      expect(resStan.transpositionDetected).toBe(false);
+
+      const resAllJazz = matchFilenameToCuratedBook('alljazzrb - Eb.pdf', manifest, []);
+      expect(resAllJazz.manifestMatch?.bookId).toBe('book:ajrealbk');
+      expect(resAllJazz.writtenFor).toBe('Eb');
+      expect(resAllJazz.transpositionDetected).toBe(true);
+    });
+
+    it('preserves detected transposition even for unmatched PDFs', () => {
+      const res = matchFilenameToCuratedBook('Unknown Jam Book - Bb.pdf', manifest, []);
+      expect(res.matchedBook).toBeUndefined();
+      expect(res.manifestMatch).toBeUndefined();
+      expect(res.writtenFor).toBe('Bb');
+      expect(res.transpositionDetected).toBe(true);
+    });
+  });
+
+  describe('findMatchingKnownScan', () => {
+    const crealbk1Scans: KnownPdfScan[] = [
+      { writtenFor: 'C', pageCount: 510, pageOffset: 12, pageAnchors: [], missingBookPages: [] },
+      { writtenFor: 'Bb', pageCount: 508, pageOffset: 9, pageAnchors: [], missingBookPages: [] },
+      { writtenFor: 'Eb', pageCount: 507, pageOffset: 9, pageAnchors: [], missingBookPages: [] },
+      { writtenFor: 'Bass', pageCount: 508, pageOffset: 9, pageAnchors: [], missingBookPages: [] },
+    ];
+
+    it('matches exact (writtenFor, pageCount) first', () => {
+      expect(findMatchingKnownScan(crealbk1Scans, 'Bb', 508)?.writtenFor).toBe('Bb');
+      expect(findMatchingKnownScan(crealbk1Scans, 'Bass', 508)?.writtenFor).toBe('Bass');
+      expect(findMatchingKnownScan(crealbk1Scans, 'C', 510)?.pageOffset).toBe(12);
+    });
+
+    it('falls back to unique pageCount match when writtenFor differs, but rejects ambiguous pageCount', () => {
+      // Only Eb has 507 pages -> unique fallback succeeds
+      expect(findMatchingKnownScan(crealbk1Scans, 'C', 507)?.writtenFor).toBe('Eb');
+      // Both Bb and Bass have 508 pages -> ambiguous, must return undefined for C
+      expect(findMatchingKnownScan(crealbk1Scans, 'C', 508)).toBeUndefined();
+      // Unknown page count -> undefined
+      expect(findMatchingKnownScan(crealbk1Scans, 'C', 999)).toBeUndefined();
+    });
+  });
+
+  describe('linkPdfToBook calibration seeding', () => {
+    it('seeds positive and negative pageOffset from knownScans on new PDFs', async () => {
+      await db.books.put({
+        id: 'book:crealbk1',
+        title: 'Real Book Vol 1 (5th Ed)',
+        projectIds: [],
+        updatedAt: Date.now(),
+      });
+
+      const knownScans: KnownPdfScan[] = [
+        { writtenFor: 'Bb', pageCount: 508, pageOffset: 9, pageAnchors: [], missingBookPages: [] },
+        { writtenFor: 'C', pageCount: 461, pageOffset: -1, pageAnchors: [], missingBookPages: [] },
+      ];
+
+      const bbRes = await linkPdfToBook({
+        bookId: 'book:crealbk1',
+        pdfBytes: new Uint8Array([10, 20, 30]),
+        pdfFilename: 'realbook-5th-bb.pdf',
+        writtenFor: 'Bb',
+        knownScans,
+        db,
+        blobStore,
+        getPageCount: async () => 508,
+      });
+
+      expect(bbRes.appliedKnownScan?.pageOffset).toBe(9);
+      expect(bbRes.pdfFile.pageAnchors).toEqual([{ bookPage: 1, pdfPage: 10 }]);
+
+      const cRes = await linkPdfToBook({
+        bookId: 'book:crealbk1',
+        pdfBytes: new Uint8Array([40, 50, 60]),
+        pdfFilename: 'realbk1h.pdf',
+        writtenFor: 'C',
+        knownScans,
+        db,
+        blobStore,
+        getPageCount: async () => 461,
+      });
+
+      expect(cRes.appliedKnownScan?.pageOffset).toBe(-1);
+      expect(cRes.pdfFile.pageAnchors).toEqual([{ bookPage: 2, pdfPage: 1 }]);
+    });
+
+    it('seeds piecewise pageAnchors and missingBookPages from knownScans without clobbering user edits', async () => {
+      await db.books.put({
+        id: 'book:crealbk2',
+        title: 'Real Book Vol 2 (5th Ed)',
+        projectIds: [],
+        updatedAt: Date.now(),
+      });
+
+      const bassScan: KnownPdfScan = {
+        writtenFor: 'Bass',
+        pageCount: 402,
+        pageOffset: 8,
+        pageAnchors: [
+          { bookPage: 1, pdfPage: 9 },
+          { bookPage: 160, pdfPage: 166 },
+        ],
+        missingBookPages: [158, 159],
+      };
+
+      const pdfBytes = new Uint8Array([99, 98, 97]);
+      const firstLink = await linkPdfToBook({
+        bookId: 'book:crealbk2',
+        pdfBytes,
+        pdfFilename: 'realbook-5th-ii-bass.pdf',
+        writtenFor: 'Bass',
+        knownScans: [bassScan],
+        db,
+        blobStore,
+        getPageCount: async () => 402,
+      });
+
+      expect(firstLink.appliedKnownScan).toEqual(bassScan);
+      expect(firstLink.pdfFile.pageAnchors).toEqual([
+        { bookPage: 1, pdfPage: 9 },
+        { bookPage: 160, pdfPage: 166 },
+      ]);
+      expect(firstLink.pdfFile.missingBookPages).toEqual([158, 159]);
+
+      // Simulate user customizing anchors and missingBookPages
+      await db.pdfFiles.put({
+        ...firstLink.pdfFile,
+        pageAnchors: [{ bookPage: 1, pdfPage: 11 }],
+        missingBookPages: [200],
+      });
+
+      // Re-linking same PDF must NOT clobber user calibration
+      const secondLink = await linkPdfToBook({
+        bookId: 'book:crealbk2',
+        pdfBytes,
+        pdfFilename: 'realbook-5th-ii-bass.pdf',
+        writtenFor: 'Bass',
+        knownScans: [bassScan],
+        db,
+        blobStore,
+        getPageCount: async () => 402,
+      });
+
+      expect(secondLink.appliedKnownScan).toBeUndefined();
+      expect(secondLink.pdfFile.pageAnchors).toEqual([{ bookPage: 1, pdfPage: 11 }]);
+      expect(secondLink.pdfFile.missingBookPages).toEqual([200]);
     });
   });
 });

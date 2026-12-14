@@ -4,6 +4,13 @@
   "indexVersion": 4,
   "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk3h",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 464,
+      "pageOffset": 0
+    }
+  ],
   "entries": [
     {
       "title": "Ac-Cent-Tchu-Ate the Positive",

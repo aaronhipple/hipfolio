@@ -4,6 +4,13 @@
   "indexVersion": 3,
   "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
   "igbBookCode": "nrealbk2",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 496,
+      "pageOffset": 12
+    }
+  ],
   "entries": [
     {
       "title": "Afro-Centric",

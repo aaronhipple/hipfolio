@@ -4,6 +4,13 @@
   "indexVersion": 4,
   "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
   "igbBookCode": "juststanrb",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 405,
+      "pageOffset": 0
+    }
+  ],
   "entries": [
     {
       "title": "Ain't Misbehavin'",

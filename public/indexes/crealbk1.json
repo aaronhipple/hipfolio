@@ -5,6 +5,28 @@
   "igbBookCode": "crealbk1",
   "indexVersion": 1,
   "description": "Classic Real Book Vol. 1 (5th Edition, C / Bb / Eb / Bass) — verified against 5th Ed PDFs (CC0 index data)",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 510,
+      "pageOffset": 12
+    },
+    {
+      "writtenFor": "Bb",
+      "pageCount": 508,
+      "pageOffset": 9
+    },
+    {
+      "writtenFor": "Eb",
+      "pageCount": 507,
+      "pageOffset": 9
+    },
+    {
+      "writtenFor": "Bass",
+      "pageCount": 508,
+      "pageOffset": 9
+    }
+  ],
   "entries": [
     {
       "title": "A Call for All Demons",

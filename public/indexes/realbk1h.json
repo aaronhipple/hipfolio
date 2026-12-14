@@ -4,6 +4,13 @@
   "indexVersion": 4,
   "description": "Hal Leonard Real Book Vol. 1 (6th Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk1h",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 461,
+      "pageOffset": -1
+    }
+  ],
   "entries": [
     {
       "title": "African Flower",

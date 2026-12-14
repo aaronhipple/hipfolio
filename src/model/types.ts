@@ -10,6 +10,7 @@ import type {
   CuratedIndexManifestItemSchema,
   CuratedIndexManifestSchema,
   InstrumentTranspositionSchema,
+  KnownPdfScanSchema,
   MusicalKeySchema,
   PageAnchorSchema,
   PageAnnotationKindSchema,
@@ -51,6 +52,7 @@ export type PageAnnotationKind = z.infer<typeof PageAnnotationKindSchema>;
 export type PageAnnotation = z.infer<typeof PageAnnotationSchema>;
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 export type CuratedIndexEntry = z.infer<typeof CuratedIndexEntrySchema>;
+export type KnownPdfScan = z.infer<typeof KnownPdfScanSchema>;
 export type CuratedIndexManifestItem = z.infer<typeof CuratedIndexManifestItemSchema>;
 export type CuratedIndexManifest = z.infer<typeof CuratedIndexManifestSchema>;
 export type CuratedBookIndexFile = z.infer<typeof CuratedBookIndexFileSchema>;

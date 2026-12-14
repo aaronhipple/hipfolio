@@ -4,6 +4,13 @@
   "indexVersion": 4,
   "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
   "igbBookCode": "nrealbk3",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 448,
+      "pageOffset": 10
+    }
+  ],
   "entries": [
     {
       "title": "Actual Proof",

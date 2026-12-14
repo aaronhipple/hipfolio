@@ -4,6 +4,13 @@
   "indexVersion": 2,
   "description": "The Colorado Cookbook — bebop, hard bop, and jazz standards (CC0 index data)",
   "igbBookCode": "colcookbk",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 292,
+      "pageOffset": 0
+    }
+  ],
   "entries": [
     {
       "title": "A Night In Tunisia",

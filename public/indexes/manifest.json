@@ -88,7 +88,8 @@
       "indexVersion": 3,
       "description": "Sher Music The New Real Book Vol. 1 — jazz, fusion, and pop standards (CC0 index data)",
       "entryCount": 236,
-      "igbBookCode": "nrealbk1"
+      "igbBookCode": "nrealbk1",
+      "filenameAliases": ["nrealbk1", "newreal1"]
     },
     {
       "bookId": "book:newreal2",
@@ -97,7 +98,8 @@
       "indexVersion": 3,
       "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
       "entryCount": 218,
-      "igbBookCode": "nrealbk2"
+      "igbBookCode": "nrealbk2",
+      "filenameAliases": ["nrealbk2", "newreal2"]
     },
     {
       "bookId": "book:newreal3",
@@ -106,7 +108,8 @@
       "indexVersion": 4,
       "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
       "entryCount": 196,
-      "igbBookCode": "nrealbk3"
+      "igbBookCode": "nrealbk3",
+      "filenameAliases": ["nrealbk3", "newreal3"]
     },
     {
       "bookId": "book:jazzltd",
@@ -133,7 +136,8 @@
       "indexVersion": 3,
       "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
       "entryCount": 268,
-      "igbBookCode": "standrbk"
+      "igbBookCode": "standrbk",
+      "filenameAliases": ["standards real book", "standardsrb", "stanrb"]
     },
     {
       "bookId": "book:ajrealbk",
@@ -142,7 +146,8 @@
       "indexVersion": 3,
       "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
       "entryCount": 205,
-      "igbBookCode": "ajrealbk"
+      "igbBookCode": "ajrealbk",
+      "filenameAliases": ["ajrealbk", "alljazzrb"]
     },
     {
       "bookId": "book:realbk4h",
@@ -187,7 +192,14 @@
       "indexVersion": 1,
       "description": "Classic Real Book Vol. 1 (5th Edition, C / Bb / Eb / Bass) — 445 jazz standards verified against 5th Ed PDFs (CC0 index data)",
       "entryCount": 445,
-      "igbBookCode": "crealbk1"
+      "igbBookCode": "crealbk1",
+      "filenameAliases": [
+        "crealbk1",
+        "realbook-5th",
+        "real-book-5th",
+        "realbook5th",
+        "realbook-5th-i"
+      ]
     },
     {
       "bookId": "book:crealbk2",
@@ -196,7 +208,14 @@
       "indexVersion": 1,
       "description": "Classic Real Book Vol. 2 (5th Edition, C / Bb / Eb / Bass) — 424 jazz standards verified against 5th Ed PDFs (CC0 index data)",
       "entryCount": 424,
-      "igbBookCode": "crealbk2"
+      "igbBookCode": "crealbk2",
+      "filenameAliases": [
+        "crealbk2",
+        "realbook-5th-ii",
+        "real-book-5th-ii",
+        "realbook5thii",
+        "realbook-5th-2"
+      ]
     }
   ]
 }

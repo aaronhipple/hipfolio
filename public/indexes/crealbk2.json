@@ -5,6 +5,62 @@
   "igbBookCode": "crealbk2",
   "indexVersion": 1,
   "description": "Classic Real Book Vol. 2 (5th Edition, C / Bb / Eb / Bass) — verified against 5th Ed PDFs (CC0 index data)",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 422,
+      "pageOffset": 7
+    },
+    {
+      "writtenFor": "Bb",
+      "pageCount": 422,
+      "pageOffset": 7
+    },
+    {
+      "writtenFor": "Eb",
+      "pageCount": 422,
+      "pageOffset": 7
+    },
+    {
+      "writtenFor": "Bass",
+      "pageCount": 402,
+      "pageOffset": 8,
+      "pageAnchors": [
+        {
+          "bookPage": 1,
+          "pdfPage": 9
+        },
+        {
+          "bookPage": 160,
+          "pdfPage": 166
+        },
+        {
+          "bookPage": 212,
+          "pdfPage": 216
+        },
+        {
+          "bookPage": 274,
+          "pdfPage": 274
+        },
+        {
+          "bookPage": 324,
+          "pdfPage": 322
+        },
+        {
+          "bookPage": 332,
+          "pdfPage": 328
+        },
+        {
+          "bookPage": 344,
+          "pdfPage": 330
+        }
+      ],
+      "missingBookPages": [
+        158, 159, 210, 211, 270, 271, 272, 273, 322, 323, 330, 331, 334, 335, 336, 337, 338, 339,
+        340, 341, 342, 343
+      ]
+    }
+  ],
   "entries": [
     {
       "title": "Ablution",

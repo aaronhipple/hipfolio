@@ -4,6 +4,13 @@
   "indexVersion": 3,
   "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
   "igbBookCode": "fjfakebk",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 778,
+      "pageOffset": 0
+    }
+  ],
   "entries": [
     {
       "title": "Sunday",

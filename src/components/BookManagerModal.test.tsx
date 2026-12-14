@@ -292,7 +292,7 @@ describe('BookManagerModal & Pilot Index', () => {
       );
     });
 
-    it('matches existing booksSignal book without re-fetching manifest', async () => {
+    it('matches existing booksSignal book without reinstalling index', async () => {
       const existingBook: Book = {
         id: 'book:realxmasbk',
         title: 'The Real Christmas Book',
@@ -302,7 +302,11 @@ describe('BookManagerModal & Pilot Index', () => {
       };
       booksSignal.value = [existingBook];
 
-      const fetchManifestSpy = vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest');
+      vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+        schemaVersion: 1,
+        indexes: [],
+      });
+      const installSpy = vi.spyOn(bookIndexService, 'installOrUpdateCuratedIndex');
       vi.spyOn(bookIndexService, 'linkPdfToBook').mockResolvedValue({
         pdfFile: {
           id: 'pdf-hash-xmas',
@@ -350,7 +354,163 @@ describe('BookManagerModal & Pilot Index', () => {
         );
       });
 
-      expect(fetchManifestSpy).not.toHaveBeenCalled();
+      expect(installSpy).not.toHaveBeenCalled();
+    });
+
+    it('batch auto-matches multi-horn 5th Ed PDFs, caches index fetch, and shows calibration tag', async () => {
+      const mockKnownScans = [
+        {
+          writtenFor: 'C' as const,
+          pageCount: 510,
+          pageOffset: 12,
+          pageAnchors: [],
+          missingBookPages: [],
+        },
+        {
+          writtenFor: 'Bb' as const,
+          pageCount: 508,
+          pageOffset: 9,
+          pageAnchors: [],
+          missingBookPages: [],
+        },
+        {
+          writtenFor: 'Eb' as const,
+          pageCount: 507,
+          pageOffset: 9,
+          pageAnchors: [],
+          missingBookPages: [],
+        },
+        {
+          writtenFor: 'Bass' as const,
+          pageCount: 508,
+          pageOffset: 9,
+          pageAnchors: [],
+          missingBookPages: [],
+        },
+      ];
+
+      const mockManifest: CuratedIndexManifest = {
+        schemaVersion: 1,
+        indexes: [
+          {
+            bookId: 'book:crealbk1',
+            title: 'The Real Book — Volume I (5th Edition)',
+            filename: 'crealbk1.json',
+            indexVersion: 1,
+            igbBookCode: 'crealbk1',
+            filenameAliases: ['crealbk1', 'realbook-5th'],
+            entryCount: 445,
+          },
+        ],
+      };
+
+      const mockBook: Book = {
+        id: 'book:crealbk1',
+        title: 'The Real Book — Volume I (5th Edition)',
+        igbBookCode: 'crealbk1',
+        indexVersion: 1,
+        projectIds: [],
+        updatedAt: Date.now(),
+      };
+
+      vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue(mockManifest);
+      const fetchIndexSpy = vi
+        .spyOn(bookIndexService, 'fetchCuratedBookIndexFile')
+        .mockResolvedValue({
+          bookId: 'book:crealbk1',
+          title: 'The Real Book — Volume I (5th Edition)',
+          igbBookCode: 'crealbk1',
+          indexVersion: 1,
+          knownScans: mockKnownScans,
+          entries: [],
+        });
+      const installSpy = vi
+        .spyOn(bookIndexService, 'installOrUpdateCuratedIndex')
+        .mockResolvedValue({
+          book: mockBook,
+          installedCharts: 445,
+          updatedCharts: 0,
+          createdSongs: 445,
+          reusedSongs: 0,
+        });
+
+      const linkSpy = vi
+        .spyOn(bookIndexService, 'linkPdfToBook')
+        .mockImplementation(async (params) => {
+          const matchedScan = mockKnownScans.find((s) => s.writtenFor === params.writtenFor);
+          return {
+            pdfFile: {
+              id: `hash-${params.writtenFor}`,
+              filename: params.pdfFilename,
+              aliases: [],
+              pageCount: matchedScan?.pageCount ?? 508,
+              byteSize: params.pdfBytes.byteLength,
+              bookId: params.bookId,
+              kind: 'fakebook',
+              writtenFor: params.writtenFor,
+              projectIds: [],
+              pageAnchors: [],
+              createdAt: Date.now(),
+            },
+            updatedCharts: 0,
+            appliedKnownScan: matchedScan,
+          };
+        });
+
+      vi.spyOn(db.charts, 'where').mockReturnValue({
+        equals: () => ({
+          count: async () => 445,
+        }),
+      } as unknown as ReturnType<typeof db.charts.where>);
+
+      render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+      const input = container.querySelector(
+        '[data-testid="book-automatch-input"]',
+      ) as HTMLInputElement;
+
+      const files = [
+        new File([new Uint8Array([1])], 'realbook-5th-c.pdf', { type: 'application/pdf' }),
+        new File([new Uint8Array([2])], 'realbook-5th-bb.pdf', { type: 'application/pdf' }),
+        new File([new Uint8Array([3])], 'realbook-5th-eb.pdf', { type: 'application/pdf' }),
+        new File([new Uint8Array([4])], 'realbook-5th-bass.pdf', { type: 'application/pdf' }),
+        new File([new Uint8Array([5])], 'Unknown Book - Bb.pdf', { type: 'application/pdf' }),
+      ];
+
+      Object.defineProperty(input, 'files', {
+        value: files,
+        writable: true,
+      });
+
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        const results = container.querySelector('[data-testid="book-automatch-results"]');
+        expect(results?.textContent).toContain(
+          'Matched & linked `realbook-5th-bass.pdf` [Bass, offset +9] → The Real Book — Volume I (5th Edition) (445 charts)',
+        );
+        expect(results?.textContent).toContain('(+3 more)');
+      });
+
+      // Index file fetched once and installed once across all 4 horn scans
+      expect(fetchIndexSpy).toHaveBeenCalledTimes(1);
+      expect(installSpy).toHaveBeenCalledTimes(1);
+
+      expect(linkSpy).toHaveBeenCalledTimes(4);
+      expect(linkSpy.mock.calls.map((c) => c[0].writtenFor)).toEqual(['C', 'Bb', 'Eb', 'Bass']);
+      for (const call of linkSpy.mock.calls) {
+        expect(call[0].knownScans).toEqual(mockKnownScans);
+      }
+
+      // Unmatched PDF should pre-fill its detected transposition ('Bb')
+      const unmatchedList = container.querySelector('[data-testid="unmatched-pdfs-list"]');
+      expect(unmatchedList?.textContent).toContain('Unknown Book - Bb.pdf');
+      const hornSelect = unmatchedList?.querySelector(
+        'select[aria-label="Target transposition"]',
+      ) as HTMLSelectElement | null;
+      if (hornSelect) {
+        expect(hornSelect.value).toBe('Bb');
+      }
     });
 
     it('shows unmatched PDF in list with 3 action buttons when no pre-built match is found, and dismisses on demand', async () => {

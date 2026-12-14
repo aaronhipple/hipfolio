@@ -4,6 +4,13 @@
   "indexVersion": 3,
   "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
   "igbBookCode": "realbk4h",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 509,
+      "pageOffset": -1
+    }
+  ],
   "entries": [
     {
       "title": "Across the Alley from the Alamo",

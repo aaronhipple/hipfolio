@@ -124,6 +124,33 @@ describe('transpositionDetector', () => {
         cleanTitle: 'Title',
         source: 'filename',
       });
+
+      expect(detectTranspositionFromPath('Song - B-flat.pdf')).toEqual({
+        transposition: 'Bb',
+        cleanTitle: 'Song',
+        source: 'filename',
+      });
+    });
+
+    it('detects transposition on hyphenated fakebook filenames and preserves base stem', () => {
+      const cases: Array<[string, 'C' | 'Bb' | 'Eb' | 'Bass', string]> = [
+        ['realbook-5th-c.pdf', 'C', 'realbook-5th'],
+        ['realbook-5th-bb.pdf', 'Bb', 'realbook-5th'],
+        ['realbook-5th-eb.pdf', 'Eb', 'realbook-5th'],
+        ['realbook-5th-bass.pdf', 'Bass', 'realbook-5th'],
+        ['realbook-5th-ii-c.pdf', 'C', 'realbook-5th-ii'],
+        ['realbook-5th-ii-bb.pdf', 'Bb', 'realbook-5th-ii'],
+        ['realbook-5th-ii-eb.pdf', 'Eb', 'realbook-5th-ii'],
+        ['realbook-5th-ii-bass.pdf', 'Bass', 'realbook-5th-ii'],
+      ];
+
+      for (const [filename, expectedTrans, expectedClean] of cases) {
+        expect(detectTranspositionFromPath(filename)).toEqual({
+          transposition: expectedTrans,
+          cleanTitle: expectedClean,
+          source: 'filename',
+        });
+      }
     });
 
     it('strips redundant transposition tokens from cleanTitle when parent folder matches', () => {

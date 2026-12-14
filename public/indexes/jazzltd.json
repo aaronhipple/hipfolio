@@ -4,6 +4,13 @@
   "indexVersion": 4,
   "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
   "igbBookCode": "jazzltd",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 402,
+      "pageOffset": 0
+    }
+  ],
   "entries": [
     {
       "title": "A Bid For Sid",
