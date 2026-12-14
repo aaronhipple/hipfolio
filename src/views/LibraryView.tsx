@@ -36,8 +36,14 @@ const PALETTE = [
 ];
 
 const ROW_HEIGHT = 56;
-const OVERSCAN = 10;
+const OVERSCAN = 12;
 const FALLBACK_VIEWPORT_HEIGHT = 600;
+
+// Preserve Library scroll position & search/collapsed state across Stage Reader previews
+let persistedLibraryScrollTop = 0;
+let persistedLibraryScrollKey: string | null = null;
+let persistedLibrarySearchQuery = '';
+let persistedCollapsedSongIds: Set<string> = new Set();
 
 interface SongGroup {
   song: Song;
@@ -119,7 +125,7 @@ function formatPageOffset(offset: number): string {
 }
 
 export function LibraryView() {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
   const [showMissing, setShowMissing] = useState(false);
@@ -135,12 +141,18 @@ export function LibraryView() {
     chartId: string | null;
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(new Set());
+  const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(
+    () => new Set(persistedCollapsedSongIds),
+  );
 
   // Virtual windowing state
   const listScrollRef = useRef<HTMLDivElement | null>(null);
-  const prevScrollResetKeyRef = useRef<string | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  const initialScrollResetKey = `${selectedProjectId.value ?? ''}|${selectedBookId.value ?? ''}|${persistedLibrarySearchQuery}|page`;
+  const prevScrollResetKeyRef = useRef<string>(initialScrollResetKey);
+  const hasRestoredScrollRef = useRef<boolean>(false);
+  const [scrollTop, setScrollTop] = useState(
+    persistedLibraryScrollKey === initialScrollResetKey ? persistedLibraryScrollTop : 0,
+  );
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
 
   // Merge Songs modal state
@@ -810,25 +822,48 @@ export function LibraryView() {
     };
   }, [hasMainTable]);
 
-  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${bookSortMode}`;
   useEffect(() => {
-    if (prevScrollResetKeyRef.current === null) {
-      prevScrollResetKeyRef.current = scrollResetKey;
-      return;
+    persistedLibrarySearchQuery = searchQuery;
+  }, [searchQuery]);
+
+  useEffect(() => {
+    persistedCollapsedSongIds = new Set(collapsedSongIds);
+  }, [collapsedSongIds]);
+
+  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${bookSortMode}`;
+
+  // Restore saved scroll position once on mount when returning from Stage Reader
+  useEffect(() => {
+    if (hasRestoredScrollRef.current || !hasMainTable || !listScrollRef.current) return;
+    hasRestoredScrollRef.current = true;
+    if (persistedLibraryScrollKey === scrollResetKey && persistedLibraryScrollTop > 0) {
+      listScrollRef.current.scrollTop = persistedLibraryScrollTop;
+      setScrollTop(persistedLibraryScrollTop);
+    } else {
+      persistedLibraryScrollKey = scrollResetKey;
     }
+  }, [hasMainTable, scrollResetKey]);
+
+  // Reset scroll position to top when user actively changes project/book/search/sort
+  useEffect(() => {
     if (prevScrollResetKeyRef.current === scrollResetKey) return;
     prevScrollResetKeyRef.current = scrollResetKey;
+    persistedLibraryScrollKey = scrollResetKey;
+    persistedLibraryScrollTop = 0;
     setScrollTop(0);
     if (listScrollRef.current) {
       listScrollRef.current.scrollTop = 0;
     }
   }, [scrollResetKey]);
 
-  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const totalHeight = flatRows.length * ROW_HEIGHT;
+  const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
+  const clampedScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
+  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const endIndex = Math.min(flatRows.length, startIndex + visibleCount);
-  const totalHeight = flatRows.length * ROW_HEIGHT;
-  const offsetY = startIndex * ROW_HEIGHT;
+  const topSpacerHeight = startIndex * ROW_HEIGHT;
+  const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * ROW_HEIGHT);
   const visibleRows = flatRows.slice(startIndex, endIndex);
 
   const renderFlatRow = (row: FlatRow) => {
@@ -1846,16 +1881,27 @@ export function LibraryView() {
                   ref={listScrollRef}
                   className={styles.tableBody}
                   data-testid="library-table-body"
-                  onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                  onScroll={(e) => {
+                    const nextTop = e.currentTarget.scrollTop;
+                    persistedLibraryScrollTop = nextTop;
+                    setScrollTop(nextTop);
+                  }}
                 >
-                  <div className={styles.virtualSpacer} style={{ height: `${totalHeight}px` }}>
+                  {topSpacerHeight > 0 && (
                     <div
-                      className={styles.virtualSlice}
-                      style={{ transform: `translateY(${offsetY}px)` }}
-                    >
-                      {visibleRows.map(renderFlatRow)}
-                    </div>
-                  </div>
+                      className={styles.virtualFlowSpacer}
+                      style={{ height: `${topSpacerHeight}px` }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {visibleRows.map(renderFlatRow)}
+                  {bottomSpacerHeight > 0 && (
+                    <div
+                      className={styles.virtualFlowSpacer}
+                      style={{ height: `${bottomSpacerHeight}px` }}
+                      aria-hidden="true"
+                    />
+                  )}
                 </div>
               </div>
 

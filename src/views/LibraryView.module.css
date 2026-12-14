@@ -601,17 +601,10 @@
   position: relative;
 }
 
-.virtualSpacer {
-  position: relative;
+.virtualFlowSpacer {
   width: 100%;
-}
-
-.virtualSlice {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  will-change: transform;
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 .row {
