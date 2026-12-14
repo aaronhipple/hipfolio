@@ -16,6 +16,7 @@ import type {
   AudioTrack,
   Book,
   Chart,
+  InstrumentTransposition,
   PageAnnotation,
   PdfFile,
   Project,
@@ -133,4 +134,116 @@ export async function putAppSettings(
 ): Promise<string> {
   const validated = AppSettingsSchema.parse(settings);
   return await targetDb.settings.put(validated);
+}
+
+const VALID_TRANSPOSITIONS: ReadonlySet<InstrumentTransposition> = new Set<InstrumentTransposition>(
+  ['C', 'Bb', 'Eb', 'Bass'],
+);
+
+/**
+ * Idempotent, lossless migration from legacy `Chart.instrumentTranspositions` map
+ * into clean sibling `Chart` records (1 Song → N sibling Charts).
+ */
+export async function migrateInstrumentTranspositionsToSiblingCharts(
+  targetDb: HipFolioDb = db,
+): Promise<number> {
+  return await targetDb.transaction('rw', [targetDb.charts, targetDb.pdfFiles], async () => {
+    const allCharts = await targetDb.charts.toArray();
+    const legacyCharts = allCharts.filter((chart) => {
+      const raw = chart as unknown as Record<string, unknown>;
+      return 'instrumentTranspositions' in raw;
+    });
+
+    if (legacyCharts.length === 0) {
+      return 0;
+    }
+
+    // Track existing (songId, pdfId) pairs so we never create duplicate siblings
+    const existingSongPdfPairs = new Set<string>();
+    for (const c of allCharts) {
+      if (c.pdfId) {
+        existingSongPdfPairs.add(`${c.songId}::${c.pdfId}`);
+      }
+    }
+
+    let migratedCount = 0;
+
+    for (const chart of legacyCharts) {
+      const raw = chart as unknown as Record<string, unknown>;
+      const transRaw = raw.instrumentTranspositions;
+      const transEntries: Array<[InstrumentTransposition, string]> = [];
+
+      if (transRaw && typeof transRaw === 'object' && !Array.isArray(transRaw)) {
+        for (const [trans, pdfHash] of Object.entries(transRaw as Record<string, unknown>)) {
+          if (
+            VALID_TRANSPOSITIONS.has(trans as InstrumentTransposition) &&
+            typeof pdfHash === 'string' &&
+            pdfHash.length > 0
+          ) {
+            transEntries.push([trans as InstrumentTransposition, pdfHash]);
+          }
+        }
+      }
+
+      // Determine primary pdfId and matching writtenFor on the existing chart
+      let primaryPdfId = chart.pdfId;
+      let primaryWrittenFor = chart.writtenFor;
+
+      if (!primaryPdfId && transEntries.length > 0) {
+        const cEntry = transEntries.find(([t]) => t === 'C') ?? transEntries[0];
+        primaryPdfId = cEntry[1];
+        primaryWrittenFor = primaryWrittenFor ?? cEntry[0];
+      } else if (primaryPdfId && !primaryWrittenFor) {
+        const matchingEntry = transEntries.find(([, hash]) => hash === primaryPdfId);
+        if (matchingEntry) {
+          primaryWrittenFor = matchingEntry[0];
+        }
+      }
+
+      // Create clean sibling charts for each additional [trans, pdfHash]
+      for (const [trans, pdfHash] of transEntries) {
+        if (pdfHash === primaryPdfId) continue;
+
+        const pairKey = `${chart.songId}::${pdfHash}`;
+        if (existingSongPdfPairs.has(pairKey)) continue;
+
+        const pdfFile = await targetDb.pdfFiles.get(pdfHash);
+        const pageCount =
+          pdfFile && pdfFile.pageCount > 0 ? pdfFile.pageCount : Math.max(1, chart.pageCount);
+
+        const siblingChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: chart.songId,
+          pdfId: pdfHash,
+          label: chart.label,
+          key: chart.key,
+          writtenFor: trans,
+          pdfStartPage: 1,
+          pageCount,
+          supersededPdfHashes: [],
+          projectIds: [...(chart.projectIds ?? [])],
+          tags: [...(chart.tags ?? [])],
+          updatedAt: Date.now(),
+        };
+
+        await putChart(siblingChart, targetDb);
+        existingSongPdfPairs.add(pairKey);
+      }
+
+      // Clean legacy instrumentTranspositions key off the existing chart
+      const { instrumentTranspositions: _removed, ...cleanRaw } = raw;
+      const cleanedChart: Chart = {
+        ...(cleanRaw as unknown as Chart),
+        pdfId: primaryPdfId,
+        writtenFor: primaryWrittenFor,
+      };
+      await putChart(cleanedChart, targetDb);
+      if (primaryPdfId) {
+        existingSongPdfPairs.add(`${chart.songId}::${primaryPdfId}`);
+      }
+      migratedCount++;
+    }
+
+    return migratedCount;
+  });
 }

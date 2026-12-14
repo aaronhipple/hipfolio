@@ -1,7 +1,12 @@
 import { effect, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
 import type { AppSettings, Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
-import { db, type HipFolioDb, putAppSettings } from '../storage/db';
+import {
+  db,
+  type HipFolioDb,
+  migrateInstrumentTranspositionsToSiblingCharts,
+  putAppSettings,
+} from '../storage/db';
 
 export const projectsSignal = signal<Project[]>([]);
 export const booksSignal = signal<Book[]>([]);
@@ -281,6 +286,10 @@ export function getChartEffectiveProjectIds(
 
 export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   activeDb = targetDb;
+
+  void migrateInstrumentTranspositionsToSiblingCharts(targetDb).catch((err) => {
+    console.error('Failed to migrate instrumentTranspositions:', err);
+  });
 
   const subscriptions = [
     liveQuery(() => targetDb.projects.toArray()).subscribe({

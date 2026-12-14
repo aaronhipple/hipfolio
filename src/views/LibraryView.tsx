@@ -990,16 +990,20 @@ export function LibraryView() {
         : chart.pdfStartPage
           ? `Page ${chart.pdfStartPage}`
           : `Edition ${idx + 1}`);
-    const transKeys = chart.instrumentTranspositions
-      ? Object.keys(chart.instrumentTranspositions)
-      : [];
+    const standaloneWrittenFor = !chart.bookId
+      ? (chart.writtenFor ?? (chart.pdfId ? pdfMap.get(chart.pdfId)?.writtenFor : undefined) ?? 'C')
+      : undefined;
     const detailParts: string[] = [];
     if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
     else if (selectedBook && chart.pdfStartPage !== undefined)
       detailParts.push(`p. ${chart.pdfStartPage}`);
-    if (transKeys.length > 0) detailParts.push(transKeys.join(' / '));
+    if (standaloneWrittenFor) detailParts.push(standaloneWrittenFor);
     const subRowSource =
-      selectedBook || editionTitle === chartSource ? detailParts.join(' · ') || '—' : chartSource;
+      selectedBook || editionTitle === chartSource
+        ? detailParts.join(' · ') || '—'
+        : standaloneWrittenFor
+          ? `${chartSource} · ${standaloneWrittenFor}`
+          : chartSource;
     const isSelected = selectedChartIds.has(chart.id);
     const isMissingInScan = Boolean(
       selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),

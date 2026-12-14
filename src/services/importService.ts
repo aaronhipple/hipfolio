@@ -490,17 +490,19 @@ export async function analyzeProjectBookImport({
     const effectiveMatchedSong = matchedSong ?? bestChartSong;
     const effectiveMatchedSongId = effectiveMatchedSong?.id;
 
-    // Check if the chart ALREADY has a different PDF for that SAME transposition
-    let hasDifferentPdfForSameTrans = false;
-    if (bestChart && detectedTransposition !== 'edition') {
-      const existingTransHash =
-        bestChart.instrumentTranspositions?.[detectedTransposition] ??
-        ((bestChart.writtenFor ?? 'C') === detectedTransposition ? bestChart.pdfId : undefined);
-
-      if (existingTransHash && existingTransHash !== hash) {
-        hasDifferentPdfForSameTrans = true;
-      }
+    // Check if an existing standalone chart on the matched song in the project ALREADY
+    // has the same writtenFor (defaulting to 'C') with a different pdfId
+    let sameTransChart: Chart | undefined;
+    if (effectiveMatchedSongId && detectedTransposition !== 'edition') {
+      sameTransChart = projectStandaloneCharts.find(
+        (c) =>
+          c.songId === effectiveMatchedSongId &&
+          (c.writtenFor ?? 'C') === detectedTransposition &&
+          c.pdfId !== hash,
+      );
     }
+    const targetExistingChart = sameTransChart ?? bestChart;
+    const hasDifferentPdfForSameTrans = Boolean(sameTransChart);
 
     const baseEntryFields = {
       filename: file.name,
@@ -510,7 +512,7 @@ export async function analyzeProjectBookImport({
       transposition: detectedTransposition,
       detectedBy,
       matchedExistingSongId: effectiveMatchedSongId,
-      existingChartId: bestChart?.id,
+      existingChartId: targetExistingChart?.id,
       existingTitle: effectiveMatchedSong?.title,
     };
 
@@ -528,17 +530,13 @@ export async function analyzeProjectBookImport({
     // IMPORTANT: Never rely on `existingPdf.projectIds` alone — deleting charts
     // leaves `PdfFile` records behind with their original `projectIds`. Only mark
     // `unchanged` if an active `Chart` in the target project actually references
-    // this PDF hash (as primary pdfId or in instrumentTranspositions).
+    // this PDF hash via c.pdfId.
     const existingPdf = await db.pdfFiles.get(hash);
     if (existingPdf) {
       const hasChartInProject = allCharts.some((c) => {
         const matchesScope = projectId ? c.projectIds.includes(projectId) : true;
         if (!matchesScope) return false;
-        if (c.pdfId === hash) return true;
-        const transValues = c.instrumentTranspositions
-          ? Object.values(c.instrumentTranspositions)
-          : [];
-        return transValues.includes(hash);
+        return c.pdfId === hash;
       });
       if (hasChartInProject) {
         entries.push({
@@ -556,35 +554,36 @@ export async function analyzeProjectBookImport({
       continue;
     }
 
-    // 3. Updated: ONLY when existing chart ALREADY has a different PDF for that SAME transposition
-    if (hasDifferentPdfForSameTrans && bestChart && effectiveMatchedSong) {
+    // 3. Updated: ONLY when an existing standalone chart on the matched song in the project
+    // ALREADY has a different PDF for that SAME transposition
+    if (hasDifferentPdfForSameTrans && sameTransChart && effectiveMatchedSong) {
       entries.push({
         ...baseEntryFields,
         status: 'updated',
         candidate: {
-          existingChartId: bestChart.id,
+          existingChartId: sameTransChart.id,
           existingTitle: effectiveMatchedSong.title,
-          similarity: bestChartSim,
+          similarity: bestChartSim || 1.0,
         },
-        similarity: bestChartSim,
+        similarity: bestChartSim || 1.0,
       });
       summary.updated++;
       continue;
     }
 
-    // 4. New: either attaching a new transposition (if effectiveMatchedSongId is set)
+    // 4. New: either attaching a new sibling transposition chart (if effectiveMatchedSongId is set)
     // or brand new song
     entries.push({
       ...baseEntryFields,
       status: 'new',
-      ...(bestChart && effectiveMatchedSong
+      ...(targetExistingChart && effectiveMatchedSong
         ? {
             candidate: {
-              existingChartId: bestChart.id,
+              existingChartId: targetExistingChart.id,
               existingTitle: effectiveMatchedSong.title,
-              similarity: bestChartSim,
+              similarity: bestChartSim || 1.0,
             },
-            similarity: bestChartSim,
+            similarity: bestChartSim || 1.0,
           }
         : {}),
     });
@@ -647,7 +646,6 @@ export async function applyProjectBookImport({
   // 2. Wrap all Dexie metadata writes inside a single transaction
   await db.transaction('rw', [db.pdfFiles, db.songs, db.charts], async () => {
     const batchSongsByNormTitle = new Map<string, Song>();
-    const batchChartsBySongId = new Map<string, Chart>();
 
     for (const entry of plan.entries) {
       const decision =
@@ -712,22 +710,10 @@ export async function applyProjectBookImport({
             superseded.push(existingChart.pdfId);
           }
 
-          const updatedTranspositions = {
-            ...(existingChart.instrumentTranspositions ?? {}),
-            [fileTransposition]: entry.hash,
-          };
-          let preferredPdfId = entry.hash;
-          if (updatedTranspositions.C) {
-            preferredPdfId = updatedTranspositions.C;
-          }
-
           const updatedChart: Chart = {
             ...existingChart,
-            pdfId: preferredPdfId,
-            writtenFor: updatedTranspositions.C
-              ? 'C'
-              : (existingChart.writtenFor ?? fileTransposition),
-            instrumentTranspositions: updatedTranspositions,
+            pdfId: entry.hash,
+            writtenFor: existingChart.writtenFor ?? fileTransposition,
             supersededPdfHashes: superseded,
             pageCount,
             pdfStartPage: 1,
@@ -868,68 +854,21 @@ export async function applyProjectBookImport({
         continue;
       }
 
-      // trans is 'C' | 'Bb' | 'Eb' | 'Bass'
-      let targetChart = batchChartsBySongId.get(song.id);
-      if (!targetChart && entry.existingChartId) {
-        const candidate = await db.charts.get(entry.existingChartId);
-        if (candidate && !candidate.bookId) {
-          targetChart = candidate;
-        }
-      }
-      if (!targetChart) {
-        const existingCharts = (await db.charts.where('songId').equals(song.id).toArray()).filter(
-          (c) => !c.bookId,
-        );
-        targetChart =
-          existingCharts.find((c) => c.projectIds.includes(projectId)) ?? existingCharts[0];
-      }
-
-      if (!targetChart) {
-        const newChart: Chart = {
-          id: crypto.randomUUID(),
-          songId: song.id,
-          pdfId: entry.hash,
-          writtenFor: trans,
-          instrumentTranspositions: {
-            [trans]: entry.hash,
-          },
-          pdfStartPage: 1,
-          pageCount,
-          supersededPdfHashes: [],
-          projectIds: [projectId],
-          tags: [],
-          updatedAt: Date.now(),
-        };
-        await putChart(newChart, db);
-        batchChartsBySongId.set(song.id, newChart);
-        added++;
-      } else {
-        const mergedTranspositions = {
-          ...(targetChart.instrumentTranspositions ?? {}),
-          [trans]: entry.hash,
-        };
-
-        // If 'C' is present, prefer 'C' as chart.pdfId (otherwise keep existing pdfId or first hash)
-        let preferredPdfId = targetChart.pdfId ?? entry.hash;
-        if (mergedTranspositions.C) {
-          preferredPdfId = mergedTranspositions.C;
-        }
-
-        const updatedChart: Chart = {
-          ...targetChart,
-          pdfId: preferredPdfId,
-          writtenFor: mergedTranspositions.C ? 'C' : (targetChart.writtenFor ?? trans),
-          instrumentTranspositions: mergedTranspositions,
-          pageCount: trans === 'C' ? pageCount : targetChart.pageCount,
-          projectIds: targetChart.projectIds.includes(projectId)
-            ? targetChart.projectIds
-            : [...targetChart.projectIds, projectId],
-          updatedAt: Date.now(),
-        };
-        await putChart(updatedChart, db);
-        batchChartsBySongId.set(song.id, updatedChart);
-        added++;
-      }
+      // Create a clean sibling standalone Chart (1 Song -> N sibling Charts)
+      const newChart: Chart = {
+        id: crypto.randomUUID(),
+        songId: song.id,
+        pdfId: entry.hash,
+        writtenFor: trans,
+        pdfStartPage: 1,
+        pageCount,
+        supersededPdfHashes: [],
+        projectIds: [projectId],
+        tags: [],
+        updatedAt: Date.now(),
+      };
+      await putChart(newChart, db);
+      added++;
     }
   });
 

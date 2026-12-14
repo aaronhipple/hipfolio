@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveBookPageToPdfPage } from '../engine/pageResolver';
 import type { Chart, PdfFile, Setlist, Song } from '../model/types';
 import {
+  booksSignal,
   chartsSignal,
   pdfFilesSignal,
   readerState,
@@ -364,54 +365,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     expect(zoomWrapper.style.transform).toContain('scale(1.8)');
   });
 
-  it('resolves chart.instrumentTranspositions matching activeInstrument before falling back to chart.pdfId', async () => {
-    const bbPdf: PdfFile = {
-      id: 'pdf-bb',
-      filename: 'Autumn Leaves (Bb).pdf',
-      aliases: [],
-      byteSize: 1000,
-      kind: 'standalone',
-      pageCount: 1,
-      writtenFor: 'Bb',
-      projectIds: [],
-      pageAnchors: [],
-      createdAt: 1,
-    };
-    pdfFilesSignal.value = [mockPdf, bbPdf];
-
-    const multiTransChart: Chart = {
-      ...mockChart,
-      id: 'chart-multi',
-      pdfId: 'pdf-1', // C fallback
-      instrumentTranspositions: {
-        Bb: 'pdf-bb',
-      },
-    };
-    chartsSignal.value = [multiTransChart];
-    readerState.value = {
-      setlistId: null,
-      itemIndex: 0,
-      chartId: 'chart-multi',
-      audibleChartId: null,
-    };
-    settingsSignal.value = {
-      ...settingsSignal.value,
-      activeInstrument: 'Bb',
-    };
-
-    render(<StageReaderView />, container);
-
-    const { sharedDocCache } = await import('../pdf/docCache');
-    await vi.waitFor(() => {
-      expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
-        'pdf-bb',
-        expect.any(Function),
-        expect.any(Function),
-      );
-    });
-  });
-
-  it('opens Transposition & Editions popover, switches transient transposition to Bb immediately, and persists as default', async () => {
+  it('lists sibling standalone charts in unified Chart/Variant picker and switches directly to selected chart', async () => {
     const pdfC: PdfFile = {
       id: 'pdf-c',
       filename: 'Autumn Leaves (C).pdf',
@@ -430,7 +384,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       aliases: [],
       byteSize: 1000,
       kind: 'standalone',
-      pageCount: 1,
+      pageCount: 2,
       writtenFor: 'Bb',
       projectIds: [],
       pageAnchors: [],
@@ -438,21 +392,25 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     };
     pdfFilesSignal.value = [pdfC, pdfBb];
 
-    const chartMulti: Chart = {
+    const chartC: Chart = {
       ...mockChart,
-      id: 'chart-trans',
+      id: 'chart-c',
       pdfId: 'pdf-c',
       writtenFor: 'C',
-      instrumentTranspositions: {
-        C: 'pdf-c',
-        Bb: 'pdf-bb',
-      },
+      pageCount: 1,
     };
-    chartsSignal.value = [chartMulti];
+    const chartBb: Chart = {
+      ...mockChart,
+      id: 'chart-bb',
+      pdfId: 'pdf-bb',
+      writtenFor: 'Bb',
+      pageCount: 2,
+    };
+    chartsSignal.value = [chartC, chartBb];
     readerState.value = {
       setlistId: null,
       itemIndex: 0,
-      chartId: 'chart-trans',
+      chartId: 'chart-c',
       audibleChartId: null,
     };
     settingsSignal.value = {
@@ -471,7 +429,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       );
     });
 
-    // 1. Reveal Stage HUD
+    // Reveal Stage HUD
     const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
     stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
@@ -479,104 +437,120 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       expect(container.querySelector('[data-testid="transposition-edition-btn"]')).not.toBeNull();
     });
 
-    // Open Transposition & Editions popover via data-testid="transposition-edition-btn"
-    const transBtn = container.querySelector(
+    // Separate Key HUD button is gone
+    expect(container.querySelector('[data-testid="key-picker-button"]')).toBeNull();
+
+    // Open unified Chart / Variant picker
+    const variantBtn = container.querySelector(
       '[data-testid="transposition-edition-btn"]',
-    ) as HTMLButtonElement | null;
-    expect(transBtn).not.toBeNull();
-    expect(transBtn?.textContent).toContain('C');
-    transBtn?.click();
+    ) as HTMLButtonElement;
+    expect(variantBtn.textContent).toContain('C');
+    expect(variantBtn.textContent).toContain('▾');
+    variantBtn.click();
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="switch-edition-popover"]')).not.toBeNull();
     });
 
-    // 2. Tap Bb
-    const bbBtn = container.querySelector(
-      '[data-testid="transposition-btn-Bb"]',
+    // Flat list has both sibling standalone charts
+    const bbRow = container.querySelector(
+      '[data-testid="variant-row-chart-bb"]',
     ) as HTMLButtonElement | null;
-    expect(bbBtn).not.toBeNull();
-    expect(bbBtn?.textContent?.trim()).toBe('Bb');
-    bbBtn?.click();
+    expect(bbRow).not.toBeNull();
+    expect(bbRow?.textContent).toContain('Bb');
+    bbRow?.click();
 
-    // Verify displayed PDF switches immediately to pdfBb
+    // Switches directly to chart-bb and renders pdf-bb
     await vi.waitFor(() => {
+      expect(readerState.value.chartId).toBe('chart-bb');
       expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
         'pdf-bb',
         expect.any(Function),
         expect.any(Function),
       );
     });
-
-    // 3. Tap "Use Bb as default for all songs"
-    const defaultBtn = container.querySelector(
-      '[data-testid="set-default-transposition-btn"]',
-    ) as HTMLButtonElement | null;
-    expect(defaultBtn).not.toBeNull();
-    expect(defaultBtn?.textContent).toContain('Use Bb as default for all songs');
-    defaultBtn?.click();
-
-    // 4. Verify settingsSignal.value.activeInstrument updates to 'Bb'
-    await vi.waitFor(() => {
-      expect(settingsSignal.value.activeInstrument).toBe('Bb');
-    });
   });
 
-  it('resets transient transposition when navigating to another item in the setlist', async () => {
-    const pdfC: PdfFile = {
-      id: 'pdf-c',
-      filename: 'Autumn Leaves (C).pdf',
+  it('expands fakebook chart into linked PdfFile scans, skips missing pages, and resets scan override on song change', async () => {
+    booksSignal.value = [
+      {
+        id: 'book-rb1',
+        title: 'The Real Book Vol. 1',
+        projectIds: [],
+        updatedAt: 1,
+      },
+    ];
+    songsSignal.value = [
+      mockSong,
+      {
+        id: 'song-2',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const rbC: PdfFile = {
+      id: 'pdf-rb-c',
+      filename: 'RealBook_C.pdf',
       aliases: [],
       byteSize: 1000,
-      kind: 'standalone',
-      pageCount: 1,
+      kind: 'fakebook',
+      bookId: 'book-rb1',
+      pageCount: 400,
       writtenFor: 'C',
       projectIds: [],
       pageAnchors: [],
       createdAt: 1,
     };
-    const pdfBb: PdfFile = {
-      id: 'pdf-bb',
-      filename: 'Autumn Leaves (Bb).pdf',
+    const rbBb: PdfFile = {
+      id: 'pdf-rb-bb',
+      filename: 'RealBook_Bb.pdf',
       aliases: [],
       byteSize: 1000,
-      kind: 'standalone',
-      pageCount: 1,
+      kind: 'fakebook',
+      bookId: 'book-rb1',
+      pageCount: 400,
       writtenFor: 'Bb',
       projectIds: [],
       pageAnchors: [],
       createdAt: 1,
     };
-    const pdf2: PdfFile = {
-      id: 'pdf-2',
-      filename: 'Blue Bossa.pdf',
+    const rbEbMissing: PdfFile = {
+      id: 'pdf-rb-eb',
+      filename: 'RealBook_Eb.pdf',
       aliases: [],
       byteSize: 1000,
-      kind: 'standalone',
-      pageCount: 1,
-      writtenFor: 'C',
+      kind: 'fakebook',
+      bookId: 'book-rb1',
+      pageCount: 400,
+      writtenFor: 'Eb',
+      missingBookPages: [42],
       projectIds: [],
       pageAnchors: [],
       createdAt: 1,
     };
-    pdfFilesSignal.value = [pdfC, pdfBb, pdf2];
+    pdfFilesSignal.value = [rbC, rbBb, rbEbMissing];
 
     const chart1: Chart = {
       ...mockChart,
-      id: 'chart-1',
-      pdfId: 'pdf-c',
-      writtenFor: 'C',
-      instrumentTranspositions: {
-        C: 'pdf-c',
-        Bb: 'pdf-bb',
-      },
+      id: 'chart-rb-1',
+      songId: 'song-1',
+      bookId: 'book-rb1',
+      pdfId: undefined,
+      bookPage: 42,
+      pageCount: 1,
     };
     const chart2: Chart = {
       ...mockChart,
-      id: 'chart-2',
-      pdfId: 'pdf-2',
-      writtenFor: 'C',
-      instrumentTranspositions: {},
+      id: 'chart-rb-2',
+      songId: 'song-2',
+      bookId: 'book-rb1',
+      pdfId: undefined,
+      bookPage: 80,
+      pageCount: 1,
     };
     chartsSignal.value = [chart1, chart2];
 
@@ -584,8 +558,8 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       id: 'setlist-nav',
       name: 'Nav Test',
       items: [
-        { id: 'it-1', kind: 'chart', chartId: 'chart-1' },
-        { id: 'it-2', kind: 'chart', chartId: 'chart-2' },
+        { id: 'it-1', kind: 'chart', chartId: 'chart-rb-1' },
+        { id: 'it-2', kind: 'chart', chartId: 'chart-rb-2' },
       ],
       updatedAt: 1,
     };
@@ -593,7 +567,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     readerState.value = {
       setlistId: 'setlist-nav',
       itemIndex: 0,
-      chartId: 'chart-1',
+      chartId: 'chart-rb-1',
       audibleChartId: null,
     };
     settingsSignal.value = {
@@ -606,13 +580,13 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     const { sharedDocCache } = await import('../pdf/docCache');
     await vi.waitFor(() => {
       expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
-        'pdf-c',
+        'pdf-rb-c',
         expect.any(Function),
         expect.any(Function),
       );
     });
 
-    // Reveal HUD & open popover
+    // Reveal HUD & open unified Chart / Variant picker
     const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
     stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
@@ -620,30 +594,38 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       expect(container.querySelector('[data-testid="transposition-edition-btn"]')).not.toBeNull();
     });
 
-    const transBtn = container.querySelector(
+    const variantBtn = container.querySelector(
       '[data-testid="transposition-edition-btn"]',
     ) as HTMLButtonElement;
-    transBtn.click();
+    variantBtn.click();
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="switch-edition-popover"]')).not.toBeNull();
     });
 
-    // Switch transient transposition to Bb
-    const bbBtn = container.querySelector(
-      '[data-testid="transposition-btn-Bb"]',
-    ) as HTMLButtonElement;
-    bbBtn.click();
+    // C and Bb scans are listed; Eb scan is skipped because page 42 is missing in pdf-rb-eb
+    expect(
+      container.querySelector('[data-testid="variant-row-chart-rb-1::pdf-rb-c"]'),
+    ).not.toBeNull();
+    const bbScanRow = container.querySelector(
+      '[data-testid="variant-row-chart-rb-1::pdf-rb-bb"]',
+    ) as HTMLButtonElement | null;
+    expect(bbScanRow).not.toBeNull();
+    expect(bbScanRow?.textContent).toContain('The Real Book Vol. 1 · Bb');
+    expect(container.querySelector('[data-testid="variant-row-chart-rb-1::pdf-rb-eb"]')).toBeNull();
+
+    // Tap Bb fakebook scan
+    bbScanRow?.click();
 
     await vi.waitFor(() => {
       expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
-        'pdf-bb',
+        'pdf-rb-bb',
         expect.any(Function),
         expect.any(Function),
       );
     });
 
-    // Next tune in setlist (item 2)
+    // Advance to next song in setlist; selectedBookPdfId should reset so default 'C' is used again
     const nextTuneBtn = container.querySelector(
       '[data-testid="next-tune-button"]',
     ) as HTMLButtonElement;
@@ -653,7 +635,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       expect(readerState.value.itemIndex).toBe(1);
     });
 
-    // Navigating back to item 0 should have reset transient transposition to null (default 'C')
+    // Go back to song 1 -> should resolve to default 'C' (pdf-rb-c)
     const prevTuneBtn = container.querySelector(
       '[data-testid="prev-tune-button"]',
     ) as HTMLButtonElement;
@@ -663,13 +645,9 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       expect(readerState.value.itemIndex).toBe(0);
     });
 
-    // PDF for chart-1 resolves to pdf-c again because transient transposition was reset
     await vi.waitFor(() => {
-      expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
-        'pdf-c',
-        expect.any(Function),
-        expect.any(Function),
-      );
+      const calls = vi.mocked(sharedDocCache.getOrOpenBlob).mock.calls;
+      expect(calls[calls.length - 1]?.[0]).toBe('pdf-rb-c');
     });
   });
 });

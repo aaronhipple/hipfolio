@@ -255,16 +255,30 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     if (!entry) return;
 
     let newStatus: ProjectBookDiffEntry['status'] = entry.status;
+    let matchedChartId = entry.existingChartId;
+
     if (newTrans === 'edition') {
       newStatus = 'new';
-    } else if (entry.existingChartId) {
-      const existingChart = await db.charts.get(entry.existingChartId);
-      if (existingChart) {
-        const existingTransHash =
-          existingChart.instrumentTranspositions?.[newTrans] ??
-          ((existingChart.writtenFor ?? 'C') === newTrans ? existingChart.pdfId : undefined);
-        if (existingTransHash && existingTransHash !== entry.hash) {
+    } else {
+      let songId = entry.matchedExistingSongId;
+      if (!songId && entry.existingChartId) {
+        const existingChart = await db.charts.get(entry.existingChartId);
+        songId = existingChart?.songId;
+      }
+
+      if (songId) {
+        const songCharts = await db.charts.where('songId').equals(songId).toArray();
+        const sameTransChart = songCharts.find(
+          (c) =>
+            !c.bookId &&
+            (!activeTargetProjectId || c.projectIds.includes(activeTargetProjectId)) &&
+            (c.writtenFor ?? 'C') === newTrans &&
+            c.pdfId &&
+            c.pdfId !== entry.hash,
+        );
+        if (sameTransChart) {
           newStatus = 'updated';
+          matchedChartId = sameTransChart.id;
         } else {
           newStatus = 'new';
         }
@@ -278,6 +292,15 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           ...next[index],
           transposition: newTrans,
           status: newStatus,
+          existingChartId: matchedChartId,
+          candidate:
+            newStatus === 'updated' && matchedChartId
+              ? {
+                  existingChartId: matchedChartId,
+                  existingTitle: next[index].existingTitle ?? next[index].cleanTitle ?? '',
+                  similarity: next[index].similarity ?? 1.0,
+                }
+              : next[index].candidate,
         };
       }
       return next;

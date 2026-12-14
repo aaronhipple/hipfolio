@@ -4,6 +4,7 @@ import { AutoBlobStore, IdbBlobStore, OpfsBlobStore } from './blobStore';
 import {
   createDb,
   type HipFolioDb,
+  migrateInstrumentTranspositionsToSiblingCharts,
   putBook,
   putChart,
   putPdfFile,
@@ -115,6 +116,99 @@ describe('storage & database', () => {
       expect(retrievedSetlist?.items[0].kind).toBe('section');
       expect(retrievedSetlist?.items[1].kind).toBe('chart');
       expect(retrievedSetlist?.items[2].kind).toBe('placeholder');
+    });
+
+    it('losslessly splits legacy Chart.instrumentTranspositions into clean sibling charts and is idempotent', async () => {
+      const now = Date.now();
+      const hashC = 'hash-autumn-c';
+      const hashBb = 'hash-autumn-bb';
+
+      await putSong(
+        {
+          id: 'song-autumn',
+          title: 'Autumn Leaves',
+          normalizedTitle: 'autumn leaves',
+          updatedAt: now,
+        },
+        testDb,
+      );
+
+      await putPdfFile(
+        {
+          id: hashC,
+          filename: 'Autumn Leaves (C).pdf',
+          pageCount: 2,
+          byteSize: 2048,
+          writtenFor: 'C',
+          projectIds: ['proj-1'],
+          createdAt: now,
+        },
+        testDb,
+      );
+
+      await putPdfFile(
+        {
+          id: hashBb,
+          filename: 'Autumn Leaves (Bb).pdf',
+          pageCount: 3,
+          byteSize: 3072,
+          writtenFor: 'Bb',
+          projectIds: ['proj-1'],
+          createdAt: now,
+        },
+        testDb,
+      );
+
+      // Write a raw legacy chart record containing instrumentTranspositions
+      await testDb.charts.put({
+        id: 'legacy-chart-1',
+        songId: 'song-autumn',
+        pdfId: hashC,
+        writtenFor: 'C',
+        instrumentTranspositions: {
+          C: hashC,
+          Bb: hashBb,
+        },
+        pdfStartPage: 1,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: ['jazz'],
+        updatedAt: now,
+      } as unknown as Parameters<typeof testDb.charts.put>[0]);
+
+      // First migration pass
+      const migrated1 = await migrateInstrumentTranspositionsToSiblingCharts(testDb);
+      expect(migrated1).toBe(1);
+
+      const chartsAfter1 = await testDb.charts.where('songId').equals('song-autumn').toArray();
+      expect(chartsAfter1).toHaveLength(2);
+
+      const cChart = chartsAfter1.find((c) => c.pdfId === hashC);
+      const bbChart = chartsAfter1.find((c) => c.pdfId === hashBb);
+
+      expect(cChart).toBeDefined();
+      expect(cChart?.id).toBe('legacy-chart-1');
+      expect(cChart?.writtenFor).toBe('C');
+      expect(cChart?.pageCount).toBe(2);
+      expect(cChart?.projectIds).toEqual(['proj-1']);
+      expect('instrumentTranspositions' in (cChart as Record<string, unknown>)).toBe(false);
+
+      expect(bbChart).toBeDefined();
+      expect(bbChart?.id).not.toBe('legacy-chart-1');
+      expect(bbChart?.songId).toBe('song-autumn');
+      expect(bbChart?.writtenFor).toBe('Bb');
+      expect(bbChart?.pageCount).toBe(3); // Resolved from db.pdfFiles.get(hashBb)
+      expect(bbChart?.projectIds).toEqual(['proj-1']);
+      expect('instrumentTranspositions' in (bbChart as Record<string, unknown>)).toBe(false);
+
+      // Second migration pass must be completely idempotent
+      const migrated2 = await migrateInstrumentTranspositionsToSiblingCharts(testDb);
+      expect(migrated2).toBe(0);
+
+      const chartsAfter2 = await testDb.charts.where('songId').equals('song-autumn').toArray();
+      expect(chartsAfter2).toHaveLength(2);
+      expect(chartsAfter2.map((c) => c.id).sort()).toEqual(chartsAfter1.map((c) => c.id).sort());
     });
   });
 

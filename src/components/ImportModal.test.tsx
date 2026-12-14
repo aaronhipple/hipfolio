@@ -288,9 +288,6 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       songId: song.id,
       pdfId: cHash,
       writtenFor: 'C' as const,
-      instrumentTranspositions: {
-        C: cHash,
-      },
       pdfStartPage: 1,
       pageCount: 1,
       supersededPdfHashes: [],
@@ -353,16 +350,16 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     });
 
     // Check Dexie DB:
-    // 1. Still only 1 chart for Budo
-    // 2. Chart's pdfId is preserved as C (cHash)
-    // 3. Bb hash is added to instrumentTranspositions
-    const updatedChart = await db.charts.get('budo-chart-1');
-    expect(updatedChart).toBeDefined();
-    expect(updatedChart?.pdfId).toBe(cHash);
-    expect(updatedChart?.writtenFor).toBe('C');
-    expect(updatedChart?.instrumentTranspositions).toEqual({
-      C: cHash,
-      Bb: newBbHash,
-    });
+    // 1. Existing C chart is untouched
+    // 2. Clean sibling Bb chart is created on the same Song
+    const budoCharts = await db.charts.where('songId').equals(song.id).toArray();
+    expect(budoCharts).toHaveLength(2);
+    const cChart = budoCharts.find((c) => c.id === 'budo-chart-1');
+    const bbChart = budoCharts.find((c) => c.id !== 'budo-chart-1');
+    expect(cChart?.pdfId).toBe(cHash);
+    expect(cChart?.writtenFor).toBe('C');
+    expect(bbChart?.pdfId).toBe(newBbHash);
+    expect(bbChart?.writtenFor).toBe('Bb');
+    expect(bbChart?.projectIds).toEqual(['proj-1']);
   });
 });

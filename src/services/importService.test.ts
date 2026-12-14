@@ -313,7 +313,7 @@ describe('importService', () => {
     }
   });
 
-  it('groups multi-transposition folder drop under 1 Song and 1 Chart with instrumentTranspositions', async () => {
+  it('groups multi-transposition folder drop under 1 Song and 3 sibling Charts', async () => {
     const projectId = 'proj-autumn';
     const cBytes = new Uint8Array([10, 10, 10]);
     const bbBytes = new Uint8Array([20, 20, 20]);
@@ -354,21 +354,18 @@ describe('importService', () => {
     expect(songs[0].title).toBe('Autumn Leaves');
 
     const charts = await testDb.charts.toArray();
-    expect(charts).toHaveLength(1);
-    expect(charts[0].songId).toBe(songs[0].id);
-    expect(charts[0].pdfId).toBe(cHash);
-    expect(charts[0].instrumentTranspositions).toEqual({
-      C: cHash,
-      Bb: bbHash,
-      Eb: ebHash,
-    });
+    expect(charts).toHaveLength(3);
+    expect(charts.every((c) => c.songId === songs[0].id)).toBe(true);
+    expect(charts.find((c) => c.writtenFor === 'C')?.pdfId).toBe(cHash);
+    expect(charts.find((c) => c.writtenFor === 'Bb')?.pdfId).toBe(bbHash);
+    expect(charts.find((c) => c.writtenFor === 'Eb')?.pdfId).toBe(ebHash);
 
     const pdfFiles = await testDb.pdfFiles.toArray();
     expect(pdfFiles).toHaveLength(3);
     expect(pdfFiles.map((p) => p.id).sort()).toEqual([cHash, bbHash, ebHash].sort());
   });
 
-  it('merges consecutive batches with explicit defaultTransposition onto existing Song & Chart', async () => {
+  it('adds sibling Chart on existing Song for consecutive batches with different defaultTransposition', async () => {
     const projectId = 'proj-blue-bossa';
     const cBytes = new Uint8Array([40, 40, 40]);
     const bbBytes = new Uint8Array([50, 50, 50]);
@@ -401,7 +398,8 @@ describe('importService', () => {
 
     const charts1 = await testDb.charts.toArray();
     expect(charts1).toHaveLength(1);
-    expect(charts1[0].instrumentTranspositions).toEqual({ C: cHash });
+    expect(charts1[0].pdfId).toBe(cHash);
+    expect(charts1[0].writtenFor).toBe('C');
 
     // Batch 2: defaultTransposition: 'Bb'
     const plan2 = await analyzeProjectBookImport({
@@ -411,6 +409,7 @@ describe('importService', () => {
       db: testDb,
     });
 
+    expect(plan2.entries[0].status).toBe('new');
     expect(plan2.entries[0].transposition).toBe('Bb');
     expect(plan2.entries[0].detectedBy).toBe('batch');
     expect(plan2.entries[0].matchedExistingSongId).toBe(songs1[0].id);
@@ -427,13 +426,13 @@ describe('importService', () => {
     expect(songs2).toHaveLength(1); // Still 1 Song!
 
     const charts2 = await testDb.charts.toArray();
-    expect(charts2).toHaveLength(1); // Merged into the 1 Chart!
-    expect(charts2[0].id).toBe(charts1[0].id);
-    expect(charts2[0].pdfId).toBe(cHash); // C is preferred as primary pdfId
-    expect(charts2[0].instrumentTranspositions).toEqual({
-      C: cHash,
-      Bb: bbHash,
-    });
+    expect(charts2).toHaveLength(2); // 2 clean sibling charts on the same Song!
+    const cChart = charts2.find((c) => c.writtenFor === 'C');
+    const bbChart = charts2.find((c) => c.writtenFor === 'Bb');
+    expect(cChart?.id).toBe(charts1[0].id);
+    expect(cChart?.pdfId).toBe(cHash);
+    expect(bbChart?.songId).toBe(songs1[0].id);
+    expect(bbChart?.pdfId).toBe(bbHash);
 
     const pdfFiles = await testDb.pdfFiles.toArray();
     expect(pdfFiles).toHaveLength(2);

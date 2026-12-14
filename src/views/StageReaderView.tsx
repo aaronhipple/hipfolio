@@ -2,9 +2,8 @@ import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
-import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
-import type { Chart, InstrumentTransposition, MusicalKey, PdfFile, Song } from '../model/types';
+import type { Chart, InstrumentTransposition, PdfFile, Song } from '../model/types';
 import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import { blitCroppedCanvas, type ContentBounds, detectContentBounds } from '../pdf/marginCrop';
 import { PageCache } from '../pdf/pageCache';
@@ -20,7 +19,6 @@ import {
   settingsSignal,
   songsSignal,
   switchChartInReader,
-  updateSettings,
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
 import { putChart, putPdfFile, putSetlist } from '../storage/db';
@@ -62,20 +60,23 @@ interface ToastMessage {
 
 const contentBoundsCache = new Map<string, ContentBounds | null>();
 
-const ALL_TRANSPOSITIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'] as const;
+const TRANSPOSITION_ORDER: Record<InstrumentTransposition, number> = {
+  C: 0,
+  Bb: 1,
+  Eb: 2,
+  Bass: 3,
+};
 
-function getChartTranspositions(chart: Chart, allPdfs: PdfFile[]): InstrumentTransposition[] {
-  const set = new Set<InstrumentTransposition>();
-  for (const t of ALL_TRANSPOSITIONS) {
-    const pdfId = chart.instrumentTranspositions?.[t];
-    if (pdfId && allPdfs.some((p) => p.id === pdfId)) {
-      set.add(t);
-    }
-  }
-  if (chart.pdfId) {
-    set.add(chart.writtenFor ?? 'C');
-  }
-  return ALL_TRANSPOSITIONS.filter((t) => set.has(t));
+interface ChartVariantOption {
+  id: string;
+  chart: Chart;
+  pdfFile?: PdfFile;
+  isFakebookScan: boolean;
+  title: string;
+  writtenFor: InstrumentTransposition;
+  keyDisplay?: string;
+  pageCount: number;
+  isActive: boolean;
 }
 
 function applyCanvasSizing(canvas: HTMLCanvasElement): void {
@@ -130,7 +131,6 @@ export function StageReaderView(): JSX.Element {
 
   const [isHudVisible, setIsHudVisible] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [isKeyPickerOpen, setIsKeyPickerOpen] = useState(false);
   const [isFixPageOpen, setIsFixPageOpen] = useState(false);
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [canFullscreen, setCanFullscreen] = useState(false);
@@ -139,9 +139,7 @@ export function StageReaderView(): JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllLibraryMatches, setShowAllLibraryMatches] = useState(false);
   const [chartPageIndex, setChartPageIndex] = useState(0);
-  const [transientKey, setTransientKey] = useState<MusicalKey | null>(null);
-  const [transientTransposition, setTransientTransposition] =
-    useState<InstrumentTransposition | null>(null);
+  const [selectedBookPdfId, setSelectedBookPdfId] = useState<string | null>(null);
   const [fixPageDelta, setFixPageDelta] = useState(0);
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -376,22 +374,17 @@ export function StageReaderView(): JSX.Element {
     return songs.find((s) => s.id === currentChart.songId) ?? null;
   }, [currentChart, songs]);
 
-  const effectiveTransposition: InstrumentTransposition =
-    transientTransposition ?? settings.activeInstrument;
-
-  // Resolve PDF for chart via chart.instrumentTranspositions, chart.bookId + effectiveTransposition, or chart.pdfId
+  // Resolve PDF for chart: explicit fakebook scan override, fakebook default via settings.activeInstrument, or standalone chart.pdfId
   const resolvePdfForChart = useCallback(
-    (chart: Chart, instrumentOverride?: InstrumentTransposition): PdfFile | undefined => {
-      const targetInst = instrumentOverride ?? effectiveTransposition;
-      const activeTransPdfId = chart.instrumentTranspositions?.[targetInst];
-      if (activeTransPdfId) {
-        const transMatch = pdfFiles.find((p) => p.id === activeTransPdfId);
-        if (transMatch) return transMatch;
-      }
+    (chart: Chart, bookPdfIdOverride?: string | null): PdfFile | undefined => {
       if (chart.bookId) {
         const matching = pdfFiles.filter((p) => p.bookId === chart.bookId);
         if (matching.length > 0) {
-          const instMatch = matching.find((p) => p.writtenFor === targetInst);
+          if (bookPdfIdOverride) {
+            const explicit = matching.find((p) => p.id === bookPdfIdOverride);
+            if (explicit) return explicit;
+          }
+          const instMatch = matching.find((p) => p.writtenFor === settings.activeInstrument);
           if (instMatch) return instMatch;
           const cMatch = matching.find((p) => p.writtenFor === 'C');
           if (cMatch) return cMatch;
@@ -404,40 +397,84 @@ export function StageReaderView(): JSX.Element {
       }
       return undefined;
     },
-    [pdfFiles, effectiveTransposition],
+    [pdfFiles, settings.activeInstrument],
   );
 
   const currentPdfFile = useMemo(() => {
     if (!currentChart) return null;
-    return resolvePdfForChart(currentChart);
-  }, [currentChart, resolvePdfForChart]);
+    return resolvePdfForChart(currentChart, selectedBookPdfId);
+  }, [currentChart, resolvePdfForChart, selectedBookPdfId]);
+
+  const activeWrittenFor: InstrumentTransposition =
+    currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
       if (!chart.bookId) return false;
-      const resolvedBookPdf = resolveActiveBookPdf(chart.bookId, pdfFiles, effectiveTransposition);
+      const resolvedBookPdf = resolveActiveBookPdf(
+        chart.bookId,
+        pdfFiles,
+        settings.activeInstrument,
+      );
       return isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf);
     },
-    [pdfFiles, effectiveTransposition],
+    [pdfFiles, settings.activeInstrument],
   );
 
-  // Available editions for switch edition popover
-  const editions = useMemo(() => {
+  // Unified flat list of every available chart/variant for currentSong:
+  // - Standalone sibling Charts: 1 row per chart
+  // - Fakebook Charts: 1 row per linked PdfFile scan where the page is not missing
+  const chartVariants = useMemo<ChartVariantOption[]>(() => {
     if (!currentSong) return [];
-    return charts.filter((c) => c.songId === currentSong.id && !isChartMissingInBookPdf(c));
-  }, [currentSong, charts, isChartMissingInBookPdf]);
+    const songCharts = charts.filter((c) => c.songId === currentSong.id);
+    const variants: ChartVariantOption[] = [];
 
-  const sameSongCharts = editions;
+    for (const c of songCharts) {
+      if (c.bookId) {
+        const book = books.find((b) => b.id === c.bookId);
+        const bookPdfs = pdfFiles
+          .filter((p) => p.bookId === c.bookId)
+          .sort(
+            (a, b) =>
+              (TRANSPOSITION_ORDER[a.writtenFor] ?? 99) -
+                (TRANSPOSITION_ORDER[b.writtenFor] ?? 99) || a.filename.localeCompare(b.filename),
+          );
 
-  const availableTranspositions = useMemo<InstrumentTransposition[]>(() => {
-    if (!currentChart) return [];
-    return getChartTranspositions(currentChart, pdfFiles);
-  }, [currentChart, pdfFiles]);
+        for (const pdfFile of bookPdfs) {
+          if (isBookPageMissingInPdf(c.bookPage, pdfFile)) continue;
+          const baseTitle = book?.title || c.label || pdfFile.filename.replace(/\.pdf$/i, '');
+          variants.push({
+            id: `${c.id}::${pdfFile.id}`,
+            chart: c,
+            pdfFile,
+            isFakebookScan: true,
+            title: `${baseTitle} · ${pdfFile.writtenFor}`,
+            writtenFor: pdfFile.writtenFor,
+            keyDisplay: c.key?.display,
+            pageCount: c.pageCount,
+            isActive: c.id === currentChart?.id && currentPdfFile?.id === pdfFile.id,
+          });
+        }
+      } else {
+        const pdfFile = c.pdfId ? pdfFiles.find((p) => p.id === c.pdfId) : undefined;
+        const writtenFor: InstrumentTransposition = c.writtenFor ?? pdfFile?.writtenFor ?? 'C';
+        const title = c.label || pdfFile?.filename?.replace(/\.pdf$/i, '') || 'Standalone Chart';
+        variants.push({
+          id: c.id,
+          chart: c,
+          pdfFile,
+          isFakebookScan: false,
+          title,
+          writtenFor,
+          keyDisplay: c.key?.display,
+          pageCount: c.pageCount,
+          isActive: c.id === currentChart?.id,
+        });
+      }
+    }
 
-  const currentBook = useMemo(() => {
-    if (!currentChart?.bookId) return undefined;
-    return books.find((b) => b.id === currentChart.bookId);
-  }, [currentChart, books]);
+    return variants;
+  }, [currentSong, charts, books, pdfFiles, currentChart?.id, currentPdfFile?.id]);
 
   const isBookMode = Boolean(currentChart?.bookId && (!currentSetlist || isAudible));
 
@@ -461,23 +498,8 @@ export function StageReaderView(): JSX.Element {
 
   const pendingStartPageIndexRef = useRef<number | null>(null);
 
-  const effectiveTwelveKeyLayout = useMemo(() => {
-    return currentPdfFile?.twelveKeyLayout ?? currentBook?.twelveKeyLayout;
-  }, [currentPdfFile, currentBook]);
-
-  const hasMultipleKeys = useMemo(() => {
-    if (!editions || editions.length <= 1) return false;
-    const keys = new Set(editions.map((e) => e.key?.display).filter(Boolean));
-    return keys.size > 1;
-  }, [editions]);
-
-  const canTranspose = Boolean(
-    effectiveTwelveKeyLayout || hasMultipleKeys || currentItem?.kind === 'placeholder',
-  );
-
   // Active key
   const activeKey = useMemo(() => {
-    if (transientKey) return transientKey;
     if (currentItem && currentItem.kind === 'chart' && currentItem.targetKey) {
       return currentItem.targetKey;
     }
@@ -485,16 +507,16 @@ export function StageReaderView(): JSX.Element {
       return currentItem.key;
     }
     return currentChart?.key ?? null;
-  }, [transientKey, currentItem, currentChart]);
+  }, [currentItem, currentChart]);
 
   // Resolved 1-indexed PDF page numbers
   const resolvedPages = useMemo(() => {
     if (!currentChart || !currentPdfFile) return [];
     return resolveChartPdfPages(currentChart, currentPdfFile, {
       targetKey: activeKey ?? undefined,
-      activeInstrument: effectiveTransposition,
+      activeInstrument: activeWrittenFor,
     });
-  }, [currentChart, currentPdfFile, activeKey, effectiveTransposition]);
+  }, [currentChart, currentPdfFile, activeKey, activeWrittenFor]);
 
   const resolvedStartPage = resolvedPages[0] ?? 1;
   const fixPageMaxPdfPage = Math.max(1, currentPdfFile?.pageCount || resolvedStartPage);
@@ -580,7 +602,15 @@ export function StageReaderView(): JSX.Element {
     }, 1500);
   }, []);
 
-  // Reset page index and transient key on chart switch
+  // Reset explicit fakebook PDF override whenever the active song or setlist item changes
+  const currentSongId = currentSong?.id ?? null;
+  useEffect(() => {
+    void currentSongId;
+    void itemIndex;
+    setSelectedBookPdfId(null);
+  }, [currentSongId, itemIndex]);
+
+  // Reset page index and UI dock state on chart switch
   useEffect(() => {
     if (effectiveChartId) {
       // Trigger reset on chart change
@@ -588,8 +618,6 @@ export function StageReaderView(): JSX.Element {
     const initialPageIndex = pendingStartPageIndexRef.current ?? 0;
     pendingStartPageIndexRef.current = null;
     setChartPageIndex(initialPageIndex);
-    setTransientKey(null);
-    setTransientTransposition(null);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
     setRotateCueDismissed(false);
@@ -611,11 +639,11 @@ export function StageReaderView(): JSX.Element {
 
       let targetPageIndex = 0;
       if (landOnLastPage) {
-        const targetPdf = resolvePdfForChart(targetChart, settings.activeInstrument);
+        const targetPdf = resolvePdfForChart(targetChart);
         if (targetPdf) {
           const targetPages = resolveChartPdfPages(targetChart, targetPdf, {
             targetKey: targetChart.key ?? undefined,
-            activeInstrument: settings.activeInstrument,
+            activeInstrument: targetPdf.writtenFor ?? settings.activeInstrument,
           });
           if (targetPages.length > 1) {
             targetPageIndex = isLandscape
@@ -627,8 +655,7 @@ export function StageReaderView(): JSX.Element {
 
       pendingStartPageIndexRef.current = targetPageIndex;
       setChartPageIndex(targetPageIndex);
-      setTransientKey(null);
-      setTransientTransposition(null);
+      setSelectedBookPdfId(null);
       setFixPageDelta(0);
       setIsFixPageOpen(false);
       resetZoom();
@@ -641,7 +668,6 @@ export function StageReaderView(): JSX.Element {
   const goToNext = useCallback(() => {
     setIsHudVisible(false);
     setIsDrawerOpen(false);
-    setIsKeyPickerOpen(false);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
     setIsEditionPickerOpen(false);
@@ -697,8 +723,7 @@ export function StageReaderView(): JSX.Element {
 
         showToast(toastTitle, toastSub);
         setChartPageIndex(0);
-        setTransientKey(null);
-        setTransientTransposition(null);
+        setSelectedBookPdfId(null);
         readerState.value = {
           ...readerState.value,
           itemIndex: nextIdx,
@@ -737,7 +762,6 @@ export function StageReaderView(): JSX.Element {
   const goToPrev = useCallback(() => {
     setIsHudVisible(false);
     setIsDrawerOpen(false);
-    setIsKeyPickerOpen(false);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
     setIsEditionPickerOpen(false);
@@ -792,8 +816,7 @@ export function StageReaderView(): JSX.Element {
 
         showToast(toastTitle, toastSub);
         setChartPageIndex(0);
-        setTransientKey(null);
-        setTransientTransposition(null);
+        setSelectedBookPdfId(null);
         readerState.value = {
           ...readerState.value,
           itemIndex: prevIdx,
@@ -860,8 +883,7 @@ export function StageReaderView(): JSX.Element {
         }
         showToast(toastTitle, toastSub);
         setChartPageIndex(0);
-        setTransientKey(null);
-        setTransientTransposition(null);
+        setSelectedBookPdfId(null);
         readerState.value = {
           ...readerState.value,
           itemIndex: nextIdx,
@@ -924,8 +946,7 @@ export function StageReaderView(): JSX.Element {
         }
         showToast(toastTitle, toastSub);
         setChartPageIndex(0);
-        setTransientKey(null);
-        setTransientTransposition(null);
+        setSelectedBookPdfId(null);
         readerState.value = {
           ...readerState.value,
           itemIndex: prevIdx,
@@ -1012,7 +1033,6 @@ export function StageReaderView(): JSX.Element {
         e.preventDefault();
         if (isDrawerOpen) setIsDrawerOpen(false);
         else if (isEditionPickerOpen) setIsEditionPickerOpen(false);
-        else if (isKeyPickerOpen) setIsKeyPickerOpen(false);
         else if (isFixPageOpen) {
           setIsFixPageOpen(false);
           setFixPageDelta(0);
@@ -1027,7 +1047,6 @@ export function StageReaderView(): JSX.Element {
     goToNext,
     isDrawerOpen,
     isEditionPickerOpen,
-    isKeyPickerOpen,
     isFixPageOpen,
     settings.pedalNextKeys,
     settings.pedalPrevKeys,
@@ -1887,7 +1906,7 @@ export function StageReaderView(): JSX.Element {
     itemIndex,
     charts,
     settings.landscapeSpreadStep,
-    effectiveTransposition,
+    activeWrittenFor,
     settings.autoCropMargins,
     settings.multiPageScrollMode,
     resolvePdfForChart,
@@ -2166,8 +2185,7 @@ export function StageReaderView(): JSX.Element {
       if (targetChart) {
         pendingStartPageIndexRef.current = 0;
         setChartPageIndex(0);
-        setTransientKey(null);
-        setTransientTransposition(null);
+        setSelectedBookPdfId(null);
         resetZoom();
         switchChartInReader(targetChart.id);
         showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
@@ -2462,9 +2480,9 @@ export function StageReaderView(): JSX.Element {
               )}
             </div>
 
-            {/* Tune Title & Switch Edition */}
+            {/* Tune Title & Switch Variant */}
             <div className={styles.titleContainer}>
-              {editions.length > 1 ? (
+              {chartVariants.length > 1 ? (
                 <button
                   type="button"
                   className={styles.titleEditionButton}
@@ -2479,7 +2497,7 @@ export function StageReaderView(): JSX.Element {
               )}
             </div>
 
-            {/* Top Right: Search, Transposition / Editions, Key & Fix Page */}
+            {/* Top Right: Search, Unified Chart/Variant Pill & Fix Page */}
             <div className={styles.hudRightGroup}>
               <button
                 type="button"
@@ -2511,41 +2529,19 @@ export function StageReaderView(): JSX.Element {
                   className={`${styles.hudButton} ${styles.transpositionBtn}`}
                   onClick={() => setIsEditionPickerOpen((v) => !v)}
                   data-testid="transposition-edition-btn"
-                  aria-label={`Transposition: ${effectiveTransposition}. Open transposition and chart editions`}
-                  title="Transposition & Editions"
+                  aria-label={`Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`}
+                  title="Chart & Variants"
                 >
-                  <span className={styles.transpositionText}>{effectiveTransposition}</span>
-                  {sameSongCharts.length > 1 && availableTranspositions.length > 1 ? (
-                    <span className={styles.transpositionSubtleIndicator}>
-                      {' '}
-                      · {sameSongCharts.length} ▾
-                    </span>
-                  ) : sameSongCharts.length > 1 ? (
-                    <span className={styles.transpositionSubtleIndicator}>
-                      {' '}
-                      · {sameSongCharts.length}
-                    </span>
-                  ) : availableTranspositions.length > 1 ? (
+                  <span className={styles.transpositionText}>
+                    {activeKey?.display
+                      ? `${activeWrittenFor} · ${activeKey.display}`
+                      : activeWrittenFor}
+                  </span>
+                  {chartVariants.length > 1 && (
                     <span className={styles.transpositionSubtleIndicator}> ▾</span>
-                  ) : null}
+                  )}
                 </button>
               )}
-
-              {!isSectionLanding &&
-                (canTranspose ? (
-                  <button
-                    type="button"
-                    className={styles.hudButton}
-                    onClick={() => setIsKeyPickerOpen((v) => !v)}
-                    data-testid="key-picker-button"
-                  >
-                    {activeKey?.display ? `Key: ${activeKey.display}` : 'Key'}
-                  </button>
-                ) : activeKey?.display ? (
-                  <span className={styles.hudKeyBadge} data-testid="key-badge">
-                    Key: {activeKey.display}
-                  </span>
-                ) : null)}
 
               {currentChart && currentPdfFile && currentPdfFile.kind === 'fakebook' && (
                 <button
@@ -2609,7 +2605,7 @@ export function StageReaderView(): JSX.Element {
         </div>
       )}
 
-      {/* 5. Transposition & Editions Popover */}
+      {/* 5. Unified Flat Chart / Variant Picker Popover */}
       {isEditionPickerOpen && (
         <div
           className={styles.popoverBackdrop}
@@ -2627,9 +2623,9 @@ export function StageReaderView(): JSX.Element {
           >
             <div className={styles.popoverHeader}>
               <div>
-                <h3 className={styles.popoverTitle}>Transposition & Editions</h3>
+                <h3 className={styles.popoverTitle}>Charts & Variants</h3>
                 <div className={styles.popoverSubtitle}>
-                  {currentSong?.title || currentChart?.label || 'Tune Options'}
+                  {currentSong?.title || currentChart?.label || 'Chart Options'}
                 </div>
               </div>
               <button
@@ -2643,207 +2639,73 @@ export function StageReaderView(): JSX.Element {
             </div>
 
             <div className={styles.popoverScrollContent}>
-              {/* Section 1: Transpositions */}
-              {availableTranspositions.length > 0 && (
-                <section className={styles.popoverSection} data-testid="transposition-section">
-                  <div className={styles.popoverSectionHeader}>Transposition</div>
-                  <div className={styles.transpositionGrid}>
-                    {availableTranspositions.map((t) => {
-                      const isCurrent = effectiveTransposition === t;
-                      return (
-                        <button
-                          key={t}
-                          type="button"
-                          className={`${styles.transpositionPill} ${isCurrent ? styles.transpositionPillActive : ''}`}
-                          onClick={() => {
-                            setTransientTransposition(t);
-                          }}
-                          data-testid={`transposition-btn-${t}`}
-                          aria-pressed={isCurrent}
-                        >
-                          {t}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {transientTransposition &&
-                    transientTransposition !== settings.activeInstrument && (
-                      <button
-                        type="button"
-                        className={styles.setDefaultTranspositionBtn}
-                        onClick={async () => {
-                          const newInst = transientTransposition;
-                          await updateSettings({ activeInstrument: newInst });
-                          setTransientTransposition(null);
-                          showToast(`Default instrument set to ${newInst}`);
-                        }}
-                        data-testid="set-default-transposition-btn"
-                      >
-                        Use {transientTransposition} as default for all songs
-                      </button>
-                    )}
-                </section>
-              )}
-
-              {/* Section 2: Other Charts / Editions for This Song */}
-              {sameSongCharts.length > 1 && (
-                <section className={styles.popoverSection} data-testid="editions-section">
-                  <div className={styles.popoverSectionHeader}>
-                    {availableTranspositions.length > 0
-                      ? 'Other Charts / Editions for This Song'
-                      : 'Charts & Editions'}
-                  </div>
-                  <div className={styles.editionList}>
-                    {sameSongCharts.map((ed) => {
-                      const book = books.find((b) => b.id === ed.bookId);
-                      const isActive = ed.id === currentChart?.id;
-                      const edTranspositions = getChartTranspositions(ed, pdfFiles);
-
-                      return (
-                        <button
-                          key={ed.id}
-                          type="button"
-                          className={`${styles.editionItem} ${isActive ? styles.editionItemActive : ''}`}
-                          onClick={() => {
-                            if (currentSetlist && !isAudible && currentItem?.kind === 'chart') {
-                              const updatedItems = [...currentSetlist.items];
-                              updatedItems[itemIndex] = {
-                                ...currentItem,
-                                chartId: ed.id,
-                              };
-                              const updatedSetlist = {
-                                ...currentSetlist,
-                                items: updatedItems,
-                                updatedAt: Date.now(),
-                              };
-                              setlistsSignal.value = setlistsSignal.value.map((s) =>
-                                s.id === updatedSetlist.id ? updatedSetlist : s,
-                              );
-                              void putSetlist(updatedSetlist);
-                            }
-
-                            if (isAudible) {
-                              readerState.value = {
-                                ...readerState.value,
-                                audibleChartId: ed.id,
-                              };
-                            } else {
-                              readerState.value = {
-                                ...readerState.value,
-                                chartId: ed.id,
-                              };
-                            }
-                            setChartPageIndex(0);
-                            setTransientTransposition(null);
-                            setIsEditionPickerOpen(false);
-                            showToast(`Switched to ${ed.label || book?.title || 'Edition'}`);
-                          }}
-                        >
-                          <div className={styles.editionItemTitle}>
-                            <span>{ed.label || book?.title || 'Edition'}</span>
-                            {isActive && <span className={styles.placeholderBadge}>Active</span>}
-                          </div>
-                          <div className={styles.editionItemMeta}>
-                            {book?.title && ed.label ? `${book.title} · ` : ''}
-                            {ed.key ? `Key: ${ed.key.display} · ` : ''}
-                            {edTranspositions.length > 0
-                              ? `Transpositions: ${edTranspositions.join(', ')} · `
-                              : ed.writtenFor
-                                ? `[${ed.writtenFor}] `
-                                : ''}
-                            {ed.pageCount} {ed.pageCount === 1 ? 'page' : 'pages'}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 6. 12-Key Transpose Grid Popover */}
-      {isKeyPickerOpen && (
-        <div
-          className={styles.popoverBackdrop}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsKeyPickerOpen(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setIsKeyPickerOpen(false);
-          }}
-        >
-          <div className={styles.popover} data-testid="key-picker-grid" data-interactive="true">
-            <div className={styles.popoverHeader}>
-              <div>
-                <h3 className={styles.popoverTitle}>Transpose Key</h3>
-                <div className={styles.popoverSubtitle}>
-                  Active Instrument: {settings.activeInstrument}
-                </div>
-              </div>
-              <button
-                type="button"
-                className={styles.popoverCloseBtn}
-                onClick={() => setIsKeyPickerOpen(false)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className={styles.keyGrid}>
-              {PITCH_CLASS_LABELS.map((item) => {
-                const isSelected = activeKey?.pitchClass === item.pitchClass;
-                return (
+              <div className={styles.editionList} data-testid="chart-variant-list">
+                {chartVariants.map((variant) => (
                   <button
-                    key={item.pitchClass}
+                    key={variant.id}
                     type="button"
-                    className={`${styles.keyGridButton} ${isSelected ? styles.keyGridButtonActive : ''}`}
+                    className={`${styles.editionItem} ${variant.isActive ? styles.editionItemActive : ''}`}
+                    data-testid={`variant-row-${variant.id}`}
+                    data-variant-written-for={variant.writtenFor}
                     onClick={() => {
-                      const newTargetKey: MusicalKey = {
-                        pitchClass: item.pitchClass,
-                        display: item.label,
-                        quality: activeKey?.quality ?? 'maj',
-                      };
-                      setTransientKey(newTargetKey);
-
-                      if (currentSetlist) {
-                        if (currentItem?.kind === 'chart') {
-                          const updatedItems = [...currentSetlist.items];
-                          updatedItems[itemIndex] = {
-                            ...currentItem,
-                            targetKey: newTargetKey,
-                          };
-                          void putSetlist({
-                            ...currentSetlist,
-                            items: updatedItems,
-                            updatedAt: Date.now(),
-                          });
-                        } else if (currentItem?.kind === 'placeholder') {
-                          const updatedItems = [...currentSetlist.items];
-                          updatedItems[itemIndex] = {
-                            ...currentItem,
-                            key: newTargetKey,
-                          };
-                          void putSetlist({
-                            ...currentSetlist,
-                            items: updatedItems,
-                            updatedAt: Date.now(),
-                          });
-                        }
+                      if (currentSetlist && !isAudible && currentItem?.kind === 'chart') {
+                        const updatedItems = [...currentSetlist.items];
+                        updatedItems[itemIndex] = {
+                          ...currentItem,
+                          chartId: variant.chart.id,
+                        };
+                        const updatedSetlist = {
+                          ...currentSetlist,
+                          items: updatedItems,
+                          updatedAt: Date.now(),
+                        };
+                        setlistsSignal.value = setlistsSignal.value.map((s) =>
+                          s.id === updatedSetlist.id ? updatedSetlist : s,
+                        );
+                        void putSetlist(updatedSetlist);
                       }
 
-                      showToast(`Transposed to ${newTargetKey.display}`);
-                      setIsKeyPickerOpen(false);
+                      if (isAudible) {
+                        readerState.value = {
+                          ...readerState.value,
+                          audibleChartId: variant.chart.id,
+                        };
+                      } else {
+                        readerState.value = {
+                          ...readerState.value,
+                          chartId: variant.chart.id,
+                        };
+                      }
+
+                      if (variant.isFakebookScan && variant.pdfFile) {
+                        setSelectedBookPdfId(variant.pdfFile.id);
+                      } else {
+                        setSelectedBookPdfId(null);
+                      }
+
+                      setChartPageIndex(0);
+                      setIsEditionPickerOpen(false);
+                      showToast(`Switched to ${variant.title}`);
                     }}
                   >
-                    {item.label}
+                    <div className={styles.editionItemTitle}>
+                      <span>{variant.title}</span>
+                      <span className={styles.variantBadges}>
+                        <span className={styles.variantWrittenBadge}>{variant.writtenFor}</span>
+                        {variant.keyDisplay && (
+                          <span className={styles.variantKeyBadge}>{variant.keyDisplay}</span>
+                        )}
+                        {variant.isActive && (
+                          <span className={styles.placeholderBadge}>Active</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className={styles.editionItemMeta}>
+                      {variant.pageCount} {variant.pageCount === 1 ? 'page' : 'pages'}
+                    </div>
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
           </div>
         </div>
