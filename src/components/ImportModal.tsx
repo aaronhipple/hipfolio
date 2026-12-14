@@ -11,6 +11,7 @@ import {
   importFakebookFromCsv,
   importFakebookFromOutline,
 } from '../services/bookIndexService';
+import { type ImportBundleResult, importBundle } from '../services/bundleService';
 import type {
   ImportIgbsetResult,
   LoosePdfTranspositionChoice,
@@ -83,7 +84,12 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book' | 'csv-fakebook'>('idle');
+  const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle'>(
+    'idle',
+  );
+  const [bundleResult, setBundleResult] = useState<
+    (ImportBundleResult & { filename: string }) | null
+  >(null);
   const [targetProjectId, setTargetProjectId] = useState<string>(
     defaultProjectId ?? projectsSignal.value[0]?.id ?? '',
   );
@@ -147,6 +153,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setIsLoading(false);
       setError(null);
       setMode('idle');
+      setBundleResult(null);
       setIgbsetFile(null);
       setCompanionPdfs([]);
       setSetlistName('');
@@ -372,9 +379,23 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setIsLoading(true);
       setError(null);
       try {
+        // Fast-path streaming import for HipFolio .gigbundle / .json backups (never load full file into RAM)
+        const filesArr = Array.from(fileList);
+        const bundleFile = filesArr.find((f) => {
+          const lower = f.name.toLowerCase();
+          return lower.endsWith('.gigbundle') || lower.endsWith('.json');
+        });
+        if (bundleFile) {
+          const res = await importBundle(bundleFile);
+          setBundleResult({ ...res, filename: bundleFile.name });
+          setMode('bundle');
+          setIsLoading(false);
+          return;
+        }
+
         const extracted: LoadedFile[] = [];
-        for (let i = 0; i < fileList.length; i++) {
-          const file = fileList[i];
+        for (let i = 0; i < filesArr.length; i++) {
+          const file = filesArr[i];
           const buffer = await file.arrayBuffer();
           const bytes = new Uint8Array(buffer);
 
@@ -401,7 +422,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
         }
 
         if (extracted.length === 0) {
-          setError('No valid .pdf, .igbset, or .csv files found in selection.');
+          setError('No valid .pdf, .gigbundle, .json, .igbset, or .csv files found in selection.');
           setIsLoading(false);
           return;
         }
@@ -687,11 +708,11 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 <IconUpload size={28} />
               </div>
               <h3 className={styles.dropzoneTitle}>
-                Drop PDF files, .igbset, .csv, or .zip archive here
+                Drop PDFs, .gigbundle, .igbset, .csv, or .zip here
               </h3>
               <p className={styles.dropzoneHint}>
-                HipFolio will automatically detect iGigBook setlists, CSV fakebook indexes, or batch
-                sync PDFs to a Project Book.
+                Auto-detects HipFolio backups, iGigBook setlists, CSV indexes, and Project Book
+                PDFs.
               </p>
               <div className={styles.dropzoneActions}>
                 <button
@@ -708,6 +729,34 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   onClick={() => folderInputRef.current?.click()}
                 >
                   Select Folder
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'bundle' && bundleResult && (
+            <div className={styles.summaryCard} data-testid="bundle-import-summary">
+              <h3 className={styles.summaryTitle}>
+                <IconCheck size={16} />
+                Backup Imported ({bundleResult.filename})
+              </h3>
+              <div className={styles.summaryStats}>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{bundleResult.mergedEntities}</div>
+                  <div className={styles.statLabel}>Records Merged</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{bundleResult.importedBlobs}</div>
+                  <div className={styles.statLabel}>PDFs Imported</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{bundleResult.skippedBlobs}</div>
+                  <div className={styles.statLabel}>PDFs Reused</div>
+                </div>
+              </div>
+              <div className={styles.summaryActions}>
+                <button type="button" className={styles.primaryButton} onClick={onClose}>
+                  Done
                 </button>
               </div>
             </div>
