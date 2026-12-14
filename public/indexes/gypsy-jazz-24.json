@@ -1,7 +1,7 @@
 {
   "bookId": "book:gypsy-jazz-24",
   "title": "Django in June — 24 Gypsy Jazz Standards (2nd Ed)",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "24 Gypsy Jazz standards and core jam session repertoire from Django in June (2nd Edition)",
   "igbBookCode": "2nd-edition-standard-24-gypsy-jazz-standards",
   "entries": [
@@ -21,7 +21,7 @@
       "composer": "Dorado Schmitt",
       "key": "Dm",
       "aliases": ["Bossa Dorado"],
-      "tags": ["bossa"]
+      "tags": ["bossa", "swing"]
     },
     {
       "title": "Bossa Dorado (Em)",
@@ -30,7 +30,7 @@
       "composer": "Dorado Schmitt",
       "key": "Em",
       "aliases": ["Bossa Dorado", "Bossa Dorado (Original Key)"],
-      "tags": ["bossa"]
+      "tags": ["bossa", "swing"]
     },
     {
       "title": "Coquette",
@@ -129,7 +129,7 @@
       "composer": "Rose Noel, Jean Casanova, Paul Durand",
       "key": "C",
       "aliases": ["Je Suis Seul ce Soir", "(Je Suis) Seul Ce Soir"],
-      "tags": ["slow swing"]
+      "tags": ["slow swing", "swing"]
     },
     {
       "title": "Joseph Joseph (Modern Chart)",
@@ -165,7 +165,7 @@
       "composer": "Django Reinhardt",
       "key": "D",
       "aliases": ["Django's Castle"],
-      "tags": ["ballad"]
+      "tags": ["ballad", "swing"]
     },
     {
       "title": "Minor Blues",
@@ -174,7 +174,7 @@
       "composer": "Django Reinhardt",
       "key": "Gm",
       "aliases": ["Blues en Mineur"],
-      "tags": ["blues"]
+      "tags": ["blues", "swing"]
     },
     {
       "title": "Minor Blues (Simplified Melody)",
@@ -183,7 +183,7 @@
       "composer": "Django Reinhardt",
       "key": "Gm",
       "aliases": ["Blues en Mineur"],
-      "tags": ["blues"]
+      "tags": ["blues", "swing"]
     },
     {
       "title": "Minor Swing",
@@ -201,7 +201,7 @@
       "composer": "Django Reinhardt",
       "key": "G",
       "aliases": [],
-      "tags": ["ballad"]
+      "tags": ["ballad", "swing"]
     },
     {
       "title": "Sweet Georgia Brown",
@@ -210,7 +210,7 @@
       "composer": "Ben Bernie, Maceo Pinkard, Kenneth Casey",
       "key": "G",
       "aliases": [],
-      "tags": ["swing"]
+      "tags": ["swing", "trad"]
     },
     {
       "title": "Swing 39",
@@ -237,7 +237,7 @@
       "composer": "Django Reinhardt",
       "key": "E",
       "aliases": [],
-      "tags": ["bolero"]
+      "tags": ["bolero", "swing", "latin"]
     },
     {
       "title": "What Is This Thing Called Love",

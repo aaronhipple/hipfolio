@@ -1,7 +1,7 @@
 {
   "bookId": "book:newreal3",
   "title": "The New Real Book — Volume 3",
-  "indexVersion": 3,
+  "indexVersion": 4,
   "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
   "igbBookCode": "nrealbk3",
   "entries": [
@@ -42,7 +42,8 @@
       "bookPage": 12,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Frederick Loewe"
     },
     {
       "title": "American Gothic",
@@ -184,7 +185,7 @@
       "bookPage": 55,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "John Coltrane"
     },
     {
@@ -232,7 +233,7 @@
       "bookPage": 73,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Duke Ellington"
     },
     {
@@ -240,7 +241,7 @@
       "bookPage": 76,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Lee Morgan"
     },
     {
@@ -367,7 +368,7 @@
       "bookPage": 108,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Herbie Hancock"
     },
     {
@@ -421,7 +422,7 @@
       "bookPage": 117,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Bill Evans"
     },
     {
@@ -467,7 +468,7 @@
       "bookPage": 128,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Luis Bonfa"
     },
     {
@@ -554,7 +555,8 @@
       "bookPage": 152,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Jule Styne"
     },
     {
       "title": "I Got It Bad",
@@ -568,7 +570,8 @@
       "bookPage": 156,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "George Fragos, Jack Baker & Dick Gasparre"
     },
     {
       "title": "I Heard It Through the Grapevine",
@@ -621,14 +624,15 @@
       "bookPage": 170,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Duke Ellington"
     },
     {
       "title": "In a Sentimental Mood",
       "bookPage": 171,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -660,7 +664,8 @@
       "bookPage": 179,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["latin", "swing"],
+      "composer": "Bronislau Kaper"
     },
     {
       "title": "Isoar",
@@ -699,7 +704,7 @@
       "bookPage": 191,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Fats Waller"
     },
     {
@@ -707,7 +712,7 @@
       "bookPage": 192,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "John Abercrombie"
     },
     {
@@ -715,7 +720,8 @@
       "bookPage": 193,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "John Klenner"
     },
     {
       "title": "Just Squeeze Me",
@@ -776,7 +782,8 @@
       "bookPage": 212,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "David Raksin"
     },
     {
       "title": "Let's Stay Together",
@@ -839,7 +846,7 @@
       "bookPage": 229,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Herbie Hancock"
     },
     {
@@ -964,7 +971,8 @@
       "bookPage": 273,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "latin"],
+      "composer": "Bronislau Kaper"
     },
     {
       "title": "One Bird, One Stone",
@@ -1011,7 +1019,8 @@
       "bookPage": 287,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Harold Arlen"
     },
     {
       "title": "Part-Time Lover",
@@ -1034,7 +1043,7 @@
       "bookPage": 294,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -1098,7 +1107,7 @@
       "bookPage": 314,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Jerry Bergonzi"
     },
     {
@@ -1175,7 +1184,8 @@
       "bookPage": 336,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa", "ballad"],
+      "composer": "Johnny Mandel"
     },
     {
       "title": "Short Story",
@@ -1229,7 +1239,7 @@
       "bookPage": 349,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Bill Evans"
     },
     {
@@ -1237,14 +1247,16 @@
       "bookPage": 350,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Matt Malneck"
     },
     {
       "title": "Star Eyes",
       "bookPage": 351,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Gene de Paul"
     },
     {
       "title": "Stars Fell on Alabama",
@@ -1274,7 +1286,8 @@
       "bookPage": 359,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Edgar Sampson"
     },
     {
       "title": "Street of Dreams",
@@ -1296,7 +1309,7 @@
       "bookPage": 366,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "funk"],
       "composer": "Stanley Turrentine"
     },
     {
@@ -1372,7 +1385,8 @@
       "bookPage": 386,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Kurt Weill"
     },
     {
       "title": "Tiny Capers",
@@ -1427,7 +1441,7 @@
       "bookPage": 403,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Jaco Pastorius"
     },
     {
@@ -1520,7 +1534,8 @@
       "bookPage": 423,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Nacio Herb Brown"
     },
     {
       "title": "You've Changed",

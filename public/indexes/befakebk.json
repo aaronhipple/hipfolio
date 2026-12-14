@@ -1,7 +1,7 @@
 {
   "bookId": "book:befakebk",
   "title": "The Bill Evans Fake Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
   "igbBookCode": "befakebk",
   "entries": [
@@ -11,7 +11,7 @@
       "pageCount": 1,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"]
     },
     {
       "title": "Bill's Belle",
@@ -35,7 +35,7 @@
       "pageCount": 1,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"]
     },
     {
       "title": "C Minor Blues Chase",
@@ -43,7 +43,7 @@
       "pageCount": 1,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["blues"]
     },
     {
       "title": "Carnival",
@@ -163,7 +163,7 @@
       "pageCount": 2,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"]
     },
     {
       "title": "Interplay",
@@ -411,7 +411,7 @@
       "pageCount": 2,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"]
     },
     {
       "title": "Walkin' Up",
@@ -427,7 +427,7 @@
       "pageCount": 5,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"]
     },
     {
       "title": "Waltz In Eb",
@@ -435,7 +435,7 @@
       "pageCount": 1,
       "composer": "Bill Evans",
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"]
     },
     {
       "title": "We Will Meet Again",

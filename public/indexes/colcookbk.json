@@ -1,7 +1,7 @@
 {
   "bookId": "book:colcookbk",
   "title": "The Colorado Cookbook",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "The Colorado Cookbook — bebop, hard bop, and jazz standards (CC0 index data)",
   "igbBookCode": "colcookbk",
   "entries": [
@@ -10,7 +10,7 @@
       "bookPage": 12,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin", "bebop"],
       "composer": "Dizzie Gillespie"
     },
     {
@@ -42,7 +42,7 @@
       "bookPage": 17,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "John Lewis"
     },
     {
@@ -50,7 +50,7 @@
       "bookPage": 18,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "waltz"],
       "composer": "Miles Davis"
     },
     {
@@ -58,7 +58,7 @@
       "bookPage": 19,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Jerome Kern"
     },
     {
@@ -74,7 +74,7 @@
       "bookPage": 21,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Arthur Schwartz"
     },
     {
@@ -90,7 +90,7 @@
       "bookPage": 23,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Matt Dennis"
     },
     {
@@ -98,7 +98,7 @@
       "bookPage": 24,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Dizzie Gillespie"
     },
     {
@@ -114,7 +114,7 @@
       "bookPage": 26,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Johny Mercer"
     },
     {
@@ -138,7 +138,7 @@
       "bookPage": 30,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Spencer Williams"
     },
     {
@@ -185,7 +185,7 @@
       "bookPage": 36,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -193,7 +193,7 @@
       "bookPage": 36,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -209,7 +209,7 @@
       "bookPage": 37,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Thelonius Monk"
     },
     {
@@ -225,7 +225,7 @@
       "bookPage": 39,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Kenny Dorham"
     },
     {
@@ -241,7 +241,7 @@
       "bookPage": 41,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Bob Montgomery"
     },
     {
@@ -249,7 +249,7 @@
       "bookPage": 41,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Bob Montgomery"
     },
     {
@@ -257,7 +257,7 @@
       "bookPage": 42,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Ken Walker"
     },
     {
@@ -265,7 +265,7 @@
       "bookPage": 42,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Clifford Brown"
     },
     {
@@ -281,7 +281,7 @@
       "bookPage": 43,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Oscar Pettiford"
     },
     {
@@ -289,7 +289,7 @@
       "bookPage": 44,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Johnny Green"
     },
     {
@@ -313,7 +313,7 @@
       "bookPage": 48,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "George Gershwin"
     },
     {
@@ -321,7 +321,7 @@
       "bookPage": 49,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Ray Henderson"
     },
     {
@@ -329,7 +329,7 @@
       "bookPage": 50,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "Herbie Hancock"
     },
     {
@@ -337,7 +337,7 @@
       "bookPage": 51,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Juan Tizol"
     },
     {
@@ -345,7 +345,7 @@
       "bookPage": 52,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Cedar Walton"
     },
     {
@@ -361,7 +361,7 @@
       "bookPage": 54,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Lee Morgan"
     },
     {
@@ -369,7 +369,7 @@
       "bookPage": 55,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop", "swing"],
       "composer": "Ray Noble"
     },
     {
@@ -385,7 +385,7 @@
       "bookPage": 57,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Charlie Parker"
     },
     {
@@ -425,7 +425,7 @@
       "bookPage": 62,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Henry Mancini"
     },
     {
@@ -441,7 +441,7 @@
       "bookPage": 64,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy van Heusen"
     },
     {
@@ -473,7 +473,7 @@
       "bookPage": 68,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Sonny Rollins"
     },
     {
@@ -481,7 +481,7 @@
       "bookPage": 68,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Sonny Rollins"
     },
     {
@@ -513,7 +513,7 @@
       "bookPage": 72,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Thelonius Monk"
     },
     {
@@ -553,7 +553,7 @@
       "bookPage": 76,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Clark Terry"
     },
     {
@@ -569,7 +569,7 @@
       "bookPage": 77,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz", "blues"],
       "composer": "Wayne Shorter"
     },
     {
@@ -577,7 +577,7 @@
       "bookPage": 78,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Eddie Vincent"
     },
     {
@@ -585,7 +585,7 @@
       "bookPage": 79,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Luiz Bonfa"
     },
     {
@@ -593,7 +593,7 @@
       "bookPage": 80,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Hoagy Carmichel"
     },
     {
@@ -601,7 +601,7 @@
       "bookPage": 81,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "John Coltrane"
     },
     {
@@ -609,7 +609,7 @@
       "bookPage": 82,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -633,7 +633,7 @@
       "bookPage": 85,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Dizzie Gillespie"
     },
     {
@@ -649,7 +649,7 @@
       "bookPage": 88,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Richard Rodgers"
     },
     {
@@ -657,7 +657,7 @@
       "bookPage": 89,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy van Heusen"
     },
     {
@@ -689,7 +689,7 @@
       "bookPage": 94,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Fats Waller"
     },
     {
@@ -705,7 +705,7 @@
       "bookPage": 96,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Julie Styne"
     },
     {
@@ -721,7 +721,7 @@
       "bookPage": 97,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {
@@ -729,7 +729,7 @@
       "bookPage": 98,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Thelonius Monk"
     },
     {
@@ -737,7 +737,7 @@
       "bookPage": 100,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Victor Schertzinger"
     },
     {
@@ -809,7 +809,7 @@
       "bookPage": 110,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Duke Ellington"
     },
     {
@@ -817,7 +817,7 @@
       "bookPage": 111,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -825,7 +825,7 @@
       "bookPage": 112,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Thelonius Monk"
     },
     {
@@ -833,7 +833,7 @@
       "bookPage": 113,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin", "swing"],
       "composer": "Bronislau Kaper"
     },
     {
@@ -873,7 +873,7 @@
       "bookPage": 118,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Clifford Brown"
     },
     {
@@ -889,7 +889,7 @@
       "bookPage": 121,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Klemmer, Lewis"
     },
     {
@@ -897,7 +897,7 @@
       "bookPage": 122,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Golson"
     },
     {
@@ -929,7 +929,7 @@
       "bookPage": 125,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "David Raskin"
     },
     {
@@ -953,7 +953,7 @@
       "bookPage": 128,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Phillip Braham"
     },
     {
@@ -961,7 +961,7 @@
       "bookPage": 129,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Freddie Hubbart"
     },
     {
@@ -993,7 +993,7 @@
       "bookPage": 132,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "latin"],
       "composer": "Cole Porter"
     },
     {
@@ -1049,7 +1049,7 @@
       "bookPage": 139,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "John Coltrane"
     },
     {
@@ -1057,7 +1057,7 @@
       "bookPage": 140,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -1065,7 +1065,7 @@
       "bookPage": 141,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Karl Suessdorf"
     },
     {
@@ -1089,7 +1089,7 @@
       "bookPage": 144,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -1097,7 +1097,7 @@
       "bookPage": 144,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1137,7 +1137,7 @@
       "bookPage": 149,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Richard Rodgers"
     },
     {
@@ -1153,7 +1153,7 @@
       "bookPage": 151,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Guy Wood"
     },
     {
@@ -1161,7 +1161,7 @@
       "bookPage": 152,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Richard Rodgers"
     },
     {
@@ -1169,7 +1169,7 @@
       "bookPage": 153,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Harold Arlen"
     },
     {
@@ -1177,7 +1177,7 @@
       "bookPage": 154,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "John Coltrane"
     },
     {
@@ -1225,7 +1225,7 @@
       "bookPage": 159,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "bebop"],
       "composer": "Thelonius Monk"
     },
     {
@@ -1273,7 +1273,7 @@
       "bookPage": 166,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1289,7 +1289,7 @@
       "bookPage": 168,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "latin"],
       "composer": "Bronislau Kaper"
     },
     {
@@ -1313,7 +1313,7 @@
       "bookPage": 171,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1353,7 +1353,7 @@
       "bookPage": 176,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Horace Silver"
     },
     {
@@ -1361,7 +1361,7 @@
       "bookPage": 177,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1369,7 +1369,7 @@
       "bookPage": 178,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Juan Tizol"
     },
     {
@@ -1377,7 +1377,7 @@
       "bookPage": 179,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy van Heusen"
     },
     {
@@ -1385,7 +1385,7 @@
       "bookPage": 180,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Djalma Ferreira"
     },
     {
@@ -1393,7 +1393,7 @@
       "bookPage": 181,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "latin"],
       "composer": "Joe Henderson"
     },
     {
@@ -1417,7 +1417,7 @@
       "bookPage": 184,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Thelonius Monk"
     },
     {
@@ -1441,7 +1441,7 @@
       "bookPage": 189,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Bob Montgomery"
     },
     {
@@ -1449,7 +1449,7 @@
       "bookPage": 190,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Luiz Bonfa"
     },
     {
@@ -1481,7 +1481,7 @@
       "bookPage": 194,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Billy Strayhorn"
     },
     {
@@ -1489,7 +1489,7 @@
       "bookPage": 195,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Charlie Parker"
     },
     {
@@ -1497,7 +1497,7 @@
       "bookPage": 196,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Victor Feldman"
     },
     {
@@ -1505,7 +1505,7 @@
       "bookPage": 198,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Bobby Sherwood"
     },
     {
@@ -1552,7 +1552,7 @@
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Clark Terry"
     },
     {
@@ -1616,7 +1616,7 @@
       "bookPage": 209,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Sigmund Romberg"
     },
     {
@@ -1624,7 +1624,7 @@
       "bookPage": 210,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis"
     },
     {
@@ -1632,7 +1632,7 @@
       "bookPage": 210,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Eddie Vincent"
     },
     {
@@ -1640,7 +1640,7 @@
       "bookPage": 211,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -1664,7 +1664,7 @@
       "bookPage": 214,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Frank Churchill"
     },
     {
@@ -1672,7 +1672,7 @@
       "bookPage": 215,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin", "bossa"],
       "composer": "Horace Silver"
     },
     {
@@ -1680,7 +1680,7 @@
       "bookPage": 216,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -1696,7 +1696,7 @@
       "bookPage": 218,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Kurt Weill"
     },
     {
@@ -1704,7 +1704,7 @@
       "bookPage": 220,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Wayne Shorter"
     },
     {
@@ -1736,7 +1736,7 @@
       "bookPage": 223,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Gene De Paul"
     },
     {
@@ -1744,7 +1744,7 @@
       "bookPage": 224,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Victor Young"
     },
     {
@@ -1760,7 +1760,7 @@
       "bookPage": 227,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Oliver Nelson"
     },
     {
@@ -1768,7 +1768,7 @@
       "bookPage": 228,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Goodman"
     },
     {
@@ -1784,7 +1784,7 @@
       "bookPage": 230,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "funk"],
       "composer": "Stanley Turrentine"
     },
     {
@@ -1792,7 +1792,7 @@
       "bookPage": 231,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "ballad"],
       "composer": "George Gershwin"
     },
     {
@@ -1816,7 +1816,7 @@
       "bookPage": 234,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Duke Ellington"
     },
     {
@@ -1912,7 +1912,7 @@
       "bookPage": 245,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Warren Gordon"
     },
     {
@@ -1920,7 +1920,7 @@
       "bookPage": 246,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Isham Jones"
     },
     {
@@ -1976,7 +1976,7 @@
       "bookPage": 254,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1992,7 +1992,7 @@
       "bookPage": 256,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Freddie Hubbart"
     },
     {
@@ -2023,7 +2023,7 @@
       "bookPage": 260,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Jeff Jenkins"
     },
     {
@@ -2039,7 +2039,7 @@
       "bookPage": 263,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk", "blues"],
       "composer": "Herbie Hancock"
     },
     {
@@ -2047,7 +2047,7 @@
       "bookPage": 263,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "funk"],
       "composer": "Nat Adderly"
     },
     {
@@ -2055,7 +2055,7 @@
       "bookPage": 264,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -2087,7 +2087,7 @@
       "bookPage": 268,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {
@@ -2119,7 +2119,7 @@
       "bookPage": 272,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Golson"
     },
     {
@@ -2159,7 +2159,7 @@
       "bookPage": 276,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Charlie Parker"
     },
     {
@@ -2199,7 +2199,7 @@
       "bookPage": 281,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {

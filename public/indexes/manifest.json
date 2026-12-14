@@ -5,7 +5,7 @@
       "bookId": "book:pd-jazz-standards-sample",
       "title": "Public Domain Jazz Standards (Pre-1930)",
       "filename": "pd-jazz-standards-sample.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "10 classic pre-1930 US public-domain standards with verified composer, lyricist, year, and key metadata",
       "entryCount": 10
     },
@@ -13,7 +13,7 @@
       "bookId": "book:realxmasbk",
       "title": "The Real Christmas Book",
       "filename": "realxmasbk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "155 holiday songs, carols, and jazz arrangements from The Real Christmas Book",
       "entryCount": 155,
       "igbBookCode": "realxmasbk"
@@ -22,7 +22,7 @@
       "bookId": "book:wgfakebk",
       "title": "The World's Greatest Fake Book",
       "filename": "wgfakebk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "207 jazz tunes and compositions from The World's Greatest Fake Book (Sher Music Co.)",
       "entryCount": 207,
       "igbBookCode": "wgfakebk"
@@ -31,7 +31,7 @@
       "bookId": "book:braziljrbk",
       "title": "Brazilian Jazz Real Book",
       "filename": "braziljrbk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "167 Brazilian jazz, bossa nova, and samba lead sheets",
       "entryCount": 167,
       "igbBookCode": "braziljrbk"
@@ -40,7 +40,7 @@
       "bookId": "book:tpdxmasjfb",
       "title": "The Public Domain Christmas Jazz Fake Book",
       "filename": "tpdxmasjfb.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "23 classic public-domain Christmas jazz charts arranged for C, Bb, Eb, and Bass Clef instruments (92 charts total)",
       "entryCount": 92,
       "igbBookCode": "tpdxmasjfb"
@@ -49,7 +49,7 @@
       "bookId": "book:gypsy-jazz-24",
       "title": "Django in June — 24 Gypsy Jazz Standards (2nd Ed)",
       "filename": "gypsy-jazz-24.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "24 Gypsy Jazz standards and core jam session repertoire from Django in June (2nd Edition)",
       "entryCount": 27,
       "igbBookCode": "2nd-edition-standard-24-gypsy-jazz-standards"
@@ -58,7 +58,7 @@
       "bookId": "book:realbk1h",
       "title": "The Real Book — Volume I (6th Edition)",
       "filename": "realbk1h.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Hal Leonard Real Book Vol. 1 (6th Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk1h"
@@ -67,7 +67,7 @@
       "bookId": "book:realbk2h",
       "title": "The Real Book — Volume II (2nd Edition)",
       "filename": "realbk2h.json",
-      "indexVersion": 4,
+      "indexVersion": 5,
       "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk2h"
@@ -76,7 +76,7 @@
       "bookId": "book:realbk3h",
       "title": "The Real Book — Volume III (2nd Edition)",
       "filename": "realbk3h.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk3h"
@@ -85,7 +85,7 @@
       "bookId": "book:newreal1",
       "title": "The New Real Book — Volume 1",
       "filename": "newreal1.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Sher Music The New Real Book Vol. 1 — jazz, fusion, and pop standards (CC0 index data)",
       "entryCount": 236,
       "igbBookCode": "nrealbk1"
@@ -94,7 +94,7 @@
       "bookId": "book:newreal2",
       "title": "The New Real Book — Volume 2",
       "filename": "newreal2.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
       "entryCount": 218,
       "igbBookCode": "nrealbk2"
@@ -103,7 +103,7 @@
       "bookId": "book:newreal3",
       "title": "The New Real Book — Volume 3",
       "filename": "newreal3.json",
-      "indexVersion": 3,
+      "indexVersion": 4,
       "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
       "entryCount": 196,
       "igbBookCode": "nrealbk3"
@@ -112,7 +112,7 @@
       "bookId": "book:jazzltd",
       "title": "Jazz LTD",
       "filename": "jazzltd.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
       "entryCount": 520,
       "igbBookCode": "jazzltd"
@@ -121,7 +121,7 @@
       "bookId": "book:colcookbk",
       "title": "The Colorado Cookbook",
       "filename": "colcookbk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "The Colorado Cookbook — bebop, hard bop, and jazz standards (CC0 index data)",
       "entryCount": 278,
       "igbBookCode": "colcookbk"
@@ -130,7 +130,7 @@
       "bookId": "book:standrbk",
       "title": "The Standards Real Book",
       "filename": "standrbk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
       "entryCount": 268,
       "igbBookCode": "standrbk"
@@ -139,7 +139,7 @@
       "bookId": "book:ajrealbk",
       "title": "The All-Jazz Real Book",
       "filename": "ajrealbk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
       "entryCount": 205,
       "igbBookCode": "ajrealbk"
@@ -148,7 +148,7 @@
       "bookId": "book:realbk4h",
       "title": "The Real Book — Volume IV",
       "filename": "realbk4h.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Hal Leonard The Real Book Vol. IV (C Edition) — 400 songs verified against printed TOC",
       "entryCount": 400,
       "igbBookCode": "realbk4h"
@@ -157,7 +157,7 @@
       "bookId": "book:juststanrb",
       "title": "Just Standards Real Book",
       "filename": "juststanrb.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
       "entryCount": 250,
       "igbBookCode": "juststanrb"
@@ -166,7 +166,7 @@
       "bookId": "book:befakebk",
       "title": "The Bill Evans Fake Book",
       "filename": "befakebk.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Hal Leonard The Bill Evans Fake Book — 57 Bill Evans compositions (CC0 index data)",
       "entryCount": 57,
       "igbBookCode": "befakebk"
@@ -175,7 +175,7 @@
       "bookId": "book:fjfakebk",
       "title": "Firehouse Jazz Band Fake Book",
       "filename": "fjfakebk.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
       "entryCount": 528,
       "igbBookCode": "fjfakebk"

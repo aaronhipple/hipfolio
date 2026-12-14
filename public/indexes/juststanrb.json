@@ -1,7 +1,7 @@
 {
   "bookId": "book:juststanrb",
   "title": "Just Standards Real Book",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Warner Bros. Just Standards Real Book (C Edition) — 250 classic standards verified against printed TOC",
   "igbBookCode": "juststanrb",
   "entries": [
@@ -17,14 +17,16 @@
       "bookPage": 10,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "Ain't She Sweet",
       "bookPage": 12,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Milton Ager"
     },
     {
       "title": "Al Di La",
@@ -38,91 +40,104 @@
       "bookPage": 14,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"],
+      "composer": "Sammy Fain"
     },
     {
       "title": "All of You",
       "bookPage": 15,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Cole Porter"
     },
     {
       "title": "All or Nothing at All",
       "bookPage": 16,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Arthur Altman"
     },
     {
       "title": "All the Things You Are",
       "bookPage": 18,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jerome Kern"
     },
     {
       "title": "All the Way",
       "bookPage": 20,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cahn & Van Heusen"
     },
     {
       "title": "All Through the Night",
       "bookPage": 22,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "Almost Like Being in Love",
       "bookPage": 24,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Frederick Loewe"
     },
     {
       "title": "Am I Blue",
       "bookPage": 26,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Clarke & Akst"
     },
     {
       "title": "Anything Goes",
       "bookPage": 28,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "April in Paris",
       "bookPage": 30,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Vernon Duke"
     },
     {
       "title": "As Time Goes By",
       "bookPage": 32,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Herman Hupfeld"
     },
     {
       "title": "At Last",
       "bookPage": 34,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Harry Warren"
     },
     {
       "title": "At Long Last Love",
       "bookPage": 36,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "A-Tisket, A-Tasket",
@@ -136,7 +151,8 @@
       "bookPage": 40,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Vernon Duke"
     },
     {
       "title": "Be a Clown",
@@ -150,7 +166,8 @@
       "bookPage": 44,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "Bei Mir Bist Du Schon",
@@ -178,7 +195,8 @@
       "bookPage": 50,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Coleman & Leigh"
     },
     {
       "title": "Between the Devil and the Deep Blue Sea",
@@ -206,21 +224,23 @@
       "bookPage": 56,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Birth of the Blues",
       "bookPage": 58,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["blues"]
     },
     {
       "title": "Body and Soul",
       "bookPage": 59,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Johnny Green"
     },
     {
       "title": "Blue Moon",
@@ -234,14 +254,15 @@
       "bookPage": 62,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "Blues in the Night (My Mama Done Tol' Me)",
       "bookPage": 64,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["blues"]
     },
     {
       "title": "Boogie Woogie Bugle Boy",
@@ -262,14 +283,16 @@
       "bookPage": 70,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "George Gershwin"
     },
     {
       "title": "Bye Bye Blackbird",
       "bookPage": 72,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Ray Henderson"
     },
     {
       "title": "Can't Help Lovin' Dat Man",
@@ -290,7 +313,8 @@
       "bookPage": 78,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Mancini & Mercer"
     },
     {
       "title": "Cherry Pink and Apple Blossom White",
@@ -304,7 +328,8 @@
       "bookPage": 81,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Harold Arlen"
     },
     {
       "title": "Come Blow Your Horn",
@@ -318,7 +343,8 @@
       "bookPage": 84,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cahn & Van Heusen"
     },
     {
       "title": "Cry Me a River",
@@ -339,35 +365,40 @@
       "bookPage": 88,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Dietz & Schwartz"
     },
     {
       "title": "Dancing on the Ceiling",
       "bookPage": 90,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "Day In, Day Out",
       "bookPage": 92,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Mercer & Bloom"
     },
     {
       "title": "Days of Wine and Roses",
       "bookPage": 94,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Henry Mancini"
     },
     {
       "title": "Deep Purple",
       "bookPage": 95,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Parish & De Rose"
     },
     {
       "title": "Do Nothin' Till You Hear from Me",
@@ -409,7 +440,8 @@
       "bookPage": 104,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Duke Ellington"
     },
     {
       "title": "East of the Sun (And West of the Moon)",
@@ -423,7 +455,8 @@
       "bookPage": 106,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "Ebb Tide",
@@ -437,14 +470,16 @@
       "bookPage": 108,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "George Gershwin"
     },
     {
       "title": "Emily",
       "bookPage": 110,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"],
+      "composer": "Johnny Mandel"
     },
     {
       "title": "Evergreen (Love Theme from \"A Star Is Born\")",
@@ -458,7 +493,8 @@
       "bookPage": 114,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Bernard Ighner"
     },
     {
       "title": "Five Foot Two, Eyes of Blue",
@@ -472,7 +508,8 @@
       "bookPage": 116,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "Fascinatin' Rhythm",
@@ -493,7 +530,8 @@
       "bookPage": 120,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "George Gershwin"
     },
     {
       "title": "(I Love You) For Sentimental Reasons",
@@ -535,7 +573,8 @@
       "bookPage": 129,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"],
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Goldfinger",
@@ -549,7 +588,8 @@
       "bookPage": 131,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rearden & Distel"
     },
     {
       "title": "The Greatest Love of All",
@@ -570,7 +610,8 @@
       "bookPage": 136,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Richard Rodgers"
     },
     {
       "title": "Have Yourself a Merry Little Christmas",
@@ -584,7 +625,8 @@
       "bookPage": 139,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Adler & Ross"
     },
     {
       "title": "High Noon (Do Not Forsake Me)",
@@ -612,42 +654,48 @@
       "bookPage": 144,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Morgan Lewis"
     },
     {
       "title": "How Insensitive",
       "bookPage": 145,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"],
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "How Little We Know",
       "bookPage": 146,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Springer & Leigh"
     },
     {
       "title": "I Can't Give You Anything but Love",
       "bookPage": 147,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Jimmy McHugh, Dorothy Fields"
     },
     {
       "title": "I Can't Get Started",
       "bookPage": 148,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Vernon Duke"
     },
     {
       "title": "I Concentrate on You",
       "bookPage": 150,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "I Could Have Danced All Night",
@@ -661,49 +709,56 @@
       "bookPage": 154,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Richard Rodgers"
     },
     {
       "title": "I Cover the Waterfront",
       "bookPage": 156,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Green & Heyman"
     },
     {
       "title": "I Didn't Know About You",
       "bookPage": 158,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Duke Ellington"
     },
     {
       "title": "I Didn't Know What Time It Was",
       "bookPage": 160,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "I Get a Kick Out of You",
       "bookPage": 162,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "I Got Rhythm",
       "bookPage": 164,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "George Gershwin"
     },
     {
       "title": "I Had the Craziest Dream",
       "bookPage": 166,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Warren & Gordon"
     },
     {
       "title": "I Let a Song Go Out of My Heart",
@@ -717,28 +772,32 @@
       "bookPage": 168,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "I Loves You Porgy",
       "bookPage": 170,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin, Gershwin & Heyward"
     },
     {
       "title": "I Thought About You",
       "bookPage": 171,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Jimmy Van Heusen"
     },
     {
       "title": "I Only Have Eyes for You",
       "bookPage": 172,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Dubin/Warren"
     },
     {
       "title": "I Remember It Well",
@@ -759,14 +818,16 @@
       "bookPage": 177,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Warren & Gordon"
     },
     {
       "title": "I Will Wait for You",
       "bookPage": 178,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Legrand, Demy & Gimbel"
     },
     {
       "title": "I Wish You Love",
@@ -787,21 +848,24 @@
       "bookPage": 184,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Raye"
     },
     {
       "title": "I'll See You in My Dreams",
       "bookPage": 185,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Isham Jones, Gus Kahn"
     },
     {
       "title": "I'm in the Mood for Love",
       "bookPage": 186,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "McHugh Field"
     },
     {
       "title": "I'm Thru with Love",
@@ -815,7 +879,8 @@
       "bookPage": 188,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "George Gershwin"
     },
     {
       "title": "I've Got the World on a String",
@@ -836,7 +901,8 @@
       "bookPage": 192,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "If Ever I Would Leave You",
@@ -850,14 +916,16 @@
       "bookPage": 196,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Duke Ellington"
     },
     {
       "title": "It Was a Very Good Year",
       "bookPage": 197,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Ervin Drake"
     },
     {
       "title": "In the Still of the Night",
@@ -878,14 +946,16 @@
       "bookPage": 202,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin, Gershwin & Heyward"
     },
     {
       "title": "It Had to Be You",
       "bookPage": 204,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Isham Jones"
     },
     {
       "title": "It's Been a Long, Long Time",
@@ -927,14 +997,16 @@
       "bookPage": 211,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jule Styne"
     },
     {
       "title": "Just One of Those Things",
       "bookPage": 212,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Cole Porter"
     },
     {
       "title": "La Vie en Rose",
@@ -955,21 +1027,24 @@
       "bookPage": 216,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "Laura",
       "bookPage": 218,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "David Raksin"
     },
     {
       "title": "Let's Call the Whole Thing Off",
       "bookPage": 220,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Let's Do It (Let's Fall in Love)",
@@ -983,14 +1058,16 @@
       "bookPage": 224,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Neal Hefti"
     },
     {
       "title": "Limehouse Blues",
       "bookPage": 225,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["blues"],
+      "composer": "Phillip Braham"
     },
     {
       "title": "Little Boy Lost (Pieces of Dreams)",
@@ -1011,14 +1088,16 @@
       "bookPage": 230,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "latin"],
+      "composer": "Cole Porter"
     },
     {
       "title": "Love Is a Many-Splendored Thing",
       "bookPage": 232,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Fain & Webster/As played by Keith Jarrett"
     },
     {
       "title": "Love Is Here to Stay",
@@ -1032,21 +1111,24 @@
       "bookPage": 236,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Jimmy Davis, Ram Ramirez & Jimmy Sherman"
     },
     {
       "title": "Lullaby of Broadway",
       "bookPage": 238,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Warren & Dubin"
     },
     {
       "title": "Mack the Knife",
       "bookPage": 240,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Kurt Weill"
     },
     {
       "title": "A Man and a Woman",
@@ -1060,28 +1142,32 @@
       "bookPage": 244,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "The Man That Got Away",
       "bookPage": 246,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Arlen & Gershwin"
     },
     {
       "title": "Meditation",
       "bookPage": 248,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"],
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Misty",
       "bookPage": 250,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Erroll Garner"
     },
     {
       "title": "Moment to Moment",
@@ -1102,7 +1188,8 @@
       "bookPage": 253,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Karl Suessdorf"
     },
     {
       "title": "Moonlight Serenade",
@@ -1116,7 +1203,8 @@
       "bookPage": 256,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Warren & Gordon"
     },
     {
       "title": "More Than You Know",
@@ -1130,14 +1218,16 @@
       "bookPage": 258,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "My Funny Valentine",
       "bookPage": 260,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Richard Rodgers"
     },
     {
       "title": "My Kind of Town (Chicago Is)",
@@ -1186,14 +1276,16 @@
       "bookPage": 272,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Night and Day",
       "bookPage": 274,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "latin"],
+      "composer": "Cole Porter"
     },
     {
       "title": "On the Street Where You Live",
@@ -1207,7 +1299,8 @@
       "bookPage": 278,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Harold Arlen"
     },
     {
       "title": "The Party's Over",
@@ -1221,7 +1314,8 @@
       "bookPage": 281,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Arthur Johnston"
     },
     {
       "title": "People",
@@ -1242,7 +1336,8 @@
       "bookPage": 285,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Duke Ellington"
     },
     {
       "title": "Quando Quando Quando (Tell Me When)",
@@ -1256,7 +1351,8 @@
       "bookPage": 288,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"],
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Rock-a-Bye Your Baby with a Dixie Melody",
@@ -1270,14 +1366,16 @@
       "bookPage": 292,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Satin Doll",
       "bookPage": 294,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Duke Ellington & Billy Strayhorn"
     },
     {
       "title": "The Second Time Around",
@@ -1291,7 +1389,8 @@
       "bookPage": 296,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Sammy Fain"
     },
     {
       "title": "Send in the Clowns",
@@ -1312,28 +1411,32 @@
       "bookPage": 300,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Warren & Dubin"
     },
     {
       "title": "September Song",
       "bookPage": 302,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Kurt Weill"
     },
     {
       "title": "The Shadow of Your Smile",
       "bookPage": 304,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa", "ballad"],
+      "composer": "Johnny Mandel"
     },
     {
       "title": "Skylark",
       "bookPage": 305,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Hoagy Carmichael"
     },
     {
       "title": "She's Funny That Way",
@@ -1347,7 +1450,8 @@
       "bookPage": 308,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Buddy Johnson"
     },
     {
       "title": "Sleigh Ride",
@@ -1361,7 +1465,8 @@
       "bookPage": 312,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Henry Mancini"
     },
     {
       "title": "Small World",
@@ -1389,14 +1494,16 @@
       "bookPage": 316,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Sigmund Romberg"
     },
     {
       "title": "Someone to Watch Over Me",
       "bookPage": 318,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Somewhere My Love (Lara's Theme from \"Dr. Zhivago\")",
@@ -1410,21 +1517,24 @@
       "bookPage": 322,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Jerome Kern"
     },
     {
       "title": "Speak Low",
       "bookPage": 324,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Kurt Weill"
     },
     {
       "title": "Stardust",
       "bookPage": 326,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Hoagy Carmichael"
     },
     {
       "title": "Stars Fell on Alabama",
@@ -1452,7 +1562,8 @@
       "bookPage": 331,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "ballad"],
+      "composer": "George Gershwin"
     },
     {
       "title": "A Sunday Kind of Love",
@@ -1466,14 +1577,16 @@
       "bookPage": 333,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["funk", "swing"],
+      "composer": "Bobby Hebb"
     },
     {
       "title": "Sweet Georgia Brown",
       "bookPage": 334,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "trad"],
+      "composer": "Ben Bernie, Maceo Pinkard & Kenneth Casey"
     },
     {
       "title": "Tain't Nobody's Business (If I Do)",
@@ -1494,14 +1607,16 @@
       "bookPage": 340,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Youmans & Caesar"
     },
     {
       "title": "Teach Me Tonight",
       "bookPage": 342,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gene De Paul"
     },
     {
       "title": "Temptation",
@@ -1543,21 +1658,24 @@
       "bookPage": 350,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "They Can't Take That Away from Me",
       "bookPage": 352,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Too Marvelous for Words",
       "bookPage": 354,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Mercer & Whiting"
     },
     {
       "title": "Toot, Toot, Tootsie! (Goodbye)",
@@ -1578,14 +1696,16 @@
       "bookPage": 357,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Mancini & Bricusse"
     },
     {
       "title": "Watch What Happens",
       "bookPage": 358,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Michel Legrand"
     },
     {
       "title": "What a Wonderful World",
@@ -1599,7 +1719,8 @@
       "bookPage": 360,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jerome Kern"
     },
     {
       "title": "We've Only Just Begun",
@@ -1620,14 +1741,16 @@
       "bookPage": 366,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Cole Porter"
     },
     {
       "title": "What's New?",
       "bookPage": 368,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Bob Haggart"
     },
     {
       "title": "When You're Smiling (The Whole World Smiles with You)",
@@ -1641,14 +1764,16 @@
       "bookPage": 370,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Victor Young"
     },
     {
       "title": "Where or When",
       "bookPage": 372,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Richard Rodgers"
     },
     {
       "title": "Who's Sorry Now?",
@@ -1676,7 +1801,8 @@
       "bookPage": 378,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Ann Ronell"
     },
     {
       "title": "The Wind Beneath My Wings",
@@ -1690,28 +1816,32 @@
       "bookPage": 382,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cy Coleman"
     },
     {
       "title": "Yesterdays",
       "bookPage": 383,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jerome Kern"
     },
     {
       "title": "With a Song in My Heart",
       "bookPage": 384,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "You Are So Beautiful",
       "bookPage": 386,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Billy Preston"
     },
     {
       "title": "You Light Up My Life",
@@ -1725,21 +1855,24 @@
       "bookPage": 388,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Cole Porter"
     },
     {
       "title": "You Go to My Head",
       "bookPage": 390,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Coots"
     },
     {
       "title": "You Make Me Feel So Young",
       "bookPage": 392,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Gordon & Myrow"
     },
     {
       "title": "You Must Have Been a Beautiful Baby",
@@ -1753,7 +1886,8 @@
       "bookPage": 395,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Nacio Herb Brown"
     }
   ]
 }

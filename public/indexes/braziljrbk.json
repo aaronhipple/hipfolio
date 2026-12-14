@@ -1,7 +1,7 @@
 {
   "bookId": "book:braziljrbk",
   "title": "Brazilian Jazz Real Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "167 Brazilian jazz, bossa nova, and samba lead sheets",
   "igbBookCode": "braziljrbk",
   "entries": [
@@ -10,7 +10,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 15,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -18,7 +18,7 @@
       "composer": "Pascoal Meirelles",
       "bookPage": 16,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -26,7 +26,7 @@
       "composer": "João Donato & Lysias Ênio",
       "bookPage": 17,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -34,7 +34,7 @@
       "composer": "Roberto Guimarães",
       "bookPage": 18,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -42,7 +42,7 @@
       "composer": "Tom & Vinícius",
       "bookPage": 19,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -50,7 +50,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 20,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -58,7 +58,7 @@
       "composer": "Tom & Chico Buarque",
       "bookPage": 21,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -66,7 +66,7 @@
       "composer": "João Donato & Gilberto Gil",
       "bookPage": 22,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -74,7 +74,7 @@
       "composer": "Ary Barroso",
       "bookPage": 23,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -82,7 +82,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 25,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -90,7 +90,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 27,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -98,7 +98,7 @@
       "composer": "Toninho Horta & Fernando Brant",
       "bookPage": 29,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -106,7 +106,7 @@
       "composer": "João Donato & Caetano Veloso",
       "bookPage": 31,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -114,7 +114,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 32,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -122,7 +122,7 @@
       "composer": "Nelson Ayres",
       "bookPage": 34,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -130,7 +130,7 @@
       "composer": "João Donato & Lysias Ênio",
       "bookPage": 36,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -138,7 +138,7 @@
       "composer": "Tom & Marino Pinto",
       "bookPage": 37,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -146,7 +146,7 @@
       "composer": "Tito Madi",
       "bookPage": 39,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -154,7 +154,7 @@
       "composer": "Maurício Einhorn & Durval Ferreira",
       "bookPage": 40,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -162,7 +162,7 @@
       "composer": "Edu Lobo & Chico Buarque",
       "bookPage": 41,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -170,7 +170,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 43,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -178,7 +178,7 @@
       "composer": "Toninho Horta",
       "bookPage": 45,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -186,7 +186,7 @@
       "composer": "Geraldo Pereira",
       "bookPage": 47,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -194,7 +194,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 48,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -202,7 +202,7 @@
       "composer": "Tom & Vinícius",
       "bookPage": 51,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -210,7 +210,7 @@
       "composer": "João Donato & Abel Silva",
       "bookPage": 52,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -218,7 +218,7 @@
       "composer": "Roberto Menescal & Chico Buarque",
       "bookPage": 53,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -226,7 +226,7 @@
       "composer": "Milton Nascimento",
       "bookPage": 54,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -234,7 +234,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 55,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -242,7 +242,7 @@
       "composer": "Nelson Ayres",
       "bookPage": 57,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -250,7 +250,7 @@
       "composer": "Tom & Newton Mendonça",
       "bookPage": 58,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -258,7 +258,7 @@
       "composer": "Carlos Lyra & Ronaldo Bôscoli",
       "bookPage": 60,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -266,7 +266,7 @@
       "composer": "Pixinguinha & João de Barro",
       "bookPage": 61,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -274,7 +274,7 @@
       "composer": "Márcio Montarroyos",
       "bookPage": 63,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -282,7 +282,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 65,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -290,7 +290,7 @@
       "composer": "Tom Jobim",
       "bookPage": 67,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -298,7 +298,7 @@
       "composer": "Tom Jobim",
       "bookPage": 69,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -306,7 +306,7 @@
       "composer": "Oscar Castro Neves & Luvercy Fiorini",
       "bookPage": 71,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -314,7 +314,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 73,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -322,7 +322,7 @@
       "composer": "Paulinho da Viola",
       "bookPage": 75,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -330,7 +330,7 @@
       "composer": "Tom Jobim",
       "bookPage": 77,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -338,7 +338,7 @@
       "composer": "Durval Ferreira & Pedro Camargo",
       "bookPage": 80,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -346,7 +346,7 @@
       "composer": "Carlos Lyra",
       "bookPage": 81,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -354,7 +354,7 @@
       "composer": "Carlos Lyra & Vinícius",
       "bookPage": 82,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -362,7 +362,7 @@
       "composer": "Gonzaguinha",
       "bookPage": 83,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -370,7 +370,7 @@
       "composer": "Lulu Santos",
       "bookPage": 85,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -378,7 +378,7 @@
       "composer": "Tom Jobim",
       "bookPage": 87,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -386,7 +386,7 @@
       "composer": "Joyce",
       "bookPage": 88,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -394,7 +394,7 @@
       "composer": "Baden & Vinícius",
       "bookPage": 89,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -402,7 +402,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 90,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -410,7 +410,7 @@
       "composer": "Tom & Newton Mendonça",
       "bookPage": 92,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -418,7 +418,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 94,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -426,7 +426,7 @@
       "composer": "Pixinguinha e Benedito Lacerda",
       "bookPage": 95,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -434,7 +434,7 @@
       "composer": "Marcos & Paulo Sérgio Valle",
       "bookPage": 97,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -442,7 +442,7 @@
       "composer": "Tom & Aloysio de Oliveira",
       "bookPage": 98,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "ballad"],
       "pageCount": 1
     },
     {
@@ -450,7 +450,7 @@
       "composer": "Tom & Newton Mendonça",
       "bookPage": 99,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -458,7 +458,7 @@
       "composer": "João Bosco & Aldir Blanc",
       "bookPage": 100,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -466,7 +466,7 @@
       "composer": "Luiz Eça",
       "bookPage": 102,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -474,7 +474,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 103,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -482,7 +482,7 @@
       "composer": "Dorival Caymmi & Antonio Almeida",
       "bookPage": 105,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -490,7 +490,7 @@
       "composer": "Garoto",
       "bookPage": 107,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -498,7 +498,7 @@
       "composer": "Gilberto Gil",
       "bookPage": 108,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -506,7 +506,7 @@
       "composer": "Tom & Vinícius",
       "bookPage": 109,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -514,7 +514,7 @@
       "composer": "Severino Araújo",
       "bookPage": 110,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -522,7 +522,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 113,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -530,7 +530,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 115,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -538,7 +538,7 @@
       "composer": "Joyce",
       "bookPage": 117,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -546,7 +546,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 118,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -554,7 +554,7 @@
       "composer": "Maurício Einhorn, Durval Ferreira e Regina Werneck",
       "bookPage": 119,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -562,7 +562,7 @@
       "composer": "Tom Jobim",
       "bookPage": 120,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -570,7 +570,7 @@
       "composer": "Tom & Dolores Duran",
       "bookPage": 121,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -578,7 +578,7 @@
       "composer": "Johnny Alf",
       "bookPage": 122,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -586,7 +586,7 @@
       "composer": "Tom & Chico Buarque",
       "bookPage": 124,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -594,7 +594,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 126,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -602,7 +602,7 @@
       "composer": "Tom Jobim",
       "bookPage": 129,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -610,7 +610,7 @@
       "composer": "Geraldo Pereira",
       "bookPage": 130,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -618,7 +618,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 131,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -626,7 +626,7 @@
       "composer": "Chico Medori-Grupo Medusa",
       "bookPage": 133,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -634,7 +634,7 @@
       "composer": "Gilberto Gil",
       "bookPage": 135,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -642,7 +642,7 @@
       "composer": "Djavan",
       "bookPage": 137,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -650,7 +650,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 139,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -658,7 +658,7 @@
       "composer": "Tom Jobim",
       "bookPage": 140,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -666,7 +666,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 141,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -674,7 +674,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 144,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -682,7 +682,7 @@
       "composer": "Heraldo do Monte",
       "bookPage": 146,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -690,7 +690,7 @@
       "composer": "João Gilberto",
       "bookPage": 148,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -698,7 +698,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 149,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -706,7 +706,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 152,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -714,7 +714,7 @@
       "composer": "Carlos Lyra",
       "bookPage": 154,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -722,7 +722,7 @@
       "composer": "Pixinguinha & Benedito Lacerda",
       "bookPage": 156,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -730,7 +730,7 @@
       "composer": "Tom & Vinícius",
       "bookPage": 158,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -738,7 +738,7 @@
       "composer": "Tom & Aloysio de Oliveira",
       "bookPage": 159,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -746,7 +746,7 @@
       "composer": "Herivelto Martins & Roberto Roberti",
       "bookPage": 160,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -754,7 +754,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 161,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -762,7 +762,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 164,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -770,7 +770,7 @@
       "composer": "Pixinguinha & Vinícius",
       "bookPage": 166,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -778,7 +778,7 @@
       "composer": "Tom Jobim",
       "bookPage": 168,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -786,7 +786,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 169,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -794,7 +794,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 171,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -802,7 +802,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 173,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -810,7 +810,7 @@
       "composer": "João Donato & Gilberto Gil",
       "bookPage": 174,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -818,7 +818,7 @@
       "composer": "Tom Jobim",
       "bookPage": 175,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -826,7 +826,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 177,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -834,7 +834,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 179,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -842,7 +842,7 @@
       "composer": "Rique Pantoja-Grupo Cama de Gato",
       "bookPage": 181,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -850,7 +850,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 182,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -858,7 +858,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 183,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -866,7 +866,7 @@
       "composer": "Djavan",
       "bookPage": 185,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -874,7 +874,7 @@
       "composer": "João Donato & Gilberto Gil",
       "bookPage": 187,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -882,7 +882,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 188,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -890,7 +890,7 @@
       "composer": "Milton Nascimento",
       "bookPage": 189,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -898,7 +898,7 @@
       "composer": "Olmir Stoclker-\"Alemão\"-Grupo Medusa",
       "bookPage": 190,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -906,7 +906,7 @@
       "composer": "João Bosco & Aldir Blanc",
       "bookPage": 192,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -914,7 +914,7 @@
       "composer": "Johnny Alf",
       "bookPage": 194,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -922,7 +922,7 @@
       "composer": "Tom Jobim",
       "bookPage": 196,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -930,7 +930,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 198,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -938,7 +938,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 199,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -946,7 +946,7 @@
       "composer": "Djavan",
       "bookPage": 200,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -954,7 +954,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 201,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -962,7 +962,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 203,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 4
     },
     {
@@ -970,7 +970,7 @@
       "composer": "Claudio Bertrami-Grupo Medusa",
       "bookPage": 207,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -978,7 +978,7 @@
       "composer": "Tom & Dolores Duran",
       "bookPage": 209,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -986,7 +986,7 @@
       "composer": "Ary Barroso",
       "bookPage": 210,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -994,7 +994,7 @@
       "composer": "Durval Ferreira & Tibério Gaspar",
       "bookPage": 211,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1002,7 +1002,7 @@
       "composer": "Marcos & Paulo Sérgio Valle",
       "bookPage": 212,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1010,7 +1010,7 @@
       "composer": "Carlos Lyra & Vinícius",
       "bookPage": 213,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1018,7 +1018,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 215,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1026,7 +1026,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 217,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1034,7 +1034,7 @@
       "composer": "Ary Barroso & Lamartine Babo",
       "bookPage": 219,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1042,7 +1042,7 @@
       "composer": "Johnny Alf",
       "bookPage": 220,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1050,7 +1050,7 @@
       "composer": "Hermeto Pascoal",
       "bookPage": 222,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1058,7 +1058,7 @@
       "composer": "Tom & Chico Buarque",
       "bookPage": 224,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1066,7 +1066,7 @@
       "composer": "Joyce",
       "bookPage": 225,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1074,7 +1074,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 226,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1082,7 +1082,7 @@
       "composer": "Carlos Lyra & Vinícius",
       "bookPage": 228,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1090,7 +1090,7 @@
       "composer": "Tom Jobim",
       "bookPage": 230,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "latin"],
       "pageCount": 2
     },
     {
@@ -1098,7 +1098,7 @@
       "composer": "Carlos Lyra & Vinícius",
       "bookPage": 232,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "latin"],
       "pageCount": 1
     },
     {
@@ -1106,7 +1106,7 @@
       "composer": "Marcos & Paulo Sérgio Valle",
       "bookPage": 233,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "latin"],
       "pageCount": 1
     },
     {
@@ -1114,7 +1114,7 @@
       "composer": "Gonzaguinha",
       "bookPage": 234,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1122,7 +1122,7 @@
       "composer": "Carlos Lyra & Ronaldo Bôscoli",
       "bookPage": 236,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "latin"],
       "pageCount": 1
     },
     {
@@ -1130,7 +1130,7 @@
       "composer": "Carlos Lyra & Ronaldo Bôscoli",
       "bookPage": 237,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1138,7 +1138,7 @@
       "composer": "Egberto Gismonti",
       "bookPage": 238,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1146,7 +1146,7 @@
       "composer": "Ivan Lins, Gilson Peranzzzetta & Vítor Martins",
       "bookPage": 240,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1154,7 +1154,7 @@
       "composer": "Gilberto Gil",
       "bookPage": 241,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1162,7 +1162,7 @@
       "composer": "Marcos & Paulo Sérgio Valle",
       "bookPage": 242,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1170,7 +1170,7 @@
       "composer": "K.Ximbinho",
       "bookPage": 244,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1178,7 +1178,7 @@
       "composer": "Tom & Aloysio de Oliveira",
       "bookPage": 245,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1186,7 +1186,7 @@
       "composer": "Nelson Ayres",
       "bookPage": 247,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1194,7 +1194,7 @@
       "composer": "Toninho Horta",
       "bookPage": 248,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1202,7 +1202,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 249,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1210,7 +1210,7 @@
       "composer": "Antonio Adolfo & Tibério Gaspar",
       "bookPage": 250,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1218,7 +1218,7 @@
       "composer": "Haroldo Barbosa & Geraldo Jacques",
       "bookPage": 251,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1226,7 +1226,7 @@
       "composer": "Tom Jobim",
       "bookPage": 253,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1234,7 +1234,7 @@
       "composer": "Maurício Einhorn, Durval Ferreira e Bebeto",
       "bookPage": 254,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1242,7 +1242,7 @@
       "composer": "Francis Hime & Chico Buarque",
       "bookPage": 256,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1250,7 +1250,7 @@
       "composer": "Pixinguinha & Benedito Lacerda",
       "bookPage": 258,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 3
     },
     {
@@ -1258,7 +1258,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 261,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1266,7 +1266,7 @@
       "composer": "Flavio Goulart",
       "bookPage": 262,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1274,7 +1274,7 @@
       "composer": "Oberdan Magalhães-Grupo Index",
       "bookPage": 264,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1282,7 +1282,7 @@
       "composer": "Tom Jobim",
       "bookPage": 266,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1290,7 +1290,7 @@
       "composer": "Caetano Veloso",
       "bookPage": 267,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1298,7 +1298,7 @@
       "composer": "Roberto Menescal & Ronaldo Bôscoli",
       "bookPage": 268,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1306,7 +1306,7 @@
       "composer": "Carlos Lyra & Vinícius",
       "bookPage": 269,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1314,7 +1314,7 @@
       "composer": "Toninho Horta",
       "bookPage": 270,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1322,7 +1322,7 @@
       "composer": "Pixinguinha & Benedito Lacerda",
       "bookPage": 272,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 2
     },
     {
@@ -1330,7 +1330,7 @@
       "composer": "Tom Jobim",
       "bookPage": 274,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     },
     {
@@ -1338,7 +1338,7 @@
       "composer": "Claudio Bertrami-Grupo Medusa",
       "bookPage": 275,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "pageCount": 1
     }
   ]

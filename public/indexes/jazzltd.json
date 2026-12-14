@@ -1,7 +1,7 @@
 {
   "bookId": "book:jazzltd",
   "title": "Jazz LTD",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Jazz LTD — 600+ classic jazz standards & jam repertoire (CC0 index data)",
   "igbBookCode": "jazzltd",
   "entries": [
@@ -81,7 +81,7 @@
       "bookPage": 15,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Alan Jay Lerner"
     },
     {
@@ -264,7 +264,7 @@
       "bookPage": 32,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Weston"
     },
     {
@@ -399,7 +399,7 @@
       "bookPage": 45,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Ricky Ford"
     },
     {
@@ -415,7 +415,7 @@
       "bookPage": 46,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "John McNeil"
     },
     {
@@ -431,7 +431,7 @@
       "bookPage": 48,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"]
     },
     {
       "title": "Busy B's",
@@ -525,7 +525,7 @@
       "bookPage": 56,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Milt Jackson"
     },
     {
@@ -589,7 +589,7 @@
       "bookPage": 61,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Wayne Shorter"
     },
     {
@@ -645,7 +645,7 @@
       "bookPage": 67,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -685,7 +685,7 @@
       "bookPage": 69,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz", "blues"],
       "composer": "Wayne Shorter"
     },
     {
@@ -1625,7 +1625,7 @@
       "bookPage": 165,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "George Gershwin"
     },
     {
@@ -1904,7 +1904,7 @@
       "bookPage": 195,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Holiday/Nichols"
     },
     {
@@ -2250,7 +2250,7 @@
       "bookPage": 230,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Pepper Adams"
     },
     {
@@ -2464,7 +2464,7 @@
       "bookPage": 249,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["blues"]
     },
     {
       "title": "Newcomer",
@@ -2702,7 +2702,7 @@
       "bookPage": 272,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Pat Metheny"
     },
     {
@@ -2923,7 +2923,7 @@
       "bookPage": 293,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Wayne Shorter"
     },
     {
@@ -3059,7 +3059,7 @@
       "bookPage": 304,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Thelonious Monk"
     },
     {
@@ -3162,7 +3162,7 @@
       "bookPage": 314,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Hoagy Carmichael"
     },
     {
@@ -3407,7 +3407,7 @@
       "bookPage": 333,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Dave Grusin"
     },
     {
@@ -3717,14 +3717,15 @@
       "bookPage": 363,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["blues"]
     },
     {
       "title": "Tomato Kiss",
       "bookPage": 363,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Larry Schneider"
     },
     {
       "title": "Tom Thumb",
@@ -3745,7 +3746,8 @@
       "bookPage": 365,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Stevie Wonder"
     },
     {
       "title": "Toshiko's Elegy",
@@ -3838,7 +3840,7 @@
       "bookPage": 374,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Wayne Shorter"
     },
     {
@@ -4107,7 +4109,7 @@
       "bookPage": 399,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Wayne Shorter"
     },
     {

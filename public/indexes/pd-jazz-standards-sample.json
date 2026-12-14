@@ -1,7 +1,7 @@
 {
   "bookId": "book:pd-jazz-standards-sample",
   "title": "Public Domain Jazz Standards (Pre-1930)",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "10 classic pre-1930 US public-domain standards with verified composer, lyricist, year, and key metadata",
   "entries": [
     {
@@ -22,7 +22,8 @@
       "lyricist": "W. C. Handy",
       "year": 1914,
       "key": "G",
-      "copyrightStatus": "public-domain"
+      "copyrightStatus": "public-domain",
+      "tags": ["blues"]
     },
     {
       "title": "Tiger Rag",
@@ -72,7 +73,8 @@
       "lyricist": "Douglas Furber",
       "year": 1922,
       "key": "Ab",
-      "copyrightStatus": "public-domain"
+      "copyrightStatus": "public-domain",
+      "tags": ["blues"]
     },
     {
       "title": "The Charleston",
@@ -92,7 +94,8 @@
       "lyricist": "Kenneth Casey",
       "year": 1925,
       "key": "Ab",
-      "copyrightStatus": "public-domain"
+      "copyrightStatus": "public-domain",
+      "tags": ["swing", "trad"]
     },
     {
       "title": "Ain't She Sweet",

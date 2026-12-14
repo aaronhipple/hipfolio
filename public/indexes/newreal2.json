@@ -1,7 +1,7 @@
 {
   "bookId": "book:newreal2",
   "title": "The New Real Book — Volume 2",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
   "igbBookCode": "nrealbk2",
   "entries": [
@@ -26,7 +26,8 @@
       "bookPage": 5,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Turner Layton"
     },
     {
       "title": "Ain't Misbehavin'",
@@ -79,7 +80,7 @@
       "bookPage": 17,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -95,7 +96,7 @@
       "bookPage": 21,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -117,7 +118,7 @@
       "bookPage": 26,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Charlie Parker"
     },
     {
@@ -125,7 +126,7 @@
       "bookPage": 27,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Gerald Wilson"
     },
     {
@@ -133,7 +134,8 @@
       "bookPage": 29,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Johnny Green"
     },
     {
       "title": "Bolivia",
@@ -155,7 +157,7 @@
       "bookPage": 35,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis"
     },
     {
@@ -202,14 +204,15 @@
       "bookPage": 47,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bebop", "swing"],
+      "composer": "Ray Noble"
     },
     {
       "title": "A Child Is Born",
       "bookPage": 48,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz", "ballad"],
       "composer": "Thad Jones"
     },
     {
@@ -241,7 +244,7 @@
       "bookPage": 56,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "Eddie Harris"
     },
     {
@@ -352,7 +355,7 @@
       "bookPage": 85,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -391,7 +394,7 @@
       "bookPage": 100,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Steve Swallow"
     },
     {
@@ -415,14 +418,16 @@
       "bookPage": 105,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Ted Grouya"
     },
     {
       "title": "Fly Me to the Moon",
       "bookPage": 106,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Bart Howard"
     },
     {
       "title": "Forever",
@@ -437,7 +442,7 @@
       "bookPage": 110,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "Eddie Harris"
     },
     {
@@ -484,7 +489,7 @@
       "bookPage": 121,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "John Coltrane"
     },
     {
@@ -531,7 +536,8 @@
       "bookPage": 134,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Fats Waller"
     },
     {
       "title": "Horacescope",
@@ -560,7 +566,7 @@
       "bookPage": 141,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Bob Berg"
     },
     {
@@ -612,7 +618,7 @@
       "bookPage": 154,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "John Coltrane"
     },
     {
@@ -627,7 +633,7 @@
       "bookPage": 157,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis / Dave Brubeck"
     },
     {
@@ -687,7 +693,8 @@
       "bookPage": 172,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Frank Loesser"
     },
     {
       "title": "Jacob's Ladder",
@@ -702,7 +709,7 @@
       "bookPage": 175,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Clifford Brown"
     },
     {
@@ -718,7 +725,7 @@
       "bookPage": 179,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Golson"
     },
     {
@@ -726,7 +733,8 @@
       "bookPage": 180,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Harold Arlen"
     },
     {
       "title": "Like a Lover (O Cantador)",
@@ -804,7 +812,7 @@
       "bookPage": 197,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Luis Bonfa"
     },
     {
@@ -819,14 +827,16 @@
       "bookPage": 201,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Fats Waller"
     },
     {
       "title": "Memories of You",
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Eubie Blake"
     },
     {
       "title": "Midland",
@@ -865,7 +875,7 @@
       "bookPage": 214,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -913,7 +923,7 @@
       "bookPage": 234,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -928,7 +938,7 @@
       "bookPage": 238,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "John Coltrane"
     },
     {
@@ -999,7 +1009,8 @@
       "bookPage": 261,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Manning Sherwin"
     },
     {
       "title": "Nightmood (Lembra)",
@@ -1038,7 +1049,8 @@
       "bookPage": 277,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jimmy McHugh"
     },
     {
       "title": "Once in a While",
@@ -1052,7 +1064,7 @@
       "bookPage": 280,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Horace Silver"
     },
     {
@@ -1068,7 +1080,8 @@
       "bookPage": 287,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Juan Tizol"
     },
     {
       "title": "Peri's Scope",
@@ -1123,7 +1136,7 @@
       "bookPage": 303,
       "pageCount": 5,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Fred Hersch"
     },
     {
@@ -1170,7 +1183,7 @@
       "bookPage": 315,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Horace Silver"
     },
     {
@@ -1178,14 +1191,15 @@
       "bookPage": 318,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Kurt Weill"
     },
     {
       "title": "Seven Steps to Heaven",
       "bookPage": 319,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis"
     },
     {
@@ -1201,7 +1215,7 @@
       "bookPage": 326,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Carla Bley"
     },
     {
@@ -1225,7 +1239,7 @@
       "bookPage": 332,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "John Coltrane"
     },
     {
@@ -1241,7 +1255,7 @@
       "bookPage": 335,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin", "bossa"],
       "composer": "Horace Silver"
     },
     {
@@ -1249,7 +1263,7 @@
       "bookPage": 337,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Duke Ellington"
     },
     {
@@ -1257,7 +1271,7 @@
       "bookPage": 339,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Chick Corea"
     },
     {
@@ -1272,7 +1286,7 @@
       "bookPage": 343,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Golson"
     },
     {
@@ -1288,7 +1302,8 @@
       "bookPage": 345,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Hoagy Carmichael"
     },
     {
       "title": "Stargazer",
@@ -1364,7 +1379,8 @@
       "bookPage": 366,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Isham Jones"
     },
     {
       "title": "Three Hearts Dancing",
@@ -1549,14 +1565,15 @@
       "bookPage": 419,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Alec Wilder"
     },
     {
       "title": "Whisper Not",
       "bookPage": 421,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Benny Golson"
     },
     {
@@ -1595,7 +1612,7 @@
       "bookPage": 432,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Chick Corea"
     },
     {
@@ -1649,7 +1666,8 @@
       "bookPage": 473,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["swing", "trad"],
+      "composer": "Fats Waller"
     },
     {
       "title": "More Than You Know",

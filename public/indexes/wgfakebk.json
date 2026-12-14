@@ -1,7 +1,7 @@
 {
   "bookId": "book:wgfakebk",
   "title": "The World's Greatest Fake Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "207 jazz tunes and compositions from The World's Greatest Fake Book (Sher Music Co.)",
   "igbBookCode": "wgfakebk",
   "entries": [
@@ -106,7 +106,7 @@
       "composer": "George Mraz",
       "bookPage": 42,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "pageCount": 1
     },
     {
@@ -1210,7 +1210,7 @@
       "composer": "Chick Corea",
       "bookPage": 367,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "pageCount": 6
     },
     {
@@ -1226,7 +1226,7 @@
       "composer": "Jimmy Heath",
       "bookPage": 375,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "pageCount": 3
     },
     {
@@ -1634,7 +1634,7 @@
       "composer": "Wayne Shorter",
       "bookPage": 486,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "pageCount": 1
     },
     {

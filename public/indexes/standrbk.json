@@ -1,7 +1,7 @@
 {
   "bookId": "book:standrbk",
   "title": "The Standards Real Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Sher Music The Standards Real Book — 268 classic standards (CC0 index data)",
   "igbBookCode": "standrbk",
   "entries": [
@@ -42,7 +42,7 @@
       "bookPage": 9,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Fain & Hilliard/As played by Bill Evans"
     },
     {
@@ -66,7 +66,7 @@
       "bookPage": 15,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {
@@ -74,7 +74,7 @@
       "bookPage": 17,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter/As played by Bill Evans"
     },
     {
@@ -98,7 +98,7 @@
       "bookPage": 23,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Dietz & Schwartz"
     },
     {
@@ -266,7 +266,7 @@
       "bookPage": 67,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Arlen & Mercer"
     },
     {
@@ -274,7 +274,7 @@
       "bookPage": 69,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Thielemans & Gimbel"
     },
     {
@@ -290,7 +290,7 @@
       "bookPage": 73,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Gershwin & Gershwin"
     },
     {
@@ -298,7 +298,7 @@
       "bookPage": 75,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Gershwin & Gershwin/As played by John Coltrane"
     },
     {
@@ -418,7 +418,7 @@
       "bookPage": 105,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Mancini & Mercer"
     },
     {
@@ -474,7 +474,7 @@
       "bookPage": 121,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Sonny Rollins"
     },
     {
@@ -506,7 +506,7 @@
       "bookPage": 129,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Gershwin & Gershwin"
     },
     {
@@ -546,7 +546,7 @@
       "bookPage": 139,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Gershwin & Gershwin"
     },
     {
@@ -586,7 +586,7 @@
       "bookPage": 149,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Jobim, De Moraes & Gimbel"
     },
     {
@@ -602,7 +602,7 @@
       "bookPage": 153,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Tadd Dameron"
     },
     {
@@ -618,7 +618,7 @@
       "bookPage": 157,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Rodgers & Hart"
     },
     {
@@ -674,7 +674,7 @@
       "bookPage": 171,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Jobim, De Moraes & Gimbel"
     },
     {
@@ -714,7 +714,7 @@
       "bookPage": 181,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Rodgers & Hart"
     },
     {
@@ -754,7 +754,7 @@
       "bookPage": 191,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Gershwin & Gershwin"
     },
     {
@@ -762,7 +762,7 @@
       "bookPage": 193,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Arlen & Koehler"
     },
     {
@@ -802,7 +802,7 @@
       "bookPage": 203,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {
@@ -970,7 +970,7 @@
       "bookPage": 247,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Kahn & Jones"
     },
     {
@@ -978,7 +978,7 @@
       "bookPage": 249,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Rodgers & Hart"
     },
     {
@@ -1034,7 +1034,7 @@
       "bookPage": 263,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {
@@ -1090,7 +1090,7 @@
       "bookPage": 277,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "latin"],
       "composer": "Cole Porter"
     },
     {
@@ -1170,7 +1170,7 @@
       "bookPage": 299,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Jobim, Mendonca & Gimbel"
     },
     {
@@ -1226,7 +1226,7 @@
       "bookPage": 315,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Rodgers& Hart"
     },
     {
@@ -1266,7 +1266,7 @@
       "bookPage": 325,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "latin"],
       "composer": "Cole Porter"
     },
     {
@@ -1314,7 +1314,7 @@
       "bookPage": 337,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Lerner & Lane"
     },
     {
@@ -1370,7 +1370,7 @@
       "bookPage": 353,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "As performed by Average White Band"
     },
     {
@@ -1402,7 +1402,7 @@
       "bookPage": 365,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "Freddie Hubbard"
     },
     {
@@ -1418,7 +1418,7 @@
       "bookPage": 369,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Thelonious Monk"
     },
     {
@@ -1450,7 +1450,7 @@
       "bookPage": 377,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Webster & Fain"
     },
     {
@@ -1506,7 +1506,7 @@
       "bookPage": 391,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Valle, Valle & Gimbel"
     },
     {
@@ -1514,7 +1514,7 @@
       "bookPage": 393,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Romburg & Hammerstein"
     },
     {
@@ -1634,7 +1634,7 @@
       "bookPage": 427,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "ballad"],
       "composer": "Gershwin, Gershwin &Heyward"
     },
     {
@@ -1642,7 +1642,7 @@
       "bookPage": 429,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk", "swing"],
       "composer": "Bobby Hebb"
     },
     {
@@ -1658,7 +1658,7 @@
       "bookPage": 435,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing", "trad"],
       "composer": "Bernie, Pinkard & Casey"
     },
     {
@@ -1666,7 +1666,7 @@
       "bookPage": 437,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Paul Desmond/As played by Dave Brubeck"
     },
     {
@@ -1834,7 +1834,7 @@
       "bookPage": 481,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Horace Silver"
     },
     {
@@ -1954,7 +1954,7 @@
       "bookPage": 517,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Cole Porter"
     },
     {

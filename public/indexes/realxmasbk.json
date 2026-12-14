@@ -1,7 +1,7 @@
 {
   "bookId": "book:realxmasbk",
   "title": "The Real Christmas Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "155 holiday songs, carols, and jazz arrangements from The Real Christmas Book",
   "igbBookCode": "realxmasbk",
   "entries": [
@@ -10,1085 +10,1087 @@
       "bookPage": 1,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Preface",
       "bookPage": 2,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Table of Contents A-G",
       "bookPage": 3,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Table of Contents H-N",
       "bookPage": 4,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Table of Contents O-Y",
       "bookPage": 5,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "A Caroling We Go",
       "bookPage": 6,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Almost Day",
       "bookPage": 7,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "All I Want For Christmas Is You",
       "bookPage": 8,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Angels From The Realms Of Glory",
       "bookPage": 10,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Angels We Have Heard On High",
       "bookPage": 11,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "As Long As There's Christmas",
       "bookPage": 12,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Auld Lang Syne",
       "bookPage": 14,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Away In A Manger",
       "bookPage": 15,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Away In A Manger",
       "bookPage": 16,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Blue Christmas",
       "bookPage": 17,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Baby, It's Cold Outside",
       "bookPage": 18,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Because It's Christmas (For All The Children)",
       "bookPage": 20,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Boar's Head Carol",
       "bookPage": 22,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Bring A Torch, Jeannette, Isabella",
       "bookPage": 23,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Brazilian Sleigh Bells",
       "bookPage": 24,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Burgundian Carol",
       "bookPage": 26,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Carol Of The Bells",
       "bookPage": 27,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Caroling, Caroling",
       "bookPage": 28,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Chipmunk Song",
       "bookPage": 29,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Christ Was Born On Christmas Day",
       "bookPage": 30,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Christmas Is",
       "bookPage": 31,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "C-H-R-I-S-T-M-A-S",
       "bookPage": 32,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Christmas Is A-Comin' (May God Bless You)",
       "bookPage": 34,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Christmas Is The Time To Say I Love You",
       "bookPage": 36,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Christmas Song (Chestnuts Roasting On An Open Fire)",
       "bookPage": 38,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Christmas Time Is Here",
       "bookPage": 39,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Christmas Waltz",
       "bookPage": 40,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday", "waltz"]
     },
     {
       "title": "Coventry Carol",
       "bookPage": 41,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Cold December Nights",
       "bookPage": 42,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Dance Of The Sugar Plum Fairy",
       "bookPage": 44,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Deck The Hall",
       "bookPage": 45,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Ding Dong! Merrily On High!",
       "bookPage": 46,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Do You Hear What I Hear",
       "bookPage": 47,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Do They Know It's Christmas?",
       "bookPage": 48,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Feliz Navidad",
       "bookPage": 50,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The First Noel",
       "bookPage": 51,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Friendly Beasts",
       "bookPage": 52,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "From Heaven Above To Earth I Come",
       "bookPage": 53,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Frosty The Snow Man",
       "bookPage": 54,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Fum, Fum, Fum",
       "bookPage": 56,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Go, Tell It On The Mountain",
       "bookPage": 57,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Gesù Bambino (The Infant Jesus)",
       "bookPage": 58,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Gift",
       "bookPage": 60,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "God Rest Ye Merry, Gentlemen",
       "bookPage": 62,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Good Christian Men, Rejoice",
       "bookPage": 63,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Good King Wenceslas",
       "bookPage": 64,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Greenwillow Christmas",
       "bookPage": 65,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Grandma Got Run Over By A Reindeer",
       "bookPage": 66,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Grandma's Killer Fruitcake",
       "bookPage": 68,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Greatest Gift Of All",
       "bookPage": 70,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Grown-Up Christmas List",
       "bookPage": 72,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Hallelujah Chorus",
       "bookPage": 74,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Happy Christmas, Little Friend",
       "bookPage": 76,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Happy Holiday",
       "bookPage": 77,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Happy Hanukkah, My Friend (The Hanukkah Song)",
       "bookPage": 78,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Happy Xmas (War Is Over)",
       "bookPage": 80,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Hard Candy Christmas",
       "bookPage": 82,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Hark! The Herald Angels Sing",
       "bookPage": 84,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "He",
       "bookPage": 85,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Here Comes Santa Claus (Right Down Santa Claus Lane)",
       "bookPage": 86,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Here We Come A-Wassailing",
       "bookPage": 87,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Holly And The Ivy",
       "bookPage": 88,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "A Holly Jolly Christmas",
       "bookPage": 89,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "(There's No Place Like) Home For The Holidays",
       "bookPage": 90,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "I Heard The Bells On Christmas Day",
       "bookPage": 92,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "I Saw Mommy Kissing Santa Claus",
       "bookPage": 93,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "I Wonder As I Wander",
       "bookPage": 94,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "I've Got My Love To Keep Me Warm",
       "bookPage": 95,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "I'll Be Home For Christmas",
       "bookPage": 96,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It Came Upon The Midnight Clear",
       "bookPage": 98,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It's A Big Wide Wonderful World",
       "bookPage": 99,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It Must Have Been The Mistletoe (Our First Christmas)",
       "bookPage": 100,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It's Beginning To Look Like Christmas",
       "bookPage": 102,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It's Christmas In New York",
       "bookPage": 104,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It's Christmas Time All Over The World",
       "bookPage": 106,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "It's Just Another New Year's Eve",
       "bookPage": 108,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Jesu, Joy Of Man's Desiring",
       "bookPage": 110,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Jingle-Bell Rock",
       "bookPage": 112,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Jingle Bells",
       "bookPage": 114,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"],
+      "composer": "JS Pierpont"
     },
     {
       "title": "Jingle, Jingle, Jingle",
       "bookPage": 115,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Joy To The World",
       "bookPage": 116,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "June In January",
       "bookPage": 117,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Last Christmas",
       "bookPage": 118,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Last Month Of The Year (What Month Was Jesus Born In?)",
       "bookPage": 120,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Let It Snow! Let It Snow! Let It Snow!",
       "bookPage": 122,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Let's Have An Old Fashioned Christmas",
       "bookPage": 123,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Little Saint Nick",
       "bookPage": 124,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Lost In The Stars",
       "bookPage": 126,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "March Of The Toys",
       "bookPage": 128,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "A Marshmallow World",
       "bookPage": 130,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Mele Kalikimaka",
       "bookPage": 131,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Merry Christmas, Baby",
       "bookPage": 132,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Merry Christmas, Darling",
       "bookPage": 134,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Merry Christmas Polka",
       "bookPage": 136,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Mistletoe And Holly",
       "bookPage": 137,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Merry, Merry Christmas, Baby",
       "bookPage": 138,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "A Merry, Merry Christmas To You",
       "bookPage": 140,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Mister Santa",
       "bookPage": 142,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Most Wonderful Day Of The Year",
       "bookPage": 144,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Most Wonderful Time Of The Year",
       "bookPage": 146,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "My Favorite Things",
       "bookPage": 148,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday", "waltz"],
+      "composer": "Richard Rodgers"
     },
     {
       "title": "Noel! Noel!",
       "bookPage": 149,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "My Only Wish This Year",
       "bookPage": 150,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Night Before Christmas Song",
       "bookPage": 152,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Nuttin' For Christmas",
       "bookPage": 154,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "O Christmas Tree",
       "bookPage": 156,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "O Come, All Ye Faithful (Adeste Fideles)",
       "bookPage": 157,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "O Come, O Come Immanuel (O Come, O Come Emmanuel)",
       "bookPage": 158,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "O Little Town Of Bethlehem",
       "bookPage": 159,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "O Holy Night",
       "bookPage": 160,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Old Toy Trains",
       "bookPage": 162,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Parade Of The Wooden Soldiers",
       "bookPage": 164,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Pretty Paper",
       "bookPage": 166,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Rockin' Around The Christmas Tree",
       "bookPage": 168,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Rudolph The Red-Nosed Reindeer",
       "bookPage": 169,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Santa Baby",
       "bookPage": 170,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Santa, Bring My Baby Back (To Me)",
       "bookPage": 172,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Shake Me I Rattle (Squeeze Me I Cry)",
       "bookPage": 173,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Santa Claus Is Comin' To Town",
       "bookPage": 174,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Silent Night",
       "bookPage": 176,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Silver And Gold",
       "bookPage": 177,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Silver Bells",
       "bookPage": 178,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Sing We Now Of Christmas",
       "bookPage": 179,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Snowfall",
       "bookPage": 180,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Somewhere In My Memory",
       "bookPage": 181,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Someday At Christmas",
       "bookPage": 182,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Star Carol",
       "bookPage": 184,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Still, Still, Still",
       "bookPage": 185,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Suzy Snowflake",
       "bookPage": 186,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "That Christmas Feeling",
       "bookPage": 187,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Tennessee Christmas",
       "bookPage": 188,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "This Christmas",
       "bookPage": 190,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "This One's For The Children",
       "bookPage": 192,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Toyland",
       "bookPage": 194,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Up On The Housetop",
       "bookPage": 195,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "'Twas The Night Before Christmas",
       "bookPage": 196,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Twelve Days Of Christmas",
       "bookPage": 198,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "We Need A Little Christmas",
       "bookPage": 200,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "We Three Kings Of Orient Are",
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "We Wish You A Merry Christmas",
       "bookPage": 203,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "What A Merry Christmas This Could Be",
       "bookPage": 204,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "What Are You Doing New Year's Eve?",
       "bookPage": 206,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "What Child Is This?",
       "bookPage": 207,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "When Santa Claus Gets Your Letter",
       "bookPage": 208,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "While Shepherds Watched Their Flocks",
       "bookPage": 209,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The White World Of Winter",
       "bookPage": 210,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "The Wonderful World Of Christmas",
       "bookPage": 211,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "Wonderful Christmastime",
       "bookPage": 212,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "You Make It Feel Like Christmas",
       "bookPage": 214,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     },
     {
       "title": "You're All I Want For Christmas",
       "bookPage": 216,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["holiday"]
     }
   ]
 }

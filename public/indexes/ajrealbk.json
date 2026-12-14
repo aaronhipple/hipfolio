@@ -1,7 +1,7 @@
 {
   "bookId": "book:ajrealbk",
   "title": "The All-Jazz Real Book",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Sher Music The All-Jazz Real Book — 205 straight-ahead & modern jazz charts (CC0 index data)",
   "igbBookCode": "ajrealbk",
   "entries": [
@@ -42,7 +42,7 @@
       "bookPage": 11,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "John Lewis/Modern Jazz Quartet"
     },
     {
@@ -186,7 +186,7 @@
       "bookPage": 54,
       "pageCount": 4,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Gil Evans/Miles Davis"
     },
     {
@@ -546,7 +546,7 @@
       "bookPage": 184,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Charlie Parker & Dizzy Gillespie"
     },
     {
@@ -578,7 +578,7 @@
       "bookPage": 194,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Benny Golson"
     },
     {
@@ -698,7 +698,7 @@
       "bookPage": 228,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Cannonball Adderley"
     },
     {
@@ -1154,7 +1154,7 @@
       "bookPage": 382,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1282,7 +1282,7 @@
       "bookPage": 430,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "John Lewis/Bill Evans"
     },
     {
@@ -1514,7 +1514,7 @@
       "bookPage": 504,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1554,7 +1554,7 @@
       "bookPage": 518,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Eddie Daniels"
     },
     {
@@ -1586,7 +1586,7 @@
       "bookPage": 527,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Ornette Coleman"
     },
     {
@@ -1610,7 +1610,7 @@
       "bookPage": 533,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Charlie Parker"
     },
     {

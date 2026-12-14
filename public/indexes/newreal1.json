@@ -1,7 +1,7 @@
 {
   "bookId": "book:newreal1",
   "title": "The New Real Book — Volume 1",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Sher Music The New Real Book Vol. 1 — jazz, fusion, and pop standards (CC0 index data)",
   "igbBookCode": "nrealbk1",
   "entries": [
@@ -18,7 +18,7 @@
       "bookPage": 2,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Sonny Rollins"
     },
     {
@@ -26,7 +26,7 @@
       "bookPage": 3,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Seymore Simons & Ma"
     },
     {
@@ -34,7 +34,7 @@
       "bookPage": 4,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Jerome Kern"
     },
     {
@@ -58,7 +58,7 @@
       "bookPage": 9,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Dennis/Brent"
     },
     {
@@ -66,14 +66,15 @@
       "bookPage": 11,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bebop"],
+      "composer": "Charlie Parker & Dizzy Gillespie"
     },
     {
       "title": "Autumn Leaves",
       "bookPage": 12,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Johnny Mercer"
     },
     {
@@ -89,7 +90,7 @@
       "bookPage": 15,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Spencer Williams"
     },
     {
@@ -97,7 +98,7 @@
       "bookPage": 16,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Victor Young"
     },
     {
@@ -153,7 +154,7 @@
       "bookPage": 25,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Kenny Dorham"
     },
     {
@@ -169,7 +170,7 @@
       "bookPage": 27,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "Ornette Coleman"
     },
     {
@@ -177,7 +178,7 @@
       "bookPage": 28,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues"],
       "composer": "McCoy Tyner"
     },
     {
@@ -225,7 +226,7 @@
       "bookPage": 44,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy Van Heusen"
     },
     {
@@ -249,7 +250,8 @@
       "bookPage": 49,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Tom Jobim"
     },
     {
       "title": "Chelsea Bridge",
@@ -296,7 +298,7 @@
       "bookPage": 59,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Ray Bryant"
     },
     {
@@ -304,7 +306,7 @@
       "bookPage": 61,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy Van Heusen"
     },
     {
@@ -328,7 +330,8 @@
       "bookPage": 65,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["bossa"],
+      "composer": "Antonio Carlos Jobim"
     },
     {
       "title": "Desire",
@@ -350,7 +353,7 @@
       "bookPage": 71,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa", "ballad"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -422,7 +425,7 @@
       "bookPage": 91,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Matt Dennis"
     },
     {
@@ -486,7 +489,7 @@
       "bookPage": 100,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz", "blues"],
       "composer": "Wayne Shorter"
     },
     {
@@ -494,7 +497,7 @@
       "bookPage": 101,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis"
     },
     {
@@ -510,7 +513,7 @@
       "bookPage": 104,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Wes Montgomery"
     },
     {
@@ -621,7 +624,7 @@
       "bookPage": 137,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Jimmy Van Heusen"
     },
     {
@@ -645,7 +648,7 @@
       "bookPage": 143,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Thelonious Monk"
     },
     {
@@ -653,7 +656,7 @@
       "bookPage": 145,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Sammy Cahn"
     },
     {
@@ -661,7 +664,8 @@
       "bookPage": 146,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Jimmy Van Heusen"
     },
     {
       "title": "If I Were A Bell",
@@ -700,7 +704,8 @@
       "bookPage": 155,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Jerome Kern"
     },
     {
       "title": "Imagination",
@@ -715,7 +720,7 @@
       "bookPage": 158,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bebop"],
       "composer": "Thelonious Monk"
     },
     {
@@ -762,14 +767,15 @@
       "bookPage": 170,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["ballad"],
+      "composer": "Charles Fox"
     },
     {
       "title": "La Samba",
       "bookPage": 171,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Ray Obiedo"
     },
     {
@@ -785,7 +791,7 @@
       "bookPage": 177,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Tadd Dameron"
     },
     {
@@ -832,7 +838,7 @@
       "bookPage": 187,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Jimmy Van Heusen"
     },
     {
@@ -848,7 +854,7 @@
       "bookPage": 189,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Freddie Hubbard"
     },
     {
@@ -864,7 +870,7 @@
       "bookPage": 191,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Ron Carter"
     },
     {
@@ -887,14 +893,15 @@
       "bookPage": 195,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Ivan Lins"
     },
     {
       "title": "Lush Life",
       "bookPage": 197,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Billy Strayhorn"
     },
     {
@@ -910,7 +917,7 @@
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["latin"]
     },
     {
       "title": "Matinee Idol",
@@ -925,7 +932,7 @@
       "bookPage": 205,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["funk"],
       "composer": "Earl Turbinton"
     },
     {
@@ -972,7 +979,7 @@
       "bookPage": 218,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Karl Suessdorf"
     },
     {
@@ -1020,7 +1027,7 @@
       "bookPage": 229,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Richard Rodgers&Hart"
     },
     {
@@ -1028,7 +1035,7 @@
       "bookPage": 230,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Harold Arlen"
     },
     {
@@ -1115,14 +1122,15 @@
       "bookPage": 249,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["bebop"],
+      "composer": "Sonny Rollins"
     },
     {
       "title": "Once I Loved",
       "bookPage": 250,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1177,7 +1185,7 @@
       "bookPage": 265,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1264,7 +1272,8 @@
       "bookPage": 290,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Charles Mingus"
     },
     {
       "title": "Rio",
@@ -1295,7 +1304,7 @@
       "bookPage": 299,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Thelonious Monk"
     },
     {
@@ -1327,7 +1336,7 @@
       "bookPage": 308,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Duke Ellington"
     },
     {
@@ -1374,7 +1383,7 @@
       "bookPage": 319,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Jim Hall"
     },
     {
@@ -1382,7 +1391,7 @@
       "bookPage": 321,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Hoagy Carmichael"
     },
     {
@@ -1406,7 +1415,7 @@
       "bookPage": 325,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Eddie Cleanhead Vinso"
     },
     {
@@ -1414,7 +1423,8 @@
       "bookPage": 326,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["waltz"],
+      "composer": "Frank Churchill"
     },
     {
       "title": "Song For Lorraine",
@@ -1453,7 +1463,7 @@
       "bookPage": 336,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Wayne Shorter"
     },
     {
@@ -1469,7 +1479,7 @@
       "bookPage": 340,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Sonny Rollins"
     },
     {
@@ -1493,7 +1503,7 @@
       "bookPage": 348,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["latin"],
       "composer": "Neil Larsen"
     },
     {
@@ -1509,7 +1519,7 @@
       "bookPage": 351,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Billy Strayhorn"
     },
     {
@@ -1517,7 +1527,7 @@
       "bookPage": 353,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz", "ballad"],
       "composer": "Walter Gross"
     },
     {
@@ -1533,7 +1543,8 @@
       "bookPage": 355,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Harry Warren"
     },
     {
       "title": "These Foolish Things",
@@ -1579,7 +1590,7 @@
       "bookPage": 370,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1587,7 +1598,7 @@
       "bookPage": 372,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Miles Davis"
     },
     {
@@ -1619,7 +1630,7 @@
       "bookPage": 380,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Freddie Hubbard"
     },
     {
@@ -1642,7 +1653,7 @@
       "bookPage": 385,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Bill Evans"
     },
     {
@@ -1658,7 +1669,7 @@
       "bookPage": 387,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Bill Evans"
     },
     {
@@ -1666,7 +1677,7 @@
       "bookPage": 389,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["waltz"],
       "composer": "Jim Hall"
     },
     {
@@ -1690,7 +1701,7 @@
       "bookPage": 393,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["bossa"],
       "composer": "Antonio Carlos Jobim"
     },
     {
@@ -1698,7 +1709,8 @@
       "bookPage": 395,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["swing"],
+      "composer": "Jerome Kern"
     },
     {
       "title": "A Weaver Of Dreams",
@@ -1729,7 +1741,7 @@
       "bookPage": 401,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["blues", "waltz"],
       "composer": "Wes Montgomery"
     },
     {
@@ -1793,7 +1805,7 @@
       "bookPage": 409,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Jerome Kern"
     },
     {
@@ -1832,7 +1844,8 @@
       "bookPage": 432,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": [],
+      "composer": "Duke Ellington"
     },
     {
       "title": "Good Morning Heartache",
@@ -1847,7 +1860,7 @@
       "bookPage": 434,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
+      "tags": ["ballad"],
       "composer": "Errol Garner"
     },
     {
@@ -1855,7 +1868,7 @@
       "bookPage": 435,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
+      "tags": ["swing"],
       "composer": "Kurt Weill"
     },
     {

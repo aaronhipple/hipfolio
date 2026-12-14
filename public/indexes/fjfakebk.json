@@ -1,7 +1,7 @@
 {
   "bookId": "book:fjfakebk",
   "title": "Firehouse Jazz Band Fake Book",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "The Firehouse Jazz Band Commercial Dixieland Fake Book — 528 trad & swing charts mapped to exact PDF pages",
   "igbBookCode": "fjfakebk",
   "entries": [
@@ -10,3696 +10,3732 @@
       "bookPage": 9,
       "pageCount": 1,
       "aliases": ["What Can"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bill Bailey, Won't You Please",
       "bookPage": 10,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Paddlin' Madelin' Home",
       "bookPage": 12,
       "pageCount": 1,
       "aliases": ["Doodle-Doo-Doo"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Oh, By Jingo!",
       "bookPage": 13,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tishomingo Blues",
       "bookPage": 14,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Little Rock Getaway",
       "bookPage": 16,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Keepin' Out of Mischief Now",
       "bookPage": 17,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tailgate Ramble",
       "bookPage": 18,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue Turning Gray Over You",
       "bookPage": 20,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ja-da",
       "bookPage": 21,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Bob Carleton"
     },
     {
       "title": "Ostrich Walk",
       "bookPage": 22,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When Day is Done",
       "bookPage": 24,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tin Roof Blues",
       "bookPage": 25,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Sensation Rag",
       "bookPage": 26,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Alabamy Bound",
       "bookPage": 27,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Washington & Le Swing",
       "bookPage": 28,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "At the Jazz Band Ball",
       "bookPage": 29,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "China Boy",
       "bookPage": 30,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When It's Darkness On the",
       "bookPage": 31,
       "pageCount": 1,
       "aliases": ["Darkness On the Delta"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bogalusa Strut",
       "bookPage": 32,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Some of These Days",
       "bookPage": 33,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Wolverine Blues",
       "bookPage": 34,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Sugar",
       "bookPage": 36,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues", "funk"],
+      "composer": "Stanley Turrentine"
     },
     {
       "title": "Hindustan",
       "bookPage": 38,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Knee Drops",
       "bookPage": 39,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Where Did Robinson Crusoe Go",
       "bookPage": 40,
       "pageCount": 2,
       "aliases": ["Robinson Crusoe, Where Did"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Original Dixieland One-Step",
       "bookPage": 42,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sugar Foot Stomp",
       "bookPage": 44,
       "pageCount": 2,
       "aliases": ["Dippermouth Blues"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Poor Butterfly",
       "bookPage": 46,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Stealin' Apples",
       "bookPage": 47,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Wrap Your Troubles In Dreams",
       "bookPage": 48,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mobile",
       "bookPage": 49,
       "pageCount": 1,
       "aliases": ["That Da Da Strain"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Copenhagen",
       "bookPage": 50,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Home",
       "bookPage": 52,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "See See Rider",
       "bookPage": 53,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Anything Goes",
       "bookPage": 54,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Cole Porter"
     },
     {
       "title": "Farewell Blues",
       "bookPage": 55,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Cakewalkin' Babies",
       "bookPage": 58,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Deed I Do",
       "bookPage": 60,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Yellow Dog Blues",
       "bookPage": 61,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Clarinet Marmalade",
       "bookPage": 62,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Canal Street Blues",
       "bookPage": 64,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Wabash Blues",
       "bookPage": 65,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Big Butter & Egg Man",
       "bookPage": 66,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Someday You'll Be Sorry",
       "bookPage": 67,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Alabama Jubilee",
       "bookPage": 68,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Come Back, Sweet Papa",
       "bookPage": 70,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue Lou",
       "bookPage": 71,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Baby Brown",
       "bookPage": 72,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Yes, We Have No Bananas",
       "bookPage": 73,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Do You Know What It Means",
       "bookPage": 74,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "All the Wrongs You've Done",
       "bookPage": 76,
       "pageCount": 1,
       "aliases": ["Of All the Wrongs You've"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Oh! Sister, Ain't That Hot?",
       "bookPage": 77,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Strike Up the Band",
       "bookPage": 78,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Ugly Chile",
       "bookPage": 79,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Wang Wang Blues",
       "bookPage": 80,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "There'l Be Some Changes",
       "bookPage": 82,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans (Hoagy's)",
       "bookPage": 84,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Oh, Baby",
       "bookPage": 85,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Caravan",
       "bookPage": 86,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "latin"],
+      "composer": "Juan Tizol & Duke Ellington"
     },
     {
       "title": "Rosetta",
       "bookPage": 87,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Earl \"Fatha\" Hines"
     },
     {
       "title": "Birth of the Blues",
       "bookPage": 88,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "After You've Gone",
       "bookPage": 89,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Turner Layton"
     },
     {
       "title": "While We Danced At the Mardi",
       "bookPage": 90,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Milenberg Joys",
       "bookPage": 91,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Swanee",
       "bookPage": 93,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Second Line",
       "bookPage": 94,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Panama",
       "bookPage": 95,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Memphis Blues",
       "bookPage": 97,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Memphis Blues (D Shore)",
       "bookPage": 98,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Mama Don't 'Low",
       "bookPage": 99,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Black & Blue",
       "bookPage": 100,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Cherokee",
       "bookPage": 101,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "bebop", "swing"],
+      "composer": "Ray Noble"
     },
     {
       "title": "Whispering",
       "bookPage": 102,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ory's Creole Trombone",
       "bookPage": 103,
       "pageCount": 4,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Sheik of Araby",
       "bookPage": 107,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lazybones",
       "bookPage": 109,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Who",
       "bookPage": 110,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Gonna Sit Right Down",
       "bookPage": 111,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "A Good Man Is Hard To Find",
       "bookPage": 112,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down By the Riverside",
       "bookPage": 113,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Swing That Music",
       "bookPage": 115,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Toot, Toot, Tootsie",
       "bookPage": 116,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down Among the Sheltering",
       "bookPage": 117,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sugar Blues",
       "bookPage": 118,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Oriental Strut",
       "bookPage": 119,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Floatin' Down That Old Green",
       "bookPage": 121,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Fidgety Feet",
       "bookPage": 123,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Want A Little Girl",
       "bookPage": 125,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mean To Me",
       "bookPage": 126,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Fats Waller"
     },
     {
       "title": "Kansas City Stomps",
       "bookPage": 127,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Doctor Jazz",
       "bookPage": 129,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Joint Is Jumpin'",
       "bookPage": 131,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Fats Waller"
     },
     {
       "title": "Livery Stable Blues",
       "bookPage": 133,
       "pageCount": 4,
       "aliases": ["Barnyard Blues"],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "It Don't Mean A Thing",
       "bookPage": 137,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Soon",
       "bookPage": 138,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Mississippi Mud",
       "bookPage": 139,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That's A Funny Place To Kiss",
       "bookPage": 140,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Midnight In Moscow",
       "bookPage": 141,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dream Man",
       "bookPage": 142,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "San",
       "bookPage": 143,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "All of Me",
       "bookPage": 145,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Gerald Marks & Seymour Simons"
     },
     {
       "title": "Memories of You",
       "bookPage": 146,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "ballad"],
+      "composer": "Eubie Blake"
     },
     {
       "title": "Sweethearts On Parade",
       "bookPage": 147,
       "pageCount": 4,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Honey's Lovin' Arms",
       "bookPage": 151,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mama's Gone, Goodbye",
       "bookPage": 153,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Oh!",
       "bookPage": 154,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Spreadin' Rhythm Around",
       "bookPage": 155,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Pee Wee's Blues",
       "bookPage": 156,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Si Tu Vois Ma Mere",
       "bookPage": 157,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Japanese Sandman",
       "bookPage": 158,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Wish't I Was In Peoria",
       "bookPage": 159,
       "pageCount": 2,
       "aliases": ["Peoria, I Wish I Was In"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Way Down Yonder In N O",
       "bookPage": 161,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Tiger Rag",
       "bookPage": 164,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Original Dixieland Jazz Band"
     },
     {
       "title": "The Muskrat Ramble",
       "bookPage": 165,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blues My Naughty Sweetie",
       "bookPage": 167,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Struttin' With Some Barbeque",
       "bookPage": 168,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hard Hearted Hannah",
       "bookPage": 169,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ole Miss",
       "bookPage": 170,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Heebie Jeebies",
       "bookPage": 172,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Charleston",
       "bookPage": 174,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "James P. Johnson"
     },
     {
       "title": "Nagasaki",
       "bookPage": 176,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Louisiana",
       "bookPage": 178,
       "pageCount": 4,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "South Rampart Street Parade",
       "bookPage": 183,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Nobody Knows You When",
       "bookPage": 184,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Squeeze Me",
       "bookPage": 185,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Duke Ellington"
     },
     {
       "title": "Chicago",
       "bookPage": 186,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Once In A While (L Armstrong)",
       "bookPage": 187,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mack the Knife",
       "bookPage": 188,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Kurt Weill"
     },
     {
       "title": "What a Wonderful World",
       "bookPage": 189,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Seems Like Old Times",
       "bookPage": 191,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Ain't Gonna' Give Nobody",
       "bookPage": 192,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Yama Yama Man",
       "bookPage": 194,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Four Or Five Times",
       "bookPage": 195,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Petite Fleur",
       "bookPage": 196,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Singin' the Blues (Bix)",
       "bookPage": 198,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Angry",
       "bookPage": 199,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bluin' the Blues",
       "bookPage": 200,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "A Huggin' & A' Chalkin'",
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "South",
       "bookPage": 203,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "You Took Advantage of Me",
       "bookPage": 204,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Rodgers & Hart"
     },
     {
       "title": "Somebody Stole My Gal",
       "bookPage": 205,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Louis-l-an-I-a",
       "bookPage": 206,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Wish I Could Shimmy Like",
       "bookPage": 208,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Shake That Thing",
       "bookPage": 210,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When You Wore A Tulip",
       "bookPage": 211,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Your Feet's Too Big",
       "bookPage": 212,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ace In The Hole",
       "bookPage": 214,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Is You Is Or Is You Ain't",
       "bookPage": 216,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "How Could Red Riding Hood",
       "bookPage": 219,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tell 'Em Bout Me When You",
       "bookPage": 220,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Riverside Blues",
       "bookPage": 221,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Tain't Nobody's Bizness",
       "bookPage": 222,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Honky Tonk Town, Down In",
       "bookPage": 224,
       "pageCount": 2,
       "aliases": ["Down in Honky Tonk Town"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Basin St Blues",
       "bookPage": 226,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "When I See All the Lovin'",
       "bookPage": 227,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Barney Google",
       "bookPage": 230,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Till We Meet Again",
       "bookPage": 232,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Substitute",
       "bookPage": 233,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Shuffle",
       "bookPage": 234,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Gim'me A Pigfoot",
       "bookPage": 236,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Sweetheart of Sigma Chi",
       "bookPage": 238,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bourbon Street Parade",
       "bookPage": 239,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Fifty Miles of Elbow Room",
       "bookPage": 241,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "A Hundred Years From Today",
       "bookPage": 242,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rufe Johnson's Harmony Band",
       "bookPage": 244,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "San Francisco Bay Blues",
       "bookPage": 246,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Play A Simple Melody",
       "bookPage": 248,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Chimes Blues",
       "bookPage": 250,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "My Monday Date",
       "bookPage": 252,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "What-Cha Gonna' Do When",
       "bookPage": 253,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Limehouse Blues",
       "bookPage": 254,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"],
+      "composer": "Phillip Braham"
     },
     {
       "title": "Inka Dinka Doo",
       "bookPage": 256,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Royal Garden Blues",
       "bookPage": 258,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Eight, Nine, and Ten",
       "bookPage": 259,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lassus Trombone",
       "bookPage": 260,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sugar Foot Strut",
       "bookPage": 261,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Grandpa's Spells",
       "bookPage": 262,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ice Cream",
       "bookPage": 264,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "If You Were the Only Girl",
       "bookPage": 265,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Coney Island Washboard",
       "bookPage": 266,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "From Monday On",
       "bookPage": 268,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Find Out What They Like",
       "bookPage": 269,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ding Dong Daddy, I'm a",
       "bookPage": 270,
       "pageCount": 1,
       "aliases": ["I'm A Ding Dong Daddy"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Three Little Words",
       "bookPage": 271,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Black Bottom",
       "bookPage": 272,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Alice Blue Gown",
       "bookPage": 273,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Blue Heaven",
       "bookPage": 274,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Stardust",
       "bookPage": 276,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "ballad"],
+      "composer": "Hoagy Carmichael"
     },
     {
       "title": "Spain",
       "bookPage": 277,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "latin"],
+      "composer": "Chick Corea"
     },
     {
       "title": "Mister Jelly Lord",
       "bookPage": 278,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Moten Swing",
       "bookPage": 279,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ol' Man Mose",
       "bookPage": 280,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blues In the Night",
       "bookPage": 282,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"],
+      "composer": "Arlen & Mercer"
     },
     {
       "title": "Some Sunny Day",
       "bookPage": 283,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Runnin' Wild",
       "bookPage": 284,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dead Man Blues",
       "bookPage": 286,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Buddy Bolden Blues",
       "bookPage": 287,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "At Sundown",
       "bookPage": 289,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down Yonder",
       "bookPage": 290,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sing You Sinners",
       "bookPage": 292,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Algiers Strut",
       "bookPage": 293,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bay City",
       "bookPage": 294,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Alcoholic Blues",
       "bookPage": 295,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Tuck Me To Sleep In My Oid",
       "bookPage": 296,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Stomp",
       "bookPage": 298,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mandy Make Up Your Mind",
       "bookPage": 299,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Georgia",
       "bookPage": 300,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Comin' Virginia",
       "bookPage": 301,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Is It True What They Say",
       "bookPage": 303,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Stars Fell On Alabama",
       "bookPage": 304,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "And They Called It Dixieland",
       "bookPage": 305,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Gotta Right To Sing The",
       "bookPage": 306,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Georgia Brown",
       "bookPage": 307,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Ben Bernie, Maceo Pinkard & Kenneth Casey"
     },
     {
       "title": "Puttin' on the Ritz",
       "bookPage": 310,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Bucket's Got a Hole In It",
       "bookPage": 311,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Music",
       "bookPage": 312,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Irish Black Bottom",
       "bookPage": 314,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Like New Orleans",
       "bookPage": 315,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mardi Gras Mambo",
       "bookPage": 316,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "latin"]
     },
     {
       "title": "One Sweet Letter From You",
       "bookPage": 317,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Up A Lazy River",
       "bookPage": 318,
       "pageCount": 1,
       "aliases": ["Lazy River"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "St James Infirmary",
       "bookPage": 319,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Shine",
       "bookPage": 320,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jazz Me Blues",
       "bookPage": 321,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Bye Bye Blackbird (Mailman)",
       "bookPage": 322,
       "pageCount": 1,
       "aliases": ["I'm Your Mailman (Blackbird)"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Who Did You Meet Last Night?",
       "bookPage": 323,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Like Bananas",
       "bookPage": 324,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "In A Shanty In Old Shanty",
       "bookPage": 325,
       "pageCount": 1,
       "aliases": ["Shanty Town (In A Shanty In)"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mahogany Hall Stomp",
       "bookPage": 326,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Maple Leaf Rag",
       "bookPage": 327,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lady Be Good, Oh",
       "bookPage": 328,
       "pageCount": 2,
       "aliases": ["Oh, Lady Be Good"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Girl of My Dreams",
       "bookPage": 330,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Somebody Loves Me",
       "bookPage": 331,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "New Second Line, The (Joe A)",
       "bookPage": 332,
       "pageCount": 1,
       "aliases": ["Joe Avery Blues"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "King Porter Stomp",
       "bookPage": 333,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Chant",
       "bookPage": 335,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Suez",
       "bookPage": 338,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Saints",
       "bookPage": 339,
       "pageCount": 2,
       "aliases": ["When the Saints Go Marching"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Honeysuckle Rose",
       "bookPage": 341,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Fats Waller"
     },
     {
       "title": "Just ACloser Walk",
       "bookPage": 343,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ma! He's Making Eyes At Me",
       "bookPage": 344,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Never Hit Your Grandma With",
       "bookPage": 345,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Everybody Loves My Baby",
       "bookPage": 347,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rockin' Chair, Ol'",
       "bookPage": 349,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Nobody's Sweetheart",
       "bookPage": 351,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "St Louis Blues",
       "bookPage": 354,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"],
+      "composer": "W. C. Handy"
     },
     {
       "title": "I've Found A New Baby",
       "bookPage": 355,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That's A' Plenty",
       "bookPage": 357,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hello, Dolly",
       "bookPage": 360,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Indiana, Back Home Again In",
       "bookPage": 361,
       "pageCount": 2,
       "aliases": ["Back Home Again In Indiana"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Melancholy Baby",
       "bookPage": 363,
       "pageCount": 2,
       "aliases": ["Melancholy Baby, My"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Alexander's Ragtime Band",
       "bookPage": 365,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rock-A-Bye Your Baby With",
       "bookPage": 367,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Twelfth Street Rag",
       "bookPage": 369,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Darktown Strutters' Bal",
       "bookPage": 370,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Chinatown, My Chinatown",
       "bookPage": 371,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Girls Go Crazy Bout the Way",
       "bookPage": 373,
       "pageCount": 2,
       "aliases": ["All the Whores Like the Way", "All the Girls Go Crazy Bout"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ain't Misbehavin'",
       "bookPage": 375,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ballin' the Jack",
       "bookPage": 377,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Back To Storyville",
       "bookPage": 379,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lasses Candy",
       "bookPage": 380,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ida",
       "bookPage": 381,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Riverboat Shuffle",
       "bookPage": 383,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Cornet Chop Suey",
       "bookPage": 385,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hot Lips",
       "bookPage": 387,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Lorraine",
       "bookPage": 389,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Sue",
       "bookPage": 391,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Avalon",
       "bookPage": 392,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Vincent Rose"
     },
     {
       "title": "Someday Sweetheart",
       "bookPage": 393,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I've Got A Feeling I'm Falling",
       "bookPage": 396,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dixie Jamboree",
       "bookPage": 397,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dinah",
       "bookPage": 399,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Satanic Blues",
       "bookPage": 401,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Rose of Washington Square",
       "bookPage": 402,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Shake It & Break Iit",
       "bookPage": 404,
       "pageCount": 2,
       "aliases": ["Weary Blues"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Loveless Love(Careless Love)",
       "bookPage": 406,
       "pageCount": 1,
       "aliases": ["Careless Love"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Eh La Bas",
       "bookPage": 407,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Just A Little While To Stay",
       "bookPage": 408,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Over In the Glory Land",
       "bookPage": 409,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Please Don't Talk About Me",
       "bookPage": 410,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Take My Hand, Precious Lord",
       "bookPage": 412,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rose Room",
       "bookPage": 413,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Marie",
       "bookPage": 414,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Margie",
       "bookPage": 416,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Save It Pretty Mama",
       "bookPage": 418,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Duff Campbell's Revenge",
       "bookPage": 419,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Kiss To Build A Dream On",
       "bookPage": 420,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Kansas City Kitty",
       "bookPage": 421,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "High Society",
       "bookPage": 422,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Savoy Blues",
       "bookPage": 425,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Over the Waves",
       "bookPage": 426,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down At the Old Firehall",
       "bookPage": 427,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Eccentric",
       "bookPage": 428,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dardanella",
       "bookPage": 430,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mama Goes Where Papa Goes",
       "bookPage": 432,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Can't Believe That You're :",
       "bookPage": 434,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rain",
       "bookPage": 435,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tain't No Sin To Take Off",
       "bookPage": 436,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ragged But Right",
       "bookPage": 438,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Confessin' That I Love",
       "bookPage": 439,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Cherry",
       "bookPage": 440,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Take Me To the Land of Jazz",
       "bookPage": 442,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That's My Home",
       "bookPage": 443,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Emaline",
       "bookPage": 444,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "If I Could Be With You",
       "bookPage": 445,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When It's Sleepy Time Down",
       "bookPage": 447,
       "pageCount": 1,
       "aliases": ["Sleepy Time Down South"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Who's Sorry Now?",
       "bookPage": 448,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Changes",
       "bookPage": 450,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "West End Blues",
       "bookPage": 452,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "So Long, Dearie",
       "bookPage": 454,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Goofus",
       "bookPage": 456,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "June Night",
       "bookPage": 458,
       "pageCount": 1,
       "aliases": ["Give Me A June Night"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Wedding Bells Are Breaking",
       "bookPage": 459,
       "pageCount": 1,
       "aliases": ["That Oid Gang of Mine"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Body And Soul",
       "bookPage": 460,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "ballad"],
+      "composer": "Johnny Green"
     },
     {
       "title": "After I Say I'm Sorry",
       "bookPage": 461,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Curse Of An Aching Heart",
       "bookPage": 462,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "If I Had You",
       "bookPage": 463,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Chlo-e",
       "bookPage": 464,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Clementine (From N O)",
       "bookPage": 466,
       "pageCount": 2,
       "aliases": ["Wait 'Til You See My Baby Do"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Beale St Blues",
       "bookPage": 468,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Beale St Mama",
       "bookPage": 469,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "At a Georgia Camp Meeting",
       "bookPage": 470,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Basin St Stomp",
       "bookPage": 471,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Do What Ory Say",
       "bookPage": 472,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Oh, Didn't He Ramble",
       "bookPage": 473,
       "pageCount": 1,
       "aliases": ["Didn't He Ramble , Oh"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Roses of Picardy",
       "bookPage": 474,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bye Bye Blues",
       "bookPage": 475,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Melancholy Blues",
       "bookPage": 476,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Just Wait 'Til You See My",
       "bookPage": 478,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Whiffenpoof Song",
       "bookPage": 480,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Yerba Buena Blues",
       "bookPage": 481,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "The Dixieland Band",
       "bookPage": 483,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "If Ever I Cease To Love",
       "bookPage": 484,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lulu's Back In",
       "bookPage": 485,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Don't Bring Lulu",
       "bookPage": 486,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tia Juana",
       "bookPage": 489,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When Erastus Plays His",
       "bookPage": 491,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mabel's Dream",
       "bookPage": 492,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Buddy's Habit",
       "bookPage": 495,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'll Be A Friend With Pleasure",
       "bookPage": 496,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Winin' Boy",
       "bookPage": 497,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Shim-Me-Sha-Wabble",
       "bookPage": 498,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down Home Rag",
       "bookPage": 499,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Baby Face",
       "bookPage": 500,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Daddy Do",
       "bookPage": 502,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Heart",
       "bookPage": 504,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Double Dare You",
       "bookPage": 506,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Minnie the Mermaid",
       "bookPage": 507,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Thou Swell",
       "bookPage": 508,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Gershwin & Gershwin"
     },
     {
       "title": "Georgia Bo-Bo",
       "bookPage": 509,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jelly Roll Blues",
       "bookPage": 510,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Lena, Queen'a Palesteena",
       "bookPage": 513,
       "pageCount": 1,
       "aliases": ["Palesteena"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lonesomest Gal In Town",
       "bookPage": 514,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bugle Call Rag",
       "bookPage": 516,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jamboree Jones",
       "bookPage": 518,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Floatin' Down To Cotton Town",
       "bookPage": 520,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sailing Down Chesapeake Bay",
       "bookPage": 522,
       "pageCount": 1,
       "aliases": ["Chesapeake Bay, Sailing Down"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Minor Drag",
       "bookPage": 523,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Moonlight On the Ganges",
       "bookPage": 524,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Storyville Blues",
       "bookPage": 526,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Trouble In Mind",
       "bookPage": 527,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hotter Than That",
       "bookPage": 528,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Davenport Blues",
       "bookPage": 529,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Since My Best Gal Turned",
       "bookPage": 531,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Joys",
       "bookPage": 532,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Walkin' the Dog",
       "bookPage": 533,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Atlanta Blues",
       "bookPage": 535,
       "pageCount": 1,
       "aliases": ["Make Me One Pallet On"],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "My Baby",
       "bookPage": 536,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "You've Been A Good OI'",
       "bookPage": 537,
       "pageCount": 2,
       "aliases": ["Good OI'Wagon"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "You're A Million Miles From",
       "bookPage": 539,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Frankie & Johnnie",
       "bookPage": 540,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "You've Got To See Mamma",
       "bookPage": 541,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Indian Love Call",
       "bookPage": 543,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Who'll Chop Your Suey",
       "bookPage": 544,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sadie Green",
       "bookPage": 546,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Gone",
       "bookPage": 548,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Baby Won't You Please Come",
       "bookPage": 550,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When Ragtime Rosie Ragged",
       "bookPage": 553,
       "pageCount": 2,
       "aliases": ["Ragtime Rosie Ragged"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hesitating Blues",
       "bookPage": 555,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Strut Miss Lizzie",
       "bookPage": 556,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Gettin' Sentimental (Bb)",
       "bookPage": 558,
       "pageCount": 2,
       "aliases": ["I'm Gettin' Sentimental (F)"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Aunt Hagar's Blues",
       "bookPage": 560,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Long Gone From B G",
       "bookPage": 562,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Here Comes My Ball & Chain",
       "bookPage": 564,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "When the Midnight Choo-Choo",
       "bookPage": 566,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Aggravatin' Papa",
       "bookPage": 568,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "At the Devil's Ball",
       "bookPage": 570,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Mandy (There's A Minister)",
       "bookPage": 572,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Red Hot Mama",
       "bookPage": 573,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sunset Cafe Stomp",
       "bookPage": 574,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Skeleton Jangle",
       "bookPage": 576,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "It's Tight Like That",
       "bookPage": 578,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Love Me Or Leave Me",
       "bookPage": 579,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Kahn & Donaldson"
     },
     {
       "title": "Burnin' the Iceberg",
       "bookPage": 580,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Pearis",
       "bookPage": 582,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Willie the Weeper",
       "bookPage": 584,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hear Me Talkin' To Ya",
       "bookPage": 585,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Louisiana Fairytale",
       "bookPage": 586,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Somebody Else Is Taking",
       "bookPage": 587,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Chattanooga Stomp",
       "bookPage": 589,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ciribiribin",
       "bookPage": 591,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Bugle Boy March",
       "bookPage": 593,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Grizzly Bear Rag",
       "bookPage": 595,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "World is Waiting For",
       "bookPage": 596,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Good Time Flat Blues",
       "bookPage": 597,
       "pageCount": 2,
       "aliases": ["Farewell To Storyville"],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Here Comes the Hot Tamale",
       "bookPage": 599,
       "pageCount": 2,
       "aliases": ["Hot Tamale Man"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lovin' Sam",
       "bookPage": 601,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Pagan Love Song",
       "bookPage": 602,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue & Broken Hearted",
       "bookPage": 603,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "He May Be Your Man",
       "bookPage": 605,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Dear Old Southland",
       "bookPage": 606,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Old Fashioned Love",
       "bookPage": 607,
       "pageCount": 2,
       "aliases": ["That Old Fashioned Love"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Roll the Patrol",
       "bookPage": 609,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Silver Dollar",
       "bookPage": 610,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "How Come You Do Me Like",
       "bookPage": 611,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Coquette",
       "bookPage": 612,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Johnny Green, Carmen Lombardo, Gus Kahn"
     },
     {
       "title": "Pretty Baby",
       "bookPage": 613,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That's A' Plenty Ain't Enough",
       "bookPage": 614,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Corrine Corrina",
       "bookPage": 615,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jimtown Blues",
       "bookPage": 616,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Sobbin' Blues",
       "bookPage": 617,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Wild Man Blues",
       "bookPage": 618,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Lucy Long",
       "bookPage": 619,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Chicago Breakdown",
       "bookPage": 620,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down In Jungle Town",
       "bookPage": 622,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "She Looks Like Helen Brown",
       "bookPage": 624,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Minnie the Moocher",
       "bookPage": 625,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Second Hand Rose",
       "bookPage": 626,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Moanin' Low",
       "bookPage": 628,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "On the Alamo",
       "bookPage": 629,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Yes, I'm In the Barrel",
       "bookPage": 630,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The American Patrol",
       "bookPage": 632,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "How Can You Face Me?",
       "bookPage": 633,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Stavin' Change",
       "bookPage": 634,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "March of the Bobcats",
       "bookPage": 635,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Big Boy",
       "bookPage": 636,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Because My Baby Don't Mean",
       "bookPage": 637,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Everything's Peaches Down In",
       "bookPage": 638,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Love My Baby:",
       "bookPage": 639,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Rhythm King",
       "bookPage": 640,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Bessie Couldn't Help It:",
       "bookPage": 642,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Black Bottom Stomp",
       "bookPage": 645,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hannah Johnson's Big Black",
       "bookPage": 646,
       "pageCount": 1,
       "aliases": ["For Sale"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Papa De-Da-Da",
       "bookPage": 647,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Doin' the New Lowdown",
       "bookPage": 648,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Some Sweet Day",
       "bookPage": 649,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Whiteman Stomp",
       "bookPage": 650,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Emperor Norton's Hunch",
       "bookPage": 652,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Wild About Horns On Autos",
       "bookPage": 654,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Window Faces the South",
       "bookPage": 656,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Hyena Stomp",
       "bookPage": 658,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Burgundy Street Blues",
       "bookPage": 660,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Perdido",
       "bookPage": 661,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "swing"],
+      "composer": "Juan Tizol"
     },
     {
       "title": "Big Bear Stomp",
       "bookPage": 662,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Take Your Tomorrow",
       "bookPage": 664,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'm Gonna Stomp, Mr Henry",
       "bookPage": 665,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Right Or Wrong",
       "bookPage": 667,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue River",
       "bookPage": 669,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Creole Belles",
       "bookPage": 671,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That's Where the South Begins",
       "bookPage": 673,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Just A Gigolo",
       "bookPage": 674,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Zonky",
       "bookPage": 675,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Egyptian Ella",
       "bookPage": 677,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Down In Borneo Isle",
       "bookPage": 679,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Annie Street Rock",
       "bookPage": 682,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jazz Baby",
       "bookPage": 684,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sophisticated Lady",
       "bookPage": 685,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "ballad"],
+      "composer": "Duke Ellington"
     },
     {
       "title": "Afghanistan",
       "bookPage": 686,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Who Threw the Whiskey",
       "bookPage": 687,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Can't Let 'Em Suffer",
       "bookPage": 689,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Flee As A Bird",
       "bookPage": 691,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Borneo",
       "bookPage": 692,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sorry",
       "bookPage": 693,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "That Dixie Jazz",
       "bookPage": 695,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Washboard Blues",
       "bookPage": 697,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Red Hot & Blue Rhythm",
       "bookPage": 700,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Tain't Nothin' Else But Jazz",
       "bookPage": 701,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Radio Papa",
       "bookPage": 702,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Waitin' For the Robt E Lee",
       "bookPage": 703,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Lazy Daddy",
       "bookPage": 705,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Back In Your Own Back",
       "bookPage": 707,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "There'll Come A Time",
       "bookPage": 709,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Isle of Capri",
       "bookPage": 711,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue Prelude",
       "bookPage": 712,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "At the Codfish Ball",
       "bookPage": 713,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Blue Again",
       "bookPage": 714,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I'll Never Be the Same",
       "bookPage": 715,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Jackass Blues",
       "bookPage": 716,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "That's No Bargain",
       "bookPage": 717,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Don't Take That Black Bottom",
       "bookPage": 719,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Ol' Man River '",
       "bookPage": 721,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Midnight Mamma",
       "bookPage": 724,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Wild Cherries",
       "bookPage": 725,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Little Bimbo Down On",
       "bookPage": 727,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Nobody Knows What A Red",
       "bookPage": 729,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sleepy Time Gal",
       "bookPage": 731,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "World's Jazz Crazy & So Am",
       "bookPage": 732,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Cleopatra Had A Jazz Band",
       "bookPage": 734,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "My Pretty Girl",
       "bookPage": 735,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Love Nest",
       "bookPage": 737,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Old Rugged Cross",
       "bookPage": 738,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "She's A Great, Great Girl",
       "bookPage": 740,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Hambone Kelly",
       "bookPage": 741,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Temptation Blues",
       "bookPage": 742,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "I'm Goin' Huntin'",
       "bookPage": 743,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "King Chanticleer",
       "bookPage": 745,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Exactly Like You",
       "bookPage": 747,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Can't Give You Anything",
       "bookPage": 748,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Hop Scop",
       "bookPage": 749,
       "pageCount": 3,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Mooche",
       "bookPage": 752,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Savannah Sue",
       "bookPage": 754,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "She's Crying For Me",
       "bookPage": 756,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "New Orleans Wiggle",
       "bookPage": 758,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sweet Lovin' Man, My",
       "bookPage": 760,
       "pageCount": 1,
       "aliases": ["My Sweet Lovin' Man"],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Am I Blue",
       "bookPage": 761,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Clarke & Akst"
     },
     {
       "title": "Stevedore Stomp",
       "bookPage": 762,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "There Ain't No Sweet Man",
       "bookPage": 764,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Choo Choo Ch' Boogie",
       "bookPage": 765,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Sidewalk Blues",
       "bookPage": 766,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "That's My Weakness Now",
       "bookPage": 768,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "I Guess I'll Get the Papers",
       "bookPage": 769,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Perdido Street Blues",
       "bookPage": 771,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad", "blues"]
     },
     {
       "title": "Big Noise From Winnetka",
       "bookPage": 772,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "The Flat Foot Floogie",
       "bookPage": 774,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Old Folks",
       "bookPage": 775,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "Robison & Hill"
     },
     {
       "title": "A Porter's Love Song",
       "bookPage": 776,
       "pageCount": 2,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"]
     },
     {
       "title": "Robbin's Nest",
       "bookPage": 778,
       "pageCount": 1,
       "aliases": [],
-      "tags": []
+      "tags": ["trad"],
+      "composer": "C. Thompson"
     }
   ]
 }
