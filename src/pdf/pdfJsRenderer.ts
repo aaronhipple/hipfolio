@@ -241,13 +241,18 @@ class BlobRangeTransport extends PDFDataRangeTransport {
   }
 }
 
+function getPdfJsWasmUrl(): string {
+  const base = import.meta.env?.BASE_URL ?? '/';
+  return `${base.endsWith('/') ? base : `${base}/`}pdfjs-wasm/`;
+}
+
 export class PdfJsRenderer implements PdfRenderer {
   readonly name = 'pdfjs';
 
   async openDocument(bytes: Uint8Array): Promise<PdfDocumentHandle> {
     // Copy bytes slice so worker transfer does not detach caller's Uint8Array
     const data = bytes.slice();
-    const loadingTask = getDocument({ data });
+    const loadingTask = getDocument({ data, wasmUrl: getPdfJsWasmUrl() });
     try {
       const doc = await loadingTask.promise;
       return new PdfJsDocumentHandle(doc);
@@ -264,6 +269,7 @@ export class PdfJsRenderer implements PdfRenderer {
       length: blob.size,
       disableAutoFetch: true,
       disableStream: false,
+      wasmUrl: getPdfJsWasmUrl(),
     } as Parameters<typeof getDocument>[0] & { length?: number });
 
     try {
