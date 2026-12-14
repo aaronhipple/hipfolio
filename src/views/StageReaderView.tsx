@@ -2820,8 +2820,13 @@ export function StageReaderView(): JSX.Element {
               aria-label="Fix Page Offset"
             >
               <div className={styles.fixPageTopRow}>
-                <div className={styles.fixPageStatus} data-testid="fix-page-status">
-                  Book p. {bookPage} → PDF p. {previewStartPage} (offset {formattedOffset})
+                <div className={styles.fixPageHeaderText}>
+                  <div className={styles.fixPageSongTitle} data-testid="fix-page-song-title">
+                    {currentSong?.title || currentChart?.label || 'Chart'}
+                  </div>
+                  <div className={styles.fixPageStatus} data-testid="fix-page-status">
+                    Book p. {bookPage} → PDF p. {previewStartPage} (offset {formattedOffset})
+                  </div>
                 </div>
 
                 <div className={styles.fixPageNudgeGroup}>
