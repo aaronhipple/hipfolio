@@ -657,3 +657,84 @@ describe('LibraryView - Books Sidebar & Book View', () => {
     });
   });
 });
+
+describe('LibraryView - Virtualized Row Windowing', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('mounts only a bounded window of DOM rows for 300 songs and updates slice on scroll', async () => {
+    const manySongs: Song[] = [];
+    const manyCharts: Chart[] = [];
+    for (let i = 1; i <= 300; i++) {
+      const padded = String(i).padStart(3, '0');
+      const songId = `song-${padded}`;
+      manySongs.push({
+        id: songId,
+        title: `Tune ${padded}`,
+        normalizedTitle: `tune ${padded}`,
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+      manyCharts.push({
+        id: `chart-${padded}`,
+        songId,
+        label: `Sheet ${padded}`,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+    }
+
+    songsSignal.value = manySongs;
+    chartsSignal.value = manyCharts;
+
+    render(<LibraryView />, container);
+
+    // Initially only a bounded window (< 60 rows, NOT 300!) is mounted
+    const initialRows = container.querySelectorAll('[data-testid="song-row"]');
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(60);
+    expect(container.textContent).toContain('Tune 001');
+    expect(container.textContent).not.toContain('Tune 200');
+
+    // Wait for Preact useEffect to attach scroll listener & ResizeObserver
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Scroll down to row ~100 (100 * 56 = 5600px)
+    const tableBody = container.querySelector(
+      '[data-testid="library-table-body"]',
+    ) as HTMLDivElement;
+    expect(tableBody).not.toBeNull();
+    tableBody.scrollTop = 100 * 56;
+    tableBody.dispatchEvent(new Event('scroll'));
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Tune 105');
+      expect(container.textContent).not.toContain('Tune 001');
+    });
+
+    const scrolledRows = container.querySelectorAll('[data-testid="song-row"]');
+    expect(scrolledRows.length).toBeGreaterThan(0);
+    expect(scrolledRows.length).toBeLessThan(60);
+  });
+});

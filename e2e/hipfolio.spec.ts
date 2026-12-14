@@ -85,7 +85,11 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     // Verify Pensativa is grouped under 1 Song with 2 distinct chart editions
     const pensativaSong = page.locator('[data-testid="song-row"]', { hasText: 'Pensativa' });
     await expect(pensativaSong).toHaveCount(1);
-    const pensativaCharts = pensativaSong.locator('div[class*="chartRow"]');
+    const pensativaSongId = await pensativaSong.getAttribute('data-song-id');
+    expect(pensativaSongId).toBeTruthy();
+    const pensativaCharts = page.locator(
+      `div[class*="chartRow"][data-parent-song-id="${pensativaSongId}"]`,
+    );
     await expect(pensativaCharts).toHaveCount(2);
 
     // Capture Visual QA screenshot of Library View
@@ -117,11 +121,11 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     expect(pensativaTitleBox?.width).toBeGreaterThanOrEqual(150);
 
     // Verify library table scrolling on desktop-chromium (1280x800)
-    const listContainer = page.locator('div[class*="listContainer"]');
-    await expect(listContainer).toBeVisible();
+    const tableBody = page.getByTestId('library-table-body');
+    await expect(tableBody).toBeVisible();
 
     if (testInfo.project.name === 'desktop-chromium') {
-      const isScrollable = await listContainer.evaluate((el) => el.scrollHeight > el.clientHeight);
+      const isScrollable = await tableBody.evaluate((el) => el.scrollHeight > el.clientHeight);
       expect(isScrollable).toBe(true);
 
       const lastSong = page.locator('[data-testid="song-row"]', { hasText: "Trane's Blues" });

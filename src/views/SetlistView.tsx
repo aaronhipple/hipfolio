@@ -5,6 +5,7 @@ import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
 import type {
   Chart,
+  PdfFile,
   Setlist,
   SetlistChartItem,
   SetlistItem,
@@ -27,6 +28,8 @@ import {
 } from '../state/appState';
 import { putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
+
+const MAX_VISIBLE_PICKER_CHARTS = 100;
 
 /**
  * Automatically renumbers default `Set N` sections sequentially (1-based)
@@ -114,6 +117,20 @@ export function SetlistView() {
   const activeInstrument = settingsSignal.value.activeInstrument;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
+  const activeBookPdfByBookId = useMemo(() => {
+    const map = new Map<string, PdfFile>();
+    for (const b of books) {
+      const pdf = resolveActiveBookPdf(b.id, pdfFiles, activeInstrument);
+      if (pdf) map.set(b.id, pdf);
+    }
+    for (const p of pdfFiles) {
+      if (p.bookId && !map.has(p.bookId)) {
+        const pdf = resolveActiveBookPdf(p.bookId, pdfFiles, activeInstrument);
+        if (pdf) map.set(p.bookId, pdf);
+      }
+    }
+    return map;
+  }, [books, pdfFiles, activeInstrument]);
 
   if (!setlist) {
     return (
@@ -367,7 +384,7 @@ export function SetlistView() {
     const q = searchQuery.trim().toLowerCase();
     return charts.filter((chart) => {
       if (chart.bookId) {
-        const resolvedBookPdf = resolveActiveBookPdf(chart.bookId, pdfFiles, activeInstrument);
+        const resolvedBookPdf = activeBookPdfByBookId.get(chart.bookId);
         if (isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf)) {
           return false;
         }
@@ -383,12 +400,17 @@ export function SetlistView() {
       const labelMatch = chart.label?.toLowerCase().includes(q);
       return Boolean(titleMatch || aliasMatch || tagMatch || labelMatch);
     });
-  }, [searchQuery, charts, songsMap, pdfFiles, activeInstrument]);
+  }, [searchQuery, charts, songsMap, activeBookPdfByBookId]);
 
   // Partition charts if a project is prioritized
-  const { prioritizedCharts, otherCharts } = useMemo(() => {
+  const { visiblePrioritizedCharts, visibleOtherCharts, hasTruncatedPicker } = useMemo(() => {
+    const isTruncated = filteredCharts.length > MAX_VISIBLE_PICKER_CHARTS;
     if (!prioritizedProjectId) {
-      return { prioritizedCharts: filteredCharts, otherCharts: [] };
+      return {
+        visiblePrioritizedCharts: filteredCharts.slice(0, MAX_VISIBLE_PICKER_CHARTS),
+        visibleOtherCharts: [],
+        hasTruncatedPicker: isTruncated,
+      };
     }
     const prioritized: Chart[] = [];
     const other: Chart[] = [];
@@ -400,7 +422,13 @@ export function SetlistView() {
         other.push(chart);
       }
     }
-    return { prioritizedCharts: prioritized, otherCharts: other };
+    const slicedPrioritized = prioritized.slice(0, MAX_VISIBLE_PICKER_CHARTS);
+    const remainingSlots = Math.max(0, MAX_VISIBLE_PICKER_CHARTS - slicedPrioritized.length);
+    return {
+      visiblePrioritizedCharts: slicedPrioritized,
+      visibleOtherCharts: other.slice(0, remainingSlots),
+      hasTruncatedPicker: isTruncated,
+    };
   }, [filteredCharts, prioritizedProjectId, pdfFiles, books]);
 
   const renderChartCard = (chart: Chart) => {
@@ -617,8 +645,8 @@ export function SetlistView() {
               <p className={styles.emptyList}>No charts found.</p>
             ) : prioritizedProjectId ? (
               <>
-                {prioritizedCharts.map((chart) => renderChartCard(chart))}
-                {otherCharts.length > 0 && (
+                {visiblePrioritizedCharts.map((chart) => renderChartCard(chart))}
+                {visibleOtherCharts.length > 0 && (
                   <>
                     <div
                       className={styles.otherProjectsDivider}
@@ -626,12 +654,17 @@ export function SetlistView() {
                     >
                       Other Projects
                     </div>
-                    {otherCharts.map((chart) => renderChartCard(chart))}
+                    {visibleOtherCharts.map((chart) => renderChartCard(chart))}
                   </>
                 )}
               </>
             ) : (
-              filteredCharts.map((chart) => renderChartCard(chart))
+              visiblePrioritizedCharts.map((chart) => renderChartCard(chart))
+            )}
+            {hasTruncatedPicker && (
+              <div className={styles.pickerTruncatedHint} data-testid="picker-truncated-hint">
+                Showing {MAX_VISIBLE_PICKER_CHARTS} of {filteredCharts.length} — type to filter
+              </div>
             )}
           </div>
         </section>

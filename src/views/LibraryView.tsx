@@ -35,9 +35,52 @@ const PALETTE = [
   '#e879f9',
 ];
 
+const ROW_HEIGHT = 56;
+const OVERSCAN = 10;
+const FALLBACK_VIEWPORT_HEIGHT = 600;
+
 interface SongGroup {
   song: Song;
   charts: Chart[];
+}
+
+type FlatRow =
+  | { kind: 'single'; key: string; group: SongGroup; chart: Chart }
+  | { kind: 'group'; key: string; group: SongGroup; isExpanded: boolean }
+  | { kind: 'subchart'; key: string; group: SongGroup; chart: Chart; idx: number };
+
+function flattenSongGroups(groups: SongGroup[], collapsedIds: Set<string>): FlatRow[] {
+  const rows: FlatRow[] = [];
+  for (const group of groups) {
+    if (group.charts.length === 1) {
+      rows.push({
+        kind: 'single',
+        key: `single:${group.song.id}`,
+        group,
+        chart: group.charts[0],
+      });
+    } else {
+      const isExpanded = !collapsedIds.has(group.song.id);
+      rows.push({
+        kind: 'group',
+        key: `group:${group.song.id}`,
+        group,
+        isExpanded,
+      });
+      if (isExpanded) {
+        group.charts.forEach((chart, idx) => {
+          rows.push({
+            kind: 'subchart',
+            key: `sub:${group.song.id}:${chart.id}`,
+            group,
+            chart,
+            idx,
+          });
+        });
+      }
+    }
+  }
+  return rows;
 }
 
 function scoreSongMetadata(song: Song): number {
@@ -93,6 +136,12 @@ export function LibraryView() {
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(new Set());
+
+  // Virtual windowing state
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevScrollResetKeyRef = useRef<string | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
 
   // Merge Songs modal state
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
@@ -193,6 +242,17 @@ export function LibraryView() {
     }
     return counts;
   }, [visibleLibraryCharts]);
+
+  const projectChartCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of visibleLibraryCharts) {
+      const effectiveIds = getChartEffectiveProjectIds(c, pdfFiles, books);
+      for (const pid of effectiveIds) {
+        counts.set(pid, (counts.get(pid) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [visibleLibraryCharts, pdfFiles, books]);
 
   const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
 
@@ -669,16 +729,70 @@ export function LibraryView() {
     setIsCreatingSetlist(false);
   };
 
-  const renderSongRow = (group: SongGroup) => {
-    const isSingleChart = group.charts.length === 1;
+  const flatRows = useMemo(
+    () => flattenSongGroups(mainGroups, collapsedSongIds),
+    [mainGroups, collapsedSongIds],
+  );
+
+  const otherFlatRows = useMemo(
+    () => flattenSongGroups(otherGroups, collapsedSongIds),
+    [otherGroups, collapsedSongIds],
+  );
+
+  const hasMainTable = totalMainChartCount > 0 || otherGroups.length > 0;
+
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const h = el.clientHeight;
+      setViewportHeight(h > 0 ? h : FALLBACK_VIEWPORT_HEIGHT);
+    };
+    measure();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(el);
+    }
+
+    return () => {
+      observer?.disconnect();
+    };
+  }, [hasMainTable]);
+
+  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${bookSortMode}`;
+  useEffect(() => {
+    if (prevScrollResetKeyRef.current === null) {
+      prevScrollResetKeyRef.current = scrollResetKey;
+      return;
+    }
+    if (prevScrollResetKeyRef.current === scrollResetKey) return;
+    prevScrollResetKeyRef.current = scrollResetKey;
+    setScrollTop(0);
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTop = 0;
+    }
+  }, [scrollResetKey]);
+
+  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const endIndex = Math.min(flatRows.length, startIndex + visibleCount);
+  const totalHeight = flatRows.length * ROW_HEIGHT;
+  const offsetY = startIndex * ROW_HEIGHT;
+  const visibleRows = flatRows.slice(startIndex, endIndex);
+
+  const renderFlatRow = (row: FlatRow) => {
+    const { group } = row;
     const metaText = group.song.composer
       ? `${group.song.composer}${group.song.year ? ` (${group.song.year})` : ''}`
       : group.song.year
         ? `${group.song.year}`
         : '';
 
-    if (isSingleChart) {
-      const chart = group.charts[0];
+    if (row.kind === 'single') {
+      const { chart } = row;
       const bookPageLabel =
         chart.bookPage !== undefined
           ? `p. ${chart.bookPage}`
@@ -693,7 +807,7 @@ export function LibraryView() {
 
       return (
         <div
-          key={group.song.id}
+          key={row.key}
           className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : ''}`}
           data-testid="song-row"
         >
@@ -784,14 +898,18 @@ export function LibraryView() {
       );
     }
 
-    // 2+ charts
-    const isExpanded = !collapsedSongIds.has(group.song.id);
-    const allGroupSelected = group.charts.every((c) => selectedChartIds.has(c.id));
-    const someGroupSelected = group.charts.some((c) => selectedChartIds.has(c.id));
+    if (row.kind === 'group') {
+      const { isExpanded } = row;
+      const allGroupSelected = group.charts.every((c) => selectedChartIds.has(c.id));
+      const someGroupSelected = group.charts.some((c) => selectedChartIds.has(c.id));
 
-    return (
-      <div key={group.song.id} className={styles.multiSongGroup} data-testid="song-row">
-        <div className={`${styles.row} ${styles.parentRow}`}>
+      return (
+        <div
+          key={row.key}
+          className={`${styles.row} ${styles.parentRow}`}
+          data-testid="song-row"
+          data-song-id={group.song.id}
+        >
           <label className={styles.checkboxCell}>
             <input
               type="checkbox"
@@ -856,127 +974,123 @@ export function LibraryView() {
             </button>
           </div>
         </div>
+      );
+    }
 
-        {isExpanded &&
-          group.charts.map((chart, idx) => {
-            const chartSource = getChartSource(chart);
-            const book = chart.bookId ? bookMap.get(chart.bookId) : undefined;
-            const editionTitle =
-              chart.label ||
-              book?.title ||
-              (chartSource && chartSource !== 'Standalone' ? chartSource : undefined) ||
-              (chart.bookPage
-                ? `Page ${chart.bookPage}`
-                : chart.pdfStartPage
-                  ? `Page ${chart.pdfStartPage}`
-                  : `Edition ${idx + 1}`);
-            const transKeys = chart.instrumentTranspositions
-              ? Object.keys(chart.instrumentTranspositions)
-              : [];
-            const detailParts: string[] = [];
-            if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
-            else if (selectedBook && chart.pdfStartPage !== undefined)
-              detailParts.push(`p. ${chart.pdfStartPage}`);
-            if (transKeys.length > 0) detailParts.push(transKeys.join(' / '));
-            const subRowSource =
-              selectedBook || editionTitle === chartSource
-                ? detailParts.join(' · ') || '—'
-                : chartSource;
-            const isSelected = selectedChartIds.has(chart.id);
-            const isMissingInScan = Boolean(
-              selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
-            );
+    // subchart row
+    const { chart, idx } = row;
+    const chartSource = getChartSource(chart);
+    const book = chart.bookId ? bookMap.get(chart.bookId) : undefined;
+    const editionTitle =
+      chart.label ||
+      book?.title ||
+      (chartSource && chartSource !== 'Standalone' ? chartSource : undefined) ||
+      (chart.bookPage
+        ? `Page ${chart.bookPage}`
+        : chart.pdfStartPage
+          ? `Page ${chart.pdfStartPage}`
+          : `Edition ${idx + 1}`);
+    const transKeys = chart.instrumentTranspositions
+      ? Object.keys(chart.instrumentTranspositions)
+      : [];
+    const detailParts: string[] = [];
+    if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
+    else if (selectedBook && chart.pdfStartPage !== undefined)
+      detailParts.push(`p. ${chart.pdfStartPage}`);
+    if (transKeys.length > 0) detailParts.push(transKeys.join(' / '));
+    const subRowSource =
+      selectedBook || editionTitle === chartSource ? detailParts.join(' · ') || '—' : chartSource;
+    const isSelected = selectedChartIds.has(chart.id);
+    const isMissingInScan = Boolean(
+      selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
+    );
 
-            return (
-              <div
-                key={chart.id}
-                className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : ''}`}
+    return (
+      <div
+        key={row.key}
+        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : ''}`}
+        data-parent-song-id={group.song.id}
+      >
+        <label className={styles.checkboxCell}>
+          <input
+            type="checkbox"
+            className={styles.rowCheckbox}
+            checked={isSelected}
+            onChange={() => handleToggleSelectChart(chart.id)}
+            aria-label={`Select edition ${editionTitle}`}
+          />
+        </label>
+        <div className={styles.titleCell}>
+          <span className={styles.subRowIndent} aria-hidden="true">
+            ↳
+          </span>
+          <span className={styles.editionTitleText}>{editionTitle}</span>
+          {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
+        </div>
+        <div className={styles.keyCell}>
+          {chart.key ? (
+            <span className={styles.keyBadge}>{chart.key.display}</span>
+          ) : (
+            <span className={styles.emptyDash}>—</span>
+          )}
+        </div>
+        <div className={styles.pagesCell}>
+          <span className={styles.pagesText}>{chart.pageCount}p</span>
+        </div>
+        <div className={styles.sourceCell}>
+          <span className={styles.sourceText} title={subRowSource}>
+            {subRowSource}
+          </span>
+        </div>
+        <div className={styles.actionCell}>
+          {isMissingInScan && chart.bookPage !== undefined ? (
+            <button
+              type="button"
+              data-testid="restore-missing-page-btn"
+              className={styles.restoreMissingBtn}
+              onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
+              disabled={isSavingOffset}
+              title="Restore page in this PDF scan"
+            >
+              Restore
+            </button>
+          ) : (
+            <>
+              {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
+                <button
+                  type="button"
+                  data-testid="mark-page-missing-btn"
+                  className={styles.markMissingBtn}
+                  onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
+                  disabled={isSavingOffset}
+                  title="Mark page missing in this PDF scan"
+                  aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
+                >
+                  ⊘
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="chart-edit-btn"
+                className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
+                onClick={() => setEditingTarget({ songId: group.song.id, chartId: chart.id })}
+                title="Edit Edition Metadata"
+                aria-label={`Edit metadata for ${editionTitle}`}
               >
-                <label className={styles.checkboxCell}>
-                  <input
-                    type="checkbox"
-                    className={styles.rowCheckbox}
-                    checked={isSelected}
-                    onChange={() => handleToggleSelectChart(chart.id)}
-                    aria-label={`Select edition ${editionTitle}`}
-                  />
-                </label>
-                <div className={styles.titleCell}>
-                  <span className={styles.subRowIndent} aria-hidden="true">
-                    ↳
-                  </span>
-                  <span className={styles.editionTitleText}>{editionTitle}</span>
-                  {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
-                </div>
-                <div className={styles.keyCell}>
-                  {chart.key ? (
-                    <span className={styles.keyBadge}>{chart.key.display}</span>
-                  ) : (
-                    <span className={styles.emptyDash}>—</span>
-                  )}
-                </div>
-                <div className={styles.pagesCell}>
-                  <span className={styles.pagesText}>{chart.pageCount}p</span>
-                </div>
-                <div className={styles.sourceCell}>
-                  <span className={styles.sourceText} title={subRowSource}>
-                    {subRowSource}
-                  </span>
-                </div>
-                <div className={styles.actionCell}>
-                  {isMissingInScan && chart.bookPage !== undefined ? (
-                    <button
-                      type="button"
-                      data-testid="restore-missing-page-btn"
-                      className={styles.restoreMissingBtn}
-                      onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
-                      disabled={isSavingOffset}
-                      title="Restore page in this PDF scan"
-                    >
-                      Restore
-                    </button>
-                  ) : (
-                    <>
-                      {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
-                        <button
-                          type="button"
-                          data-testid="mark-page-missing-btn"
-                          className={styles.markMissingBtn}
-                          onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
-                          disabled={isSavingOffset}
-                          title="Mark page missing in this PDF scan"
-                          aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
-                        >
-                          ⊘
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        data-testid="chart-edit-btn"
-                        className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                        onClick={() =>
-                          setEditingTarget({ songId: group.song.id, chartId: chart.id })
-                        }
-                        title="Edit Edition Metadata"
-                        aria-label={`Edit metadata for ${editionTitle}`}
-                      >
-                        ✎
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="chart-open-btn"
-                        className={`${styles.chartOpenBtn} ${styles.openBtn}`}
-                        onClick={() => openChartInReader(chart.id)}
-                        title="Open in Stage Reader"
-                      >
-                        Open
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                ✎
+              </button>
+              <button
+                type="button"
+                data-testid="chart-open-btn"
+                className={`${styles.chartOpenBtn} ${styles.openBtn}`}
+                onClick={() => openChartInReader(chart.id)}
+                title="Open in Stage Reader"
+              >
+                Open
+              </button>
+            </>
+          )}
+        </div>
       </div>
     );
   };
@@ -1071,9 +1185,7 @@ export function LibraryView() {
               </button>
 
               {projects.map((proj) => {
-                const count = visibleLibraryCharts.filter((c) =>
-                  getChartEffectiveProjectIds(c, pdfFiles, books).includes(proj.id),
-                ).length;
+                const count = projectChartCounts.get(proj.id) ?? 0;
                 return (
                   <button
                     key={proj.id}
@@ -1678,7 +1790,21 @@ export function LibraryView() {
                   <div className={styles.headerSource}>{selectedBook ? 'Book Page' : 'Source'}</div>
                   <div className={styles.headerAction}></div>
                 </div>
-                <div className={styles.tableBody}>{mainGroups.map(renderSongRow)}</div>
+                <div
+                  ref={listScrollRef}
+                  className={styles.tableBody}
+                  data-testid="library-table-body"
+                  onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                >
+                  <div className={styles.virtualSpacer} style={{ height: `${totalHeight}px` }}>
+                    <div
+                      className={styles.virtualSlice}
+                      style={{ transform: `translateY(${offsetY}px)` }}
+                    >
+                      {visibleRows.map(renderFlatRow)}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Secondary Cross-Project Section */}
@@ -1690,8 +1816,8 @@ export function LibraryView() {
                       {otherGroups.reduce((acc, g) => acc + g.charts.length, 0)})
                     </h3>
                   </div>
-                  <div className={styles.tableWrapper}>
-                    <div className={styles.tableBody}>{otherGroups.map(renderSongRow)}</div>
+                  <div className={styles.otherTableWrapper}>
+                    <div className={styles.otherTableBody}>{otherFlatRows.map(renderFlatRow)}</div>
                   </div>
                 </section>
               )}
