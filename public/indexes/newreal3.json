@@ -1,8 +1,8 @@
 {
   "bookId": "book:newreal3",
   "title": "The New Real Book — Volume 3",
-  "indexVersion": 2,
-  "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
+  "indexVersion": 3,
+  "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
   "igbBookCode": "nrealbk3",
   "entries": [
     {
@@ -19,31 +19,30 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Peggy Stern"
+      "composer": "Peggy Stern & Lee Konitz"
     },
     {
       "title": "Ain't That Peculiar",
       "bookPage": 5,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
-      "composer": "Eddie Holland"
+      "composer": "Marvin Gaye"
     },
     {
       "title": "Aja's Theme",
       "bookPage": 10,
-      "pageCount": 3,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Torrie Zito"
+      "composer": "Eddie Daniels"
     },
     {
-      "title": "I Wanted To Say",
-      "bookPage": 10,
-      "pageCount": 3,
+      "title": "Almost Like Being in Love",
+      "bookPage": 12,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Victor Lewis"
+      "tags": []
     },
     {
       "title": "American Gothic",
@@ -54,12 +53,12 @@
       "composer": "Bob Berg"
     },
     {
-      "title": "And It Goes Round And Ro",
+      "title": "And It All Goes Round",
       "bookPage": 15,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Bernard Ighner"
+      "composer": "Jaye P. Morgan"
     },
     {
       "title": "Another Star",
@@ -78,20 +77,12 @@
       "composer": "Alan Broadbent"
     },
     {
-      "title": "Appointment In Ghana",
+      "title": "Appointment in Ghana",
       "bookPage": 21,
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Jackie Mclean"
-    },
-    {
-      "title": "Bessie's Blues",
-      "bookPage": 21,
-      "pageCount": 3,
-      "aliases": [],
-      "tags": [],
-      "composer": "John Coltrane"
+      "composer": "Jackie McLean"
     },
     {
       "title": "Arietas",
@@ -107,7 +98,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Peter De Rose"
+      "composer": "John Coltrane & Johnny Hartman"
     },
     {
       "title": "B-Sting",
@@ -115,15 +106,15 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Brandon Fields"
+      "composer": "Brandon Fields & Billy Childs"
     },
     {
-      "title": "Baby Come To Me",
+      "title": "Baby Come to Me",
       "bookPage": 33,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Rod Temperton"
+      "composer": "Patti Austin"
     },
     {
       "title": "Backstage Sally",
@@ -131,26 +122,26 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Wayne Shorter"
+      "composer": "Art Blakey"
     },
     {
-      "title": "A Ballad For Doll",
+      "title": "A Ballad for Doll",
       "bookPage": 38,
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Jackie Mclean"
+      "composer": "Jackie McLean"
     },
     {
-      "title": "Ballad For Two Musicians",
+      "title": "Ballad for Two Musicians",
       "bookPage": 39,
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Josef Zawinul"
+      "composer": "Trilok Gurtu & Joe Zawinul"
     },
     {
-      "title": "Bird Of Beauty",
+      "title": "Bird of Beauty",
       "bookPage": 43,
       "pageCount": 3,
       "aliases": [],
@@ -170,35 +161,34 @@
       "bookPage": 47,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Richard Rodgers"
+      "tags": []
     },
     {
       "title": "Blue Spirits",
       "bookPage": 49,
-      "pageCount": 3,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Freddie Hubbard"
     },
     {
-      "title": "Mr. P.C.",
-      "bookPage": 52,
-      "pageCount": 2,
-      "aliases": [],
-      "tags": [],
-      "composer": "John Coltrane"
-    },
-    {
       "title": "Blue Tuesday",
       "bookPage": 54,
-      "pageCount": 4,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Jessica Williams"
     },
     {
-      "title": "Brothers Of The Bottom Ro",
+      "title": "Body and Soul",
+      "bookPage": 55,
+      "pageCount": 3,
+      "aliases": [],
+      "tags": [],
+      "composer": "John Coltrane"
+    },
+    {
+      "title": "Brothers of the Bottom Row",
       "bookPage": 58,
       "pageCount": 1,
       "aliases": [],
@@ -211,7 +201,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Curtis Fuller"
+      "composer": "Art Blakey"
     },
     {
       "title": "Bud Powell",
@@ -222,14 +212,6 @@
       "composer": "Chick Corea"
     },
     {
-      "title": "Almost Like Being In Love",
-      "bookPage": 65,
-      "pageCount": 2,
-      "aliases": [],
-      "tags": [],
-      "composer": "Alan Jay Lerner"
-    },
-    {
       "title": "Butterfly",
       "bookPage": 65,
       "pageCount": 2,
@@ -238,12 +220,12 @@
       "composer": "Herbie Hancock"
     },
     {
-      "title": "Can't Stop The Wind",
+      "title": "Can't Stop the Wind",
       "bookPage": 67,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Paul Mccandless"
+      "composer": "Paul McCandless"
     },
     {
       "title": "Caravan",
@@ -262,12 +244,12 @@
       "composer": "Lee Morgan"
     },
     {
-      "title": "Chairs And Children",
+      "title": "Chairs and Children",
       "bookPage": 77,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Vince Mendoza"
+      "composer": "Gary Burton"
     },
     {
       "title": "Chick's Tune",
@@ -298,8 +280,7 @@
       "bookPage": 89,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Bernice Petkere"
+      "tags": []
     },
     {
       "title": "Cool Green",
@@ -307,7 +288,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Kenny Drew"
+      "composer": "Jackie McLean"
     },
     {
       "title": "Creepin'",
@@ -326,7 +307,7 @@
       "composer": "Freddie Hubbard"
     },
     {
-      "title": "Daddy's Girl Cynthia",
+      "title": "Daddy's Girl, Cynthia",
       "bookPage": 95,
       "pageCount": 2,
       "aliases": [],
@@ -334,12 +315,12 @@
       "composer": "Donald Brown"
     },
     {
-      "title": "Dancing In The Street",
+      "title": "Dancing in the Street",
       "bookPage": 97,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "William Stevenson"
+      "composer": "Martha & The Vandellas"
     },
     {
       "title": "Darius Dance",
@@ -355,7 +336,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Billy Strayhorn"
+      "composer": "Duke Ellington"
     },
     {
       "title": "Dexter",
@@ -363,7 +344,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Jerry Bergonzi"
+      "composer": "Joey Calderazzo"
     },
     {
       "title": "Dienda",
@@ -371,7 +352,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Kenny Kirkland"
+      "composer": "Branford Marsalis"
     },
     {
       "title": "Divertamento",
@@ -379,7 +360,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Torrie Zito"
+      "composer": "Eddie Daniels"
     },
     {
       "title": "Dolphin Dance",
@@ -402,16 +383,14 @@
       "bookPage": 110,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Benny Goodman"
+      "tags": []
     },
     {
       "title": "Don't Blame Me",
       "bookPage": 111,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jimmy Mchugh"
+      "tags": []
     },
     {
       "title": "The Double Up",
@@ -427,7 +406,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Lisa Montgomery"
+      "composer": "Vanessa Williams"
     },
     {
       "title": "El Gaucho",
@@ -443,18 +422,17 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Johnny Mandel"
+      "composer": "Bill Evans"
     },
     {
       "title": "Everything I Have Is Yours",
       "bookPage": 118,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Burton Lane"
+      "tags": []
     },
     {
-      "title": "Fall With Me",
+      "title": "Fall with Me",
       "bookPage": 119,
       "pageCount": 3,
       "aliases": [],
@@ -466,8 +444,7 @@
       "bookPage": 122,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "J. Fred Coots"
+      "tags": []
     },
     {
       "title": "Freedomland",
@@ -475,10 +452,10 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Russell Ferrante"
+      "composer": "Yellowjackets"
     },
     {
-      "title": "From Day To Day",
+      "title": "From Day to Day",
       "bookPage": 125,
       "pageCount": 3,
       "aliases": [],
@@ -491,7 +468,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Luiz Bonfa"
+      "composer": "Luis Bonfa"
     },
     {
       "title": "Get Ready",
@@ -499,15 +476,22 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "William Smokey Robin"
+      "composer": "The Temptations"
     },
     {
-      "title": "A Ghost Of A Chance",
+      "title": "A Ghost of a Chance",
       "bookPage": 132,
-      "pageCount": 3,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Grand Central",
+      "bookPage": 133,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Victor Young"
+      "composer": "John Coltrane"
     },
     {
       "title": "Gush",
@@ -531,7 +515,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Eddie Holland"
+      "composer": "Martha & The Vandellas"
     },
     {
       "title": "Herzog",
@@ -547,7 +531,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Isaac Hayes"
+      "composer": "Sam & Dave"
     },
     {
       "title": "How Sweet It Is",
@@ -555,7 +539,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Eddie Holland"
+      "composer": "Marvin Gaye"
     },
     {
       "title": "I Can't Help It",
@@ -566,36 +550,48 @@
       "composer": "Stevie Wonder"
     },
     {
-      "title": "I Fall In Love Too Easily",
+      "title": "I Fall in Love Too Easily",
       "bookPage": 152,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jule Styne"
+      "tags": []
     },
     {
       "title": "I Got It Bad",
       "bookPage": 153,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Duke Ellington"
+      "tags": []
     },
     {
-      "title": "I Hear A Rhapsody",
+      "title": "I Hear a Rhapsody",
       "bookPage": 156,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "George Fragos"
+      "tags": []
     },
     {
-      "title": "I Heard It Through The Gra",
+      "title": "I Heard It Through the Grapevine",
       "bookPage": 157,
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Norman Whitfield"
+      "composer": "Marvin Gaye"
+    },
+    {
+      "title": "I Wanted to Say",
+      "bookPage": 161,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": [],
+      "composer": "Kenny Barron"
+    },
+    {
+      "title": "I'm Getting Sentimental Over You",
+      "bookPage": 162,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "I'm Losing You",
@@ -603,34 +599,32 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Cornelius Grant"
+      "composer": "The Temptations"
     },
     {
-      "title": "I'm Through With Love",
+      "title": "I'm Through with Love",
       "bookPage": 165,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Matt Malneck"
+      "tags": []
     },
     {
-      "title": "If You Could See Me Know",
+      "title": "If You Could See Me Now",
       "bookPage": 167,
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Tadd Dameron"
+      "composer": "Bill Evans"
     },
     {
-      "title": "In A Mellow Tone",
+      "title": "In a Mellow Tone",
       "bookPage": 170,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Duke Ellington"
+      "tags": []
     },
     {
-      "title": "In A Sentimental Mood",
+      "title": "In a Sentimental Mood",
       "bookPage": 171,
       "pageCount": 2,
       "aliases": [],
@@ -646,36 +640,27 @@
       "composer": "Bobby Watson"
     },
     {
-      "title": "In Love With Night",
+      "title": "In Love with Night",
       "bookPage": 176,
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Andy Laverne"
+      "composer": "Andy LaVerne"
     },
     {
       "title": "Inner Urge",
       "bookPage": 177,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Joe Henderson"
-    },
-    {
-      "title": "Grand Central",
-      "bookPage": 178,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "John Coltrane"
     },
     {
       "title": "Invitation",
       "bookPage": 179,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Bronislau Kaper"
+      "tags": []
     },
     {
       "title": "Isoar",
@@ -702,7 +687,7 @@
       "composer": "Tom Harrell"
     },
     {
-      "title": "Jean De Fleur",
+      "title": "Jean de Fleur",
       "bookPage": 189,
       "pageCount": 2,
       "aliases": [],
@@ -715,7 +700,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Thomas Fats Waller"
+      "composer": "Fats Waller"
     },
     {
       "title": "John's Waltz",
@@ -730,8 +715,7 @@
       "bookPage": 193,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Lewis/John Klenner"
+      "tags": []
     },
     {
       "title": "Just Squeeze Me",
@@ -746,19 +730,18 @@
       "bookPage": 196,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jesse Greer"
+      "tags": []
     },
     {
-      "title": "Kahlil The Prophet",
+      "title": "Kahlil the Prophet",
       "bookPage": 197,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Jackie Mclean"
+      "composer": "Jackie McLean"
     },
     {
-      "title": "Knock On Wood",
+      "title": "Knock on Wood",
       "bookPage": 199,
       "pageCount": 3,
       "aliases": [],
@@ -770,8 +753,7 @@
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Peter De Rose"
+      "tags": []
     },
     {
       "title": "Last Nite",
@@ -784,7 +766,7 @@
     {
       "title": "Last Season",
       "bookPage": 207,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Maria Schneider"
@@ -794,8 +776,7 @@
       "bookPage": 212,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "David Raskin"
+      "tags": []
     },
     {
       "title": "Let's Stay Together",
@@ -803,7 +784,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Willie Mitchell"
+      "composer": "Al Green"
     },
     {
       "title": "Litha",
@@ -822,36 +803,60 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "Look At The Birdie",
+      "title": "Look at the Birdie",
       "bookPage": 219,
-      "pageCount": 4,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Wayne Shorter"
+      "composer": "Art Blakey"
+    },
+    {
+      "title": "Love Letter",
+      "bookPage": 222,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": [],
+      "composer": "Eddie Gomez"
     },
     {
       "title": "Love's Haunts",
       "bookPage": 223,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Aydin Esen"
     },
     {
-      "title": "Lullaby In Rhythm",
+      "title": "Lullaby in Rhythm",
       "bookPage": 228,
-      "pageCount": 4,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Cochran/Sterling"
+      "composer": "Benny Goodman"
     },
     {
       "title": "Maiden Voyage",
-      "bookPage": 228,
-      "pageCount": 4,
+      "bookPage": 229,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Herbie Hancock"
+    },
+    {
+      "title": "Mamacita",
+      "bookPage": 231,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Joe Henderson"
+    },
+    {
+      "title": "Man Facing North",
+      "bookPage": 235,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Yellowjackets"
     },
     {
       "title": "Metamorphosis",
@@ -870,36 +875,33 @@
       "composer": "Kenny Kirkland"
     },
     {
-      "title": "Monk On The Run",
+      "title": "Monk on the Run",
       "bookPage": 245,
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Taras Kovayl"
+      "composer": "Othello Molineaux"
     },
     {
-      "title": "Moon And Sand",
+      "title": "Moon and Sand",
       "bookPage": 249,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Alec Wilder"
+      "tags": []
     },
     {
       "title": "Moonglow",
       "bookPage": 252,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Will Hudson"
+      "tags": []
     },
     {
       "title": "Moonlight Serenade",
       "bookPage": 254,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Glen Miller"
+      "tags": []
     },
     {
       "title": "My Girl",
@@ -907,7 +909,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "William Smokey Robin"
+      "composer": "The Temptations"
     },
     {
       "title": "Never Said (Chan's Song)",
@@ -915,7 +917,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Herbie Hancock"
+      "composer": "Herbie Hancock & Diane Reeves"
     },
     {
       "title": "New Boots",
@@ -939,15 +941,15 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Abel Pabon"
+      "composer": "Othello Molineaux"
     },
     {
-      "title": "Nowhere To Run",
+      "title": "Nowhere to Run",
       "bookPage": 267,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Eddie Holland"
+      "composer": "Martha & The Vandellas"
     },
     {
       "title": "Off Flow",
@@ -958,17 +960,16 @@
       "composer": "Dave Liebman"
     },
     {
-      "title": "Green Dolphin St.",
+      "title": "On Green Dolphin Street",
       "bookPage": 273,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Bronislau Kaper"
+      "tags": []
     },
     {
       "title": "One Bird, One Stone",
       "bookPage": 275,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Don Grolnick"
@@ -987,10 +988,10 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "William Smokey Robin"
+      "composer": "Smokey Robinson"
     },
     {
-      "title": "Opus De Funk",
+      "title": "Opus de Funk",
       "bookPage": 283,
       "pageCount": 2,
       "aliases": [],
@@ -998,20 +999,19 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "Out A Day",
+      "title": "Out a Day",
       "bookPage": 285,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Franck Amsellem"
+      "composer": "Franck Amsallem"
     },
     {
-      "title": "Over The Rainbow",
+      "title": "Over the Rainbow",
       "bookPage": 287,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
       "title": "Part-Time Lover",
@@ -1030,7 +1030,7 @@
       "composer": "Richie Beirach"
     },
     {
-      "title": "Prelude To A Kiss",
+      "title": "Prelude to a Kiss",
       "bookPage": 294,
       "pageCount": 1,
       "aliases": [],
@@ -1043,7 +1043,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Chick Corea"
+      "composer": "Bob Berg"
     },
     {
       "title": "Punjab",
@@ -1072,10 +1072,10 @@
     {
       "title": "Rainland",
       "bookPage": 303,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Paul Mccandless"
+      "composer": "Paul McCandless"
     },
     {
       "title": "Reach Out, I'll Be There",
@@ -1083,7 +1083,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Brian Holland"
+      "composer": "The Four Tops"
     },
     {
       "title": "Real Life",
@@ -1091,7 +1091,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Jim Mcneely"
+      "composer": "Phil Woods"
     },
     {
       "title": "Red's Blues",
@@ -1104,10 +1104,26 @@
     {
       "title": "Relentless",
       "bookPage": 315,
-      "pageCount": 4,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Bob Mintzer"
+    },
+    {
+      "title": "Respect",
+      "bookPage": 317,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Aretha Franklin"
+    },
+    {
+      "title": "Revelation",
+      "bookPage": 319,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": [],
+      "composer": "Yellowjackets"
     },
     {
       "title": "Riddles",
@@ -1130,8 +1146,7 @@
       "bookPage": 327,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Heinz Roemheld"
+      "tags": []
     },
     {
       "title": "Sail Away",
@@ -1146,24 +1161,21 @@
       "bookPage": 332,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jimmy Van Heusen"
+      "tags": []
     },
     {
       "title": "Serenata",
       "bookPage": 333,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Leroy Anderson"
+      "tags": []
     },
     {
-      "title": "The Shadow Of Your Smile",
+      "title": "The Shadow of Your Smile",
       "bookPage": 336,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Johnny Mandel"
+      "tags": []
     },
     {
       "title": "Short Story",
@@ -1195,18 +1207,17 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Unknown Crombie"
+      "composer": "Miles Davis"
     },
     {
       "title": "Solitude",
       "bookPage": 346,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Duke Ellington"
+      "tags": []
     },
     {
-      "title": "Speak Like A Child",
+      "title": "Speak Like a Child",
       "bookPage": 347,
       "pageCount": 2,
       "aliases": [],
@@ -1219,31 +1230,28 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Richard Rodgers"
+      "composer": "Bill Evans"
     },
     {
-      "title": "Stairway To The Stars",
+      "title": "Stairway to the Stars",
       "bookPage": 350,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Matt Malneck"
+      "tags": []
     },
     {
       "title": "Star Eyes",
       "bookPage": 351,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Don Raye/Gene Depaul"
+      "tags": []
     },
     {
-      "title": "Stars Fell On Alabama",
+      "title": "Stars Fell on Alabama",
       "bookPage": 354,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Frank Perkins"
+      "tags": []
     },
     {
       "title": "Steepian Faith",
@@ -1262,28 +1270,26 @@
       "composer": "Joe Henderson"
     },
     {
-      "title": "Stompin' At The Savoy",
+      "title": "Stompin' at the Savoy",
       "bookPage": 359,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Edgar Sampson"
+      "tags": []
     },
     {
-      "title": "Street Of Dreams",
+      "title": "Street of Dreams",
       "bookPage": 360,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Victor Young"
+      "tags": []
     },
     {
       "title": "Sub Aqua",
       "bookPage": 361,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
-      "composer": "Scott Henderson"
+      "composer": "Scott Henderson & Tribal Tech"
     },
     {
       "title": "Sugar",
@@ -1299,15 +1305,14 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Bernard Ighner"
+      "composer": "Freddie Hubbard"
     },
     {
-      "title": "Sweet Loraine",
+      "title": "Sweet Lorraine",
       "bookPage": 369,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Cliff Burwell"
+      "tags": []
     },
     {
       "title": "Sweet Love",
@@ -1318,60 +1323,56 @@
       "composer": "Anita Baker"
     },
     {
-      "title": "Taking A Chance On Love",
+      "title": "Taking a Chance on Love",
       "bookPage": 373,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Vernon Duke"
+      "tags": []
     },
     {
       "title": "That Girl",
       "bookPage": 375,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Stevie Wonder"
     },
     {
-      "title": "I'm Getting Sentimental Over You",
+      "title": "That Old Feeling (Standard Version)",
       "bookPage": 380,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "George Bassman"
+      "tags": []
     },
     {
-      "title": "That Old Feeling",
-      "bookPage": 380,
-      "pageCount": 1,
+      "title": "That Old Feeling (Art Blakey)",
+      "bookPage": 381,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Art Blakey"
     },
     {
-      "title": "That Old Feeling (Standard)",
-      "bookPage": 381,
+      "title": "There's a Lull in My Life",
+      "bookPage": 383,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Les Brown"
+      "tags": []
     },
     {
-      "title": "There's A Lull In My Life",
-      "bookPage": 383,
-      "pageCount": 3,
+      "title": "34 Skidoo",
+      "bookPage": 385,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Mack Gordon"
+      "composer": "Bill Evans"
     },
     {
       "title": "This Is New",
       "bookPage": 386,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Kurt Weill"
+      "tags": []
     },
     {
       "title": "Tiny Capers",
@@ -1387,12 +1388,12 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Allan Holdsworth"
+      "composer": "Alan Holdsworth"
     },
     {
       "title": "Too High",
       "bookPage": 393,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Stevie Wonder"
@@ -1406,12 +1407,12 @@
       "composer": "Wayne Shorter"
     },
     {
-      "title": "The Tracks Of My Tears",
+      "title": "The Tracks of My Tears",
       "bookPage": 399,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "William Smokey Robin"
+      "composer": "Smokey Robinson"
     },
     {
       "title": "Tuzz's Shadow",
@@ -1419,10 +1420,10 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Richard Tuttobene"
+      "composer": "Warren Bernhardt"
     },
     {
-      "title": "Used To Be A Chacha",
+      "title": "(Used to Be a) Cha-Cha",
       "bookPage": 403,
       "pageCount": 3,
       "aliases": [],
@@ -1430,12 +1431,12 @@
       "composer": "Jaco Pastorius"
     },
     {
-      "title": "Walk Of The Negress",
+      "title": "Walk of the Negress",
       "bookPage": 406,
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Robert Hurst"
+      "composer": "Bob Hurst"
     },
     {
       "title": "Warm Valley",
@@ -1454,12 +1455,11 @@
       "composer": "Charlie Parker"
     },
     {
-      "title": "What Are You Doing The R",
+      "title": "What Are You Doing the Rest of Your Life",
       "bookPage": 409,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Michel Legrande"
+      "tags": []
     },
     {
       "title": "What's Going On?",
@@ -1470,20 +1470,19 @@
       "composer": "Marvin Gaye"
     },
     {
-      "title": "What's Love Got To Do Wi",
+      "title": "What's Love Got to Do with It",
       "bookPage": 413,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Graham Lyle"
+      "composer": "Tina Turner"
     },
     {
-      "title": "When I Look In Your Eyes",
+      "title": "When I Look in Your Eyes",
       "bookPage": 415,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Leslie Bricusse"
+      "tags": []
     },
     {
       "title": "When Lights Are Low",
@@ -1491,15 +1490,14 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Bennie Carter"
+      "composer": "Miles Davis"
     },
     {
-      "title": "Where Are You",
+      "title": "Where Are You?",
       "bookPage": 419,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jimmy Mchugh"
+      "tags": []
     },
     {
       "title": "You Are So Beautiful",
@@ -1510,28 +1508,26 @@
       "composer": "Billy Preston"
     },
     {
-      "title": "You Must Believe In Spring",
+      "title": "You Must Believe in Spring",
       "bookPage": 421,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Michel Legrande"
+      "composer": "Bill Evans"
     },
     {
-      "title": "You Stepped Out Of A Dream",
+      "title": "You Stepped Out of a Dream",
       "bookPage": 423,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Nacio Herb Brown"
+      "tags": []
     },
     {
       "title": "You've Changed",
       "bookPage": 424,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Carl Fisher"
+      "tags": []
     }
   ]
 }

@@ -94,18 +94,18 @@
       "bookId": "book:newreal2",
       "title": "The New Real Book — Volume 2",
       "filename": "newreal2.json",
-      "indexVersion": 1,
-      "description": "Sher Music The New Real Book Vol. 2 — jazz, Latin, and contemporary standards (CC0 index data)",
-      "entryCount": 213,
+      "indexVersion": 2,
+      "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
+      "entryCount": 218,
       "igbBookCode": "nrealbk2"
     },
     {
       "bookId": "book:newreal3",
       "title": "The New Real Book — Volume 3",
       "filename": "newreal3.json",
-      "indexVersion": 2,
-      "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
-      "entryCount": 191,
+      "indexVersion": 3,
+      "description": "Sher Music The New Real Book Vol. 3 — 196 songs verified against printed TOC",
+      "entryCount": 196,
       "igbBookCode": "nrealbk3"
     },
     {

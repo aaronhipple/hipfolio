@@ -1,8 +1,8 @@
 {
   "bookId": "book:newreal2",
   "title": "The New Real Book — Volume 2",
-  "indexVersion": 1,
-  "description": "Sher Music The New Real Book Vol. 2 — jazz, Latin, and contemporary standards (CC0 index data)",
+  "indexVersion": 2,
+  "description": "Sher Music The New Real Book Vol. 2 — 218 songs verified against printed TOC",
   "igbBookCode": "nrealbk2",
   "entries": [
     {
@@ -14,7 +14,7 @@
       "composer": "Joe Henderson"
     },
     {
-      "title": "After The Rain",
+      "title": "After the Rain",
       "bookPage": 3,
       "pageCount": 2,
       "aliases": [],
@@ -26,16 +26,14 @@
       "bookPage": 5,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Creamer/Layton"
+      "tags": []
     },
     {
       "title": "Ain't Misbehavin'",
       "bookPage": 6,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Thomas Fats Waller"
+      "tags": []
     },
     {
       "title": "Along Came Betty",
@@ -46,12 +44,12 @@
       "composer": "Benny Golson"
     },
     {
-      "title": "Asa (The Zoo Blues)",
+      "title": "Asa",
       "bookPage": 9,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Djavan"
+      "composer": "Manhattan Transfer / Djavan"
     },
     {
       "title": "Avance",
@@ -59,15 +57,14 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Russell Ferrante"
+      "composer": "The Yellowjackets"
     },
     {
-      "title": "Baby, It's Cold Outside",
+      "title": "Baby It's Cold Outside",
       "bookPage": 13,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Frank Loesser"
+      "tags": []
     },
     {
       "title": "Baja Bajo",
@@ -75,7 +72,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "John Pattitucci"
+      "composer": "John Patitucci"
     },
     {
       "title": "Bass Blues",
@@ -86,31 +83,37 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "Beauty And The Beast",
+      "title": "Beauty and the Beast",
       "bookPage": 20,
-      "pageCount": 2,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Wayne Shorter"
     },
     {
-      "title": "Black And Blue",
-      "bookPage": 22,
+      "title": "Bessie's Blues",
+      "bookPage": 21,
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Thomas Fats' Waller"
+      "composer": "John Coltrane"
+    },
+    {
+      "title": "Black and Blue",
+      "bookPage": 22,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "Black Coffee",
       "bookPage": 23,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Paul Francis Webster"
+      "tags": []
     },
     {
-      "title": "Blues For Alice",
+      "title": "Blues for Alice",
       "bookPage": 26,
       "pageCount": 1,
       "aliases": [],
@@ -118,7 +121,7 @@
       "composer": "Charlie Parker"
     },
     {
-      "title": "Blues For Yna Yna",
+      "title": "Blues for Yna Yna",
       "bookPage": 27,
       "pageCount": 2,
       "aliases": [],
@@ -126,39 +129,37 @@
       "composer": "Gerald Wilson"
     },
     {
-      "title": "Body And Soul (Trane)",
+      "title": "Body and Soul",
       "bookPage": 29,
-      "pageCount": 4,
+      "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Johnny Green"
+      "tags": []
     },
     {
       "title": "Bolivia",
-      "bookPage": 34,
+      "bookPage": 31,
       "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Cedar Walton"
     },
     {
-      "title": "Bye Bye Blackbird",
-      "bookPage": 34,
-      "pageCount": 3,
-      "aliases": [],
-      "tags": [],
-      "composer": "Ray Henderson"
-    },
-    {
       "title": "The Boy Next Door",
       "bookPage": 34,
-      "pageCount": 3,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Hugh Martin/Blane"
+      "tags": []
     },
     {
-      "title": "Caf'",
+      "title": "Bye Bye Blackbird",
+      "bookPage": 35,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": [],
+      "composer": "Miles Davis"
+    },
+    {
+      "title": "Cafe",
       "bookPage": 37,
       "pageCount": 2,
       "aliases": [],
@@ -171,15 +172,14 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Djavan Djavan"
+      "composer": "Manhattan Transfer / Djavan"
     },
     {
       "title": "Casa Forte",
       "bookPage": 41,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Edu Lobo"
+      "tags": []
     },
     {
       "title": "Central Park West",
@@ -200,10 +200,17 @@
     {
       "title": "Cherokee",
       "bookPage": 47,
-      "pageCount": 2,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Child Is Born",
+      "bookPage": 48,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Ray Noble"
+      "composer": "Thad Jones"
     },
     {
       "title": "Choices",
@@ -243,15 +250,14 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Thelonious Monk"
+      "composer": "Ray Obiedo"
     },
     {
-      "title": "Day By Day",
+      "title": "Day by Day",
       "bookPage": 60,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Sammy Cahn"
+      "tags": []
     },
     {
       "title": "Dear Lord",
@@ -283,7 +289,7 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Bill Evans"
+      "composer": "Bill Evans / Billie Holiday"
     },
     {
       "title": "Devil May Care",
@@ -299,7 +305,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "John Lewis"
+      "composer": "Modern Jazz Quartet"
     },
     {
       "title": "Doce Presenca",
@@ -310,7 +316,7 @@
       "composer": "Ivan Lins"
     },
     {
-      "title": "Dogs In The Wine Shop",
+      "title": "Dogs in the Wine Shop",
       "bookPage": 75,
       "pageCount": 2,
       "aliases": [],
@@ -318,7 +324,7 @@
       "composer": "Michael Brecker"
     },
     {
-      "title": "Don't Forget The Poet",
+      "title": "Don't Forget the Poet",
       "bookPage": 77,
       "pageCount": 2,
       "aliases": [],
@@ -350,9 +356,9 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "Esher Sketch",
+      "title": "Escher Sketch",
       "bookPage": 88,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Michael Brecker"
@@ -360,10 +366,17 @@
     {
       "title": "Eternal Child",
       "bookPage": 95,
-      "pageCount": 4,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Chick Corea"
+    },
+    {
+      "title": "Exactly Like You",
+      "bookPage": 98,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "Expression",
@@ -384,15 +397,15 @@
     {
       "title": "Filthy McNasty",
       "bookPage": 101,
-      "pageCount": 3,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Horace Silver"
     },
     {
       "title": "Five Hundred Miles High",
-      "bookPage": 104,
-      "pageCount": 1,
+      "bookPage": 103,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Chick Corea"
@@ -400,23 +413,21 @@
     {
       "title": "Flamingo",
       "bookPage": 105,
-      "pageCount": 3,
-      "aliases": [],
-      "tags": [],
-      "composer": "Ted Grouya"
-    },
-    {
-      "title": "Fly Me To The Moon",
-      "bookPage": 108,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Bart Howard"
+      "tags": []
+    },
+    {
+      "title": "Fly Me to the Moon",
+      "bookPage": 106,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "Forever",
-      "bookPage": 109,
-      "pageCount": 1,
+      "bookPage": 107,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Eddie Gomez"
@@ -424,23 +435,23 @@
     {
       "title": "Freedom Jazz Dance",
       "bookPage": 110,
-      "pageCount": 2,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Eddie Harris"
     },
     {
-      "title": "Friday Night At The Cadilla",
-      "bookPage": 112,
-      "pageCount": 1,
+      "title": "Friday Night at the Cadillac Club",
+      "bookPage": 111,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Bob Berg"
     },
     {
       "title": "Friends",
-      "bookPage": 113,
-      "pageCount": 2,
+      "bookPage": 114,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Chick Corea"
@@ -451,7 +462,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Russell Ferrante"
+      "composer": "The Yellowjackets"
     },
     {
       "title": "Gertrude's Bounce",
@@ -466,8 +477,7 @@
       "bookPage": 119,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
       "title": "Giant Steps",
@@ -478,17 +488,17 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "Got A Match?",
+      "title": "Got a Match",
       "bookPage": 122,
-      "pageCount": 4,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Chick Corea"
     },
     {
       "title": "Gregory Is Here",
-      "bookPage": 126,
-      "pageCount": 1,
+      "bookPage": 123,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Horace Silver"
@@ -499,34 +509,32 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "John Pattitucci"
+      "composer": "John Patitucci"
     },
     {
       "title": "Harlem Nocturne",
       "bookPage": 127,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Earle Hagen"
+      "tags": []
     },
     {
       "title": "Hi-Fly",
       "bookPage": 129,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
-      "composer": "Randy Weston"
+      "composer": "Cannonball Adderley"
     },
     {
       "title": "Honeysuckle Rose",
       "bookPage": 134,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Thomas (Fats) Waller"
+      "tags": []
     },
     {
-      "title": "Horace-Scope",
+      "title": "Horacescope",
       "bookPage": 135,
       "pageCount": 2,
       "aliases": [],
@@ -534,68 +542,55 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "I Believe In You",
+      "title": "I Believe in You",
       "bookPage": 137,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Frank Loesser"
+      "tags": []
     },
     {
       "title": "I Hadn't Anyone Till You",
       "bookPage": 140,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Ray Noble"
+      "tags": []
     },
     {
       "title": "I Thought About You",
       "bookPage": 141,
-      "pageCount": 1,
+      "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Jimmy Van Heusen"
+      "composer": "Bob Berg"
     },
     {
-      "title": "Exercise #3",
-      "bookPage": 142,
-      "pageCount": 3,
-      "aliases": [],
-      "tags": [],
-      "composer": "Pat Metheny"
-    },
-    {
-      "title": "I'll Be Around",
+      "title": "I'll Be Around (Chaka Khan)",
       "bookPage": 145,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Alec Wilder"
+      "composer": "Chaka Khan"
     },
     {
-      "title": "I'll Be Around",
+      "title": "I'll Be Around (Standard Version)",
       "bookPage": 147,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Alec Wilder"
+      "tags": []
     },
     {
       "title": "I'll Get By",
       "bookPage": 148,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Fred E. Ahlert"
+      "tags": []
     },
     {
       "title": "Ill Wind",
       "bookPage": 150,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
       "title": "Illuminados",
@@ -610,8 +605,7 @@
       "bookPage": 153,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jimmy Dorsey"
+      "tags": []
     },
     {
       "title": "Impressions",
@@ -622,12 +616,11 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "In The Wee Small Hours Of",
+      "title": "In the Wee Small Hours of the Morning",
       "bookPage": 156,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "David Mann"
+      "tags": []
     },
     {
       "title": "In Your Own Sweet Way",
@@ -635,7 +628,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Dave Brubeck"
+      "composer": "Miles Davis / Dave Brubeck"
     },
     {
       "title": "Isfahan",
@@ -646,7 +639,7 @@
       "composer": "Duke Ellington"
     },
     {
-      "title": "It Don't Mean A Thing",
+      "title": "It Don't Mean a Thing (If It Ain't Got That Swing)",
       "bookPage": 161,
       "pageCount": 1,
       "aliases": [],
@@ -654,20 +647,18 @@
       "composer": "Duke Ellington"
     },
     {
-      "title": "It's Only A Paper Moon",
-      "bookPage": 161,
+      "title": "It's Only a Paper Moon",
+      "bookPage": 162,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
-      "title": "It's The Talk Of The Town",
-      "bookPage": 162,
-      "pageCount": 3,
+      "title": "It's the Talk of the Town",
+      "bookPage": 163,
+      "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Jerry Livingston"
+      "tags": []
     },
     {
       "title": "It's You",
@@ -675,31 +666,28 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "David Sanborne"
+      "composer": "Dave Sanborn"
     },
     {
-      "title": "I've Got The World On A String",
+      "title": "I've Got the World on a String",
       "bookPage": 168,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
       "title": "I've Got Your Number",
       "bookPage": 169,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Cy Coleman"
-    },
-    {
-      "title": "I've Never Been In Love Be",
-      "bookPage": 170,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Frank Loesser"
+      "tags": []
+    },
+    {
+      "title": "I've Never Been in Love Before",
+      "bookPage": 172,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "Jacob's Ladder",
@@ -715,7 +703,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Duke Jordan"
+      "composer": "Clifford Brown"
     },
     {
       "title": "Juntos",
@@ -734,15 +722,14 @@
       "composer": "Benny Golson"
     },
     {
-      "title": "Let's Fall In Love",
+      "title": "Let's Fall in Love",
       "bookPage": 180,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harold Arlen"
+      "tags": []
     },
     {
-      "title": "Like A Lover (O Cantador)",
+      "title": "Like a Lover (O Cantador)",
       "bookPage": 181,
       "pageCount": 2,
       "aliases": [],
@@ -752,15 +739,15 @@
     {
       "title": "Like Father, Like Son",
       "bookPage": 183,
-      "pageCount": 4,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Billy Childs"
     },
     {
       "title": "Like Sonny",
-      "bookPage": 188,
-      "pageCount": 1,
+      "bookPage": 185,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "John Coltrane"
@@ -771,23 +758,23 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "David Sanborn"
+      "composer": "Dave Sanborn"
     },
     {
       "title": "Little Wind",
-      "bookPage": 188,
-      "pageCount": 1,
+      "bookPage": 189,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Geri Allen"
     },
     {
-      "title": "The Goodbye Look",
-      "bookPage": 189,
-      "pageCount": 4,
+      "title": "Loose Ends",
+      "bookPage": 191,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Donald Fagen"
+      "composer": "Mike Stern"
     },
     {
       "title": "Loxodrome",
@@ -795,63 +782,51 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Eddie Gomez"
+      "composer": "Steps Ahead"
     },
     {
-      "title": "Lullaby Of The Leaves",
+      "title": "Lullaby of the Leaves",
       "bookPage": 195,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Bernice Petkere"
-    },
-    {
-      "title": "Tunnel Vision",
-      "bookPage": 195,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Scott Henderson"
+      "tags": []
     },
     {
       "title": "Mahjong",
       "bookPage": 196,
-      "pageCount": 3,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Wayne Shorter"
     },
     {
-      "title": "I'm Afraid The Masquerade",
-      "bookPage": 199,
+      "title": "Manha de Carneval",
+      "bookPage": 197,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Allie Wrubel"
+      "composer": "Luis Bonfa"
     },
     {
-      "title": "Manha De Carneval",
+      "title": "The Masquerade Is Over",
       "bookPage": 199,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Luiz Bonfa"
+      "tags": []
     },
     {
-      "title": "Mean To Me",
+      "title": "Mean to Me",
       "bookPage": 201,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Turk/Fred E. Ahlert}"
+      "tags": []
     },
     {
-      "title": "Memories Of You",
+      "title": "Memories of You",
       "bookPage": 202,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Eubie Blake"
+      "tags": []
     },
     {
       "title": "Midland",
@@ -875,7 +850,7 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Joe Henderson"
+      "composer": "Joe Henderson / Horace Silver"
     },
     {
       "title": "Moment's Notice",
@@ -888,14 +863,14 @@
     {
       "title": "Mood Indigo",
       "bookPage": 214,
-      "pageCount": 4,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Duke Ellington"
     },
     {
       "title": "Moonrays",
-      "bookPage": 214,
+      "bookPage": 215,
       "pageCount": 4,
       "aliases": [],
       "tags": [],
@@ -904,7 +879,7 @@
     {
       "title": "Moontide",
       "bookPage": 219,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Randy Brecker"
@@ -915,23 +890,38 @@
       "pageCount": 4,
       "aliases": [],
       "tags": [],
-      "composer": "Jack Segal"
+      "composer": "Al Jarreau"
     },
     {
       "title": "Morning Sprite",
       "bookPage": 229,
-      "pageCount": 4,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Chick Corea"
+    },
+    {
+      "title": "Mozambique",
+      "bookPage": 231,
+      "pageCount": 3,
+      "aliases": [],
+      "tags": [],
+      "composer": "SACBE"
+    },
+    {
+      "title": "Mr. P.C.",
+      "bookPage": 234,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": [],
+      "composer": "John Coltrane"
     },
     {
       "title": "My Ship",
       "bookPage": 235,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Kurt Weill"
+      "tags": []
     },
     {
       "title": "Naima",
@@ -950,7 +940,7 @@
       "composer": "Dave Liebman"
     },
     {
-      "title": "Natives Are Restless Tonight",
+      "title": "The Natives Are Restless Tonight",
       "bookPage": 241,
       "pageCount": 3,
       "aliases": [],
@@ -966,9 +956,9 @@
       "composer": "Richie Beirach"
     },
     {
-      "title": "The Necessary Blond",
+      "title": "The Necessary Blonde",
       "bookPage": 245,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Scott Henderson"
@@ -986,32 +976,30 @@
       "bookPage": 253,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Frank Loesser"
+      "tags": []
     },
     {
       "title": "Nica's Dream",
       "bookPage": 255,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Horace Silver"
     },
     {
       "title": "Night Dreamer",
-      "bookPage": 255,
-      "pageCount": 4,
+      "bookPage": 260,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Wayne Shorter"
     },
     {
-      "title": "Nightingale Sang In Berkeley Square",
+      "title": "A Nightingale Sang in Berkeley Square",
       "bookPage": 261,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Sherwin Manning"
+      "tags": []
     },
     {
       "title": "Nightmood (Lembra)",
@@ -1019,7 +1007,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Ivan Lins"
+      "composer": "Ivan Lins / Mark Murphy"
     },
     {
       "title": "Nutville",
@@ -1030,15 +1018,15 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "Ode To The Do-Dah Day",
+      "title": "Ode to the Doo Da Day",
       "bookPage": 269,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
-      "composer": "Jim Beard"
+      "composer": "Michael Brecker"
     },
     {
-      "title": "Ole'",
+      "title": "Ole",
       "bookPage": 275,
       "pageCount": 2,
       "aliases": [],
@@ -1046,20 +1034,18 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "On The Sunny Side Of The",
+      "title": "On the Sunny Side of the Street",
       "bookPage": 277,
-      "pageCount": 3,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Jimmy Mchugh"
+      "tags": []
     },
     {
-      "title": "Once In A While",
-      "bookPage": 277,
-      "pageCount": 3,
+      "title": "Once in a While",
+      "bookPage": 278,
+      "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Michael Edwards"
+      "tags": []
     },
     {
       "title": "Peace",
@@ -1072,7 +1058,7 @@
     {
       "title": "Peep",
       "bookPage": 281,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Michael Brecker"
@@ -1080,15 +1066,14 @@
     {
       "title": "Perdido",
       "bookPage": 287,
-      "pageCount": 2,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Juan Tizol"
+      "tags": []
     },
     {
-      "title": "Perils Scope",
-      "bookPage": 287,
-      "pageCount": 2,
+      "title": "Peri's Scope",
+      "bookPage": 288,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Bill Evans"
@@ -1120,7 +1105,7 @@
     {
       "title": "Quiet Girl",
       "bookPage": 295,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Billy Childs"
@@ -1131,23 +1116,30 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Ralph Carmichael"
+      "composer": "Take 6"
     },
     {
       "title": "Rain Waltz",
       "bookPage": 303,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Fred Hersch"
+    },
+    {
+      "title": "Remember Hymn",
+      "bookPage": 308,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": [],
+      "composer": "John Abercrombie"
     },
     {
       "title": "Rockin' Chair",
       "bookPage": 309,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Hoagy Carmichael"
+      "tags": []
     },
     {
       "title": "Rosetta",
@@ -1155,15 +1147,15 @@
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Earl Hines"
+      "composer": "Earl \"Fatha\" Hines"
     },
     {
-      "title": "Sailing At Night",
+      "title": "Sailing at Night",
       "bookPage": 311,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Dave Grusin"
+      "composer": "Don Grusin"
     },
     {
       "title": "Sea Journey",
@@ -1184,15 +1176,14 @@
     {
       "title": "September Song",
       "bookPage": 318,
-      "pageCount": 3,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Kurt Weill"
+      "tags": []
     },
     {
-      "title": "Seven Steps To Heaven",
-      "bookPage": 318,
-      "pageCount": 3,
+      "title": "Seven Steps to Heaven",
+      "bookPage": 319,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "Miles Davis"
@@ -1200,13 +1191,13 @@
     {
       "title": "Silver's Serenade",
       "bookPage": 321,
-      "pageCount": 4,
+      "pageCount": 5,
       "aliases": [],
       "tags": [],
       "composer": "Horace Silver"
     },
     {
-      "title": "Sing Me Softly Of The Blue",
+      "title": "Sing Me Softly of the Blues",
       "bookPage": 326,
       "pageCount": 1,
       "aliases": [],
@@ -1238,15 +1229,15 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "Someone To Light Up My",
+      "title": "Someone to Light Up My Life",
       "bookPage": 333,
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "LAntonio Carlos Jobim"
+      "composer": "Antonio Carlos Jobim"
     },
     {
-      "title": "Song For My Father",
+      "title": "Song for My Father",
       "bookPage": 335,
       "pageCount": 2,
       "aliases": [],
@@ -1270,12 +1261,11 @@
       "composer": "Chick Corea"
     },
     {
-      "title": "Spring Can Really Hang Yo",
+      "title": "Spring Can Really Hang You Up the Most",
       "bookPage": 341,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Fran Landesman / Tomm"
+      "tags": []
     },
     {
       "title": "Stablemates",
@@ -1296,26 +1286,17 @@
     {
       "title": "Stardust",
       "bookPage": 345,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Hoagy Carmichael"
+      "tags": []
     },
     {
-      "title": "A Child Is Born",
-      "bookPage": 346,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": [],
-      "composer": "Thad Jones"
-    },
-    {
-      "title": "The Stargazer",
+      "title": "Stargazer",
       "bookPage": 347,
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "Armen Donellian"
+      "composer": "Armen Donelian"
     },
     {
       "title": "Still",
@@ -1342,7 +1323,7 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "Summer In Central Park",
+      "title": "Summer in Central Park",
       "bookPage": 357,
       "pageCount": 3,
       "aliases": [],
@@ -1350,12 +1331,11 @@
       "composer": "Horace Silver"
     },
     {
-      "title": "Sweet And Lovely",
+      "title": "Sweet and Lovely",
       "bookPage": 360,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Gus Arnheim"
+      "tags": []
     },
     {
       "title": "T.B.C. (Terminal Baggage Claim)",
@@ -1363,36 +1343,33 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "CChick Corea"
+      "composer": "Chick Corea"
     },
     {
       "title": "That's All",
       "bookPage": 363,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Alan Brandt"
+      "tags": []
     },
     {
       "title": "Them There Eyes",
       "bookPage": 365,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Maceo Pinkard"
+      "tags": []
     },
     {
       "title": "There Is No Greater Love",
       "bookPage": 366,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Isham Jones"
+      "tags": []
     },
     {
       "title": "Three Hearts Dancing",
       "bookPage": 367,
-      "pageCount": 4,
+      "pageCount": 6,
       "aliases": [],
       "tags": [],
       "composer": "Steve Erquiaga"
@@ -1402,16 +1379,14 @@
       "bookPage": 373,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harry Ruby"
+      "tags": []
     },
     {
-      "title": "Till There Was You",
+      "title": "'Til There Was You",
       "bookPage": 374,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Meridith Wilson"
+      "tags": []
     },
     {
       "title": "Time Marches On",
@@ -1440,18 +1415,17 @@
     {
       "title": "Togetherness",
       "bookPage": 383,
-      "pageCount": 4,
+      "pageCount": 3,
       "aliases": [],
       "tags": [],
       "composer": "Jimmy Heath"
     },
     {
       "title": "Tristeza",
-      "bookPage": 383,
-      "pageCount": 4,
+      "bookPage": 386,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Haroldo Lobo"
+      "tags": []
     },
     {
       "title": "Truth",
@@ -1464,26 +1438,41 @@
     {
       "title": "Tunji",
       "bookPage": 389,
-      "pageCount": 4,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
       "composer": "John Coltrane"
     },
     {
-      "title": "Turn Out The Stars",
+      "title": "Tunnel Vision",
+      "bookPage": 391,
+      "pageCount": 6,
+      "aliases": [],
+      "tags": [],
+      "composer": "Scott Henderson"
+    },
+    {
+      "title": "Turn Out the Stars",
       "bookPage": 397,
-      "pageCount": 2,
+      "pageCount": 1,
       "aliases": [],
       "tags": [],
       "composer": "Bill Evans"
     },
     {
-      "title": "Unforgetable",
-      "bookPage": 399,
+      "title": "26-2",
+      "bookPage": 398,
       "pageCount": 1,
       "aliases": [],
       "tags": [],
-      "composer": "Irving Gordon"
+      "composer": "John Coltrane"
+    },
+    {
+      "title": "Unforgettable",
+      "bookPage": 399,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
     },
     {
       "title": "Unless It's You (Orbit)",
@@ -1510,7 +1499,7 @@
       "composer": "Dori Caymmi"
     },
     {
-      "title": "Wabash Iii",
+      "title": "Wabash III",
       "bookPage": 405,
       "pageCount": 2,
       "aliases": [],
@@ -1518,7 +1507,7 @@
       "composer": "John Scofield"
     },
     {
-      "title": "Waltse For Dave",
+      "title": "Waltse for Dave",
       "bookPage": 407,
       "pageCount": 3,
       "aliases": [],
@@ -1526,23 +1515,21 @@
       "composer": "Chick Corea"
     },
     {
-      "title": "What A Difference A Day",
+      "title": "What a Difference a Day Made",
       "bookPage": 410,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "MMaria Grever"
+      "tags": []
     },
     {
-      "title": "What A Little Moonlight Can Do",
+      "title": "What a Little Moonlight Can Do",
       "bookPage": 411,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Harry Woods"
+      "tags": []
     },
     {
-      "title": "When All Is Said And Done",
+      "title": "When All Is Said and Done",
       "bookPage": 413,
       "pageCount": 2,
       "aliases": [],
@@ -1550,7 +1537,7 @@
       "composer": "Billy Childs"
     },
     {
-      "title": "When Ever Your Heart Wa",
+      "title": "Whenever Your Heart Wants to Sing",
       "bookPage": 415,
       "pageCount": 4,
       "aliases": [],
@@ -1562,8 +1549,7 @@
       "bookPage": 419,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Alec Wilder"
+      "tags": []
     },
     {
       "title": "Whisper Not",
@@ -1586,8 +1572,7 @@
       "bookPage": 425,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Matt Dennis"
+      "tags": []
     },
     {
       "title": "Willow",
@@ -1595,7 +1580,7 @@
       "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Paul Mccandless"
+      "composer": "Paul McCandless"
     },
     {
       "title": "Wind Sprint",
@@ -1603,7 +1588,7 @@
       "pageCount": 3,
       "aliases": [],
       "tags": [],
-      "composer": "John Pattitucci"
+      "composer": "John Patitucci"
     },
     {
       "title": "Windows",
@@ -1622,7 +1607,7 @@
       "composer": "John Coltrane"
     },
     {
-      "title": "Woody 'N You",
+      "title": "Woody 'n You",
       "bookPage": 436,
       "pageCount": 1,
       "aliases": [],
@@ -1642,8 +1627,7 @@
       "bookPage": 441,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Cy Coleman"
+      "tags": []
     },
     {
       "title": "You're Everything",
@@ -1656,58 +1640,52 @@
     {
       "title": "You're My Everything",
       "bookPage": 447,
-      "pageCount": 4,
+      "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Harry Warren"
+      "tags": []
     },
     {
       "title": "The Joint Is Jumpin'",
       "bookPage": 473,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Thomas Fats Waller"
+      "tags": []
     },
     {
       "title": "More Than You Know",
       "bookPage": 475,
       "pageCount": 3,
       "aliases": [],
-      "tags": [],
-      "composer": "Vincent Youmans"
+      "tags": []
     },
     {
-      "title": "No Moon At All",
+      "title": "No Moon at All",
       "bookPage": 478,
-      "pageCount": 2,
-      "aliases": [],
-      "tags": [],
-      "composer": "Red Evans"
-    },
-    {
-      "title": "Without A Song",
-      "bookPage": 480,
       "pageCount": 1,
       "aliases": [],
-      "tags": [],
-      "composer": "Vincent Youmans"
+      "tags": []
     },
     {
-      "title": "Wrap Your Troubles In Dre",
+      "title": "Without a Song",
+      "bookPage": 479,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Wrap Your Troubles in Dreams",
       "bookPage": 481,
       "pageCount": 2,
       "aliases": [],
-      "tags": [],
-      "composer": "Harry Barris"
+      "tags": []
     },
     {
       "title": "You Say You Care",
       "bookPage": 483,
-      "pageCount": 1,
+      "pageCount": 2,
       "aliases": [],
       "tags": [],
-      "composer": "Jule Styne"
+      "composer": "John Coltrane"
     }
   ]
 }
