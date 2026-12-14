@@ -390,6 +390,22 @@
   cursor: not-allowed;
 }
 
+.hudKeyBadge {
+  min-height: var(--touch-min);
+  padding: 0 var(--space-4);
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  box-sizing: border-box;
+}
+
 /* Audible Return Pill */
 .audibleReturnPill {
   min-height: var(--touch-min);

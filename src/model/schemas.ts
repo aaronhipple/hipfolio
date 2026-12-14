@@ -44,6 +44,8 @@ export const BookSchema = z.object({
   updatedAt: z.number(),
 });
 
+export const PdfKindSchema = z.enum(['standalone', 'fakebook', 'flattened-setlist']);
+
 export const PdfFileSchema = z.object({
   id: z.string(),
   filename: z.string(),
@@ -51,6 +53,7 @@ export const PdfFileSchema = z.object({
   pageCount: z.number().int().nonnegative(),
   byteSize: z.number().int().nonnegative(),
   bookId: z.string().optional(),
+  kind: PdfKindSchema.default('standalone'),
   writtenFor: InstrumentTranspositionSchema.default('C'),
   twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
   projectIds: z.array(z.string()).default([]),

@@ -11,6 +11,7 @@ import type {
   PageAnnotationKindSchema,
   PageAnnotationSchema,
   PdfFileSchema,
+  PdfKindSchema,
   PitchClassSchema,
   PortableBundleV1Schema,
   ProjectSchema,
@@ -30,6 +31,7 @@ export type MusicalKey = z.infer<typeof MusicalKeySchema>;
 export type TwelveKeyLayout = z.infer<typeof TwelveKeyLayoutSchema>;
 export type PageAnchor = z.infer<typeof PageAnchorSchema>;
 export type Book = z.infer<typeof BookSchema>;
+export type PdfKind = z.infer<typeof PdfKindSchema>;
 export type PdfFile = z.infer<typeof PdfFileSchema>;
 export type SongCopyrightStatus = z.infer<typeof SongCopyrightStatusSchema>;
 export type Song = z.infer<typeof SongSchema>;

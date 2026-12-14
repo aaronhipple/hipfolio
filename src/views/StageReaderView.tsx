@@ -159,6 +159,25 @@ export function StageReaderView(): JSX.Element {
     return charts.filter((c) => c.songId === currentSong.id);
   }, [currentSong, charts]);
 
+  const currentBook = useMemo(() => {
+    if (!currentChart?.bookId) return undefined;
+    return books.find((b) => b.id === currentChart.bookId);
+  }, [currentChart, books]);
+
+  const effectiveTwelveKeyLayout = useMemo(() => {
+    return currentPdfFile?.twelveKeyLayout ?? currentBook?.twelveKeyLayout;
+  }, [currentPdfFile, currentBook]);
+
+  const hasMultipleKeys = useMemo(() => {
+    if (!editions || editions.length <= 1) return false;
+    const keys = new Set(editions.map((e) => e.key?.display).filter(Boolean));
+    return keys.size > 1;
+  }, [editions]);
+
+  const canTranspose = Boolean(
+    effectiveTwelveKeyLayout || hasMultipleKeys || currentItem?.kind === 'placeholder',
+  );
+
   // Active key
   const activeKey = useMemo(() => {
     if (transientKey) return transientKey;
@@ -1016,18 +1035,23 @@ export function StageReaderView(): JSX.Element {
 
             {/* Top Right: Key & Fix Page */}
             <div className={styles.hudRightGroup}>
-              {!isSectionLanding && (
-                <button
-                  type="button"
-                  className={styles.hudButton}
-                  onClick={() => setIsKeyPickerOpen((v) => !v)}
-                  data-testid="key-picker-button"
-                >
-                  {activeKey?.display ? `Key: ${activeKey.display}` : 'Key'}
-                </button>
-              )}
+              {!isSectionLanding &&
+                (canTranspose ? (
+                  <button
+                    type="button"
+                    className={styles.hudButton}
+                    onClick={() => setIsKeyPickerOpen((v) => !v)}
+                    data-testid="key-picker-button"
+                  >
+                    {activeKey?.display ? `Key: ${activeKey.display}` : 'Key'}
+                  </button>
+                ) : activeKey?.display ? (
+                  <span className={styles.hudKeyBadge} data-testid="key-badge">
+                    Key: {activeKey.display}
+                  </span>
+                ) : null)}
 
-              {currentChart && currentPdfFile && (
+              {currentChart && currentPdfFile && currentPdfFile.kind === 'fakebook' && (
                 <button
                   type="button"
                   className={styles.hudButton}
@@ -1136,7 +1160,7 @@ export function StageReaderView(): JSX.Element {
                     }}
                   >
                     <div className={styles.editionItemTitle}>
-                      <span>{ed.label || book?.title || 'Standard Edition'}</span>
+                      <span>{ed.label || book?.title || 'Edition'}</span>
                       {isActive && <span className={styles.placeholderBadge}>Active</span>}
                     </div>
                     <div className={styles.editionItemMeta}>

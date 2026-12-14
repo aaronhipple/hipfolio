@@ -170,6 +170,7 @@ describe('storage & database', () => {
         createdAt: Date.now(),
       });
       expect(parsedPdf.writtenFor).toBe('C');
+      expect(parsedPdf.kind).toBe('standalone');
 
       const parsedProject = ProjectSchema.parse({
         id: 'proj-default',

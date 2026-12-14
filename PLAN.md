@@ -64,8 +64,11 @@ interface Book {
 }
 
 // 2. Physical PDF file (content-addressed in OPFS, never duplicated)
+type PdfKind = 'standalone' | 'fakebook' | 'flattened-setlist';
+
 interface PdfFile {
   id: string;              // SHA-256 hash of PDF bytes
+  kind: PdfKind;           // Distinguishes 1-song PDFs vs indexed fakebooks vs flattened .igbset PDFs (default 'standalone')
   filename: string;        // Canonical display name
   aliases: string[];       // Other filenames seen in imports (e.g. "set_dec 2026.pdf")
   pageCount: number;

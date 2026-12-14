@@ -12,6 +12,8 @@
 }
 
 .dialog {
+  position: relative;
+  margin: auto;
   width: 100%;
   max-width: 680px;
   max-height: calc(100dvh - var(--space-8));

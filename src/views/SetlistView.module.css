@@ -754,9 +754,12 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
+  overflow-y: auto;
 }
 
 .modalDialog {
+  position: relative;
+  margin: auto;
   width: 100%;
   max-width: 600px;
   max-height: 90vh;

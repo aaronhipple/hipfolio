@@ -50,10 +50,21 @@ body {
 button,
 input,
 select,
-textarea {
+textarea,
+dialog {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+dialog {
+  margin: auto;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  position: relative;
+  inset: auto;
 }
 
 button {

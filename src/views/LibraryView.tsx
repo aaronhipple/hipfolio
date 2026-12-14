@@ -45,6 +45,7 @@ export function LibraryView() {
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [collapsedSongIds, setCollapsedSongIds] = useState<Set<string>>(new Set());
 
   // Inline project creator
   const [isCreatingProject, setIsCreatingProject] = useState(false);
@@ -85,13 +86,20 @@ export function LibraryView() {
   const getChartSource = (chart: Chart): string => {
     if (chart.bookId) {
       const b = bookMap.get(chart.bookId);
-      if (b) return b.title;
+      const bookTitle = b?.title ?? 'Book';
+      if (chart.label && chart.label.trim() !== bookTitle.trim()) {
+        return `${bookTitle} (${chart.label})`;
+      }
+      return bookTitle;
+    }
+    if (chart.label) {
+      return chart.label;
     }
     if (chart.pdfId) {
       const p = pdfMap.get(chart.pdfId);
       if (p) return p.filename;
     }
-    return 'Scan';
+    return '';
   };
 
   // Filtered Setlists
@@ -185,6 +193,32 @@ export function LibraryView() {
         next.delete(chartId);
       } else {
         next.add(chartId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectGroup = (groupCharts: Chart[]) => {
+    const ids = groupCharts.map((c) => c.id);
+    const allSelected = ids.every((id) => selectedChartIds.has(id));
+    setSelectedChartIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of ids) next.delete(id);
+      } else {
+        for (const id of ids) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSongCollapse = (songId: string) => {
+    setCollapsedSongIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(songId)) {
+        next.delete(songId);
+      } else {
+        next.add(songId);
       }
       return next;
     });
@@ -295,49 +329,59 @@ export function LibraryView() {
     setIsCreatingSetlist(false);
   };
 
-  const renderSongRow = (group: SongGroup) => (
-    <div key={group.song.id} className={styles.songGroup} data-testid="song-row">
-      <div className={styles.songHeader}>
-        <div className={styles.songTitleRow}>
-          <h3 className={styles.songTitle}>{group.song.title}</h3>
-          {isPublicDomain(group.song) && (
-            <span className={styles.pdBadge} title="Public Domain">
-              PD
-            </span>
-          )}
-        </div>
-        {(group.song.composer || group.song.year) && (
-          <div className={styles.songMeta}>
-            {group.song.composer}
-            {group.song.composer && group.song.year
-              ? ` (${group.song.year})`
-              : group.song.year
-                ? `${group.song.year}`
-                : ''}
-          </div>
-        )}
-      </div>
+  const renderSongRow = (group: SongGroup) => {
+    const isSingleChart = group.charts.length === 1;
+    const metaText = group.song.composer
+      ? `${group.song.composer}${group.song.year ? ` (${group.song.year})` : ''}`
+      : group.song.year
+        ? `${group.song.year}`
+        : '';
 
-      <div className={styles.chartList}>
-        {group.charts.map((chart) => (
-          <div key={chart.id} className={styles.chartRow}>
-            <label className={styles.checkboxLabel}>
-              <input
-                type="checkbox"
-                className={styles.chartCheckbox}
-                checked={selectedChartIds.has(chart.id)}
-                onChange={() => handleToggleSelectChart(chart.id)}
-                aria-label={`Select chart ${chart.label || 'standard'}`}
-              />
-            </label>
-            <div className={styles.chartDetails}>
-              <span className={styles.chartLabel}>{chart.label || 'Standard Edition'}</span>
-              {chart.key && <span className={styles.keyBadge}>{chart.key.display}</span>}
-              <span className={styles.chartPages}>
-                {chart.pageCount} pg{chart.pageCount > 1 ? 's' : ''}
+    if (isSingleChart) {
+      const chart = group.charts[0];
+      const source = getChartSource(chart);
+      const isSelected = selectedChartIds.has(chart.id);
+
+      return (
+        <div
+          key={group.song.id}
+          className={`${styles.row} ${styles.songRow}`}
+          data-testid="song-row"
+        >
+          <label className={styles.checkboxCell}>
+            <input
+              type="checkbox"
+              className={styles.rowCheckbox}
+              checked={isSelected}
+              onChange={() => handleToggleSelectChart(chart.id)}
+              aria-label={`Select chart ${group.song.title}`}
+            />
+          </label>
+          <div className={styles.titleCell}>
+            <span className={styles.songTitleText}>{group.song.title}</span>
+            {isPublicDomain(group.song) && (
+              <span className={styles.pdBadge} title="Public Domain">
+                PD
               </span>
-              <span className={styles.chartSource}>{getChartSource(chart)}</span>
-            </div>
+            )}
+            {metaText && <span className={styles.metaText}>{metaText}</span>}
+          </div>
+          <div className={styles.keyCell}>
+            {chart.key ? (
+              <span className={styles.keyBadge}>{chart.key.display}</span>
+            ) : (
+              <span className={styles.emptyDash}>—</span>
+            )}
+          </div>
+          <div className={styles.pagesCell}>
+            <span className={styles.pagesText}>{chart.pageCount}p</span>
+          </div>
+          <div className={styles.sourceCell}>
+            <span className={styles.sourceText} title={source}>
+              {source}
+            </span>
+          </div>
+          <div className={styles.actionCell}>
             <button
               type="button"
               data-testid="chart-open-btn"
@@ -348,10 +392,130 @@ export function LibraryView() {
               Open
             </button>
           </div>
-        ))}
+        </div>
+      );
+    }
+
+    // 2+ charts
+    const isExpanded = !collapsedSongIds.has(group.song.id);
+    const allGroupSelected = group.charts.every((c) => selectedChartIds.has(c.id));
+    const someGroupSelected = group.charts.some((c) => selectedChartIds.has(c.id));
+
+    return (
+      <div key={group.song.id} className={styles.multiSongGroup} data-testid="song-row">
+        <div className={`${styles.row} ${styles.parentRow}`}>
+          <label className={styles.checkboxCell}>
+            <input
+              type="checkbox"
+              className={styles.rowCheckbox}
+              checked={allGroupSelected}
+              ref={(el) => {
+                if (el) el.indeterminate = someGroupSelected && !allGroupSelected;
+              }}
+              onChange={() => handleToggleSelectGroup(group.charts)}
+              aria-label={`Select all editions of ${group.song.title}`}
+            />
+          </label>
+          <div className={styles.titleCell}>
+            <button
+              type="button"
+              className={styles.expandToggleBtn}
+              onClick={() => toggleSongCollapse(group.song.id)}
+              aria-label={
+                isExpanded
+                  ? `Collapse editions for ${group.song.title}`
+                  : `Expand editions for ${group.song.title}`
+              }
+            >
+              <span className={styles.expandIcon}>{isExpanded ? '▾' : '▸'}</span>
+              <span className={styles.songTitleText}>{group.song.title}</span>
+              <span className={styles.countBadge}>({group.charts.length})</span>
+            </button>
+            {isPublicDomain(group.song) && (
+              <span className={styles.pdBadge} title="Public Domain">
+                PD
+              </span>
+            )}
+            {metaText && <span className={styles.metaText}>{metaText}</span>}
+          </div>
+          <div className={styles.keyCell}>
+            <span className={styles.emptyDash}>—</span>
+          </div>
+          <div className={styles.pagesCell}>
+            <span className={styles.emptyDash}>—</span>
+          </div>
+          <div className={styles.sourceCell}>
+            <span className={styles.multiSourceHint}>{group.charts.length} editions</span>
+          </div>
+          <div className={styles.actionCell}>
+            <button
+              type="button"
+              className={styles.expandActionBtn}
+              onClick={() => toggleSongCollapse(group.song.id)}
+              aria-label={isExpanded ? 'Collapse' : 'Expand'}
+            >
+              {isExpanded ? '▾' : '▸'}
+            </button>
+          </div>
+        </div>
+
+        {isExpanded &&
+          group.charts.map((chart, idx) => {
+            const chartSource = getChartSource(chart);
+            const editionTitle =
+              chart.label ||
+              (chart.pdfStartPage ? `Page ${chart.pdfStartPage}` : `Edition ${idx + 1}`);
+            const isSelected = selectedChartIds.has(chart.id);
+
+            return (
+              <div key={chart.id} className={`${styles.row} ${styles.subRow} ${styles.chartRow}`}>
+                <label className={styles.checkboxCell}>
+                  <input
+                    type="checkbox"
+                    className={styles.rowCheckbox}
+                    checked={isSelected}
+                    onChange={() => handleToggleSelectChart(chart.id)}
+                    aria-label={`Select edition ${editionTitle}`}
+                  />
+                </label>
+                <div className={styles.titleCell}>
+                  <span className={styles.subRowIndent} aria-hidden="true">
+                    ↳
+                  </span>
+                  <span className={styles.editionTitleText}>{editionTitle}</span>
+                </div>
+                <div className={styles.keyCell}>
+                  {chart.key ? (
+                    <span className={styles.keyBadge}>{chart.key.display}</span>
+                  ) : (
+                    <span className={styles.emptyDash}>—</span>
+                  )}
+                </div>
+                <div className={styles.pagesCell}>
+                  <span className={styles.pagesText}>{chart.pageCount}p</span>
+                </div>
+                <div className={styles.sourceCell}>
+                  <span className={styles.sourceText} title={chartSource}>
+                    {chartSource}
+                  </span>
+                </div>
+                <div className={styles.actionCell}>
+                  <button
+                    type="button"
+                    data-testid="chart-open-btn"
+                    className={styles.chartOpenBtn}
+                    onClick={() => openChartInReader(chart.id)}
+                    title="Open in Stage Reader"
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
+            );
+          })}
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className={styles.container}>
@@ -710,7 +874,40 @@ export function LibraryView() {
             </div>
           ) : (
             <>
-              {mainGroups.map(renderSongRow)}
+              <div className={styles.tableWrapper}>
+                <div className={styles.tableHeader}>
+                  <label className={styles.checkboxCell}>
+                    <input
+                      type="checkbox"
+                      className={styles.rowCheckbox}
+                      checked={
+                        totalMainChartCount > 0 && selectedChartIds.size === totalMainChartCount
+                      }
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate =
+                            selectedChartIds.size > 0 &&
+                            selectedChartIds.size < totalMainChartCount;
+                        }
+                      }}
+                      onChange={() => {
+                        if (selectedChartIds.size === totalMainChartCount) {
+                          handleClearSelection();
+                        } else {
+                          handleSelectAll();
+                        }
+                      }}
+                      aria-label="Select all charts"
+                    />
+                  </label>
+                  <div className={styles.headerTitle}>Title</div>
+                  <div className={styles.headerKey}>Key</div>
+                  <div className={styles.headerPages}>Pages</div>
+                  <div className={styles.headerSource}>Source</div>
+                  <div className={styles.headerAction}></div>
+                </div>
+                <div className={styles.tableBody}>{mainGroups.map(renderSongRow)}</div>
+              </div>
 
               {/* Secondary Cross-Project Section */}
               {otherGroups.length > 0 && (
@@ -721,7 +918,9 @@ export function LibraryView() {
                       {otherGroups.reduce((acc, g) => acc + g.charts.length, 0)})
                     </h3>
                   </div>
-                  {otherGroups.map(renderSongRow)}
+                  <div className={styles.tableWrapper}>
+                    <div className={styles.tableBody}>{otherGroups.map(renderSongRow)}</div>
+                  </div>
                 </section>
               )}
             </>

@@ -9,6 +9,19 @@ const pdfPath = path.resolve('set-dec-2026.pdf');
 async function performImport(page: Page) {
   await page.goto('/');
   await page.getByTestId('import-open-btn').click();
+
+  // Verify ImportModal is horizontally centered in the viewport
+  const importModal = page.locator('dialog[class*="dialog"]');
+  await expect(importModal).toBeVisible();
+  const box = await importModal.boundingBox();
+  expect(box).not.toBeNull();
+  const vp = page.viewportSize();
+  if (box && vp) {
+    const modalCenterX = box.x + box.width / 2;
+    const viewportCenterX = vp.width / 2;
+    expect(Math.abs(modalCenterX - viewportCenterX)).toBeLessThan(40);
+  }
+
   const fileInput = page.getByTestId('import-file-input');
   await fileInput.setInputFiles([igbsetPath, pdfPath]);
   await expect(page.getByText('set-dec-2026_flat.igbset')).toBeVisible();
@@ -65,6 +78,9 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
 
     // Close import modal to inspect LibraryView deduplication
     await page.getByLabel('Close', { exact: true }).click();
+
+    // Verify compact Library rows render cleanly with no "Standard Edition" text
+    await expect(page.getByText('Standard Edition')).toHaveCount(0);
 
     // Verify Pensativa is grouped under 1 Song with 2 distinct chart editions
     const pensativaSong = page.locator('[data-testid="song-row"]', { hasText: 'Pensativa' });
