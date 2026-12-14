@@ -53,6 +53,60 @@
       "description": "24 Gypsy Jazz standards and core jam session repertoire from Django in June (2nd Edition)",
       "entryCount": 27,
       "igbBookCode": "2nd-edition-standard-24-gypsy-jazz-standards"
+    },
+    {
+      "bookId": "book:realbk1h",
+      "title": "The Real Book — Volume I (6th Edition)",
+      "filename": "realbk1h.json",
+      "indexVersion": 1,
+      "description": "Hal Leonard Real Book Vol. 1 (6th Edition) — 400 jazz standards (CC0 index data)",
+      "entryCount": 400,
+      "igbBookCode": "realbk1h"
+    },
+    {
+      "bookId": "book:realbk2h",
+      "title": "The Real Book — Volume II (2nd Edition)",
+      "filename": "realbk2h.json",
+      "indexVersion": 1,
+      "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
+      "entryCount": 400,
+      "igbBookCode": "realbk2h"
+    },
+    {
+      "bookId": "book:realbk3h",
+      "title": "The Real Book — Volume III (2nd Edition)",
+      "filename": "realbk3h.json",
+      "indexVersion": 1,
+      "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
+      "entryCount": 400,
+      "igbBookCode": "realbk3h"
+    },
+    {
+      "bookId": "book:newreal1",
+      "title": "The New Real Book — Volume 1",
+      "filename": "newreal1.json",
+      "indexVersion": 1,
+      "description": "Sher Music The New Real Book Vol. 1 — jazz, fusion, and pop standards (CC0 index data)",
+      "entryCount": 235,
+      "igbBookCode": "newreal1"
+    },
+    {
+      "bookId": "book:newreal2",
+      "title": "The New Real Book — Volume 2",
+      "filename": "newreal2.json",
+      "indexVersion": 1,
+      "description": "Sher Music The New Real Book Vol. 2 — jazz, Latin, and contemporary standards (CC0 index data)",
+      "entryCount": 213,
+      "igbBookCode": "newreal2"
+    },
+    {
+      "bookId": "book:newreal3",
+      "title": "The New Real Book — Volume 3",
+      "filename": "newreal3.json",
+      "indexVersion": 1,
+      "description": "Sher Music The New Real Book Vol. 3 — jazz, Motown, and standards (CC0 index data)",
+      "entryCount": 192,
+      "igbBookCode": "newreal3"
     }
   ]
 }

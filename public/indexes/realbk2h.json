@@ -1,0 +1,2809 @@
+{
+  "bookId": "book:realbk2h",
+  "title": "The Real Book — Volume II (2nd Edition)",
+  "indexVersion": 1,
+  "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
+  "igbBookCode": "realbk2h",
+  "entries": [
+    {
+      "title": "Booker's Waltz6",
+      "bookPage": 4,
+      "pageCount": 4,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ablution",
+      "bookPage": 10,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Adam's Apple",
+      "bookPage": 11,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Perdido",
+      "bookPage": 11,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Affirmation",
+      "bookPage": 12,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Air Mail Special",
+      "bookPage": 13,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Alfie's Theme",
+      "bookPage": 14,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "All Alone (Left Alone)",
+      "bookPage": 15,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "My Heart Sings (All of a Sudden)",
+      "bookPage": 16,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Alto Itis",
+      "bookPage": 17,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Another Star",
+      "bookPage": 18,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "April Skies",
+      "bookPage": 20,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Are You Havin' Any Fun?",
+      "bookPage": 22,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ask Me Now",
+      "bookPage": 23,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "At the Mambo Inn",
+      "bookPage": 24,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Avalon",
+      "bookPage": 25,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Azure",
+      "bookPage": 26,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ba-Lue Bolivar Ba-Lues-Are (Bolivar Blues)",
+      "bookPage": 27,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Baby,its Cold Outside",
+      "bookPage": 28,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bags and Trane",
+      "bookPage": 29,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bags' Groove",
+      "bookPage": 30,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bali Ha'i",
+      "bookPage": 31,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Ballad",
+      "bookPage": 32,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Baltimore Oriole",
+      "bookPage": 34,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Barbados",
+      "bookPage": 35,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Barbara",
+      "bookPage": 36,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Basin Street Blues",
+      "bookPage": 37,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Be-Bop",
+      "bookPage": 38,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Better Leave It Alone",
+      "bookPage": 39,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Beyond the Sea",
+      "bookPage": 40,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Big P",
+      "bookPage": 41,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bill's Hit Tune",
+      "bookPage": 42,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Billie's Blues (I Love My Man)",
+      "bookPage": 43,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Billie's Bounce (Bill's Bounce)",
+      "bookPage": 44,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bird Feathers",
+      "bookPage": 45,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Birdland",
+      "bookPage": 46,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Birk's Works",
+      "bookPage": 48,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Birth of the Blues",
+      "bookPage": 49,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Black and Tan Fantasy",
+      "bookPage": 50,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blame It on My Youth",
+      "bookPage": 52,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bloomdido",
+      "bookPage": 52,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blow Mr Dexter",
+      "bookPage": 53,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue 'n Boogie",
+      "bookPage": 54,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue Serge",
+      "bookPage": 55,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue Seven",
+      "bookPage": 56,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue Silver",
+      "bookPage": 57,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blue Skies",
+      "bookPage": 58,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blues by Five",
+      "bookPage": 59,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blues for Wood",
+      "bookPage": 60,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blues in the Closet",
+      "bookPage": 61,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Blues March",
+      "bookPage": 62,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bohemia After Dark",
+      "bookPage": 63,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Brian's Song",
+      "bookPage": 65,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bouncing with Bud",
+      "bookPage": 66,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bright Boy",
+      "bookPage": 68,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Brilliant Corners",
+      "bookPage": 69,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Budo",
+      "bookPage": 70,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bunko",
+      "bookPage": 71,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Buster Rides Again",
+      "bookPage": 72,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Bye Bye Blackbird",
+      "bookPage": 73,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "C-Jam Blues",
+      "bookPage": 74,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Candy",
+      "bookPage": 75,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cantelope Island",
+      "bookPage": 76,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Caravan",
+      "bookPage": 77,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cast Your Fate to the Wind",
+      "bookPage": 78,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Chameleon",
+      "bookPage": 79,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Champ",
+      "bookPage": 80,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Chasin' the Trane",
+      "bookPage": 81,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cheesecake",
+      "bookPage": 82,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Circle",
+      "bookPage": 84,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Close Your Eyes",
+      "bookPage": 86,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cold Duck Time",
+      "bookPage": 87,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Come Rain or Come Shine",
+      "bookPage": 88,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Comin' Home Baby",
+      "bookPage": 89,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Cooker",
+      "bookPage": 90,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cool Blues",
+      "bookPage": 91,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Core",
+      "bookPage": 92,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Cousin Mary",
+      "bookPage": 93,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Crazeology",
+      "bookPage": 94,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Crepuscule",
+      "bookPage": 95,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Criss Cross",
+      "bookPage": 96,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Crosscurrent",
+      "bookPage": 97,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dance of the Infidels",
+      "bookPage": 98,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dat Dere",
+      "bookPage": 99,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Day by Day",
+      "bookPage": 100,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dewey Square",
+      "bookPage": 101,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dexter Rides Again",
+      "bookPage": 102,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Didn't We",
+      "bookPage": 103,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dinah",
+      "bookPage": 104,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Dindi",
+      "bookPage": 105,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Do I Love You Because You're Beautiful?",
+      "bookPage": 106,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Do Nothin' Till You Hear from Me",
+      "bookPage": 107,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Do You Know What It Means to Miss New Orleans",
+      "bookPage": 108,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Don't Explain",
+      "bookPage": 109,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Down for Double",
+      "bookPage": 110,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Doxy",
+      "bookPage": 111,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Drive",
+      "bookPage": 112,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Duff",
+      "bookPage": 113,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Early Autumn",
+      "bookPage": 114,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Eclypso",
+      "bookPage": 115,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Einbahnstrasse",
+      "bookPage": 116,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Elora",
+      "bookPage": 117,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Emancipation Blues",
+      "bookPage": 118,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Epilogue",
+      "bookPage": 119,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Estate",
+      "bookPage": 120,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Everything I Have Is Yours",
+      "bookPage": 121,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Eye of the Hurricane",
+      "bookPage": 122,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Farmer's Trust",
+      "bookPage": 123,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ezz-Thetic",
+      "bookPage": 124,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Feels So Good",
+      "bookPage": 126,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Fever",
+      "bookPage": 128,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "52nd Street Theme",
+      "bookPage": 129,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "FILTHY McNASTY",
+      "bookPage": 130,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "First Trip",
+      "bookPage": 131,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Five Brothers",
+      "bookPage": 132,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Five Spot After Dark",
+      "bookPage": 133,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Flower Is a Lovesome Thing",
+      "bookPage": 134,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Fly Me to the Moon (in Other Words)",
+      "bookPage": 135,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Flying Home",
+      "bookPage": 136,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Folks Who Live on the Hill",
+      "bookPage": 137,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Four Brothers",
+      "bookPage": 138,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Freight Trane",
+      "bookPage": 139,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Fox Hunt",
+      "bookPage": 140,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "FRENESi",
+      "bookPage": 142,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Frim Fram Sauce",
+      "bookPage": 143,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Funky",
+      "bookPage": 144,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Georgia on My Mind",
+      "bookPage": 145,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Get Me to the Church on Time",
+      "bookPage": 146,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Get Out of Town",
+      "bookPage": 148,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Gettin It Togetha",
+      "bookPage": 149,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Gift! (Recado Bossa Nova)",
+      "bookPage": 150,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Girl Talk",
+      "bookPage": 151,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Gravy Waltz",
+      "bookPage": 152,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Gregory Is Here",
+      "bookPage": 153,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Grooveyard",
+      "bookPage": 154,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Hackensack",
+      "bookPage": 155,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Hallucinations",
+      "bookPage": 156,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Happy Little Sunbeam",
+      "bookPage": 157,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Havona",
+      "bookPage": 158,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Head and Shoulders",
+      "bookPage": 160,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "High Fly",
+      "bookPage": 161,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Hi Beck",
+      "bookPage": 162,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ho-Ba-La-La",
+      "bookPage": 164,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Hocus-Pocus",
+      "bookPage": 165,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Holy Land",
+      "bookPage": 166,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Honeysuckle Rose",
+      "bookPage": 167,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Horace Scope",
+      "bookPage": 168,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Hucklebuck",
+      "bookPage": 169,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Hummin'",
+      "bookPage": 170,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Humpty Dumpty",
+      "bookPage": 171,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Believe in You",
+      "bookPage": 172,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Dont Stand a Ghost of a Chance",
+      "bookPage": 173,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Get Along Without You Very Well (Except Sometimes)",
+      "bookPage": 174,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Have Dreamed",
+      "bookPage": 176,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Hear a Rhapsody",
+      "bookPage": 177,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Remember Bird",
+      "bookPage": 178,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Remember You",
+      "bookPage": 179,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Thought About You",
+      "bookPage": 180,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Will Wait for You",
+      "bookPage": 181,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I Wish I Didnt Love You So",
+      "bookPage": 182,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I'll Know",
+      "bookPage": 183,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I'm a Fool to Want You",
+      "bookPage": 184,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I'm Confessin' (That I Love You)",
+      "bookPage": 185,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I'm Just a Lucky So and So",
+      "bookPage": 186,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I'm Putting All My Eggs in One Basket",
+      "bookPage": 187,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I've Found a New Baby (I Found a New Baby)",
+      "bookPage": 188,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "I've Told Ev'Ry Little Star",
+      "bookPage": 189,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ice Cream Konitz",
+      "bookPage": 190,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Idol Gossip",
+      "bookPage": 191,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "If I Loved You",
+      "bookPage": 192,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "If I Should Lose You",
+      "bookPage": 193,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "If I Were Abell",
+      "bookPage": 194,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Imagination",
+      "bookPage": 195,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "In Case You Haven't Heard",
+      "bookPage": 196,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "In Pursuit of the 27th Man",
+      "bookPage": 197,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "In the Still of the Night",
+      "bookPage": 198,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "In Walked Bud",
+      "bookPage": 200,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Indiana (Back Home Again in Indiana)",
+      "bookPage": 201,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Infant Eyes",
+      "bookPage": 202,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Island Birdie",
+      "bookPage": 203,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It Could Happen to You",
+      "bookPage": 204,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It Might as Well Be Spring",
+      "bookPage": 205,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It Will Have to Do Until the Real Thing Comes Along",
+      "bookPage": 206,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It's a Blue World",
+      "bookPage": 207,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It's All Right with Me",
+      "bookPage": 208,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It's Only a Paper Moon",
+      "bookPage": 209,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "It's So Peaceful in the Country",
+      "bookPage": 210,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jackie",
+      "bookPage": 211,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jeannine",
+      "bookPage": 212,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jingles",
+      "bookPage": 213,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jitterbug Waltz",
+      "bookPage": 214,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Jody Grind",
+      "bookPage": 215,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Joyce's Samba",
+      "bookPage": 216,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jump, Jive an' Wail",
+      "bookPage": 217,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Jumpin with Symphony Sid",
+      "bookPage": 218,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "June Is Bustin' Out All Over",
+      "bookPage": 219,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Just a Few",
+      "bookPage": 220,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Just a Settin' and a Rockin'",
+      "bookPage": 221,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Just in Time",
+      "bookPage": 222,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Kary's Trance",
+      "bookPage": 223,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Just the Way You Are",
+      "bookPage": 224,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Katrina Ballerina",
+      "bookPage": 226,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Kicker",
+      "bookPage": 227,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Kids Are Pretty People",
+      "bookPage": 228,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Killer Joe",
+      "bookPage": 229,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lady Day",
+      "bookPage": 230,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lakes",
+      "bookPage": 231,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Last Night When We Were Young",
+      "bookPage": 232,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Last Time I Saw Paris",
+      "bookPage": 233,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Leila",
+      "bookPage": 234,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lennie's Pennies",
+      "bookPage": 235,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Let's Cool One",
+      "bookPage": 236,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Let's Fall in Love",
+      "bookPage": 237,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Let's Get Lost",
+      "bookPage": 238,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Like Sonny (Simple Like)",
+      "bookPage": 239,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Like Young",
+      "bookPage": 240,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Limbo",
+      "bookPage": 241,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Little Chicago Fire",
+      "bookPage": 242,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Little Rootie Tootie",
+      "bookPage": 243,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Little Sunflower",
+      "bookPage": 244,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Locomotion",
+      "bookPage": 245,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lone Jack",
+      "bookPage": 246,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lonely Dreams",
+      "bookPage": 248,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Look for the Silver Lining",
+      "bookPage": 249,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lotus Blossom",
+      "bookPage": 250,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Love Is Just Around the Corner",
+      "bookPage": 251,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Love,look Away",
+      "bookPage": 252,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Love Vibrations",
+      "bookPage": 253,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Lovely Way to Spend an Evening",
+      "bookPage": 254,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lover Man (Oh, Where Can You Be?)",
+      "bookPage": 255,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Lover",
+      "bookPage": 256,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Make Someone Happy",
+      "bookPage": 258,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Manteca",
+      "bookPage": 259,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Memories of You",
+      "bookPage": 260,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Menina Flor",
+      "bookPage": 261,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Mercy,mercy,mercy",
+      "bookPage": 262,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Minor Mishap",
+      "bookPage": 263,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Miles Ahead",
+      "bookPage": 264,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Minor Mood",
+      "bookPage": 266,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Theme from Mr Broadway",
+      "bookPage": 267,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Mr Magic",
+      "bookPage": 268,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Monk's Mood",
+      "bookPage": 269,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moanin'",
+      "bookPage": 270,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Monk's Shop",
+      "bookPage": 272,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moon Rays",
+      "bookPage": 273,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moon River",
+      "bookPage": 274,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moonglow",
+      "bookPage": 275,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moose the Mooche",
+      "bookPage": 276,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "More Than You Know",
+      "bookPage": 277,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Morning Dance",
+      "bookPage": 278,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Moten Swing",
+      "bookPage": 279,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Move",
+      "bookPage": 280,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "My Attorney Bernie",
+      "bookPage": 281,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "My Little Suede Shoes",
+      "bookPage": 282,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "My Old Flame",
+      "bookPage": 283,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Nature Boy",
+      "bookPage": 284,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Nearness of You",
+      "bookPage": 285,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Night Song",
+      "bookPage": 286,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "No Moe",
+      "bookPage": 288,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "No Splice",
+      "bookPage": 289,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "North Atlantic Run",
+      "bookPage": 290,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Now See How You Are",
+      "bookPage": 292,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Now's the Time",
+      "bookPage": 293,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Nutville",
+      "bookPage": 294,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Off Minor",
+      "bookPage": 295,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Oh, What a Beautiful Mornin'",
+      "bookPage": 296,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Old Devil Moon",
+      "bookPage": 297,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "On the Sunny Side of the Street",
+      "bookPage": 298,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "One by One",
+      "bookPage": 299,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "One Foot in the Gutter",
+      "bookPage": 300,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Our Language of Love",
+      "bookPage": 301,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "One Morning in May",
+      "bookPage": 302,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Out Back of the Barn",
+      "bookPage": 304,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Oye Como Va",
+      "bookPage": 305,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Pannonica",
+      "bookPage": 306,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Parisian Thoroughfare",
+      "bookPage": 307,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Peel Me a Grape",
+      "bookPage": 308,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Pennies from Heaven",
+      "bookPage": 309,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "People Will Say We're in Love",
+      "bookPage": 310,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Petite Fleur (Little Flower)",
+      "bookPage": 312,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Petits Machins",
+      "bookPage": 313,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Phase Dance",
+      "bookPage": 314,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Picadillo (a la Puente)",
+      "bookPage": 316,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Pick Yourself Up",
+      "bookPage": 317,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Polka Dots and Moonbeams",
+      "bookPage": 318,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Portrait of Jenny",
+      "bookPage": 319,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Prisoner of Love",
+      "bookPage": 320,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Pursuance (Part III)",
+      "bookPage": 321,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Question & Answer",
+      "bookPage": 322,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Quicksilver",
+      "bookPage": 324,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Ran Kan Kan",
+      "bookPage": 325,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Red Cross",
+      "bookPage": 326,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Red One",
+      "bookPage": 327,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Rhythm-A-Ning",
+      "bookPage": 328,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Right as Rain",
+      "bookPage": 329,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Robbin's Nest",
+      "bookPage": 330,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Rockin'In Rhythm",
+      "bookPage": 331,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Rosetta",
+      "bookPage": 332,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Round Trip",
+      "bookPage": 333,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Route 66",
+      "bookPage": 334,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Rubberneck",
+      "bookPage": 335,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Russian Lullaby",
+      "bookPage": 336,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Sack of Woe",
+      "bookPage": 337,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Saint James Infirmary",
+      "bookPage": 338,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "St Thomas",
+      "bookPage": 339,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Salt Peanuts",
+      "bookPage": 340,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Sandu",
+      "bookPage": 341,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Say It (Over and Over Again)",
+      "bookPage": 342,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Sentimental Journey",
+      "bookPage": 343,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "September Song",
+      "bookPage": 344,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Serenade to a Soul Sister",
+      "bookPage": 345,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Serene",
+      "bookPage": 346,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Shine",
+      "bookPage": 347,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Shutterbug",
+      "bookPage": 348,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Silver's Serenade",
+      "bookPage": 349,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Simone",
+      "bookPage": 350,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Sippin' at Bells",
+      "bookPage": 351,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Skyliner",
+      "bookPage": 352,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Slipped Disc",
+      "bookPage": 353,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Smoke Gets in Your Eyes",
+      "bookPage": 354,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Softly as in a Morning Sunrise",
+      "bookPage": 355,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Smoke Rings",
+      "bookPage": 356,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Some Other Blues",
+      "bookPage": 358,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Song for Bilbao",
+      "bookPage": 359,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Songbird (Thank You for Your Lovely Song)",
+      "bookPage": 360,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Soul Eyes",
+      "bookPage": 361,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Soultrane",
+      "bookPage": 362,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Speak Like a Child",
+      "bookPage": 363,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Speak Low",
+      "bookPage": 364,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Spiral",
+      "bookPage": 365,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "St Louis Blues",
+      "bookPage": 366,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Stardust",
+      "bookPage": 367,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Straight Life",
+      "bookPage": 368,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Strayhorn 2",
+      "bookPage": 369,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Strode Rode",
+      "bookPage": 370,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Strollin'",
+      "bookPage": 371,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Struttin' with Some Barbecue",
+      "bookPage": 372,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Subconscious Lee",
+      "bookPage": 373,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Suddenly It's Spring",
+      "bookPage": 374,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Summer in Central Park",
+      "bookPage": 375,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "S'Posin'",
+      "bookPage": 376,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Sweet Sue-Just You",
+      "bookPage": 377,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Sweetest Sounds",
+      "bookPage": 378,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Swingin' Shepherd Blues",
+      "bookPage": 379,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Syeeda's Song Flute",
+      "bookPage": 380,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tain't What You Do (It's the Way That Cha Do It)",
+      "bookPage": 382,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Take the Coltrane",
+      "bookPage": 383,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tanga",
+      "bookPage": 384,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tangerine",
+      "bookPage": 386,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Teenie's Blues",
+      "bookPage": 387,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tempus Fugit",
+      "bookPage": 388,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tenderly",
+      "bookPage": 389,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tenor Madness",
+      "bookPage": 390,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "There's a Small Hotel",
+      "bookPage": 391,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "These Foolish Things (Remind Me of You)",
+      "bookPage": 392,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Things to Come",
+      "bookPage": 393,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Things We Did Last Summer",
+      "bookPage": 394,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "This I Dig of You",
+      "bookPage": 395,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "This Masquerade",
+      "bookPage": 396,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Three Base Hit",
+      "bookPage": 397,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Thumper",
+      "bookPage": 398,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "This Year's Kisses",
+      "bookPage": 399,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Till There Was You",
+      "bookPage": 400,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tippin'",
+      "bookPage": 401,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Tomorrow's Destiny",
+      "bookPage": 402,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Too Young",
+      "bookPage": 403,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Trane's Blues",
+      "bookPage": 404,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Turnaround",
+      "bookPage": 405,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Twisted",
+      "bookPage": 406,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Two Cigarettes in the Dark",
+      "bookPage": 407,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Two Degrees East, Three Degrees West",
+      "bookPage": 408,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Until I Met You",
+      "bookPage": 409,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Walkin' Shoes",
+      "bookPage": 410,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Walkin' Thing",
+      "bookPage": 411,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Warm Valley",
+      "bookPage": 412,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Watch What Happens",
+      "bookPage": 413,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Watercolors",
+      "bookPage": 414,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Way You Look Tonight",
+      "bookPage": 415,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Weaver of Dreams",
+      "bookPage": 416,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Webb City",
+      "bookPage": 417,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Wendy",
+      "bookPage": 418,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "What'll I Do?",
+      "bookPage": 419,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "What's New?",
+      "bookPage": 420,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "When Lights Are Low",
+      "bookPage": 421,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Whisper Not",
+      "bookPage": 422,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Who Can I Turn to (When Nobody Needs Me)",
+      "bookPage": 423,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "The Whopper",
+      "bookPage": 424,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Why Do I Love You?",
+      "bookPage": 425,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Willow Weep for Me",
+      "bookPage": 426,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "With a Song in My Heart",
+      "bookPage": 427,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Without a Song",
+      "bookPage": 428,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Work Song",
+      "bookPage": 429,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "A Wonderful Day Like Today",
+      "bookPage": 430,
+      "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "WoW",
+      "bookPage": 432,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Yardbird Sutte",
+      "bookPage": 433,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "You Are Beautiful",
+      "bookPage": 434,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "You Can Depend on Me",
+      "bookPage": 435,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "You'd Be So Nice to Come Home To",
+      "bookPage": 436,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "You're My Everything",
+      "bookPage": 437,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "You're Nobody Til Somebody Loves You",
+      "bookPage": 438,
+      "pageCount": 1,
+      "aliases": [],
+      "tags": []
+    }
+  ]
+}
