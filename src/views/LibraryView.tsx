@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BookManagerModal } from '../components/BookManagerModal';
+import {
+  IconArrowLeftRight,
+  IconBookOpen,
+  IconCircleSlash,
+  IconLayers,
+  IconListMusic,
+  IconMenu,
+  IconPencil,
+  IconSettings,
+} from '../components/Icons';
 import { ImportModal } from '../components/ImportModal';
 import { MetadataModal } from '../components/MetadataModal';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
@@ -36,10 +46,41 @@ const PALETTE = [
   '#e879f9',
 ];
 
-const ROW_HEIGHT = 56;
+const FINE_POINTER_QUERY = '(pointer: fine) and (hover: hover)';
+const ROW_HEIGHT_FINE = 38;
+const ROW_HEIGHT_COARSE = 52;
 const OVERSCAN = 12;
 const FALLBACK_VIEWPORT_HEIGHT = 600;
 const MAX_OTHER_PROJECT_ROWS = 100;
+
+function usePointerRowHeight(): number {
+  const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(FINE_POINTER_QUERY).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia(FINE_POINTER_QUERY);
+    setIsFinePointer(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setIsFinePointer(e.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
+    return undefined;
+  }, []);
+
+  return isFinePointer ? ROW_HEIGHT_FINE : ROW_HEIGHT_COARSE;
+}
 
 const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
@@ -170,6 +211,7 @@ function formatPageOffset(offset: number): string {
 }
 
 export function LibraryView() {
+  const rowHeight = usePointerRowHeight();
   const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
   const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
@@ -958,14 +1000,14 @@ export function LibraryView() {
     }
   }, [scrollResetKey]);
 
-  const totalHeight = flatRows.length * ROW_HEIGHT;
+  const totalHeight = flatRows.length * rowHeight;
   const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
   const clampedScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
-  const startIndex = Math.max(0, Math.floor(clampedScrollTop / ROW_HEIGHT) - OVERSCAN);
-  const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const startIndex = Math.max(0, Math.floor(clampedScrollTop / rowHeight) - OVERSCAN);
+  const visibleCount = Math.ceil(viewportHeight / rowHeight) + OVERSCAN * 2;
   const endIndex = Math.min(flatRows.length, startIndex + visibleCount);
-  const topSpacerHeight = startIndex * ROW_HEIGHT;
-  const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * ROW_HEIGHT);
+  const topSpacerHeight = startIndex * rowHeight;
+  const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * rowHeight);
   const visibleRows = flatRows.slice(startIndex, endIndex);
 
   const renderFlatRow = (row: FlatRow) => {
@@ -995,10 +1037,13 @@ export function LibraryView() {
       return (
         <div
           key={row.key}
-          className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : ''}`}
+          className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
           data-testid="song-row"
+          onClick={() => {
+            if (!isMissingInScan) openChartInReader(chart.id);
+          }}
         >
-          <label className={styles.checkboxCell}>
+          <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
             <input
               type="checkbox"
               className={styles.rowCheckbox}
@@ -1009,7 +1054,11 @@ export function LibraryView() {
           </label>
           <div className={styles.titleCell}>
             <span className={styles.songTitleText}>{group.song.title}</span>
-            {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
+            {isMissingInScan && (
+              <span className={styles.missingBadge} title="Missing in scan">
+                ● Missing
+              </span>
+            )}
             {isPublicDomainUS(group.song) && (
               <span className={styles.pdBadge} title="Public Domain (US)">
                 PD
@@ -1032,13 +1081,16 @@ export function LibraryView() {
               {source}
             </span>
           </div>
-          <div className={styles.actionCell}>
+          <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
             {isMissingInScan && chart.bookPage !== undefined ? (
               <button
                 type="button"
                 data-testid="restore-missing-page-btn"
                 className={styles.restoreMissingBtn}
-                onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleRestoreMissingPage(chart.bookPage as number);
+                }}
                 disabled={isSavingOffset}
                 title="Restore page in this PDF scan"
               >
@@ -1051,32 +1103,29 @@ export function LibraryView() {
                     type="button"
                     data-testid="mark-page-missing-btn"
                     className={styles.markMissingBtn}
-                    onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleMarkPageMissing(chart.bookPage as number);
+                    }}
                     disabled={isSavingOffset}
                     title="Mark page missing in this PDF scan"
                     aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
                   >
-                    ⊘
+                    <IconCircleSlash size={14} />
                   </button>
                 )}
                 <button
                   type="button"
                   data-testid="song-edit-btn"
                   className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                  onClick={() => openMetadataModal({ songId: group.song.id, chartId: chart.id })}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openMetadataModal({ songId: group.song.id, chartId: chart.id });
+                  }}
                   title="Edit Song & Edition"
                   aria-label={`Edit metadata for ${group.song.title}`}
                 >
-                  ✎
-                </button>
-                <button
-                  type="button"
-                  data-testid="chart-open-btn"
-                  className={`${styles.chartOpenBtn} ${styles.openBtn}`}
-                  onClick={() => openChartInReader(chart.id)}
-                  title="Open in Stage Reader"
-                >
-                  Open
+                  <IconPencil size={14} />
                 </button>
               </>
             )}
@@ -1149,7 +1198,7 @@ export function LibraryView() {
               title="Edit Song Metadata"
               aria-label={`Edit metadata for ${group.song.title}`}
             >
-              ✎
+              <IconPencil size={14} />
             </button>
             <button
               type="button"
@@ -1199,10 +1248,13 @@ export function LibraryView() {
     return (
       <div
         key={row.key}
-        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : ''}`}
+        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
         data-parent-song-id={group.song.id}
+        onClick={() => {
+          if (!isMissingInScan) openChartInReader(chart.id);
+        }}
       >
-        <label className={styles.checkboxCell}>
+        <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
           <input
             type="checkbox"
             className={styles.rowCheckbox}
@@ -1216,7 +1268,11 @@ export function LibraryView() {
             ↳
           </span>
           <span className={styles.editionTitleText}>{editionTitle}</span>
-          {isMissingInScan && <span className={styles.missingBadge}>Missing in scan</span>}
+          {isMissingInScan && (
+            <span className={styles.missingBadge} title="Missing in scan">
+              ● Missing
+            </span>
+          )}
         </div>
         <div className={styles.keyCell}>
           {chart.key ? (
@@ -1233,13 +1289,16 @@ export function LibraryView() {
             {subRowSource}
           </span>
         </div>
-        <div className={styles.actionCell}>
+        <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
           {isMissingInScan && chart.bookPage !== undefined ? (
             <button
               type="button"
               data-testid="restore-missing-page-btn"
               className={styles.restoreMissingBtn}
-              onClick={() => void handleRestoreMissingPage(chart.bookPage as number)}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleRestoreMissingPage(chart.bookPage as number);
+              }}
               disabled={isSavingOffset}
               title="Restore page in this PDF scan"
             >
@@ -1252,32 +1311,29 @@ export function LibraryView() {
                   type="button"
                   data-testid="mark-page-missing-btn"
                   className={styles.markMissingBtn}
-                  onClick={() => void handleMarkPageMissing(chart.bookPage as number)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleMarkPageMissing(chart.bookPage as number);
+                  }}
                   disabled={isSavingOffset}
                   title="Mark page missing in this PDF scan"
                   aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
                 >
-                  ⊘
+                  <IconCircleSlash size={14} />
                 </button>
               )}
               <button
                 type="button"
                 data-testid="chart-edit-btn"
                 className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                onClick={() => openMetadataModal({ songId: group.song.id, chartId: chart.id })}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openMetadataModal({ songId: group.song.id, chartId: chart.id });
+                }}
                 title="Edit Edition Metadata"
                 aria-label={`Edit metadata for ${editionTitle}`}
               >
-                ✎
-              </button>
-              <button
-                type="button"
-                data-testid="chart-open-btn"
-                className={`${styles.chartOpenBtn} ${styles.openBtn}`}
-                onClick={() => openChartInReader(chart.id)}
-                title="Open in Stage Reader"
-              >
-                Open
+                <IconPencil size={14} />
               </button>
             </>
           )}
@@ -1384,7 +1440,7 @@ export function LibraryView() {
                 }}
               >
                 <div className={styles.navItemLeft}>
-                  <span>📚</span>
+                  <IconLayers size={15} className={styles.navIcon} />
                   <span className={styles.navItemText}>All Projects</span>
                 </div>
                 <span className={styles.itemCountBadge}>{visibleLibraryCharts.length}</span>
@@ -1492,7 +1548,7 @@ export function LibraryView() {
                     }}
                   >
                     <div className={styles.navItemLeft}>
-                      <span>📋</span>
+                      <IconListMusic size={15} className={styles.navIcon} />
                       <span className={styles.navItemText}>{setlist.name}</span>
                     </div>
                     <span className={styles.itemCountBadge}>{setlist.items.length}</span>
@@ -1560,7 +1616,7 @@ export function LibraryView() {
                       }}
                     >
                       <div className={styles.navItemLeft}>
-                        <span>📖</span>
+                        <IconBookOpen size={15} className={styles.navIcon} />
                         <span className={styles.navItemText}>{book.title}</span>
                       </div>
                       <span className={styles.itemCountBadge}>{count}</span>
@@ -1586,7 +1642,7 @@ export function LibraryView() {
               setIsDrawerOpen(false);
             }}
           >
-            <span aria-hidden="true">🔄</span>
+            <IconArrowLeftRight size={16} className={styles.navIcon} />
             <span>Transfer &amp; Backup</span>
           </button>
           <button
@@ -1598,7 +1654,7 @@ export function LibraryView() {
               setIsDrawerOpen(false);
             }}
           >
-            <span aria-hidden="true">⚙</span>
+            <IconSettings size={16} className={styles.navIcon} />
             <span>Settings</span>
           </button>
         </div>
@@ -1614,7 +1670,7 @@ export function LibraryView() {
             onClick={() => setIsDrawerOpen(true)}
             aria-label="Open sidebar menu"
           >
-            ☰
+            <IconMenu size={18} />
           </button>
 
           <div className={styles.searchContainer}>
@@ -2050,7 +2106,7 @@ export function LibraryView() {
                     persistedLibraryScrollTop = nextTop;
                     if (
                       (nextTop === 0 && scrollTop !== 0) ||
-                      Math.floor(nextTop / ROW_HEIGHT) !== Math.floor(scrollTop / ROW_HEIGHT)
+                      Math.floor(nextTop / rowHeight) !== Math.floor(scrollTop / rowHeight)
                     ) {
                       setScrollTop(nextTop);
                     }

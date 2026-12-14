@@ -634,7 +634,7 @@ describe('LibraryView - Books Sidebar & Book View', () => {
 
     await vi.waitFor(() => {
       expect(container.textContent).toContain('A Child Is Born');
-      expect(container.textContent).toContain('Missing in scan');
+      expect(container.textContent).toContain('● Missing');
       expect(container.querySelector('[data-testid="restore-missing-page-btn"]')).not.toBeNull();
     });
 
@@ -653,7 +653,7 @@ describe('LibraryView - Books Sidebar & Book View', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="book-show-missing-toggle"]')).toBeNull();
       expect(container.textContent).toContain('A Child Is Born');
-      expect(container.textContent).not.toContain('Missing in scan');
+      expect(container.textContent).not.toContain('● Missing');
     });
   });
 });
@@ -720,12 +720,13 @@ describe('LibraryView - Virtualized Row Windowing', () => {
     // Wait for Preact useEffect to attach scroll listener & ResizeObserver
     await new Promise((r) => setTimeout(r, 20));
 
-    // Scroll down to row ~100 (100 * 56 = 5600px)
+    // Scroll down to row ~100 using the pointer-adaptive row height (38px fine / 52px coarse)
+    const rowHeight = window.matchMedia?.('(pointer: fine) and (hover: hover)').matches ? 38 : 52;
     const tableBody = container.querySelector(
       '[data-testid="library-table-body"]',
     ) as HTMLDivElement;
     expect(tableBody).not.toBeNull();
-    tableBody.scrollTop = 100 * 56;
+    tableBody.scrollTop = 100 * rowHeight;
     tableBody.dispatchEvent(new Event('scroll'));
 
     await vi.waitFor(() => {

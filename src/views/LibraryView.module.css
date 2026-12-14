@@ -147,6 +147,7 @@
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   font-weight: var(--font-weight-normal);
+  font-variant-numeric: tabular-nums;
 }
 
 .sectionLabel {
@@ -179,7 +180,7 @@
 }
 
 .navItem {
-  min-height: var(--touch-min);
+  min-height: var(--sidebar-item-height);
   padding: 0 var(--space-3);
   display: flex;
   align-items: center;
@@ -224,6 +225,12 @@
   overflow: hidden;
 }
 
+.navIcon {
+  flex-shrink: 0;
+  color: currentColor;
+  opacity: 0.78;
+}
+
 .navItemText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -239,6 +246,7 @@
 
 .itemCountBadge {
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   background-color: var(--bg-surface-elevated);
   padding: 2px var(--space-2);
@@ -416,21 +424,21 @@
 }
 
 .topBar {
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
   padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .menuBtn {
   display: none;
-  min-height: var(--touch-min);
-  min-width: var(--touch-min);
+  min-height: var(--control-height);
+  min-width: var(--control-height);
   align-items: center;
   justify-content: center;
   background-color: var(--bg-surface-elevated);
@@ -455,13 +463,13 @@
 
 .searchInput {
   width: 100%;
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: 0 var(--space-3);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
 
   &:focus {
     outline: 2px solid var(--accent-primary);
@@ -473,18 +481,18 @@
   display: inline-flex;
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  height: var(--touch-min);
+  height: var(--control-height);
 }
 
 .scopeBtn {
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: 0 var(--space-3);
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition:
@@ -503,13 +511,13 @@
 }
 
 .importBtn {
-  min-height: var(--touch-min);
-  padding: 0 var(--space-4);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   background-color: var(--accent-primary);
   color: var(--text-on-accent);
   border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-base);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   display: inline-flex;
@@ -524,7 +532,7 @@
 
 /* Bulk Action Bar */
 .bulkActionBar {
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
   background-color: var(--bg-surface-elevated);
   border-bottom: 2px solid var(--accent-primary);
@@ -581,8 +589,8 @@
 }
 
 .mergeBtn {
-  min-height: var(--touch-min);
-  padding: 0 var(--space-4);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   background-color: rgba(56, 189, 248, 0.15);
   color: var(--accent-primary);
   border: 1px solid var(--accent-primary);
@@ -601,7 +609,7 @@
 }
 
 .bulkSelect {
-  min-height: var(--touch-min);
+  min-height: var(--control-height);
   padding: 0 var(--space-3);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-medium);
@@ -611,8 +619,8 @@
 }
 
 .deleteBtn {
-  min-height: var(--touch-min);
-  padding: 0 var(--space-4);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
   background-color: rgba(239, 68, 68, 0.15);
   color: var(--color-danger);
   border: 1px solid var(--color-danger);
@@ -656,9 +664,9 @@
 .tableHeader {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 44px minmax(180px, 1fr) 56px 52px minmax(110px, 180px) 116px;
+  grid-template-columns: 40px minmax(180px, 1fr) 58px 52px minmax(110px, 180px) 76px;
   align-items: center;
-  min-height: 38px;
+  min-height: 34px;
   padding: 0 var(--space-2);
   background-color: var(--bg-surface-elevated);
   border-bottom: 1px solid var(--border-medium);
@@ -679,7 +687,8 @@
 }
 
 .headerPages {
-  text-align: center;
+  text-align: right;
+  padding-right: var(--space-2);
 }
 
 .headerSource {
@@ -706,9 +715,9 @@
 
 .row {
   display: grid;
-  grid-template-columns: 44px minmax(180px, 1fr) 56px 52px minmax(110px, 180px) 116px;
+  grid-template-columns: 40px minmax(180px, 1fr) 58px 52px minmax(110px, 180px) 76px;
   align-items: center;
-  height: 56px;
+  height: var(--row-height);
   box-sizing: border-box;
   padding: 0 var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
@@ -723,23 +732,27 @@
   }
 }
 
+.clickableRow {
+  cursor: pointer;
+}
+
 @media (pointer: coarse) {
   .tableHeader,
   .row {
-    grid-template-columns: 52px minmax(180px, 1fr) 56px 52px minmax(110px, 180px) 144px;
+    grid-template-columns: 52px minmax(180px, 1fr) 58px 52px minmax(110px, 180px) 104px;
   }
 }
 
 @container (max-width: 740px) {
   .tableHeader,
   .row {
-    grid-template-columns: 44px minmax(160px, 1fr) 52px 48px 116px;
+    grid-template-columns: 40px minmax(160px, 1fr) 54px 48px 76px;
   }
 
   @media (pointer: coarse) {
     .tableHeader,
     .row {
-      grid-template-columns: 52px minmax(160px, 1fr) 52px 48px 144px;
+      grid-template-columns: 52px minmax(160px, 1fr) 54px 48px 104px;
     }
   }
 
@@ -752,11 +765,11 @@
 @container (max-width: 520px) {
   .tableHeader,
   .row {
-    grid-template-columns: 40px minmax(120px, 1fr) 108px;
+    grid-template-columns: 38px minmax(120px, 1fr) 72px;
   }
 
   .checkboxCell {
-    min-width: 40px;
+    min-width: 38px;
   }
 
   .headerKey,
@@ -768,21 +781,16 @@
     display: none !important;
   }
 
-  .chartOpenBtn,
-  .openBtn {
-    padding: 0 var(--space-2);
-  }
-
   .rowEditBtn,
   .editMetaBtn {
-    min-width: 32px;
+    min-width: 28px;
     padding: 0 var(--space-1);
   }
 
   @media (pointer: coarse) {
     .tableHeader,
     .row {
-      grid-template-columns: 44px minmax(120px, 1fr) 136px;
+      grid-template-columns: 44px minmax(120px, 1fr) 100px;
     }
 
     .checkboxCell {
@@ -799,11 +807,6 @@
       min-width: 44px;
       min-height: 44px;
       padding: 0 var(--space-1);
-    }
-
-    .chartOpenBtn,
-    .openBtn {
-      padding: 0 var(--space-2);
     }
 
     .expandActionBtn {
@@ -842,8 +845,8 @@
 }
 
 .checkboxCell {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 38px;
+  min-height: var(--row-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -927,14 +930,11 @@
 }
 
 .pdBadge {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  padding: 1px var(--space-1);
-  background-color: rgba(34, 197, 94, 0.15);
-  color: var(--color-success);
-  border: 1px solid rgba(34, 197, 94, 0.4);
-  border-radius: var(--radius-xs);
-  letter-spacing: 0.05em;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
   flex-shrink: 0;
 }
 
@@ -954,25 +954,30 @@
 }
 
 .keyBadge {
+  min-width: 2.2rem;
+  text-align: center;
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  padding: 2px var(--space-2);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  padding: 2px var(--space-1);
   border-radius: var(--radius-xs);
-  background-color: rgba(56, 189, 248, 0.15);
+  background-color: rgba(56, 189, 248, 0.12);
   color: var(--accent-primary);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  border: 1px solid rgba(56, 189, 248, 0.25);
 }
 
 .pagesCell {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  padding-right: var(--space-2);
 }
 
 .pagesText {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .sourceCell {
@@ -1018,19 +1023,19 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-1);
   white-space: nowrap;
 }
 
 .rowEditBtn,
 .editMetaBtn {
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 28px;
+  min-width: 28px;
   padding: 0 var(--space-1);
   background-color: transparent;
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
   font-size: var(--font-size-sm);
   display: inline-flex;
   align-items: center;
@@ -1044,47 +1049,20 @@
   @media (pointer: coarse) {
     min-height: var(--touch-min); /* 52px */
     min-width: 44px;
+    border-color: var(--border-medium);
     font-size: var(--font-size-base);
   }
 
   &:hover {
     background-color: var(--bg-surface-elevated);
-    border-color: var(--border-strong);
+    border-color: var(--border-medium);
     color: var(--text-primary);
   }
 }
 
-.chartOpenBtn,
-.openBtn {
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-sm);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast);
-
-  @media (pointer: coarse) {
-    min-height: var(--touch-min); /* 52px */
-    padding: 0 var(--space-4);
-    font-size: var(--font-size-sm);
-  }
-
-  &:hover {
-    background-color: var(--accent-primary);
-    border-color: var(--accent-primary);
-    color: var(--text-on-accent);
-  }
-}
-
 .expandActionBtn {
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 28px;
+  min-width: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1109,19 +1087,19 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .bookBannerTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -1135,7 +1113,7 @@
 
 .bookBannerTitle {
   margin: 0;
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
   color: var(--text-primary);
   letter-spacing: -0.01em;
@@ -1148,7 +1126,7 @@
   color: var(--accent-primary);
   background-color: var(--accent-subtle);
   border: 1px solid rgba(56, 189, 248, 0.3);
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-2);
   border-radius: var(--radius-full);
 }
 
@@ -1158,7 +1136,7 @@
   color: var(--text-secondary);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-2);
   border-radius: var(--radius-full);
   font-variant-numeric: tabular-nums;
 }
@@ -1172,8 +1150,8 @@
 }
 
 .bookSortBtn {
-  min-height: 38px;
-  padding: 0 var(--space-3);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
   background: transparent;
   border: none;
   color: var(--text-secondary);
@@ -1186,6 +1164,7 @@
 
   @media (pointer: coarse) {
     min-height: var(--touch-min);
+    padding: 0 var(--space-3);
     font-size: var(--font-size-sm);
   }
 
@@ -1203,9 +1182,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   flex-wrap: wrap;
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -1223,19 +1202,19 @@
   color: var(--color-success);
   background-color: rgba(34, 197, 94, 0.15);
   border: 1px solid rgba(34, 197, 94, 0.35);
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-2);
   border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 
 .bookPdfFilename {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 320px;
+  max-width: 280px;
 }
 
 .bookPdfPages {
@@ -1252,8 +1231,8 @@
 }
 
 .bookAnchorsToggleBtn {
-  min-height: 36px;
-  padding: 0 var(--space-3);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-sm);
@@ -1269,6 +1248,7 @@
 
   @media (pointer: coarse) {
     min-height: var(--touch-min);
+    padding: 0 var(--space-3);
     font-size: var(--font-size-sm);
   }
 
@@ -1472,11 +1452,11 @@
 }
 
 .bookOffsetLabel {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
-  min-width: 82px;
+  min-width: 68px;
 }
 
 .bookOffsetBtns {
@@ -1486,14 +1466,14 @@
 }
 
 .bookOffsetBtn {
-  min-height: 36px;
-  min-width: 44px;
+  min-height: var(--control-height);
+  min-width: 36px;
   padding: 0 var(--space-2);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -1504,6 +1484,7 @@
   @media (pointer: coarse) {
     min-height: var(--touch-min);
     min-width: var(--touch-min);
+    font-size: var(--font-size-sm);
   }
 
   &:hover:not(:disabled) {
@@ -1522,24 +1503,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   width: 100%;
   flex-wrap: wrap;
 }
 
 .bookNoPdfText {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
 }
 
 .bookLinkPdfBtn {
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 0 var(--space-3);
   background-color: var(--accent-subtle);
   border: 1px solid var(--accent-primary);
   border-radius: var(--radius-sm);
   color: var(--accent-primary);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   transition:
@@ -1549,6 +1530,7 @@
   @media (pointer: coarse) {
     min-height: var(--touch-min);
     padding: 0 var(--space-4);
+    font-size: var(--font-size-sm);
   }
 
   &:hover {
@@ -1919,23 +1901,19 @@
 
 .missingBadge {
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-xs);
-  background-color: rgba(245, 158, 11, 0.15);
+  font-weight: var(--font-weight-medium);
   color: var(--color-warning);
-  border: 1px solid rgba(245, 158, 11, 0.35);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .markMissingBtn {
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 28px;
+  min-width: 28px;
   padding: 0 var(--space-1);
   background-color: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
   display: inline-flex;
@@ -1950,6 +1928,7 @@
   @media (pointer: coarse) {
     min-height: var(--touch-min);
     min-width: 44px;
+    border-color: var(--border-subtle);
   }
 
   &:hover:not(:disabled) {
@@ -1965,11 +1944,11 @@
 }
 
 .restoreMissingBtn {
-  min-height: 32px;
-  padding: 0 var(--space-3);
+  min-height: 28px;
+  padding: 0 var(--space-2);
   background-color: var(--accent-subtle);
   border: 1px solid var(--accent-primary);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   color: var(--accent-primary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -1981,6 +1960,7 @@
 
   @media (pointer: coarse) {
     min-height: var(--touch-min);
+    padding: 0 var(--space-3);
     font-size: var(--font-size-sm);
   }
 
@@ -1996,8 +1976,8 @@
 }
 
 .bookShowMissingBtn {
-  min-height: 36px;
-  padding: 0 var(--space-3);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
   background-color: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.4);
   border-radius: var(--radius-full);
