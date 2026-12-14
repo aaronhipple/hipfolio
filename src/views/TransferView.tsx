@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BundleScope } from '../model/types';
 import { exportBundle, type ImportBundleResult, importBundle } from '../services/bundleService';
+import { resetLocalAppData } from '../services/resetService';
 import {
   booksSignal,
   chartsSignal,
@@ -62,6 +63,11 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
     null,
   );
+
+  // Factory reset state
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
+  const [isResetting, setIsResetting] = useState<boolean>(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   // Initialize selected Project / Setlist dropdown default values
   useEffect(() => {
@@ -130,14 +136,7 @@ export function TransferView({ onBack }: TransferViewProps) {
         includeBlobs: exportScope === 'books' ? false : includeBlobs,
       });
 
-      const blobPart: BlobPart =
-        typeof result.data === 'string'
-          ? result.data
-          : (result.data.buffer.slice(
-              result.data.byteOffset,
-              result.data.byteOffset + result.data.byteLength,
-            ) as ArrayBuffer);
-      const blob = new Blob([blobPart], { type: result.mimeType });
+      const blob = result.blob ?? new Blob([result.data as BlobPart], { type: result.mimeType });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -145,7 +144,7 @@ export function TransferView({ onBack }: TransferViewProps) {
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
       setExportSuccess(`Downloaded "${result.filename}" successfully.`);
     } catch (err) {
@@ -161,9 +160,7 @@ export function TransferView({ onBack }: TransferViewProps) {
     setImportSummary(null);
 
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(arrayBuffer);
-      const summary = await importBundle(bytes);
+      const summary = await importBundle(file);
       setImportSummary(summary);
       await refreshStorageInfo();
     } catch (err) {
@@ -173,6 +170,18 @@ export function TransferView({ onBack }: TransferViewProps) {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    setIsResetting(true);
+    setResetError(null);
+    try {
+      await resetLocalAppData();
+      window.location.reload();
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : String(err));
+      setIsResetting(false);
     }
   };
 
@@ -549,6 +558,74 @@ export function TransferView({ onBack }: TransferViewProps) {
                 <div className={styles.statTitle}>Setlists</div>
               </div>
             </div>
+          </section>
+
+          {/* Section 4 — Danger Zone: Reset Local Library */}
+          <section
+            className={`${styles.section} ${styles.dangerSection}`}
+            aria-labelledby="section-reset-library"
+          >
+            <div className={styles.sectionHeader}>
+              <h2
+                id="section-reset-library"
+                className={`${styles.sectionTitle} ${styles.dangerTitle}`}
+              >
+                Reset Local Library
+              </h2>
+              <p className={styles.sectionDesc}>
+                Permanently erase all local books, PDF scans, songs, charts, setlists, annotations,
+                audio tracks, and preferences from this device to start from a clean slate.
+              </p>
+            </div>
+
+            {!showResetConfirm ? (
+              <div className={styles.buttonRow}>
+                <button
+                  type="button"
+                  data-testid="reset-library-btn"
+                  className={styles.btnDangerOutline}
+                  onClick={() => {
+                    setResetError(null);
+                    setShowResetConfirm(true);
+                  }}
+                >
+                  Reset Local Library…
+                </button>
+              </div>
+            ) : (
+              <div className={styles.dangerConfirmBox} data-testid="reset-library-confirm">
+                <p className={styles.dangerConfirmText}>
+                  <strong>This cannot be undone.</strong> We strongly recommend exporting a{' '}
+                  <code>.gigbundle</code> backup above before erasing your local library.
+                </p>
+                <div className={styles.buttonRow}>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    disabled={isResetting}
+                    onClick={() => {
+                      setShowResetConfirm(false);
+                      setResetError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="confirm-reset-library-btn"
+                    className={styles.btnDanger}
+                    disabled={isResetting}
+                    onClick={handleConfirmReset}
+                  >
+                    {isResetting ? 'Erasing local library...' : 'Erase Everything & Reload'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {resetError && (
+              <div className={`${styles.callout} ${styles.calloutError}`}>{resetError}</div>
+            )}
           </section>
         </div>
       </div>

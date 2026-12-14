@@ -3,6 +3,7 @@ import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import { exportBundle, importBundle, migrateBundle } from './bundleService';
+import { resetLocalAppData } from './resetService';
 
 describe('bundleService', () => {
   let testDb: HipFolioDb;
@@ -408,5 +409,123 @@ describe('bundleService', () => {
     const updatedChart = await testDb.charts.get('chart-superseded');
     expect(updatedChart?.supersededPdfHashes).toContain('old-hash-1');
     expect(updatedChart?.supersededPdfHashes).toContain('old-hash-2');
+  });
+
+  it('round-trips full library through streaming .gigbundle Blob export -> resetLocalAppData -> Blob import', async () => {
+    const now = Date.now();
+    const bookId = 'book-roundtrip';
+    const songId = 'song-roundtrip';
+    const chartId = 'chart-roundtrip';
+    const setlistId = 'setlist-roundtrip';
+
+    // Multi-byte synthetic PDF payload
+    const pdfBytes = new Uint8Array(4096);
+    for (let i = 0; i < pdfBytes.length; i++) {
+      pdfBytes[i] = (i * 31 + 17) & 0xff;
+    }
+    const pdfHash = await sha256Hex(pdfBytes);
+
+    const bookRecord = {
+      id: bookId,
+      title: 'Real Book Vol 1 (6th Ed)',
+      igbBookCode: 'crealbk1',
+      projectIds: [],
+      updatedAt: now,
+    };
+    const pdfRecord = {
+      id: pdfHash,
+      filename: 'realbook1-c.pdf',
+      aliases: ['rb1.pdf'],
+      pageCount: 460,
+      byteSize: pdfBytes.byteLength,
+      kind: 'fakebook' as const,
+      bookId,
+      writtenFor: 'C' as const,
+      pageAnchors: [
+        { bookPage: 1, pdfPage: 14 },
+        { bookPage: 200, pdfPage: 210 },
+      ],
+      missingBookPages: [42, 105, 106],
+      projectIds: [],
+      createdAt: now,
+    };
+    const songRecord = {
+      id: songId,
+      title: 'All The Things You Are',
+      normalizedTitle: 'all the things you are',
+      composer: 'Jerome Kern',
+      lyricist: 'Oscar Hammerstein II',
+      year: 1939,
+      aliases: [],
+      tags: ['standard'],
+      updatedAt: now,
+    };
+    const chartRecord = {
+      id: chartId,
+      songId,
+      bookId,
+      bookPage: 22,
+      pageCount: 2,
+      projectIds: [],
+      tags: ['standard'],
+      supersededPdfHashes: [],
+      updatedAt: now,
+    };
+    const setlistRecord = {
+      id: setlistId,
+      name: 'Saturday Quartet',
+      items: [{ id: 'sl-item-1', kind: 'chart' as const, chartId }],
+      updatedAt: now,
+    };
+
+    await testDb.books.put(bookRecord);
+    await testDb.pdfFiles.put(pdfRecord);
+    await testDb.songs.put(songRecord);
+    await testDb.charts.put(chartRecord);
+    await testDb.setlists.put(setlistRecord);
+    await blobStore.put(pdfHash, pdfBytes);
+
+    // 1. Export full .gigbundle (with streaming Blob)
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+    expect(exported.blob).toBeInstanceOf(Blob);
+
+    // 2. Clean-slate factory reset
+    await resetLocalAppData({ db: testDb, blobStore });
+    expect(await testDb.books.count()).toBe(0);
+    expect(await testDb.pdfFiles.count()).toBe(0);
+    expect(await testDb.songs.count()).toBe(0);
+    expect(await testDb.charts.count()).toBe(0);
+    expect(await testDb.setlists.count()).toBe(0);
+    expect(await blobStore.has(pdfHash)).toBe(false);
+
+    // 3. Re-import directly from the exported Blob
+    const importRes = await importBundle(exported.blob as Blob, {
+      db: testDb,
+      blobStore,
+    });
+    expect(importRes.importedBlobs).toBe(1);
+    expect(importRes.skippedBlobs).toBe(0);
+
+    // 4. Verify all records and PDF calibration fields + blob bytes are restored identically
+    expect(await testDb.books.get(bookId)).toEqual(bookRecord);
+    const restoredPdf = await testDb.pdfFiles.get(pdfHash);
+    expect(restoredPdf).toEqual(pdfRecord);
+    expect(restoredPdf?.pageAnchors).toEqual([
+      { bookPage: 1, pdfPage: 14 },
+      { bookPage: 200, pdfPage: 210 },
+    ]);
+    expect(restoredPdf?.missingBookPages).toEqual([42, 105, 106]);
+
+    expect(await testDb.songs.get(songId)).toEqual(songRecord);
+    expect(await testDb.charts.get(chartId)).toEqual(chartRecord);
+    expect(await testDb.setlists.get(setlistId)).toEqual(setlistRecord);
+
+    const restoredBytes = await blobStore.get(pdfHash);
+    expect(restoredBytes).toEqual(pdfBytes);
   });
 });

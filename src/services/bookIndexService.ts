@@ -138,20 +138,8 @@ async function syncBookIndexEntries(
       reusedSongs++;
       let songModified = false;
       const updatedSong: Song = { ...song };
-      if (
-        entry.composer &&
-        (!updatedSong.composer || /as (?:played|performed) by/i.test(updatedSong.composer))
-      ) {
-        if (updatedSong.composer !== entry.composer) {
-          updatedSong.composer = entry.composer;
-          songModified = true;
-        }
-      } else if (
-        !entry.composer &&
-        updatedSong.composer &&
-        /^as (?:played|performed) by\b/i.test(updatedSong.composer.trim())
-      ) {
-        updatedSong.composer = undefined;
+      if (entry.composer && !updatedSong.composer) {
+        updatedSong.composer = entry.composer;
         songModified = true;
       }
       if (entry.lyricist && !updatedSong.lyricist) {

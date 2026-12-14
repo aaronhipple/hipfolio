@@ -1,4 +1,13 @@
-import { type AsyncZippable, strFromU8, strToU8, type Unzipped, unzip, zip } from 'fflate';
+import {
+  strFromU8,
+  strToU8,
+  Unzip,
+  UnzipInflate,
+  UnzipPassThrough,
+  Zip,
+  ZipDeflate,
+  ZipPassThrough,
+} from 'fflate';
 import { PortableBundleV1Schema } from '../model/schemas';
 import type {
   AppSettings,
@@ -29,28 +38,224 @@ import {
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 
-function asyncZip(data: AsyncZippable): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    zip(data, (err, out) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(out);
-      }
-    });
-  });
+const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
+
+function concatChunks(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 0) {
+    return new Uint8Array(0);
+  }
+  if (chunks.length === 1) {
+    return chunks[0];
+  }
+  let totalLength = 0;
+  for (const chunk of chunks) {
+    totalLength += chunk.byteLength;
+  }
+  const combined = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
-function asyncUnzip(data: Uint8Array): Promise<Unzipped> {
-  return new Promise((resolve, reject) => {
-    unzip(data, (err, unzipped) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(unzipped);
+async function forEachBlobChunk(
+  blob: Blob,
+  onChunk: (chunk: Uint8Array) => Promise<void> | void,
+): Promise<void> {
+  if (typeof blob.stream === 'function') {
+    const reader = blob.stream().getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          await onChunk(value);
+        }
       }
-    });
+      return;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  // Fallback for environments where Blob.prototype.stream is unavailable
+  for (let offset = 0; offset < blob.size; offset += STREAM_CHUNK_SIZE) {
+    const slice = blob.slice(offset, Math.min(offset + STREAM_CHUNK_SIZE, blob.size));
+    const buffer = await slice.arrayBuffer();
+    if (buffer.byteLength > 0) {
+      await onChunk(new Uint8Array(buffer));
+    }
+  }
+}
+
+async function streamZipBundle(
+  bundle: PortableBundleV1,
+  blobIds: string[],
+  blobStore: BlobStore,
+): Promise<{ blob: Blob; chunks: Uint8Array[] }> {
+  const zipChunks: Uint8Array[] = [];
+
+  let resolveZip!: () => void;
+  let rejectZip!: (err: unknown) => void;
+  const zipDone = new Promise<void>((resolve, reject) => {
+    resolveZip = resolve;
+    rejectZip = reject;
   });
+
+  const zipper = new Zip((err, chunk, final) => {
+    if (err) {
+      rejectZip(err);
+      return;
+    }
+    if (chunk && chunk.byteLength > 0) {
+      zipChunks.push(chunk);
+    }
+    if (final) {
+      resolveZip();
+    }
+  });
+
+  // Compress manifest.json with DEFLATE
+  const manifestEntry = new ZipDeflate('manifest.json', { level: 6 });
+  zipper.add(manifestEntry);
+  manifestEntry.push(strToU8(JSON.stringify(bundle, null, 2)), true);
+
+  // Stream already-compressed PDF and audio blobs with STORE (ZipPassThrough), one at a time
+  const seenIds = new Set<string>();
+  for (const id of blobIds) {
+    if (seenIds.has(id)) {
+      continue;
+    }
+    seenIds.add(id);
+
+    const fileBlob = await blobStore.getBlob(id);
+    if (!fileBlob) {
+      continue;
+    }
+
+    const entry = new ZipPassThrough(`blobs/${id}.bin`);
+    zipper.add(entry);
+    await forEachBlobChunk(fileBlob, (chunk) => {
+      entry.push(chunk, false);
+    });
+    entry.push(new Uint8Array(0), true);
+  }
+
+  zipper.end();
+  await zipDone;
+
+  const blob = new Blob(zipChunks as BlobPart[], { type: 'application/octet-stream' });
+  return { blob, chunks: zipChunks };
+}
+
+async function streamUnzipBundle(
+  source: Blob | Uint8Array,
+  targetBlobStore: BlobStore,
+): Promise<{ bundle: PortableBundleV1; importedBlobs: number; skippedBlobs: number }> {
+  let manifestBytes: Uint8Array | null = null;
+  let importedBlobs = 0;
+  let skippedBlobs = 0;
+  let streamError: Error | null = null;
+  let writeChain: Promise<void> = Promise.resolve();
+
+  const unzipper = new Unzip();
+  unzipper.register(UnzipInflate);
+  unzipper.register(UnzipPassThrough);
+
+  unzipper.onfile = (file) => {
+    const isManifest = file.name === 'manifest.json' || file.name.endsWith('/manifest.json');
+    const blobMatch = file.name.match(/(?:^|\/)blobs\/([a-f0-9]{64})(?:\.bin)?$/i);
+
+    if (!isManifest && !blobMatch) {
+      return;
+    }
+
+    let fileChunks: Uint8Array[] = [];
+    const entryName = file.name;
+
+    file.ondata = (err, chunk, final) => {
+      if (err) {
+        streamError = streamError ?? err;
+        return;
+      }
+      if (chunk && chunk.byteLength > 0) {
+        fileChunks.push(chunk);
+      }
+      if (final) {
+        const completedChunks = fileChunks;
+        fileChunks = [];
+
+        if (isManifest) {
+          manifestBytes = concatChunks(completedChunks);
+          completedChunks.length = 0;
+        } else if (blobMatch) {
+          const hash = blobMatch[1].toLowerCase();
+          writeChain = writeChain.then(async () => {
+            let bytes: Uint8Array | null = concatChunks(completedChunks);
+            completedChunks.length = 0;
+            const actualHash = await sha256Hex(bytes);
+            if (actualHash !== hash) {
+              bytes = null;
+              throw new Error(
+                `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
+              );
+            }
+            const has = await targetBlobStore.has(hash);
+            if (has) {
+              skippedBlobs++;
+            } else {
+              await targetBlobStore.put(hash, bytes);
+              importedBlobs++;
+            }
+            bytes = null;
+          });
+        }
+      }
+    };
+
+    file.start();
+  };
+
+  if (source instanceof Blob) {
+    await forEachBlobChunk(source, async (chunk) => {
+      if (streamError) {
+        throw streamError;
+      }
+      unzipper.push(chunk, false);
+      await writeChain;
+    });
+    unzipper.push(new Uint8Array(0), true);
+    await writeChain;
+  } else {
+    if (source.byteLength === 0) {
+      unzipper.push(new Uint8Array(0), true);
+      await writeChain;
+    } else {
+      for (let offset = 0; offset < source.byteLength; offset += STREAM_CHUNK_SIZE) {
+        if (streamError) {
+          throw streamError;
+        }
+        const end = Math.min(offset + STREAM_CHUNK_SIZE, source.byteLength);
+        unzipper.push(source.subarray(offset, end), end === source.byteLength);
+        await writeChain;
+      }
+    }
+  }
+
+  if (streamError) {
+    throw streamError;
+  }
+
+  if (!manifestBytes) {
+    throw new Error('Invalid .gigbundle: missing manifest.json');
+  }
+
+  const bundle = migrateBundle(strFromU8(manifestBytes));
+  return { bundle, importedBlobs, skippedBlobs };
 }
 
 /**
@@ -95,6 +300,7 @@ export interface ExportBundleResult {
   filename: string;
   mimeType: string;
   data: Uint8Array | string;
+  blob?: Blob;
 }
 
 /**
@@ -286,36 +492,30 @@ export async function exportBundle({
   const baseFilename = `hipfolio-${filenameSlug}-${dateStr}`;
 
   if (!includeBlobs) {
+    const jsonString = JSON.stringify(bundle, null, 2);
     return {
       filename: `${baseFilename}.json`,
       mimeType: 'application/json',
-      data: JSON.stringify(bundle, null, 2),
+      data: jsonString,
+      blob: new Blob([jsonString], { type: 'application/json' }),
     };
   }
 
-  // Package manifest.json + OPFS blobs into .gigbundle ZIP
-  const zipFiles: Record<string, Uint8Array> = {};
-  zipFiles['manifest.json'] = strToU8(JSON.stringify(bundle, null, 2));
+  // Stream manifest.json (DEFLATE) + OPFS blobs (STORE) into .gigbundle ZIP
+  const blobIds = [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)];
+  const { blob, chunks } = await streamZipBundle(bundle, blobIds, blobStore);
 
-  for (const pdf of pdfFiles) {
-    const bytes = await blobStore.get(pdf.id);
-    if (bytes) {
-      zipFiles[`blobs/${pdf.id}.bin`] = bytes;
-    }
-  }
-
-  for (const track of audioTracks) {
-    const bytes = await blobStore.get(track.id);
-    if (bytes) {
-      zipFiles[`blobs/${track.id}.bin`] = bytes;
-    }
-  }
-
-  const zipped = await asyncZip(zipFiles);
+  let cachedData: Uint8Array | null = null;
   return {
     filename: `${baseFilename}.gigbundle`,
     mimeType: 'application/octet-stream',
-    data: zipped,
+    blob,
+    get data(): Uint8Array {
+      if (!cachedData) {
+        cachedData = concatChunks(chunks);
+      }
+      return cachedData;
+    },
   };
 }
 
@@ -339,7 +539,7 @@ export interface ImportBundleResult {
  * - Merges DB records by UUID and `updatedAt >= existing.updatedAt`.
  */
 export async function importBundle(
-  input: string | Uint8Array,
+  input: string | Uint8Array | Blob,
   params: ImportBundleParams = {},
 ): Promise<ImportBundleResult> {
   const targetDb = params.db ?? defaultDb;
@@ -351,52 +551,33 @@ export async function importBundle(
 
   let bundle: PortableBundleV1;
 
-  // Detect ZIP format (magic bytes: 0x50, 0x4B)
-  const isZip =
-    typeof input !== 'string' && input.length >= 2 && input[0] === 0x50 && input[1] === 0x4b;
+  if (typeof input === 'string') {
+    bundle = migrateBundle(input);
+  } else if (input instanceof Blob) {
+    const headerBuf = await input.slice(0, 2).arrayBuffer();
+    const header = new Uint8Array(headerBuf);
+    const isZip = header.length >= 2 && header[0] === 0x50 && header[1] === 0x4b;
 
-  if (isZip) {
-    const unzipped = await asyncUnzip(input as Uint8Array);
-
-    let manifestBytes = unzipped['manifest.json'];
-    if (!manifestBytes) {
-      for (const k of Object.keys(unzipped)) {
-        if (k === 'manifest.json' || k.endsWith('/manifest.json')) {
-          manifestBytes = unzipped[k];
-          break;
-        }
-      }
-    }
-
-    if (!manifestBytes) {
-      throw new Error('Invalid .gigbundle: missing manifest.json');
-    }
-
-    const manifestText = strFromU8(manifestBytes);
-    bundle = migrateBundle(manifestText);
-
-    for (const [path, bytes] of Object.entries(unzipped)) {
-      const match = path.match(/(?:^|\/)blobs\/([a-f0-9]{64})(?:\.bin)?$/i);
-      if (match) {
-        const hash = match[1].toLowerCase();
-        const actualHash = await sha256Hex(bytes);
-        if (actualHash !== hash) {
-          throw new Error(
-            `Blob hash mismatch for ${path}: expected ${hash}, computed ${actualHash}`,
-          );
-        }
-        const has = await targetBlobStore.has(hash);
-        if (has) {
-          skippedBlobs++;
-        } else {
-          await targetBlobStore.put(hash, bytes);
-          importedBlobs++;
-        }
-      }
+    if (isZip) {
+      const unzipped = await streamUnzipBundle(input, targetBlobStore);
+      bundle = unzipped.bundle;
+      importedBlobs = unzipped.importedBlobs;
+      skippedBlobs = unzipped.skippedBlobs;
+    } else {
+      const text = await input.text();
+      bundle = migrateBundle(text);
     }
   } else {
-    const text = typeof input === 'string' ? input : strFromU8(input);
-    bundle = migrateBundle(text);
+    // Uint8Array: detect ZIP magic bytes (0x50, 0x4B)
+    const isZip = input.length >= 2 && input[0] === 0x50 && input[1] === 0x4b;
+    if (isZip) {
+      const unzipped = await streamUnzipBundle(input, targetBlobStore);
+      bundle = unzipped.bundle;
+      importedBlobs = unzipped.importedBlobs;
+      skippedBlobs = unzipped.skippedBlobs;
+    } else {
+      bundle = migrateBundle(strFromU8(input));
+    }
   }
 
   // Idempotently merge entities inside a single Dexie transaction

@@ -8,6 +8,7 @@ export interface BlobStore {
   has(hash: string): Promise<boolean>;
   delete(hash: string): Promise<void>;
   listHashes(): Promise<string[]>;
+  clear(): Promise<void>;
 }
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
@@ -159,6 +160,20 @@ export class OpfsBlobStore implements BlobStore {
     }
     return hashes;
   }
+
+  async clear(): Promise<void> {
+    const dir = await this.getBlobsDir();
+    const dirWithEntries = dir as unknown as {
+      entries(): AsyncIterable<[string, FileSystemHandle]>;
+    };
+    const names: string[] = [];
+    for await (const [name] of dirWithEntries.entries()) {
+      names.push(name);
+    }
+    for (const name of names) {
+      await dir.removeEntry(name).catch(() => {});
+    }
+  }
 }
 
 export class IdbBlobStore implements BlobStore {
@@ -207,6 +222,10 @@ export class IdbBlobStore implements BlobStore {
   async listHashes(): Promise<string[]> {
     const keys = await this.db.blobs.toCollection().primaryKeys();
     return keys as string[];
+  }
+
+  async clear(): Promise<void> {
+    await this.db.blobs.clear();
   }
 }
 
@@ -296,6 +315,13 @@ export class AutoBlobStore implements BlobStore {
       return Array.from(new Set([...opfsHashes, ...idbHashes]));
     }
     return this.idbStore.listHashes();
+  }
+
+  async clear(): Promise<void> {
+    if (await this.isOpfs()) {
+      await this.getOpfs().clear();
+    }
+    await this.idbStore.clear();
   }
 }
 
