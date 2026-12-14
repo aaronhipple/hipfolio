@@ -132,6 +132,48 @@ describe('BookManagerModal & Pilot Index', () => {
       );
       expect(indexFile.entries[indexFile.entries.length - 1].bookPage).toBe(32);
     });
+
+    it('resolves manifest and index file URLs with BASE_URL prefix cleanly', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            schemaVersion: 1,
+            bookId: 'book:test',
+            title: 'Test',
+            entries: [],
+            indexes: [],
+          }),
+        } as unknown as Response;
+      });
+
+      // Default BASE_URL (root '/')
+      await bookIndexService.fetchCuratedIndexManifest();
+      expect(fetchSpy).toHaveBeenLastCalledWith('/indexes/manifest.json');
+
+      await bookIndexService.fetchCuratedBookIndexFile('realxmasbk.json');
+      expect(fetchSpy).toHaveBeenLastCalledWith('/indexes/realxmasbk.json');
+
+      // With subpath BASE_URL like GitHub Pages (/hipfolio/)
+      vi.stubEnv('BASE_URL', '/hipfolio/');
+      await bookIndexService.fetchCuratedIndexManifest();
+      expect(fetchSpy).toHaveBeenLastCalledWith('/hipfolio/indexes/manifest.json');
+
+      await bookIndexService.fetchCuratedBookIndexFile('realxmasbk.json');
+      expect(fetchSpy).toHaveBeenLastCalledWith('/hipfolio/indexes/realxmasbk.json');
+
+      // Trailing slash normalization when passing baseUrl explicitly
+      await bookIndexService.fetchCuratedIndexManifest('/custom-base/');
+      expect(fetchSpy).toHaveBeenLastCalledWith('/custom-base/manifest.json');
+
+      await bookIndexService.fetchCuratedBookIndexFile('test.json', '/custom-base/');
+      expect(fetchSpy).toHaveBeenLastCalledWith('/custom-base/test.json');
+
+      vi.unstubAllEnvs();
+      fetchSpy.mockRestore();
+    });
   });
 
   describe('Auto-Match Fakebook PDFs', () => {
@@ -311,7 +353,7 @@ describe('BookManagerModal & Pilot Index', () => {
       expect(fetchManifestSpy).not.toHaveBeenCalled();
     });
 
-    it('displays warning when no pre-built index is found', async () => {
+    it('shows unmatched PDF in list with 3 action buttons when no pre-built match is found, and dismisses on demand', async () => {
       vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
         schemaVersion: 1,
         indexes: [],
@@ -323,7 +365,7 @@ describe('BookManagerModal & Pilot Index', () => {
         '[data-testid="book-automatch-input"]',
       ) as HTMLInputElement;
 
-      const dummyFile = new File([new Uint8Array([1, 2, 3])], 'foo.pdf', {
+      const dummyFile = new File([new Uint8Array([1, 2, 3])], 'mystery-jam-book.pdf', {
         type: 'application/pdf',
       });
 
@@ -335,11 +377,346 @@ describe('BookManagerModal & Pilot Index', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
 
       await vi.waitFor(() => {
+        const list = container.querySelector('[data-testid="unmatched-pdfs-list"]');
+        expect(list).not.toBeNull();
+        expect(list?.textContent).toContain('mystery-jam-book.pdf');
+      });
+
+      // Verify all 3 action controls exist with >= 52px touch targets
+      const linkBtn = container.querySelector(
+        '[data-testid="unmatched-link-button"]',
+      ) as HTMLButtonElement;
+      const bookmarksBtn = container.querySelector(
+        '[data-testid="unmatched-bookmarks-button"]',
+      ) as HTMLButtonElement;
+      const unindexedBtn = container.querySelector(
+        '[data-testid="unmatched-unindexed-button"]',
+      ) as HTMLButtonElement;
+
+      expect(linkBtn).toBeDefined();
+      expect(linkBtn.textContent).toContain('Link to Index');
+      expect(bookmarksBtn).toBeDefined();
+      expect(bookmarksBtn.textContent).toContain('Index from PDF Bookmarks');
+      expect(unindexedBtn).toBeDefined();
+      expect(unindexedBtn.textContent).toContain('Import as Unindexed Book');
+
+      // Dismiss the unmatched item
+      const dismissBtn = container.querySelector(
+        '[data-testid="unmatched-dismiss-button"]',
+      ) as HTMLButtonElement;
+      expect(dismissBtn).toBeDefined();
+      dismissBtn.click();
+
+      await vi.waitFor(() => {
+        const list = container.querySelector('[data-testid="unmatched-pdfs-list"]');
+        expect(list).toBeNull();
+      });
+    });
+
+    it('manually links unmatched PDF to chosen curated index with custom transposition', async () => {
+      const mockManifest: CuratedIndexManifest = {
+        schemaVersion: 1,
+        indexes: [
+          {
+            bookId: 'book:wgfakebk',
+            title: "The World's Greatest Fake Book",
+            filename: 'wgfakebk.json',
+            indexVersion: 1,
+            igbBookCode: 'wgfakebk',
+            entryCount: 207,
+          },
+        ],
+      };
+
+      vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue(mockManifest);
+      const fetchFileSpy = vi
+        .spyOn(bookIndexService, 'fetchCuratedBookIndexFile')
+        .mockResolvedValue({
+          bookId: 'book:wgfakebk',
+          title: "The World's Greatest Fake Book",
+          igbBookCode: 'wgfakebk',
+          indexVersion: 1,
+          entries: [],
+        });
+      const installSpy = vi
+        .spyOn(bookIndexService, 'installOrUpdateCuratedIndex')
+        .mockResolvedValue({
+          book: {
+            id: 'book:wgfakebk',
+            title: "The World's Greatest Fake Book",
+            igbBookCode: 'wgfakebk',
+            projectIds: [],
+            updatedAt: Date.now(),
+          },
+          installedCharts: 207,
+          updatedCharts: 0,
+          createdSongs: 207,
+          reusedSongs: 0,
+        });
+      const linkSpy = vi.spyOn(bookIndexService, 'linkPdfToBook').mockResolvedValue({
+        pdfFile: {
+          id: 'pdf-wg-hash',
+          filename: 'custom-scan-wg.pdf',
+          aliases: [],
+          pageCount: 300,
+          byteSize: 5000,
+          bookId: 'book:wgfakebk',
+          kind: 'fakebook',
+          writtenFor: 'Bb',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: Date.now(),
+        },
+        updatedCharts: 207,
+      });
+
+      vi.spyOn(db.charts, 'where').mockReturnValue({
+        equals: () => ({
+          count: async () => 207,
+        }),
+      } as unknown as ReturnType<typeof db.charts.where>);
+
+      render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+      const input = container.querySelector(
+        '[data-testid="book-automatch-input"]',
+      ) as HTMLInputElement;
+
+      const dummyFile = new File([new Uint8Array([7, 8, 9])], 'custom-scan-wg.pdf', {
+        type: 'application/pdf',
+      });
+
+      Object.defineProperty(input, 'files', {
+        value: [dummyFile],
+        writable: true,
+      });
+
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).not.toBeNull();
+      });
+
+      // Change book select to 'book:wgfakebk'
+      const bookSelect = container.querySelector(
+        '[data-testid="unmatched-book-select"]',
+      ) as HTMLSelectElement;
+      bookSelect.value = 'book:wgfakebk';
+      bookSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Change transposition to Bb
+      const transSelect = container.querySelector(
+        '[data-testid="unmatched-transposition-select"]',
+      ) as HTMLSelectElement;
+      transSelect.value = 'Bb';
+      transSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Wait for re-render with updated selection
+      await vi.waitFor(() => {
+        expect(
+          (
+            container.querySelector(
+              '[data-testid="unmatched-transposition-select"]',
+            ) as HTMLSelectElement
+          ).value,
+        ).toBe('Bb');
+      });
+
+      // Click "Link to Index"
+      const linkBtn = container.querySelector(
+        '[data-testid="unmatched-link-button"]',
+      ) as HTMLButtonElement;
+      linkBtn.click();
+
+      await vi.waitFor(() => {
+        // Unmatched item should be resolved and removed
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).toBeNull();
+        // Feedback summary should appear
         const results = container.querySelector('[data-testid="book-automatch-results"]');
         expect(results?.textContent).toContain(
-          'No pre-built index found for `foo.pdf` — use CSV or PDF Bookmarks in Import',
+          "Linked `custom-scan-wg.pdf` (300 pgs) → The World's Greatest Fake Book for Bb (207 charts)",
         );
       });
+
+      expect(fetchFileSpy).toHaveBeenCalledWith('wgfakebk.json');
+      expect(installSpy).toHaveBeenCalled();
+      expect(linkSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bookId: 'book:wgfakebk',
+          pdfFilename: 'custom-scan-wg.pdf',
+          writtenFor: 'Bb',
+        }),
+      );
+    });
+
+    it('imports unmatched PDF as unindexed book', async () => {
+      vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+        schemaVersion: 1,
+        indexes: [],
+      });
+
+      const importUnindexedSpy = vi
+        .spyOn(bookIndexService, 'importUnindexedBook')
+        .mockResolvedValue({
+          book: {
+            id: 'book-unindexed-1',
+            title: 'My Custom Jams',
+            projectIds: [],
+            updatedAt: Date.now(),
+          },
+          pdfFile: {
+            id: 'pdf-custom-hash',
+            filename: 'my_custom_jams.pdf',
+            aliases: [],
+            pageCount: 50,
+            byteSize: 2000,
+            bookId: 'book-unindexed-1',
+            kind: 'fakebook',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: Date.now(),
+          },
+          song: {
+            id: 'song-unindexed-1',
+            title: 'My Custom Jams',
+            normalizedTitle: 'my custom jams',
+            aliases: [],
+            tags: [],
+            updatedAt: Date.now(),
+          },
+          chart: {
+            id: 'chart-unindexed-1',
+            songId: 'song-unindexed-1',
+            bookId: 'book-unindexed-1',
+            pdfId: 'pdf-custom-hash',
+            bookPage: 1,
+            pdfStartPage: 1,
+            pageCount: 50,
+            writtenFor: 'C',
+            projectIds: [],
+            supersededPdfHashes: [],
+            tags: [],
+            updatedAt: Date.now(),
+          },
+        });
+
+      render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+      const input = container.querySelector(
+        '[data-testid="book-automatch-input"]',
+      ) as HTMLInputElement;
+
+      const dummyFile = new File([new Uint8Array([10, 11, 12])], 'my_custom_jams.pdf', {
+        type: 'application/pdf',
+      });
+
+      Object.defineProperty(input, 'files', {
+        value: [dummyFile],
+        writable: true,
+      });
+
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).not.toBeNull();
+      });
+
+      const unindexedBtn = container.querySelector(
+        '[data-testid="unmatched-unindexed-button"]',
+      ) as HTMLButtonElement;
+      unindexedBtn.click();
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).toBeNull();
+        const results = container.querySelector('[data-testid="book-automatch-results"]');
+        expect(results?.textContent).toContain(
+          'Imported `my_custom_jams.pdf` as unindexed book "My Custom Jams" (50 pgs)',
+        );
+      });
+
+      expect(importUnindexedSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pdfFilename: 'my_custom_jams.pdf',
+          writtenFor: 'C',
+        }),
+      );
+    });
+
+    it('indexes unmatched PDF from PDF bookmarks', async () => {
+      vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+        schemaVersion: 1,
+        indexes: [],
+      });
+
+      const importOutlineSpy = vi
+        .spyOn(bookIndexService, 'importFakebookFromOutline')
+        .mockResolvedValue({
+          book: {
+            id: 'book-outline-1',
+            title: 'cool book',
+            projectIds: [],
+            updatedAt: Date.now(),
+          },
+          pdfFile: {
+            id: 'pdf-outline-hash',
+            filename: 'cool_book.pdf',
+            aliases: [],
+            pageCount: 20,
+            byteSize: 1500,
+            bookId: 'book-outline-1',
+            kind: 'fakebook',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: Date.now(),
+          },
+          createdSongs: 10,
+          reusedSongs: 0,
+          createdCharts: 10,
+        });
+
+      render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+      const input = container.querySelector(
+        '[data-testid="book-automatch-input"]',
+      ) as HTMLInputElement;
+
+      const dummyFile = new File([new Uint8Array([1, 2, 3])], 'cool_book.pdf', {
+        type: 'application/pdf',
+      });
+
+      Object.defineProperty(input, 'files', {
+        value: [dummyFile],
+        writable: true,
+      });
+
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).not.toBeNull();
+      });
+
+      const bookmarksBtn = container.querySelector(
+        '[data-testid="unmatched-bookmarks-button"]',
+      ) as HTMLButtonElement;
+      bookmarksBtn.click();
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).toBeNull();
+        const results = container.querySelector('[data-testid="book-automatch-results"]');
+        expect(results?.textContent).toContain(
+          'Indexed "cool book" from PDF bookmarks: 10 charts created',
+        );
+      });
+
+      expect(importOutlineSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bookTitle: 'cool book',
+          pdfFilename: 'cool_book.pdf',
+          writtenFor: 'C',
+        }),
+      );
     });
   });
 });

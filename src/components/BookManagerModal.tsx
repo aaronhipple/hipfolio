@@ -4,6 +4,8 @@ import type { CuratedIndexManifest, InstrumentTransposition } from '../model/typ
 import {
   fetchCuratedBookIndexFile,
   fetchCuratedIndexManifest,
+  importFakebookFromOutline,
+  importUnindexedBook,
   installOrUpdateCuratedIndex,
   linkPdfToBook,
 } from '../services/bookIndexService';
@@ -14,6 +16,14 @@ import styles from './BookManagerModal.module.css';
 export interface BookManagerModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+export interface UnmatchedPdfItem {
+  id: string;
+  file: File;
+  bytes: Uint8Array;
+  selectedBookKey: string;
+  writtenFor: InstrumentTransposition;
 }
 
 const TRANSPOSITIONS: InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
@@ -49,6 +59,8 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   const [autoMatchSummaries, setAutoMatchSummaries] = useState<
     Array<{ status: 'success' | 'warning' | 'error'; message: string }>
   >([]);
+  const [unmatchedPdfs, setUnmatchedPdfs] = useState<UnmatchedPdfItem[]>([]);
+  const [processingActionId, setProcessingActionId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const autoMatchInputRef = useRef<HTMLInputElement>(null);
@@ -84,6 +96,8 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
       setTargetBookIdForFile(null);
       setAutoMatchSummaries([]);
       setIsDraggingAutoMatch(false);
+      setUnmatchedPdfs([]);
+      setProcessingActionId(null);
     }
   }, [open]);
 
@@ -93,6 +107,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
 
     setIsAutoMatching(true);
     const newSummaries: Array<{ status: 'success' | 'warning' | 'error'; message: string }> = [];
+    const newUnmatched: UnmatchedPdfItem[] = [];
 
     let currentManifest = manifest;
 
@@ -158,9 +173,13 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
             message: `Matched & linked \`${file.name}\` → ${matchedBook.title} (${totalCharts} charts)`,
           });
         } else {
-          newSummaries.push({
-            status: 'warning',
-            message: `No pre-built index found for \`${file.name}\` — use CSV or PDF Bookmarks in Import`,
+          const defaultKey = booksSignal.value[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';
+          newUnmatched.push({
+            id: crypto.randomUUID(),
+            file,
+            bytes: pdfBytes,
+            selectedBookKey: defaultKey,
+            writtenFor: 'C',
           });
         }
       } catch (err) {
@@ -172,8 +191,145 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
       }
     }
 
-    setAutoMatchSummaries(newSummaries);
+    if (newUnmatched.length > 0) {
+      setUnmatchedPdfs((prev) => [...prev, ...newUnmatched]);
+    }
+    setAutoMatchSummaries((prev) => [...prev, ...newSummaries]);
     setIsAutoMatching(false);
+  };
+
+  const handleManualLink = async (item: UnmatchedPdfItem) => {
+    const targetKey =
+      item.selectedBookKey || booksSignal.value[0]?.id || manifest?.indexes[0]?.bookId;
+    if (!targetKey) return;
+
+    setProcessingActionId(item.id);
+    try {
+      let targetBook = booksSignal.value.find((b) => b.id === targetKey);
+      if (!targetBook) {
+        const manifestItem = manifest?.indexes.find((idx) => idx.bookId === targetKey);
+        if (manifestItem) {
+          const indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
+          const installResult = await installOrUpdateCuratedIndex(indexFile);
+          targetBook = installResult.book;
+        }
+      }
+
+      if (!targetBook) {
+        throw new Error(`Target index or book not found for key: ${targetKey}`);
+      }
+
+      const linkResult = await linkPdfToBook({
+        bookId: targetBook.id,
+        pdfBytes: item.bytes,
+        pdfFilename: item.file.name,
+        writtenFor: item.writtenFor,
+        replaceExistingForInstrument: true,
+      });
+
+      const totalCharts = await db.charts.where('bookId').equals(targetBook.id).count();
+
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: 'success',
+          message: `Linked \`${item.file.name}\` (${linkResult.pdfFile.pageCount} pgs) → ${targetBook.title} for ${item.writtenFor} (${totalCharts} charts)`,
+        },
+      ]);
+
+      setUnmatchedPdfs((prev) => prev.filter((p) => p.id !== item.id));
+    } catch (err) {
+      console.error('Manual match link error:', err);
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: 'error',
+          message: `Failed to link ${item.file.name}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        },
+      ]);
+    } finally {
+      setProcessingActionId(null);
+    }
+  };
+
+  const handleIndexFromBookmarks = async (item: UnmatchedPdfItem) => {
+    setProcessingActionId(item.id);
+    try {
+      const cleanTitle = item.file.name
+        .replace(/\.pdf$/i, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const res = await importFakebookFromOutline({
+        bookTitle: cleanTitle || 'Untitled Fakebook',
+        pdfBytes: item.bytes,
+        pdfFilename: item.file.name,
+        writtenFor: item.writtenFor,
+      });
+
+      const msg =
+        res.createdCharts > 0
+          ? `Indexed "${res.book.title}" from PDF bookmarks: ${res.createdCharts} charts created`
+          : `Created book "${res.book.title}" from PDF bookmarks (no document bookmarks found)`;
+
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: res.createdCharts > 0 ? 'success' : 'warning',
+          message: msg,
+        },
+      ]);
+
+      setUnmatchedPdfs((prev) => prev.filter((p) => p.id !== item.id));
+    } catch (err) {
+      console.error('Bookmark indexing error:', err);
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: 'error',
+          message: `Failed to index bookmarks for ${item.file.name}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        },
+      ]);
+    } finally {
+      setProcessingActionId(null);
+    }
+  };
+
+  const handleImportUnindexed = async (item: UnmatchedPdfItem) => {
+    setProcessingActionId(item.id);
+    try {
+      const res = await importUnindexedBook({
+        pdfFilename: item.file.name,
+        pdfBytes: item.bytes,
+        writtenFor: item.writtenFor,
+      });
+
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: 'success',
+          message: `Imported \`${item.file.name}\` as unindexed book "${res.book.title}" (${res.pdfFile.pageCount} pgs)`,
+        },
+      ]);
+
+      setUnmatchedPdfs((prev) => prev.filter((p) => p.id !== item.id));
+    } catch (err) {
+      console.error('Import unindexed error:', err);
+      setAutoMatchSummaries((prev) => [
+        ...prev,
+        {
+          status: 'error',
+          message: `Failed to import ${item.file.name} as unindexed book: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        },
+      ]);
+    } finally {
+      setProcessingActionId(null);
+    }
+  };
+
+  const handleDismissUnmatched = (id: string) => {
+    setUnmatchedPdfs((prev) => prev.filter((p) => p.id !== id));
   };
 
   const handleInstallIndex = async (item: CuratedIndexManifest['indexes'][number]) => {
@@ -358,6 +514,187 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                   </button>
                 </div>
               </div>
+
+              {unmatchedPdfs.length > 0 && (
+                <div className={styles.unmatchedSection} data-testid="unmatched-pdfs-list">
+                  <div className={styles.unmatchedSectionHeader}>
+                    <h4 className={styles.unmatchedSectionTitle}>
+                      Unmatched PDFs ({unmatchedPdfs.length})
+                    </h4>
+                    <span className={styles.unmatchedSectionHint}>
+                      No automatic book code match found. Choose an action to link or import:
+                    </span>
+                  </div>
+
+                  <div className={styles.unmatchedList}>
+                    {unmatchedPdfs.map((item) => {
+                      const isBusy = processingActionId === item.id;
+                      const availableCurated = (manifest?.indexes ?? []).filter(
+                        (m) => !books.some((b) => b.id === m.bookId),
+                      );
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={styles.unmatchedCard}
+                          data-testid="unmatched-pdf-item"
+                        >
+                          <div className={styles.unmatchedCardHeader}>
+                            <div className={styles.unmatchedFileName}>
+                              <span>📄</span>
+                              <strong>{item.file.name}</strong>
+                              <span className={styles.unmatchedFileSize}>
+                                ({(item.file.size / (1024 * 1024)).toFixed(2)} MB)
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className={styles.unmatchedDismissBtn}
+                              onClick={() => handleDismissUnmatched(item.id)}
+                              aria-label={`Dismiss ${item.file.name}`}
+                              data-testid="unmatched-dismiss-button"
+                              title="Dismiss"
+                            >
+                              ✕
+                            </button>
+                          </div>
+
+                          <div className={styles.unmatchedActionsGrid}>
+                            {/* Action 1: Manual Match to Index */}
+                            <div className={styles.unmatchedActionBox}>
+                              <div className={styles.unmatchedActionHeader}>
+                                <span className={styles.unmatchedActionStep}>1</span>
+                                <strong>Manual Match to Index</strong>
+                              </div>
+                              <p className={styles.unmatchedActionDesc}>
+                                Select an installed book or curated index catalog and link this scan
+                              </p>
+                              <div className={styles.unmatchedMatchRow}>
+                                <select
+                                  className={styles.select}
+                                  value={item.selectedBookKey}
+                                  aria-label={`Select index for ${item.file.name}`}
+                                  data-testid="unmatched-book-select"
+                                  onChange={(e) => {
+                                    const val = e.currentTarget.value;
+                                    setUnmatchedPdfs((prev) =>
+                                      prev.map((p) =>
+                                        p.id === item.id ? { ...p, selectedBookKey: val } : p,
+                                      ),
+                                    );
+                                  }}
+                                >
+                                  {books.length > 0 && (
+                                    <optgroup label="Installed Books">
+                                      {books.map((b) => (
+                                        <option key={b.id} value={b.id}>
+                                          {b.title} {b.igbBookCode ? `[${b.igbBookCode}]` : ''}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  )}
+                                  {availableCurated.length > 0 && (
+                                    <optgroup label="Curated Catalog Indexes">
+                                      {availableCurated.map((idx) => (
+                                        <option key={idx.bookId} value={idx.bookId}>
+                                          {idx.title}{' '}
+                                          {idx.igbBookCode ? `[${idx.igbBookCode}]` : ''}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  )}
+                                </select>
+
+                                <select
+                                  className={styles.select}
+                                  value={item.writtenFor}
+                                  aria-label={`Transposition for ${item.file.name}`}
+                                  data-testid="unmatched-transposition-select"
+                                  onChange={(e) => {
+                                    const val = e.currentTarget.value as InstrumentTransposition;
+                                    setUnmatchedPdfs((prev) =>
+                                      prev.map((p) =>
+                                        p.id === item.id ? { ...p, writtenFor: val } : p,
+                                      ),
+                                    );
+                                  }}
+                                >
+                                  {TRANSPOSITIONS.map((inst) => (
+                                    <option key={inst} value={inst}>
+                                      {TRANSPOSITION_LABELS[inst]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <button
+                                type="button"
+                                className={styles.primaryButton}
+                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                data-testid="unmatched-link-button"
+                                onClick={() => handleManualLink(item)}
+                                disabled={
+                                  isBusy ||
+                                  (!item.selectedBookKey &&
+                                    books.length === 0 &&
+                                    availableCurated.length === 0)
+                                }
+                              >
+                                {isBusy ? <span className={styles.spinner} /> : null}
+                                Link to Index
+                              </button>
+                            </div>
+
+                            {/* Action 2: Index from PDF Bookmarks */}
+                            <div className={styles.unmatchedActionBox}>
+                              <div className={styles.unmatchedActionHeader}>
+                                <span className={styles.unmatchedActionStep}>2</span>
+                                <strong>PDF Bookmarks</strong>
+                              </div>
+                              <p className={styles.unmatchedActionDesc}>
+                                Extract document table of contents / bookmarks embedded inside the
+                                PDF
+                              </p>
+                              <button
+                                type="button"
+                                className={styles.secondaryButton}
+                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                data-testid="unmatched-bookmarks-button"
+                                onClick={() => handleIndexFromBookmarks(item)}
+                                disabled={isBusy}
+                              >
+                                {isBusy ? <span className={styles.spinner} /> : null}
+                                Index from PDF Bookmarks
+                              </button>
+                            </div>
+
+                            {/* Action 3: Import as Unindexed Book */}
+                            <div className={styles.unmatchedActionBox}>
+                              <div className={styles.unmatchedActionHeader}>
+                                <span className={styles.unmatchedActionStep}>3</span>
+                                <strong>Unindexed Book</strong>
+                              </div>
+                              <p className={styles.unmatchedActionDesc}>
+                                Import as readable full-book scan; link or index charts later
+                              </p>
+                              <button
+                                type="button"
+                                className={styles.secondaryButton}
+                                style={{ minHeight: '52px', marginTop: 'auto' }}
+                                data-testid="unmatched-unindexed-button"
+                                onClick={() => handleImportUnindexed(item)}
+                                disabled={isBusy}
+                              >
+                                {isBusy ? <span className={styles.spinner} /> : null}
+                                Import as Unindexed Book
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {autoMatchSummaries.length > 0 && (
                 <div className={styles.autoMatchResults} data-testid="book-automatch-results">

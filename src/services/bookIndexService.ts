@@ -556,17 +556,25 @@ export async function linkPdfToBook({
   };
 }
 
+function getCuratedIndexesBaseUrl(baseUrl?: string): string {
+  if (baseUrl) {
+    return baseUrl.replace(/\/+$/, '');
+  }
+  const rawBase = (import.meta.env?.BASE_URL ?? '/').replace(/\/+$/, '');
+  return `${rawBase}/indexes`;
+}
+
 /**
  * Fetches the curated fakebook index manifest from public/indexes/manifest.json.
  */
 export async function fetchCuratedIndexManifest(baseUrl?: string): Promise<CuratedIndexManifest> {
   let url: string;
   if (!baseUrl) {
-    url = '/indexes/manifest.json';
+    url = `${getCuratedIndexesBaseUrl()}/manifest.json`;
   } else if (baseUrl.endsWith('.json')) {
     url = baseUrl;
   } else {
-    url = `${baseUrl.replace(/\/$/, '')}/manifest.json`;
+    url = `${baseUrl.replace(/\/+$/, '')}/manifest.json`;
   }
 
   const response = await fetch(url);
@@ -589,10 +597,12 @@ export async function fetchCuratedBookIndexFile(
   let url: string;
   if (/^https?:\/\//i.test(filenameOrUrl)) {
     url = filenameOrUrl;
+  } else if (baseUrl?.endsWith('.json')) {
+    url = baseUrl;
   } else if (baseUrl) {
-    url = `${baseUrl.replace(/\/$/, '')}/${filenameOrUrl.replace(/^\//, '')}`;
+    url = `${baseUrl.replace(/\/+$/, '')}/${filenameOrUrl.replace(/^\/+/, '')}`;
   } else {
-    url = `/indexes/${filenameOrUrl.replace(/^\//, '')}`;
+    url = `${getCuratedIndexesBaseUrl()}/${filenameOrUrl.replace(/^\/+/, '')}`;
   }
 
   const response = await fetch(url);
@@ -603,6 +613,141 @@ export async function fetchCuratedBookIndexFile(
   }
   const data = await response.json();
   return CuratedBookIndexFileSchema.parse(data);
+}
+
+export interface ImportUnindexedBookParams {
+  pdfFilename: string;
+  pdfBytes: Uint8Array;
+  bookTitle?: string;
+  writtenFor?: InstrumentTransposition;
+  projectId?: string;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
+}
+
+export interface ImportUnindexedBookResult {
+  book: Book;
+  pdfFile: PdfFile;
+  song: Song;
+  chart: Chart;
+}
+
+/**
+ * Imports an unindexed physical fakebook PDF, creating a Book, Song, PdfFile, and full-book Chart.
+ * This makes the PDF immediately readable from page 1 to pageCount and linkable to an index later.
+ */
+export async function importUnindexedBook({
+  pdfFilename,
+  pdfBytes,
+  bookTitle,
+  writtenFor = 'C',
+  projectId,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  getPageCount,
+}: ImportUnindexedBookParams): Promise<ImportUnindexedBookResult> {
+  const title =
+    bookTitle ||
+    pdfFilename
+      .replace(/\.pdf$/i, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() ||
+    'Untitled Fakebook';
+
+  const pdfHash = await sha256Hex(pdfBytes);
+  if (!(await blobStore.has(pdfHash))) {
+    await blobStore.put(pdfHash, pdfBytes);
+  }
+  const rawPageCount = await extractPdfPageCount(pdfBytes, getPageCount);
+  const pageCount = Math.max(1, rawPageCount);
+
+  let book!: Book;
+  let pdfFile!: PdfFile;
+  let song!: Song;
+  let chart!: Chart;
+
+  await db.transaction('rw', [db.books, db.pdfFiles, db.songs, db.charts], async () => {
+    const bookId = crypto.randomUUID();
+    book = {
+      id: bookId,
+      title,
+      projectIds: projectId ? [projectId] : [],
+      updatedAt: Date.now(),
+    };
+    await putBook(book, db);
+
+    const existingPdf = await db.pdfFiles.get(pdfHash);
+    if (existingPdf) {
+      const projectIds =
+        projectId && !existingPdf.projectIds.includes(projectId)
+          ? [...existingPdf.projectIds, projectId]
+          : existingPdf.projectIds;
+      pdfFile = {
+        ...existingPdf,
+        bookId: book.id,
+        kind: 'fakebook',
+        writtenFor: writtenFor ?? existingPdf.writtenFor,
+        projectIds,
+      };
+      await putPdfFile(pdfFile, db);
+    } else {
+      pdfFile = {
+        id: pdfHash,
+        filename: pdfFilename,
+        aliases: [],
+        pageCount,
+        byteSize: pdfBytes.byteLength,
+        bookId: book.id,
+        kind: 'fakebook',
+        writtenFor,
+        projectIds: projectId ? [projectId] : [],
+        pageAnchors: [],
+        createdAt: Date.now(),
+      };
+      await putPdfFile(pdfFile, db);
+    }
+
+    const norm = normalizeTitle(title);
+    const existingSong = await db.songs.where('normalizedTitle').equals(norm).first();
+    if (existingSong) {
+      song = existingSong;
+    } else {
+      song = {
+        id: crypto.randomUUID(),
+        title,
+        normalizedTitle: norm,
+        aliases: [],
+        tags: [],
+        updatedAt: Date.now(),
+      };
+      await putSong(song, db);
+    }
+
+    chart = {
+      id: crypto.randomUUID(),
+      songId: song.id,
+      bookId: book.id,
+      pdfId: pdfFile.id,
+      bookPage: 1,
+      pdfStartPage: 1,
+      pageCount,
+      writtenFor,
+      projectIds: projectId ? [projectId] : [],
+      supersededPdfHashes: [],
+      tags: [],
+      updatedAt: Date.now(),
+    };
+    await putChart(chart, db);
+  });
+
+  return {
+    book,
+    pdfFile,
+    song,
+    chart,
+  };
 }
 
 export interface InstallOrUpdateCuratedIndexOptions {
