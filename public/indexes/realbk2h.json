@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk2h",
   "title": "The Real Book — Volume II (2nd Edition)",
-  "indexVersion": 2,
+  "indexVersion": 3,
   "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk2h",
   "entries": [
@@ -14,13 +14,6 @@
     },
     {
       "title": "Adam's Apple",
-      "bookPage": 11,
-      "pageCount": 1,
-      "aliases": [],
-      "tags": []
-    },
-    {
-      "title": "Perdido",
       "bookPage": 11,
       "pageCount": 1,
       "aliases": [],
@@ -267,13 +260,13 @@
     {
       "title": "Black and Tan Fantasy",
       "bookPage": 50,
-      "pageCount": 2,
+      "pageCount": 1,
       "aliases": [],
       "tags": []
     },
     {
       "title": "Blame It on My Youth",
-      "bookPage": 52,
+      "bookPage": 51,
       "pageCount": 1,
       "aliases": [],
       "tags": []
@@ -1955,6 +1948,13 @@
       "title": "People Will Say We're in Love",
       "bookPage": 310,
       "pageCount": 2,
+      "aliases": [],
+      "tags": []
+    },
+    {
+      "title": "Perdido",
+      "bookPage": 311,
+      "pageCount": 1,
       "aliases": [],
       "tags": []
     },

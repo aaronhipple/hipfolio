@@ -67,7 +67,7 @@
       "bookId": "book:realbk2h",
       "title": "The Real Book — Volume II (2nd Edition)",
       "filename": "realbk2h.json",
-      "indexVersion": 2,
+      "indexVersion": 3,
       "description": "Hal Leonard Real Book Vol. 2 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk2h"
@@ -76,7 +76,7 @@
       "bookId": "book:realbk3h",
       "title": "The Real Book — Volume III (2nd Edition)",
       "filename": "realbk3h.json",
-      "indexVersion": 1,
+      "indexVersion": 2,
       "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
       "entryCount": 400,
       "igbBookCode": "realbk3h"

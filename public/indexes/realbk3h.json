@@ -1,7 +1,7 @@
 {
   "bookId": "book:realbk3h",
   "title": "The Real Book — Volume III (2nd Edition)",
-  "indexVersion": 1,
+  "indexVersion": 2,
   "description": "Hal Leonard Real Book Vol. 3 (2nd Edition) — 400 jazz standards (CC0 index data)",
   "igbBookCode": "realbk3h",
   "entries": [
@@ -1049,7 +1049,7 @@
       "tags": []
     },
     {
-      "title": "P'll Get by (as Long as I Have You)",
+      "title": "I'll Get By (As Long As I Have You)",
       "bookPage": 179,
       "pageCount": 1,
       "aliases": [],
