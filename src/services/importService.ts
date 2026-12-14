@@ -525,12 +525,22 @@ export async function analyzeProjectBookImport({
     }
 
     // 2. Unchanged / New for exact SHA-256 match in db.pdfFiles
+    // IMPORTANT: Never rely on `existingPdf.projectIds` alone — deleting charts
+    // leaves `PdfFile` records behind with their original `projectIds`. Only mark
+    // `unchanged` if an active `Chart` in the target project actually references
+    // this PDF hash (as primary pdfId or in instrumentTranspositions).
     const existingPdf = await db.pdfFiles.get(hash);
     if (existingPdf) {
-      const hasChartInProject = allCharts.some(
-        (c) => c.projectIds.includes(projectId) && c.pdfId === hash,
-      );
-      if (existingPdf.projectIds.includes(projectId) || hasChartInProject) {
+      const hasChartInProject = allCharts.some((c) => {
+        const matchesScope = projectId ? c.projectIds.includes(projectId) : true;
+        if (!matchesScope) return false;
+        if (c.pdfId === hash || c.pdfFileId === hash) return true;
+        const transValues = c.instrumentTranspositions
+          ? Object.values(c.instrumentTranspositions)
+          : [];
+        return transValues.includes(hash);
+      });
+      if (hasChartInProject) {
         entries.push({
           ...baseEntryFields,
           status: 'unchanged',
