@@ -235,4 +235,82 @@ test.describe('StandBook Phase 1 E2E Suite', () => {
       path: 'test-results/qa/placeholder-stage-card.png',
     });
   });
+
+  test('4. SettingsView and TransferView scrolling and navigation', async ({ page }) => {
+    await page.goto('/');
+
+    const openDrawerIfMobile = async () => {
+      const menuBtn = page.getByLabel('Open sidebar menu');
+      if (await menuBtn.isVisible()) {
+        await menuBtn.click();
+      }
+    };
+
+    // 1. Open SettingsView via sidebar footer nav button
+    await openDrawerIfMobile();
+    const settingsNavBtn = page.getByTestId('nav-settings-btn');
+    await expect(settingsNavBtn).toBeVisible();
+    const settingsNavBox = await settingsNavBtn.boundingBox();
+    expect(settingsNavBox?.height).toBeGreaterThanOrEqual(52);
+    await settingsNavBtn.click();
+
+    // Verify SettingsView header is visible
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+
+    // Scroll to the bottom-most section in SettingsView
+    const settingsStatsGrid = page.getByTestId('settings-stats-grid');
+    await settingsStatsGrid.scrollIntoViewIfNeeded();
+    await expect(settingsStatsGrid).toBeVisible();
+    await expect(settingsStatsGrid.getByText('Setlists')).toBeVisible();
+
+    // Verify Back to Library button is visible and meets touch target >= 52px
+    const backFromSettings = page.getByRole('button', { name: 'Back to Library' });
+    await expect(backFromSettings).toBeVisible();
+    const backSettingsBox = await backFromSettings.boundingBox();
+    expect(backSettingsBox?.height).toBeGreaterThanOrEqual(52);
+    await backFromSettings.click();
+
+    // Returned to LibraryView
+    await expect(page.getByTestId('import-open-btn')).toBeVisible();
+
+    // 2. Open TransferView via sidebar footer nav button
+    await openDrawerIfMobile();
+    const transferNavBtn = page.getByTestId('nav-transfer-btn');
+    await expect(transferNavBtn).toBeVisible();
+    const transferNavBox = await transferNavBtn.boundingBox();
+    expect(transferNavBox?.height).toBeGreaterThanOrEqual(52);
+    await transferNavBtn.click();
+
+    // Verify TransferView header is visible
+    await expect(page.getByRole('heading', { name: 'Transfer & Backup' })).toBeVisible();
+
+    // Scroll to the bottom-most section in TransferView
+    const transferStatsGrid = page.getByTestId('transfer-stats-grid');
+    await transferStatsGrid.scrollIntoViewIfNeeded();
+    await expect(transferStatsGrid).toBeVisible();
+    await expect(transferStatsGrid.getByText('Setlists')).toBeVisible();
+
+    // Assert Export button is visible, clickable, and meets touch target >= 52px
+    const exportBtn = page.getByTestId('export-bundle-btn');
+    await exportBtn.scrollIntoViewIfNeeded();
+    await expect(exportBtn).toBeVisible();
+    await expect(exportBtn).toBeEnabled();
+    const exportBox = await exportBtn.boundingBox();
+    expect(exportBox?.height).toBeGreaterThanOrEqual(52);
+
+    // Assert dropzone is visible
+    const dropzone = page.getByTestId('transfer-import-dropzone');
+    await dropzone.scrollIntoViewIfNeeded();
+    await expect(dropzone).toBeVisible();
+
+    // Verify Back to Library button is visible and meets touch target >= 52px
+    const backFromTransfer = page.getByRole('button', { name: 'Back to Library' });
+    await expect(backFromTransfer).toBeVisible();
+    const backTransferBox = await backFromTransfer.boundingBox();
+    expect(backTransferBox?.height).toBeGreaterThanOrEqual(52);
+    await backFromTransfer.click();
+
+    // Returned to LibraryView
+    await expect(page.getByTestId('import-open-btn')).toBeVisible();
+  });
 });

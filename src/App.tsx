@@ -7,6 +7,7 @@ import { LibraryView } from './views/LibraryView';
 import { SetlistView } from './views/SetlistView';
 import { SettingsView } from './views/SettingsView';
 import { StageReaderView } from './views/StageReaderView';
+import { TransferView } from './views/TransferView';
 
 function renderActiveView(view: AppView): JSX.Element {
   switch (view) {
@@ -16,6 +17,14 @@ function renderActiveView(view: AppView): JSX.Element {
       return <SetlistView />;
     case 'reader':
       return <StageReaderView />;
+    case 'transfer':
+      return (
+        <TransferView
+          onBack={() => {
+            activeView.value = 'library';
+          }}
+        />
+      );
     case 'settings':
       return (
         <SettingsView

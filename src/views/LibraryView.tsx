@@ -550,13 +550,27 @@ export function LibraryView() {
         <div className={styles.sidebarFooter}>
           <button
             type="button"
-            className={styles.settingsNavBtn}
+            data-testid="nav-transfer-btn"
+            className={styles.sidebarNavBtn}
+            onClick={() => {
+              activeView.value = 'transfer';
+              setIsDrawerOpen(false);
+            }}
+          >
+            <span aria-hidden="true">🔄</span>
+            <span>Transfer &amp; Backup</span>
+          </button>
+          <button
+            type="button"
+            data-testid="nav-settings-btn"
+            className={styles.sidebarNavBtn}
             onClick={() => {
               activeView.value = 'settings';
               setIsDrawerOpen(false);
             }}
           >
-            ⚙ Settings &amp; Backup
+            <span aria-hidden="true">⚙</span>
+            <span>Settings</span>
           </button>
         </div>
       </aside>

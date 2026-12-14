@@ -74,7 +74,12 @@ describe('App', () => {
     // Switch to Settings view
     activeView.value = 'settings';
     render(<App />, container);
-    expect(container.textContent).toContain('Settings & Backup');
+    expect(container.textContent).toContain('Settings');
+
+    // Switch to Transfer & Backup view
+    activeView.value = 'transfer';
+    render(<App />, container);
+    expect(container.textContent).toContain('Transfer & Backup');
 
     // Switch to Stage Reader view
     activeView.value = 'reader';
