@@ -77,6 +77,13 @@ function clearCanvas(canvas: HTMLCanvasElement): void {
   canvas.style.height = '';
 }
 
+function clearCanvasPixels(canvas: HTMLCanvasElement): void {
+  if (canvas.width > 0 && canvas.height > 0) {
+    const ctx = canvas.getContext('2d');
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
 function getOrDetectContentBounds(
   pdfId: string,
   pageNum: number,
@@ -115,6 +122,7 @@ export function StageReaderView(): JSX.Element {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllLibraryMatches, setShowAllLibraryMatches] = useState(false);
   const [chartPageIndex, setChartPageIndex] = useState(0);
   const [transientKey, setTransientKey] = useState<MusicalKey | null>(null);
   const [calibrationDelta, setCalibrationDelta] = useState(0);
@@ -126,6 +134,19 @@ export function StageReaderView(): JSX.Element {
 
   // Viewport orientation & container sizing
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const drawerSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setShowAllLibraryMatches(false);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (isDrawerOpen) {
+      setTimeout(() => {
+        drawerSearchInputRef.current?.focus();
+      }, 50);
+    }
+  }, [isDrawerOpen]);
 
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -317,9 +338,14 @@ export function StageReaderView(): JSX.Element {
     return songs.find((s) => s.id === currentChart.songId) ?? null;
   }, [currentChart, songs]);
 
-  // Resolve PDF for chart via chart.pdfId or chart.bookId + activeInstrument
+  // Resolve PDF for chart via chart.instrumentTranspositions, chart.pdfId, or chart.bookId + activeInstrument
   const resolvePdfForChart = useCallback(
     (chart: Chart): PdfFile | undefined => {
+      const activeTransPdfId = chart.instrumentTranspositions?.[settings.activeInstrument];
+      if (activeTransPdfId) {
+        const transMatch = pdfFiles.find((p) => p.id === activeTransPdfId);
+        if (transMatch) return transMatch;
+      }
       if (chart.pdfId) {
         const match = pdfFiles.find((p) => p.id === chart.pdfId);
         if (match) return match;
@@ -1170,9 +1196,6 @@ export function StageReaderView(): JSX.Element {
     abortControllerRef.current = abortController;
     const signal = abortController.signal;
 
-    const c1 = canvas1Ref.current;
-    const c2 = canvas2Ref.current;
-
     if (
       !currentChart ||
       !currentPdfFile ||
@@ -1244,7 +1267,7 @@ export function StageReaderView(): JSX.Element {
                 return next;
               });
             } else {
-              clearCanvas(canvas);
+              clearCanvasPixels(canvas);
             }
           });
 
@@ -1365,12 +1388,25 @@ export function StageReaderView(): JSX.Element {
         );
         const bucket = `${Math.round(targetPageW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
 
-        // Check for instant cache hits before doing async doc open
-        let page1Blitted = false;
-        if (page1Num !== undefined && canvas1Ref.current) {
-          const cacheKey1 = PageCache.createKey(currentPdfFile.id, page1Num, bucket);
-          const cached1 = sharedPageCache.get(cacheKey1);
-          if (cached1 && cached1.width > 0 && cached1.height > 0) {
+        if (isLandscapeSpread && page2Num !== undefined && canvas2Ref.current) {
+          const cacheKey1 =
+            page1Num !== undefined
+              ? PageCache.createKey(currentPdfFile.id, page1Num, bucket)
+              : null;
+          const cached1 = cacheKey1 ? sharedPageCache.get(cacheKey1) : null;
+          const cacheKey2 = PageCache.createKey(currentPdfFile.id, page2Num, bucket);
+          const cached2 = sharedPageCache.get(cacheKey2);
+          if (
+            cached1 &&
+            cached1.width > 0 &&
+            cached1.height > 0 &&
+            cached2 &&
+            cached2.width > 0 &&
+            cached2.height > 0 &&
+            canvas1Ref.current &&
+            canvas2Ref.current &&
+            page1Num !== undefined
+          ) {
             const bounds1 = getOrDetectContentBounds(
               currentPdfFile.id,
               page1Num,
@@ -1379,19 +1415,7 @@ export function StageReaderView(): JSX.Element {
             );
             blitCroppedCanvas(cached1, canvas1Ref.current, bounds1);
             applyCanvasSizing(canvas1Ref.current);
-            setCanvas1Ready(true);
-            page1Blitted = true;
-          } else {
-            clearCanvas(canvas1Ref.current);
-            setCanvas1Ready(false);
-          }
-        }
 
-        let page2Blitted = false;
-        if (isLandscapeSpread && page2Num !== undefined && canvas2Ref.current) {
-          const cacheKey2 = PageCache.createKey(currentPdfFile.id, page2Num, bucket);
-          const cached2 = sharedPageCache.get(cacheKey2);
-          if (cached2 && cached2.width > 0 && cached2.height > 0) {
             const bounds2 = getOrDetectContentBounds(
               currentPdfFile.id,
               page2Num,
@@ -1400,87 +1424,137 @@ export function StageReaderView(): JSX.Element {
             );
             blitCroppedCanvas(cached2, canvas2Ref.current, bounds2);
             applyCanvasSizing(canvas2Ref.current);
+
+            setCanvas1Ready(true);
             setCanvas2Ready(true);
-            page2Blitted = true;
           } else {
-            clearCanvas(canvas2Ref.current);
-            setCanvas2Ready(false);
+            // Cache miss for at least one active DOM canvas:
+            // Do NOT call clearCanvas (which zeroes width = 0; height = 0 and causes
+            // WebKit to create a contentsScale: 1.0 layer). Clear pixels instead.
+            if (canvas1Ref.current) {
+              clearCanvasPixels(canvas1Ref.current);
+              setCanvas1Ready(false);
+            }
+            if (canvas2Ref.current) {
+              clearCanvasPixels(canvas2Ref.current);
+              setCanvas2Ready(false);
+            }
+
+            const handle = await sharedDocCache.getOrOpenBlob(
+              currentPdfFile.id,
+              () => blobStore.getBlob(currentPdfFile.id),
+              () => blobStore.get(currentPdfFile.id),
+            );
+            if (!isEffectActive || signal.aborted) return;
+
+            const renderPageOffscreen = async (pageNum: number) => {
+              if (signal.aborted) throw new Error('aborted');
+              const key = PageCache.createKey(currentPdfFile.id, pageNum, bucket);
+              let off = sharedPageCache.get(key);
+              if (!off || off.width === 0 || off.height === 0) {
+                const dims = await handle.getPageDimensions(pageNum);
+                if (signal.aborted) throw new Error('aborted');
+                const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+                off = document.createElement('canvas');
+                await handle.renderPage(pageNum, off, { scale, signal, maxDpr: 2 });
+                if (signal.aborted) throw new Error('aborted');
+                sharedPageCache.set(key, off);
+              }
+              const bounds = getOrDetectContentBounds(
+                currentPdfFile.id,
+                pageNum,
+                off,
+                settings.autoCropMargins,
+              );
+              return { offscreen: off, bounds };
+            };
+
+            if (page1Num !== undefined) {
+              // Concurrently render Page 1 and Page 2 in landscape spread mode
+              const [p1Res, p2Res] = await Promise.all([
+                renderPageOffscreen(page1Num),
+                renderPageOffscreen(page2Num),
+              ]);
+              if (!isEffectActive || signal.aborted) return;
+
+              if (canvas1Ref.current && canvas2Ref.current) {
+                blitCroppedCanvas(p1Res.offscreen, canvas1Ref.current, p1Res.bounds);
+                applyCanvasSizing(canvas1Ref.current);
+                blitCroppedCanvas(p2Res.offscreen, canvas2Ref.current, p2Res.bounds);
+                applyCanvasSizing(canvas2Ref.current);
+
+                // Only call setCanvas1Ready/setCanvas2Ready AFTER both offscreen renders
+                // have been blitted and sized, so WebKit never paints an intermediate frame!
+                setCanvas1Ready(true);
+                setCanvas2Ready(true);
+              }
+            }
           }
         } else {
+          // Single-page mode (portrait or 1-page chart in landscape)
           if (canvas2Ref.current) {
             clearCanvas(canvas2Ref.current);
           }
           setCanvas2Ready(false);
-        }
 
-        // Open or reuse PDF Document Handle via sharedDocCache
-        const handle = await sharedDocCache.getOrOpenBlob(
-          currentPdfFile.id,
-          () => blobStore.getBlob(currentPdfFile.id),
-          () => blobStore.get(currentPdfFile.id),
-        );
-        if (!isEffectActive || signal.aborted) return;
+          if (page1Num !== undefined && canvas1Ref.current) {
+            const cacheKey1 = PageCache.createKey(currentPdfFile.id, page1Num, bucket);
+            const cached1 = sharedPageCache.get(cacheKey1);
+            if (cached1 && cached1.width > 0 && cached1.height > 0) {
+              const bounds1 = getOrDetectContentBounds(
+                currentPdfFile.id,
+                page1Num,
+                cached1,
+                settings.autoCropMargins,
+              );
+              blitCroppedCanvas(cached1, canvas1Ref.current, bounds1);
+              applyCanvasSizing(canvas1Ref.current);
+              setCanvas1Ready(true);
+            } else {
+              clearCanvasPixels(canvas1Ref.current);
+              setCanvas1Ready(false);
 
-        // Helper to render one page to a target canvas
-        const renderToCanvas = async (
-          pageNum: number,
-          canvas: HTMLCanvasElement,
-          setReady: (ready: boolean) => void,
-        ) => {
-          if (signal.aborted) return;
-          const cacheKey = PageCache.createKey(currentPdfFile.id, pageNum, bucket);
+              const handle = await sharedDocCache.getOrOpenBlob(
+                currentPdfFile.id,
+                () => blobStore.getBlob(currentPdfFile.id),
+                () => blobStore.get(currentPdfFile.id),
+              );
+              if (!isEffectActive || signal.aborted) return;
 
-          const cached = sharedPageCache.get(cacheKey);
-          if (cached && cached.width > 0 && cached.height > 0) {
-            if (signal.aborted) return;
-            const bounds = getOrDetectContentBounds(
-              currentPdfFile.id,
-              pageNum,
-              cached,
-              settings.autoCropMargins,
-            );
-            blitCroppedCanvas(cached, canvas, bounds);
-            applyCanvasSizing(canvas);
-            setReady(true);
-            return;
+              const dims = await handle.getPageDimensions(page1Num);
+              if (signal.aborted) return;
+
+              const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+              const offscreen = document.createElement('canvas');
+              await handle.renderPage(page1Num, offscreen, { scale, signal, maxDpr: 2 });
+              if (signal.aborted) return;
+
+              sharedPageCache.set(cacheKey1, offscreen);
+
+              if (!signal.aborted && canvas1Ref.current) {
+                const bounds = getOrDetectContentBounds(
+                  currentPdfFile.id,
+                  page1Num,
+                  offscreen,
+                  settings.autoCropMargins,
+                );
+                blitCroppedCanvas(offscreen, canvas1Ref.current, bounds);
+                applyCanvasSizing(canvas1Ref.current);
+                setCanvas1Ready(true);
+              }
+            }
           }
-
-          const dims = await handle.getPageDimensions(pageNum);
-          if (signal.aborted) return;
-
-          const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
-          const offscreen = document.createElement('canvas');
-          await handle.renderPage(pageNum, offscreen, { scale, signal, maxDpr: 2 });
-          if (signal.aborted) return;
-
-          sharedPageCache.set(cacheKey, offscreen);
-
-          if (!signal.aborted) {
-            const bounds = getOrDetectContentBounds(
-              currentPdfFile.id,
-              pageNum,
-              offscreen,
-              settings.autoCropMargins,
-            );
-            blitCroppedCanvas(offscreen, canvas, bounds);
-            applyCanvasSizing(canvas);
-            setReady(true);
-          }
-        };
-
-        // Render Page 1 if not already blitted from cache
-        if (!page1Blitted && page1Num !== undefined && canvas1Ref.current) {
-          await renderToCanvas(page1Num, canvas1Ref.current, setCanvas1Ready);
-        }
-
-        // Render Page 2 (if landscape spread)
-        if (!page2Blitted && isLandscapeSpread && canvas2Ref.current && page2Num !== undefined) {
-          await renderToCanvas(page2Num, canvas2Ref.current, setCanvas2Ready);
         }
 
         // Background pre-render next page(s)
         const preRenderBackground = async () => {
           if (signal.aborted) return;
+          const handle = await sharedDocCache.getOrOpenBlob(
+            currentPdfFile.id,
+            () => blobStore.getBlob(currentPdfFile.id),
+            () => blobStore.get(currentPdfFile.id),
+          );
+          if (!isEffectActive || signal.aborted) return;
           const nextPages: number[] = [];
 
           if (isLandscapeSpread) {
@@ -1586,12 +1660,6 @@ export function StageReaderView(): JSX.Element {
     return () => {
       isEffectActive = false;
       abortController.abort();
-      if (c1) {
-        clearCanvas(c1);
-      }
-      if (c2) {
-        clearCanvas(c2);
-      }
     };
   }, [
     currentChart,
@@ -1637,13 +1705,87 @@ export function StageReaderView(): JSX.Element {
     };
   }, []);
 
-  // Quick search results for mid-gig audible
-  const searchResults = useMemo(() => {
+  // Setlist and Library search results
+  const { setlistMatches, libraryMatches } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const results: Array<{ chart: Chart; song?: Song; bookTitle?: string }> = [];
+    if (!q) {
+      return { setlistMatches: [], libraryMatches: [] };
+    }
+
+    const setlistResults: Array<{
+      itemIndex: number;
+      chart?: Chart;
+      song?: Song;
+      bookTitle?: string;
+      title: string;
+      subtitle: string;
+    }> = [];
+
+    const matchedChartIds = new Set<string>();
+
+    if (currentSetlist) {
+      currentSetlist.items.forEach((item, idx) => {
+        if (item.kind === 'placeholder') {
+          const titleMatch = item.title.toLowerCase().includes(q);
+          const noteMatch = item.note?.toLowerCase().includes(q);
+          if (titleMatch || noteMatch) {
+            const sub = [item.key ? `Key: ${item.key.display}` : '', item.tempo]
+              .filter(Boolean)
+              .join(' · ');
+            setlistResults.push({
+              itemIndex: idx,
+              title: item.title,
+              subtitle: sub,
+            });
+          }
+        } else if (item.kind === 'chart') {
+          const chart = charts.find((c) => c.id === item.chartId);
+          const song = songs.find((s) => s.id === chart?.songId);
+          const book = books.find((b) => b.id === chart?.bookId);
+
+          const titleMatch =
+            song?.title.toLowerCase().includes(q) ||
+            song?.normalizedTitle.toLowerCase().includes(q);
+          const composerMatch = song?.composer?.toLowerCase().includes(q);
+          const labelMatch = chart?.label?.toLowerCase().includes(q);
+          const tagMatch = chart?.tags?.some((t) => t.toLowerCase().includes(q));
+          const bookMatch = book?.title.toLowerCase().includes(q);
+          const noteMatch = item.note?.toLowerCase().includes(q);
+
+          if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch || noteMatch) {
+            matchedChartIds.add(item.chartId);
+            const chartKey = item.targetKey ?? chart?.key;
+            const sub = [
+              chartKey ? `Key: ${chartKey.display}` : '',
+              book?.title ?? chart?.label ?? '',
+              item.note ?? '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            setlistResults.push({
+              itemIndex: idx,
+              chart,
+              song,
+              bookTitle: book?.title,
+              title: song?.title ?? chart?.label ?? 'Chart',
+              subtitle: sub,
+            });
+          }
+        }
+      });
+    }
+
+    const libResults: Array<{
+      chart: Chart;
+      song?: Song;
+      bookTitle?: string;
+      title: string;
+      subtitle: string;
+    }> = [];
 
     for (const chart of charts) {
+      if (matchedChartIds.has(chart.id)) continue;
+
       const song = songs.find((s) => s.id === chart.songId);
       const book = books.find((b) => b.id === chart.bookId);
 
@@ -1655,12 +1797,22 @@ export function StageReaderView(): JSX.Element {
       const bookMatch = book?.title.toLowerCase().includes(q);
 
       if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch) {
-        results.push({ chart, song, bookTitle: book?.title });
-        if (results.length >= 25) break;
+        const sub = [chart.key ? `Key: ${chart.key.display}` : '', book?.title ?? chart.label ?? '']
+          .filter(Boolean)
+          .join(' · ');
+        libResults.push({
+          chart,
+          song,
+          bookTitle: book?.title,
+          title: song?.title ?? chart.label ?? 'Chart',
+          subtitle: sub,
+        });
+        if (libResults.length >= 25) break;
       }
     }
-    return results;
-  }, [searchQuery, charts, songs, books]);
+
+    return { setlistMatches: setlistResults, libraryMatches: libResults };
+  }, [searchQuery, currentSetlist, charts, songs, books]);
 
   // Fix Page calibration actions
   const handleFixJustThisChart = async () => {
@@ -1695,7 +1847,7 @@ export function StageReaderView(): JSX.Element {
   // Tune title for top bar HUD
   const topBarTitle = useMemo(() => {
     if (isAudible) {
-      return currentSong?.title ?? currentChart?.label ?? 'Audible Tune';
+      return currentSong?.title ?? currentChart?.label ?? 'Library Jump';
     }
     if (currentItem?.kind === 'placeholder') {
       return currentItem.title;
@@ -1931,7 +2083,7 @@ export function StageReaderView(): JSX.Element {
                   onClick={returnToSetlist}
                   data-testid="return-to-setlist"
                 >
-                  ↩ Return to Setlist
+                  ↩ Library Jump · Return to Setlist
                 </button>
               )}
             </div>
@@ -1953,8 +2105,32 @@ export function StageReaderView(): JSX.Element {
               )}
             </div>
 
-            {/* Top Right: Key & Fix Page */}
+            {/* Top Right: Search, Key & Fix Page */}
             <div className={styles.hudRightGroup}>
+              <button
+                type="button"
+                className={styles.hudButton}
+                onClick={() => setIsDrawerOpen(true)}
+                data-testid="search-button"
+                aria-label="Search setlist and library"
+                title="Search"
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </button>
+
               {!isSectionLanding &&
                 (canTranspose ? (
                   <button
@@ -2283,7 +2459,11 @@ export function StageReaderView(): JSX.Element {
         >
           <aside className={styles.drawer} data-testid="setlist-drawer" data-interactive="true">
             <div className={styles.drawerHeader}>
-              <h2 className={styles.drawerTitle}>{currentSetlist?.name ?? 'Gig Setlist'}</h2>
+              <h2 className={styles.drawerTitle}>
+                {searchQuery.trim().length > 0
+                  ? 'Search Setlist & Library'
+                  : (currentSetlist?.name ?? 'Search Setlist & Library')}
+              </h2>
               <button
                 type="button"
                 className={styles.popoverCloseBtn}
@@ -2294,12 +2474,13 @@ export function StageReaderView(): JSX.Element {
               </button>
             </div>
 
-            {/* Quick search input across all charts for audibles */}
+            {/* Quick search input across all charts and setlist */}
             <div className={styles.drawerSearchContainer}>
               <input
+                ref={drawerSearchInputRef}
                 type="search"
                 className={styles.drawerSearchInput}
-                placeholder="Quick search library for audible..."
+                placeholder="Search setlist or full library..."
                 value={searchQuery}
                 onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
               />
@@ -2308,35 +2489,107 @@ export function StageReaderView(): JSX.Element {
             <div className={styles.drawerList}>
               {searchQuery.trim().length > 0 ? (
                 <>
-                  <div className={styles.drawerSectionHeader}>
-                    Library Search Results (Audibles)
-                  </div>
-                  {searchResults.length === 0 ? (
-                    <div className={styles.emptyStateMessage}>No matches found</div>
-                  ) : (
-                    searchResults.map(({ chart, song, bookTitle }) => (
-                      <button
-                        key={chart.id}
-                        type="button"
-                        className={styles.drawerItem}
-                        onClick={() => {
-                          openAudibleInReader(chart.id);
-                          setIsDrawerOpen(false);
-                          setSearchQuery('');
-                        }}
-                      >
-                        <div className={styles.drawerItemContent}>
-                          <div className={styles.drawerItemTitle}>
-                            {song?.title ?? chart.label ?? 'Chart'}
+                  {/* Matches in current setlist */}
+                  {setlistMatches.length > 0 && (
+                    <>
+                      <div className={styles.drawerSectionHeader}>In This Setlist</div>
+                      {setlistMatches.map((match) => (
+                        <button
+                          key={`setlist-${match.itemIndex}`}
+                          type="button"
+                          className={`${styles.drawerItem} ${styles.drawerItemSetlist}`}
+                          onClick={() => {
+                            readerState.value = {
+                              ...readerState.value,
+                              itemIndex: match.itemIndex,
+                              chartId: match.chart ? match.chart.id : null,
+                              audibleChartId: null,
+                            };
+                            setChartPageIndex(0);
+                            setIsDrawerOpen(false);
+                            setSearchQuery('');
+                          }}
+                        >
+                          <div className={styles.drawerItemContent}>
+                            <div className={styles.drawerItemTitle}>{match.title}</div>
+                            {match.subtitle && (
+                              <div className={styles.drawerItemSubtitle}>{match.subtitle}</div>
+                            )}
                           </div>
-                          <div className={styles.drawerItemSubtitle}>
-                            {chart.key ? `Key: ${chart.key.display} · ` : ''}
-                            {bookTitle ?? chart.label ?? 'Chart'}
-                          </div>
-                        </div>
-                        <span className={styles.placeholderBadge}>Audible</span>
-                      </button>
-                    ))
+                          <span className={styles.badgeSetlist}>Setlist</span>
+                        </button>
+                      ))}
+
+                      {/* If there are also Full Library matches */}
+                      {libraryMatches.length > 0 &&
+                        (!showAllLibraryMatches ? (
+                          <button
+                            type="button"
+                            className={styles.showMoreButton}
+                            onClick={() => setShowAllLibraryMatches(true)}
+                          >
+                            Show {libraryMatches.length} more in Full Library ▼
+                          </button>
+                        ) : (
+                          <>
+                            <div className={styles.drawerSectionHeader}>Full Library</div>
+                            {libraryMatches.map(({ chart, title, subtitle }) => (
+                              <button
+                                key={`lib-${chart.id}`}
+                                type="button"
+                                className={`${styles.drawerItem} ${styles.drawerItemLibrary}`}
+                                onClick={() => {
+                                  openAudibleInReader(chart.id);
+                                  setIsDrawerOpen(false);
+                                  setSearchQuery('');
+                                }}
+                              >
+                                <div className={styles.drawerItemContent}>
+                                  <div className={styles.drawerItemTitle}>{title}</div>
+                                  {subtitle && (
+                                    <div className={styles.drawerItemSubtitle}>{subtitle}</div>
+                                  )}
+                                </div>
+                                <span className={styles.badgeLibrary}>Library</span>
+                              </button>
+                            ))}
+                          </>
+                        ))}
+                    </>
+                  )}
+
+                  {/* No matches in current setlist */}
+                  {setlistMatches.length === 0 && (
+                    <>
+                      <div className={styles.drawerSectionHeader}>Full Library</div>
+                      {currentSetlist && (
+                        <div className={styles.searchSubNote}>No matches in current setlist</div>
+                      )}
+                      {libraryMatches.length === 0 ? (
+                        <div className={styles.emptyStateMessage}>No matches found</div>
+                      ) : (
+                        libraryMatches.map(({ chart, title, subtitle }) => (
+                          <button
+                            key={`lib-${chart.id}`}
+                            type="button"
+                            className={`${styles.drawerItem} ${styles.drawerItemLibrary}`}
+                            onClick={() => {
+                              openAudibleInReader(chart.id);
+                              setIsDrawerOpen(false);
+                              setSearchQuery('');
+                            }}
+                          >
+                            <div className={styles.drawerItemContent}>
+                              <div className={styles.drawerItemTitle}>{title}</div>
+                              {subtitle && (
+                                <div className={styles.drawerItemSubtitle}>{subtitle}</div>
+                              )}
+                            </div>
+                            <span className={styles.badgeLibrary}>Library</span>
+                          </button>
+                        ))
+                      )}
+                    </>
                   )}
                 </>
               ) : currentSetlist ? (
@@ -2415,7 +2668,7 @@ export function StageReaderView(): JSX.Element {
                 })
               ) : (
                 <div className={styles.emptyStateMessage}>
-                  Standalone chart mode. Search library above to call mid-gig audibles.
+                  Standalone chart mode. Search library above to jump to any tune.
                 </div>
               )}
             </div>

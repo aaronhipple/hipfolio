@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 export const InstrumentTranspositionSchema = z.enum(['C', 'Bb', 'Eb', 'Bass']);
 
+export const InstrumentTranspositionsMapSchema = z.object({
+  C: z.string().optional(),
+  Bb: z.string().optional(),
+  Eb: z.string().optional(),
+  Bass: z.string().optional(),
+});
+
 export const PitchClassSchema = z.union([
   z.literal(0),
   z.literal(1),
@@ -82,9 +89,11 @@ export const ChartSchema = z.object({
   songId: z.string(),
   bookId: z.string().optional(),
   pdfId: z.string().optional(),
+  pdfFileId: z.string().optional(),
   label: z.string().optional(),
   key: MusicalKeySchema.optional(),
   writtenFor: InstrumentTranspositionSchema.optional(),
+  instrumentTranspositions: InstrumentTranspositionsMapSchema.optional(),
   bookPage: z.number().int().optional(),
   pdfStartPage: z.number().int().positive().optional(),
   pdfPages: z.array(z.number().int().positive()).optional(),

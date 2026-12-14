@@ -1,3 +1,4 @@
+import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseIgbset } from '../engine/igbsetParser';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import {
@@ -6,7 +7,19 @@ import {
   stripFilenameNoise,
   titleSimilarity,
 } from '../engine/titleMatch';
-import type { Chart, MusicalKey, PdfFile, Setlist, SetlistItem, Song } from '../model/types';
+import {
+  detectTranspositionFromPath,
+  detectTranspositionFromPdfText,
+} from '../engine/transpositionDetector';
+import type {
+  Chart,
+  InstrumentTransposition,
+  MusicalKey,
+  PdfFile,
+  Setlist,
+  SetlistItem,
+  Song,
+} from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
@@ -18,6 +31,51 @@ import {
   putSong,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+
+if (typeof window !== 'undefined' && !GlobalWorkerOptions.workerSrc) {
+  GlobalWorkerOptions.workerSrc = new URL(
+    'pdfjs-dist/legacy/build/pdf.worker.mjs',
+    import.meta.url,
+  ).toString();
+}
+
+/**
+ * Extracts text from page 1 of a PDF byte array.
+ * Non-fatal: returns an empty string on any error or image-only scan.
+ */
+export async function extractPdfFirstPageText(
+  bytes: Uint8Array,
+  getFirstPageText?: (bytes: Uint8Array) => Promise<string>,
+): Promise<string> {
+  if (getFirstPageText) {
+    try {
+      return await getFirstPageText(bytes);
+    } catch {
+      return '';
+    }
+  }
+  try {
+    const loadingTask = getDocument({ data: bytes.slice() });
+    const doc = await loadingTask.promise;
+    try {
+      if (doc.numPages < 1) return '';
+      const page = await doc.getPage(1);
+      try {
+        const textContent = await page.getTextContent();
+        const text = textContent.items
+          .map((item) => ('str' in item ? (item.str as string) : ''))
+          .join(' ');
+        return text;
+      } finally {
+        page.cleanup?.();
+      }
+    } finally {
+      await loadingTask.destroy();
+    }
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Extracts the page count from a PDF byte array.
@@ -278,6 +336,8 @@ export async function importIgbsetWithPdfs({
   };
 }
 
+export type LoosePdfTranspositionChoice = InstrumentTransposition | 'edition';
+
 export interface ProjectBookDiffCandidate {
   existingChartId: string;
   existingTitle: string;
@@ -292,8 +352,14 @@ export interface ProjectBookDiffEntry {
   existingChartId?: string;
   existingTitle?: string;
   similarity?: number;
-  file: { name: string; bytes: Uint8Array };
+  file: { name: string; bytes: Uint8Array; relativePath?: string };
+  cleanTitle?: string;
+  transposition?: LoosePdfTranspositionChoice;
+  detectedBy?: 'batch' | 'folder' | 'filename' | 'pdf-text' | 'fallback';
+  matchedExistingSongId?: string;
 }
+
+export type ProjectBookImportItem = ProjectBookDiffEntry;
 
 export interface ProjectBookDiffPlan {
   entries: ProjectBookDiffEntry[];
@@ -303,6 +369,14 @@ export interface ProjectBookDiffPlan {
     updated: number;
     new: number;
   };
+}
+
+export interface AnalyzeProjectBookImportParams {
+  files: Array<{ name: string; bytes: Uint8Array; relativePath?: string }>;
+  projectId: string;
+  defaultTransposition?: 'auto' | InstrumentTransposition;
+  db?: HipFolioDb;
+  getFirstPageText?: (bytes: Uint8Array) => Promise<string>;
 }
 
 /**
@@ -315,23 +389,20 @@ export interface ProjectBookDiffPlan {
 export async function analyzeProjectBookImport({
   files,
   projectId,
+  defaultTransposition = 'auto',
   db = defaultDb,
-}: {
-  files: Array<{ name: string; bytes: Uint8Array }>;
-  projectId: string;
-  db?: HipFolioDb;
-}): Promise<ProjectBookDiffPlan> {
+  getFirstPageText,
+}: AnalyzeProjectBookImportParams): Promise<ProjectBookDiffPlan> {
   const entries: ProjectBookDiffEntry[] = [];
   const summary = { unchanged: 0, stale: 0, updated: 0, new: 0 };
 
   const allCharts = await db.charts.toArray();
+  const allSongs = await db.songs.toArray();
+  const songMap = new Map(allSongs.map((s) => [s.id, s]));
+
   const projectStandaloneCharts = allCharts.filter(
     (c) => c.projectIds.includes(projectId) && c.pdfId && !c.bookId,
   );
-
-  const songIds = Array.from(new Set(projectStandaloneCharts.map((c) => c.songId)));
-  const songs = songIds.length > 0 ? await db.songs.where('id').anyOf(songIds).toArray() : [];
-  const songMap = new Map(songs.map((s) => [s.id, s]));
 
   // Build a set of stale hashes from supersededPdfHashes
   const staleHashSet = new Set<string>();
@@ -346,13 +417,63 @@ export async function analyzeProjectBookImport({
   for (const file of files) {
     const hash = await sha256Hex(file.bytes);
 
+    // Multi-signal transposition detection
+    const pathResult = detectTranspositionFromPath(file.relativePath || file.name);
+    let detectedTransposition: LoosePdfTranspositionChoice | null = null;
+    let detectedBy: 'batch' | 'folder' | 'filename' | 'pdf-text' | 'fallback' | undefined;
+    const cleanTitle = pathResult.cleanTitle || stripFilenameNoise(file.name);
+    const normTitle = normalizeTitle(cleanTitle);
+
+    // Match normalizeTitle(cleanTitle) against existing Songs in Dexie
+    const matchedSong = allSongs.find(
+      (s) => s.normalizedTitle === normTitle || normalizeTitle(s.title) === normTitle,
+    );
+    const matchedExistingSongId = matchedSong?.id;
+
+    if (defaultTransposition && defaultTransposition !== 'auto') {
+      detectedTransposition = defaultTransposition;
+      detectedBy = 'batch';
+    } else if (pathResult.transposition !== null) {
+      detectedTransposition = pathResult.transposition;
+      detectedBy = pathResult.source === 'folder' ? 'folder' : 'filename';
+    } else {
+      const pageText = await extractPdfFirstPageText(file.bytes, getFirstPageText);
+      const textTrans = detectTranspositionFromPdfText(pageText);
+      if (textTrans !== null) {
+        detectedTransposition = textTrans;
+        detectedBy = 'pdf-text';
+      } else {
+        // Fallback: check if another file in the current batch with the same normTitle
+        // has already claimed 'C' with a different hash.
+        let batchCollides = false;
+        for (const prev of entries) {
+          const prevNorm = normalizeTitle(prev.cleanTitle ?? stripFilenameNoise(prev.filename));
+          if (prevNorm === normTitle && prev.transposition === 'C' && prev.hash !== hash) {
+            batchCollides = true;
+            break;
+          }
+        }
+
+        detectedTransposition = batchCollides ? 'edition' : 'C';
+        detectedBy = 'fallback';
+      }
+    }
+
+    const baseEntryFields = {
+      filename: file.name,
+      hash,
+      file,
+      cleanTitle,
+      transposition: detectedTransposition,
+      detectedBy,
+      matchedExistingSongId,
+    };
+
     // 1. Stale: SHA-256 found in an existing chart's supersededPdfHashes
     if (staleHashSet.has(hash)) {
       entries.push({
-        filename: file.name,
-        hash,
+        ...baseEntryFields,
         status: 'stale',
-        file,
       });
       summary.stale++;
       continue;
@@ -366,19 +487,15 @@ export async function analyzeProjectBookImport({
       );
       if (existingPdf.projectIds.includes(projectId) || hasChartInProject) {
         entries.push({
-          filename: file.name,
-          hash,
+          ...baseEntryFields,
           status: 'unchanged',
-          file,
         });
         summary.unchanged++;
         continue;
       }
       entries.push({
-        filename: file.name,
-        hash,
+        ...baseEntryFields,
         status: 'new',
-        file,
       });
       summary.new++;
       continue;
@@ -386,43 +503,52 @@ export async function analyzeProjectBookImport({
 
     // 3. Updated: fuzzy match (similarity >= 0.72 or exact normalized title)
     // against an existing standalone chart in the project
-    const fileNorm = normalizeTitle(file.name);
+    // NOTE: A chart is only an 'updated' candidate if it already contains the SAME transposition.
+    const fileNorm = normTitle;
     const fileKey = normalizeFilenameKey(file.name);
 
     let bestCandidate: ProjectBookDiffCandidate | undefined;
 
-    for (const chart of projectStandaloneCharts) {
-      const song = songMap.get(chart.songId);
-      if (!song) continue;
+    if (detectedTransposition !== 'edition') {
+      for (const chart of projectStandaloneCharts) {
+        const chartHasTransposition =
+          chart.instrumentTranspositions?.[detectedTransposition] !== undefined ||
+          (chart.writtenFor ?? 'C') === detectedTransposition;
 
-      const isExact =
-        fileNorm === song.normalizedTitle ||
-        fileKey === song.normalizedTitle ||
-        fileNorm === normalizeTitle(song.title);
+        if (!chartHasTransposition) {
+          continue;
+        }
 
-      const sim = isExact ? 1.0 : titleSimilarity(file.name, song.title);
+        const song = songMap.get(chart.songId);
+        if (!song) continue;
 
-      if (sim >= 0.72) {
-        if (!bestCandidate || sim > bestCandidate.similarity) {
-          bestCandidate = {
-            existingChartId: chart.id,
-            existingTitle: song.title,
-            similarity: sim,
-          };
+        const isExact =
+          fileNorm === song.normalizedTitle ||
+          fileKey === song.normalizedTitle ||
+          fileNorm === normalizeTitle(song.title);
+
+        const sim = isExact ? 1.0 : titleSimilarity(file.name, song.title);
+
+        if (sim >= 0.72) {
+          if (!bestCandidate || sim > bestCandidate.similarity) {
+            bestCandidate = {
+              existingChartId: chart.id,
+              existingTitle: song.title,
+              similarity: sim,
+            };
+          }
         }
       }
     }
 
     if (bestCandidate) {
       entries.push({
-        filename: file.name,
-        hash,
+        ...baseEntryFields,
         status: 'updated',
         candidate: bestCandidate,
         existingChartId: bestCandidate.existingChartId,
         existingTitle: bestCandidate.existingTitle,
         similarity: bestCandidate.similarity,
-        file,
       });
       summary.updated++;
       continue;
@@ -430,15 +556,22 @@ export async function analyzeProjectBookImport({
 
     // 4. New: no match found
     entries.push({
-      filename: file.name,
-      hash,
+      ...baseEntryFields,
       status: 'new',
-      file,
     });
     summary.new++;
   }
 
   return { entries, summary };
+}
+
+export interface ApplyProjectBookImportParams {
+  plan: ProjectBookDiffPlan;
+  decisions?: Record<string, 'replace' | 'separate' | 'new' | 'skip'>;
+  projectId: string;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  getPageCount?: (bytes: Uint8Array) => Promise<number>;
 }
 
 /**
@@ -454,14 +587,7 @@ export async function applyProjectBookImport({
   db = defaultDb,
   blobStore = defaultBlobStore,
   getPageCount,
-}: {
-  plan: ProjectBookDiffPlan;
-  decisions?: Record<string, 'replace' | 'separate' | 'new' | 'skip'>;
-  projectId: string;
-  db?: HipFolioDb;
-  blobStore?: BlobStore;
-  getPageCount?: (bytes: Uint8Array) => Promise<number>;
-}): Promise<{ added: number; replaced: number; skipped: number }> {
+}: ApplyProjectBookImportParams): Promise<{ added: number; replaced: number; skipped: number }> {
   let added = 0;
   let replaced = 0;
   let skipped = 0;
@@ -491,6 +617,9 @@ export async function applyProjectBookImport({
 
   // 2. Wrap all Dexie metadata writes inside a single transaction
   await db.transaction('rw', [db.pdfFiles, db.songs, db.charts], async () => {
+    const batchSongsByNormTitle = new Map<string, Song>();
+    const batchChartsBySongId = new Map<string, Chart>();
+
     for (const entry of plan.entries) {
       const decision =
         decisions[entry.hash] ??
@@ -509,6 +638,9 @@ export async function applyProjectBookImport({
       const pageCount = pageCounts.get(entry.hash) ?? entry.file.bytes.byteLength;
       const candidateChartId = entry.candidate?.existingChartId ?? entry.existingChartId;
 
+      const fileTransposition =
+        entry.transposition && entry.transposition !== 'edition' ? entry.transposition : 'C';
+
       if (decision === 'replace' && candidateChartId) {
         const existingChart = await db.charts.get(candidateChartId);
         if (existingChart) {
@@ -521,15 +653,25 @@ export async function applyProjectBookImport({
               pageCount,
               byteSize: entry.file.bytes.byteLength,
               kind: 'standalone',
-              writtenFor: existingChart.writtenFor ?? 'C',
+              writtenFor: fileTransposition,
               projectIds: [projectId],
               pageAnchors: [],
               createdAt: Date.now(),
             };
             await putPdfFile(pdfFile, db);
-          } else if (!pdfFile.projectIds.includes(projectId)) {
-            pdfFile.projectIds.push(projectId);
-            await putPdfFile(pdfFile, db);
+          } else {
+            let modified = false;
+            if (pdfFile.filename !== entry.filename && !pdfFile.aliases.includes(entry.filename)) {
+              pdfFile.aliases.push(entry.filename);
+              modified = true;
+            }
+            if (!pdfFile.projectIds.includes(projectId)) {
+              pdfFile.projectIds.push(projectId);
+              modified = true;
+            }
+            if (modified) {
+              await putPdfFile(pdfFile, db);
+            }
           }
 
           const superseded = [...existingChart.supersededPdfHashes];
@@ -541,9 +683,23 @@ export async function applyProjectBookImport({
             superseded.push(existingChart.pdfId);
           }
 
+          const updatedTranspositions = {
+            ...(existingChart.instrumentTranspositions ?? {}),
+            [fileTransposition]: entry.hash,
+          };
+          let preferredPdfId = entry.hash;
+          if (updatedTranspositions.C) {
+            preferredPdfId = updatedTranspositions.C;
+          }
+
           const updatedChart: Chart = {
             ...existingChart,
-            pdfId: entry.hash,
+            pdfId: preferredPdfId,
+            pdfFileId: preferredPdfId,
+            writtenFor: updatedTranspositions.C
+              ? 'C'
+              : (existingChart.writtenFor ?? fileTransposition),
+            instrumentTranspositions: updatedTranspositions,
             supersededPdfHashes: superseded,
             pageCount,
             pdfStartPage: 1,
@@ -568,21 +724,32 @@ export async function applyProjectBookImport({
               pageCount,
               byteSize: entry.file.bytes.byteLength,
               kind: 'standalone',
-              writtenFor: existingChart.writtenFor ?? 'C',
+              writtenFor: fileTransposition,
               projectIds: [projectId],
               pageAnchors: [],
               createdAt: Date.now(),
             };
             await putPdfFile(pdfFile, db);
-          } else if (!pdfFile.projectIds.includes(projectId)) {
-            pdfFile.projectIds.push(projectId);
-            await putPdfFile(pdfFile, db);
+          } else {
+            let modified = false;
+            if (pdfFile.filename !== entry.filename && !pdfFile.aliases.includes(entry.filename)) {
+              pdfFile.aliases.push(entry.filename);
+              modified = true;
+            }
+            if (!pdfFile.projectIds.includes(projectId)) {
+              pdfFile.projectIds.push(projectId);
+              modified = true;
+            }
+            if (modified) {
+              await putPdfFile(pdfFile, db);
+            }
           }
 
           const newChart: Chart = {
             id: crypto.randomUUID(),
             songId: existingChart.songId,
             pdfId: entry.hash,
+            pdfFileId: entry.hash,
             label: stripFilenameNoise(entry.filename),
             pdfStartPage: 1,
             pageCount,
@@ -607,21 +774,40 @@ export async function applyProjectBookImport({
           pageCount,
           byteSize: entry.file.bytes.byteLength,
           kind: 'standalone',
-          writtenFor: 'C',
+          writtenFor: fileTransposition,
           projectIds: [projectId],
           pageAnchors: [],
           createdAt: Date.now(),
         };
         await putPdfFile(pdfFile, db);
-      } else if (!pdfFile.projectIds.includes(projectId)) {
-        pdfFile.projectIds.push(projectId);
-        await putPdfFile(pdfFile, db);
+      } else {
+        let modified = false;
+        if (entry.filename !== pdfFile.filename && !pdfFile.aliases.includes(entry.filename)) {
+          pdfFile.aliases.push(entry.filename);
+          modified = true;
+        }
+        if (!pdfFile.projectIds.includes(projectId)) {
+          pdfFile.projectIds.push(projectId);
+          modified = true;
+        }
+        if (modified) {
+          await putPdfFile(pdfFile, db);
+        }
       }
 
-      const cleanTitle = stripFilenameNoise(entry.filename);
+      const cleanTitle = entry.cleanTitle ?? stripFilenameNoise(entry.filename);
       const normTitle = normalizeTitle(cleanTitle);
 
-      let song = await db.songs.where('normalizedTitle').equals(normTitle).first();
+      let song: Song | undefined;
+      if (entry.matchedExistingSongId) {
+        song = await db.songs.get(entry.matchedExistingSongId);
+      }
+      if (!song) {
+        song = batchSongsByNormTitle.get(normTitle);
+      }
+      if (!song) {
+        song = await db.songs.where('normalizedTitle').equals(normTitle).first();
+      }
       if (!song) {
         song = {
           id: crypto.randomUUID(),
@@ -633,20 +819,85 @@ export async function applyProjectBookImport({
         };
         await putSong(song, db);
       }
+      batchSongsByNormTitle.set(normTitle, song);
 
-      const newChart: Chart = {
-        id: crypto.randomUUID(),
-        songId: song.id,
-        pdfId: entry.hash,
-        pdfStartPage: 1,
-        pageCount,
-        supersededPdfHashes: [],
-        projectIds: [projectId],
-        tags: [],
-        updatedAt: Date.now(),
-      };
-      await putChart(newChart, db);
-      added++;
+      const trans = entry.transposition ?? 'C';
+
+      if (trans === 'edition') {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: song.id,
+          pdfId: entry.hash,
+          pdfFileId: entry.hash,
+          label: stripFilenameNoise(entry.filename),
+          pdfStartPage: 1,
+          pageCount,
+          supersededPdfHashes: [],
+          projectIds: [projectId],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putChart(newChart, db);
+        added++;
+        continue;
+      }
+
+      // trans is 'C' | 'Bb' | 'Eb' | 'Bass'
+      let targetChart = batchChartsBySongId.get(song.id);
+      if (!targetChart) {
+        const existingCharts = await db.charts.where('songId').equals(song.id).toArray();
+        targetChart =
+          existingCharts.find((c) => c.projectIds.includes(projectId)) ?? existingCharts[0];
+      }
+
+      if (!targetChart) {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: song.id,
+          pdfId: entry.hash,
+          pdfFileId: entry.hash,
+          writtenFor: trans,
+          instrumentTranspositions: {
+            [trans]: entry.hash,
+          },
+          pdfStartPage: 1,
+          pageCount,
+          supersededPdfHashes: [],
+          projectIds: [projectId],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putChart(newChart, db);
+        batchChartsBySongId.set(song.id, newChart);
+        added++;
+      } else {
+        const mergedTranspositions = {
+          ...(targetChart.instrumentTranspositions ?? {}),
+          [trans]: entry.hash,
+        };
+
+        // If 'C' is present, prefer 'C' as chart.pdfFileId (otherwise keep existing pdfFileId or first hash)
+        let preferredPdfId = targetChart.pdfId ?? targetChart.pdfFileId ?? entry.hash;
+        if (mergedTranspositions.C) {
+          preferredPdfId = mergedTranspositions.C;
+        }
+
+        const updatedChart: Chart = {
+          ...targetChart,
+          pdfId: preferredPdfId,
+          pdfFileId: preferredPdfId,
+          writtenFor: mergedTranspositions.C ? 'C' : (targetChart.writtenFor ?? trans),
+          instrumentTranspositions: mergedTranspositions,
+          pageCount: trans === 'C' ? pageCount : targetChart.pageCount,
+          projectIds: targetChart.projectIds.includes(projectId)
+            ? targetChart.projectIds
+            : [...targetChart.projectIds, projectId],
+          updatedAt: Date.now(),
+        };
+        await putChart(updatedChart, db);
+        batchChartsBySongId.set(song.id, updatedChart);
+        added++;
+      }
     }
   });
 

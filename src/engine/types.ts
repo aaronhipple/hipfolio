@@ -26,6 +26,7 @@ export interface ResolvableChart {
   pdfPages?: number[];
   pageCount: number;
   key?: MusicalKey;
+  instrumentTranspositions?: Partial<Record<InstrumentTransposition, string>>;
 }
 
 export interface ResolvablePdfFile {

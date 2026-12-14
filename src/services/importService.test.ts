@@ -3,6 +3,7 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
+import { sha256Hex } from '../storage/hash';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
@@ -310,5 +311,133 @@ describe('importService', () => {
       expect(items[4].key?.display).toBe('Bbm');
       expect(items[4].key?.quality).toBe('min');
     }
+  });
+
+  it('groups multi-transposition folder drop under 1 Song and 1 Chart with instrumentTranspositions', async () => {
+    const projectId = 'proj-autumn';
+    const cBytes = new Uint8Array([10, 10, 10]);
+    const bbBytes = new Uint8Array([20, 20, 20]);
+    const ebBytes = new Uint8Array([30, 30, 30]);
+
+    const cHash = await sha256Hex(cBytes);
+    const bbHash = await sha256Hex(bbBytes);
+    const ebHash = await sha256Hex(ebBytes);
+
+    const plan = await analyzeProjectBookImport({
+      files: [
+        { name: 'C/Autumn Leaves.pdf', bytes: cBytes },
+        { name: 'Bb/Autumn Leaves.pdf', bytes: bbBytes },
+        { name: 'Eb/Autumn Leaves.pdf', bytes: ebBytes },
+      ],
+      projectId,
+      db: testDb,
+    });
+
+    expect(plan.entries).toHaveLength(3);
+    expect(plan.entries[0].transposition).toBe('C');
+    expect(plan.entries[0].cleanTitle).toBe('Autumn Leaves');
+    expect(plan.entries[1].transposition).toBe('Bb');
+    expect(plan.entries[1].cleanTitle).toBe('Autumn Leaves');
+    expect(plan.entries[2].transposition).toBe('Eb');
+    expect(plan.entries[2].cleanTitle).toBe('Autumn Leaves');
+
+    await applyProjectBookImport({
+      plan,
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 2,
+    });
+
+    const songs = await testDb.songs.toArray();
+    expect(songs).toHaveLength(1);
+    expect(songs[0].title).toBe('Autumn Leaves');
+
+    const charts = await testDb.charts.toArray();
+    expect(charts).toHaveLength(1);
+    expect(charts[0].songId).toBe(songs[0].id);
+    expect(charts[0].pdfId).toBe(cHash);
+    expect(charts[0].pdfFileId).toBe(cHash);
+    expect(charts[0].instrumentTranspositions).toEqual({
+      C: cHash,
+      Bb: bbHash,
+      Eb: ebHash,
+    });
+
+    const pdfFiles = await testDb.pdfFiles.toArray();
+    expect(pdfFiles).toHaveLength(3);
+    expect(pdfFiles.map((p) => p.id).sort()).toEqual([cHash, bbHash, ebHash].sort());
+  });
+
+  it('merges consecutive batches with explicit defaultTransposition onto existing Song & Chart', async () => {
+    const projectId = 'proj-blue-bossa';
+    const cBytes = new Uint8Array([40, 40, 40]);
+    const bbBytes = new Uint8Array([50, 50, 50]);
+
+    const cHash = await sha256Hex(cBytes);
+    const bbHash = await sha256Hex(bbBytes);
+
+    // Batch 1: defaultTransposition: 'C'
+    const plan1 = await analyzeProjectBookImport({
+      files: [{ name: 'Blue Bossa.pdf', bytes: cBytes }],
+      projectId,
+      defaultTransposition: 'C',
+      db: testDb,
+    });
+
+    expect(plan1.entries[0].transposition).toBe('C');
+    expect(plan1.entries[0].detectedBy).toBe('batch');
+
+    await applyProjectBookImport({
+      plan: plan1,
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 1,
+    });
+
+    const songs1 = await testDb.songs.toArray();
+    expect(songs1).toHaveLength(1);
+    expect(songs1[0].title).toBe('Blue Bossa');
+
+    const charts1 = await testDb.charts.toArray();
+    expect(charts1).toHaveLength(1);
+    expect(charts1[0].instrumentTranspositions).toEqual({ C: cHash });
+
+    // Batch 2: defaultTransposition: 'Bb'
+    const plan2 = await analyzeProjectBookImport({
+      files: [{ name: 'Blue Bossa.pdf', bytes: bbBytes }],
+      projectId,
+      defaultTransposition: 'Bb',
+      db: testDb,
+    });
+
+    expect(plan2.entries[0].transposition).toBe('Bb');
+    expect(plan2.entries[0].detectedBy).toBe('batch');
+    expect(plan2.entries[0].matchedExistingSongId).toBe(songs1[0].id);
+
+    await applyProjectBookImport({
+      plan: plan2,
+      projectId,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 1,
+    });
+
+    const songs2 = await testDb.songs.toArray();
+    expect(songs2).toHaveLength(1); // Still 1 Song!
+
+    const charts2 = await testDb.charts.toArray();
+    expect(charts2).toHaveLength(1); // Merged into the 1 Chart!
+    expect(charts2[0].id).toBe(charts1[0].id);
+    expect(charts2[0].pdfId).toBe(cHash); // C is preferred as primary pdfId
+    expect(charts2[0].pdfFileId).toBe(cHash);
+    expect(charts2[0].instrumentTranspositions).toEqual({
+      C: cHash,
+      Bb: bbHash,
+    });
+
+    const pdfFiles = await testDb.pdfFiles.toArray();
+    expect(pdfFiles).toHaveLength(2);
   });
 });

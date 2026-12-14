@@ -10,6 +10,7 @@ import type {
   CuratedIndexManifestItemSchema,
   CuratedIndexManifestSchema,
   InstrumentTranspositionSchema,
+  InstrumentTranspositionsMapSchema,
   MusicalKeySchema,
   PageAnchorSchema,
   PageAnnotationKindSchema,
@@ -30,6 +31,7 @@ import type {
 } from './schemas';
 
 export type InstrumentTransposition = z.infer<typeof InstrumentTranspositionSchema>;
+export type InstrumentTranspositionsMap = z.infer<typeof InstrumentTranspositionsMapSchema>;
 export type PitchClass = z.infer<typeof PitchClassSchema>;
 export type MusicalKey = z.infer<typeof MusicalKeySchema>;
 export type TwelveKeyLayout = z.infer<typeof TwelveKeyLayoutSchema>;

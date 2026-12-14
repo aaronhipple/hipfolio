@@ -6,6 +6,7 @@ import {
   pdfFilesSignal,
   readerState,
   setlistsSignal,
+  settingsSignal,
   songsSignal,
 } from '../state/appState';
 import { StageReaderView } from './StageReaderView';
@@ -358,5 +359,267 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
     const zoomWrapper = container.querySelector('[data-testid="zoom-pan-wrapper"]') as HTMLElement;
     expect(zoomWrapper.style.transform).toContain('translate3d(');
     expect(zoomWrapper.style.transform).toContain('scale(1.8)');
+  });
+
+  it('resolves chart.instrumentTranspositions matching activeInstrument before falling back to chart.pdfId', async () => {
+    const bbPdf: PdfFile = {
+      id: 'pdf-bb',
+      filename: 'Autumn Leaves (Bb).pdf',
+      aliases: [],
+      byteSize: 1000,
+      kind: 'standalone',
+      pageCount: 1,
+      writtenFor: 'Bb',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    };
+    pdfFilesSignal.value = [mockPdf, bbPdf];
+
+    const multiTransChart: Chart = {
+      ...mockChart,
+      id: 'chart-multi',
+      pdfId: 'pdf-1', // C fallback
+      instrumentTranspositions: {
+        Bb: 'pdf-bb',
+      },
+    };
+    chartsSignal.value = [multiTransChart];
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-multi',
+      audibleChartId: null,
+    };
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'Bb',
+    };
+
+    render(<StageReaderView />, container);
+
+    const { sharedDocCache } = await import('../pdf/docCache');
+    await vi.waitFor(() => {
+      expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalledWith(
+        'pdf-bb',
+        expect.any(Function),
+        expect.any(Function),
+      );
+    });
+  });
+});
+
+describe('StageReaderView - Search UX & iPadOS First-Rotate Blurry-Page-2 Fix', () => {
+  let container: HTMLDivElement;
+
+  const mockSong1: Song = {
+    id: 'song-1',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const mockSong2: Song = {
+    id: 'song-2',
+    title: 'Blue Bossa',
+    normalizedTitle: 'blue bossa',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const mockPdf: PdfFile = {
+    id: 'pdf-1',
+    filename: 'RealBook.pdf',
+    aliases: [],
+    byteSize: 1000,
+    kind: 'fakebook',
+    pageCount: 100,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const mockChart1: Chart = {
+    id: 'chart-1',
+    songId: 'song-1',
+    pdfId: 'pdf-1',
+    pageCount: 2,
+    bookPage: 10,
+    pdfStartPage: 10,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const mockChart2: Chart = {
+    id: 'chart-2',
+    songId: 'song-2',
+    pdfId: 'pdf-1',
+    pageCount: 1,
+    bookPage: 20,
+    pdfStartPage: 20,
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const mockSetlist: Setlist = {
+    id: 'setlist-1',
+    name: 'Gig 1',
+    items: [{ id: 'item-1', kind: 'chart', chartId: 'chart-1' }],
+    updatedAt: 1,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    songsSignal.value = [mockSong1, mockSong2];
+    pdfFilesSignal.value = [mockPdf];
+    chartsSignal.value = [mockChart1, mockChart2];
+    setlistsSignal.value = [mockSetlist];
+    readerState.value = {
+      setlistId: 'setlist-1',
+      itemIndex: 0,
+      chartId: 'chart-1',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+  });
+
+  it('renders magnifying glass search button in top HUD and opens drawer on click', async () => {
+    render(<StageReaderView />, container);
+
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="search-button"]')).not.toBeNull();
+    });
+
+    const searchBtn = container.querySelector('[data-testid="search-button"]') as HTMLButtonElement;
+    expect(searchBtn).not.toBeNull();
+    expect(searchBtn.getAttribute('aria-label')).toBe('Search setlist and library');
+    expect(searchBtn.getAttribute('title')).toBe('Search');
+
+    searchBtn.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).not.toBeNull();
+    });
+  });
+
+  it('color-codes In This Setlist vs Full Library and navigates properly', async () => {
+    render(<StageReaderView />, container);
+
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="search-button"]')).not.toBeNull();
+    });
+
+    const searchBtn = container.querySelector('[data-testid="search-button"]') as HTMLButtonElement;
+    searchBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).not.toBeNull();
+    });
+
+    const searchInput = container.querySelector(
+      '[data-testid="setlist-drawer"] input[type="search"]',
+    ) as HTMLInputElement;
+    expect(searchInput.placeholder).toBe('Search setlist or full library...');
+
+    // 1. Search for setlist item ("Autumn")
+    searchInput.value = 'Autumn';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('In This Setlist');
+      expect(container.textContent).toContain('Setlist');
+    });
+
+    const setlistMatch = container.querySelector(
+      'button[class*="drawerItemSetlist"]',
+    ) as HTMLButtonElement;
+    expect(setlistMatch).not.toBeNull();
+    setlistMatch.click();
+
+    expect(readerState.value.itemIndex).toBe(0);
+    expect(readerState.value.audibleChartId).toBeNull();
+    expect(container.querySelector('[data-testid="return-to-setlist"]')).toBeNull();
+
+    // 2. Open drawer again and search for library item outside setlist ("Blue")
+    let searchBtn2 = container.querySelector(
+      '[data-testid="search-button"]',
+    ) as HTMLButtonElement | null;
+    if (!searchBtn2) {
+      stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="search-button"]')).not.toBeNull();
+      });
+      searchBtn2 = container.querySelector('[data-testid="search-button"]') as HTMLButtonElement;
+    }
+    searchBtn2.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).not.toBeNull();
+    });
+
+    const searchInput2 = container.querySelector(
+      '[data-testid="setlist-drawer"] input[type="search"]',
+    ) as HTMLInputElement;
+    searchInput2.value = 'Blue';
+    searchInput2.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Full Library');
+      expect(container.textContent).toContain('No matches in current setlist');
+      expect(container.textContent).toContain('Library');
+    });
+
+    const libMatch = container.querySelector(
+      'button[class*="drawerItemLibrary"]',
+    ) as HTMLButtonElement;
+    expect(libMatch).not.toBeNull();
+    libMatch.click();
+
+    expect(readerState.value.audibleChartId).toBe('chart-2');
+
+    // 3. Verify Return to Setlist pill badge
+    await vi.waitFor(() => {
+      const returnBtn = container.querySelector(
+        '[data-testid="return-to-setlist"]',
+      ) as HTMLButtonElement;
+      expect(returnBtn).not.toBeNull();
+      expect(returnBtn.textContent).toContain('Library Jump · Return to Setlist');
+      returnBtn.click();
+      expect(readerState.value.audibleChartId).toBeNull();
+    });
+  });
+
+  it('concurrently renders Page 1 and Page 2 in landscape spread mode and sets both ready together', async () => {
+    window.innerWidth = 1200;
+    window.innerHeight = 800;
+
+    render(<StageReaderView />, container);
+
+    const { sharedDocCache } = await import('../pdf/docCache');
+
+    await vi.waitFor(() => {
+      const canvases = container.querySelectorAll('[data-testid="landscape-spread"] canvas');
+      expect(canvases.length).toBe(2);
+      expect(sharedDocCache.getOrOpenBlob).toHaveBeenCalled();
+    });
   });
 });

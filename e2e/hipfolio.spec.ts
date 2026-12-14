@@ -243,29 +243,22 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
       }
     }
 
-    // Open Setlist Drawer
-    await page.getByTestId('setlist-button').click();
+    // Open Setlist Drawer via top HUD search icon button
+    await page.getByTestId('search-button').click();
     await expect(page.getByTestId('setlist-drawer')).toBeVisible();
 
-    // Test quick search audible in drawer
+    // Test search in drawer: In This Setlist match jumps directly to itemIndex
     const drawerSearch = page.locator('[data-testid="setlist-drawer"] input[type="search"]');
     await drawerSearch.fill('Blackbird');
-    const audibleItem = page.locator('[data-testid="setlist-drawer"] button', {
+    const setlistItem = page.locator('[data-testid="setlist-drawer"] button', {
       hasText: 'Blackbird',
     });
-    await expect(audibleItem).toBeVisible();
-    await audibleItem.click();
+    await expect(setlistItem).toBeVisible();
+    await expect(page.locator('[data-testid="setlist-drawer"]')).toContainText('In This Setlist');
+    await setlistItem.click();
 
-    // Audible mode loaded: verify [data-testid="return-to-setlist"] appears!
-    const returnBtn = page.getByTestId('return-to-setlist');
-    await expect(returnBtn).toBeVisible();
-    const returnBox = await returnBtn.boundingBox();
-    expect(returnBox).not.toBeNull();
-    expect(returnBox?.height).toBeGreaterThanOrEqual(52);
-
-    // Return to Setlist
-    await returnBtn.click();
-    await expect(page.getByText('Along Came Betty').first()).toBeVisible();
+    // Setlist jump: verify Blackbird is active on stage and return-to-setlist is hidden
+    await expect(page.getByText('Blackbird').first()).toBeVisible();
     await expect(page.getByTestId('return-to-setlist')).toBeHidden();
   });
 

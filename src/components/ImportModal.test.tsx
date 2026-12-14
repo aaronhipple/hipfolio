@@ -1,7 +1,8 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as bookIndexService from '../services/bookIndexService';
-import { projectsSignal } from '../state/appState';
+import * as importService from '../services/importService';
+import { projectsSignal, songsSignal } from '../state/appState';
 import { ImportModal } from './ImportModal';
 
 describe('ImportModal - Fakebooks outside Projects', () => {
@@ -73,5 +74,168 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     const calledParams = importCsvSpy.mock.calls[0][0];
     expect(calledParams.projectId).toBeUndefined();
     expect(calledParams.bookTitle).toBe('test-fakebook');
+  });
+
+  it('renders "Select Folder" button and triggers folder input', () => {
+    render(<ImportModal open={true} onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+
+    const folderBtn = container.querySelector(
+      '[data-testid="import-folder-btn"]',
+    ) as HTMLButtonElement;
+    const folderInput = container.querySelector(
+      '[data-testid="import-folder-input"]',
+    ) as HTMLInputElement;
+
+    expect(folderBtn).not.toBeNull();
+    expect(folderInput).not.toBeNull();
+
+    const clickSpy = vi.spyOn(folderInput, 'click');
+    folderBtn.click();
+    expect(clickSpy).toHaveBeenCalled();
+  });
+
+  it('groups multi-transposition loose PDFs by cleanTitle, renders trans chips, allows inline edit, and passes edited entries to applyProjectBookImport', async () => {
+    songsSignal.value = [
+      {
+        id: 'song-existing-1',
+        title: 'Autumn Leaves',
+        normalizedTitle: 'autumn leaves',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const mockPlan: importService.ProjectBookDiffPlan = {
+      entries: [
+        {
+          filename: 'Autumn Leaves.pdf',
+          hash: 'hash-c',
+          status: 'new',
+          cleanTitle: 'Autumn Leaves',
+          transposition: 'C',
+          detectedBy: 'folder',
+          matchedExistingSongId: 'song-existing-1',
+          file: {
+            name: 'Autumn Leaves.pdf',
+            bytes: new Uint8Array([1, 2, 3]),
+            relativePath: 'C/Autumn Leaves.pdf',
+          },
+        },
+        {
+          filename: 'Autumn Leaves.pdf',
+          hash: 'hash-bb',
+          status: 'new',
+          cleanTitle: 'Autumn Leaves',
+          transposition: 'Bb',
+          detectedBy: 'folder',
+          matchedExistingSongId: 'song-existing-1',
+          file: {
+            name: 'Autumn Leaves.pdf',
+            bytes: new Uint8Array([4, 5, 6]),
+            relativePath: 'Bb/Autumn Leaves.pdf',
+          },
+        },
+      ],
+      summary: {
+        unchanged: 0,
+        stale: 0,
+        updated: 0,
+        new: 2,
+      },
+    };
+
+    const analyzeSpy = vi
+      .spyOn(importService, 'analyzeProjectBookImport')
+      .mockResolvedValue(mockPlan);
+    const applySpy = vi.spyOn(importService, 'applyProjectBookImport').mockResolvedValue({
+      added: 2,
+      replaced: 0,
+      skipped: 0,
+    });
+
+    render(<ImportModal open={true} onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+
+    const folderInput = container.querySelector(
+      '[data-testid="import-folder-input"]',
+    ) as HTMLInputElement;
+
+    const fileC = new File([new Uint8Array([1, 2, 3])], 'Autumn Leaves.pdf', {
+      type: 'application/pdf',
+    });
+    Object.defineProperty(fileC, 'webkitRelativePath', { value: 'C/Autumn Leaves.pdf' });
+
+    const fileBb = new File([new Uint8Array([4, 5, 6])], 'Autumn Leaves.pdf', {
+      type: 'application/pdf',
+    });
+    Object.defineProperty(fileBb, 'webkitRelativePath', { value: 'Bb/Autumn Leaves.pdf' });
+
+    Object.defineProperty(folderInput, 'files', {
+      value: [fileC, fileBb],
+      writable: true,
+    });
+
+    folderInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(analyzeSpy).toHaveBeenCalled();
+    });
+
+    // Check that relativePath was preserved in analyze call
+    const calledFiles = analyzeSpy.mock.calls[0][0].files;
+    expect(calledFiles[0].relativePath).toBe('C/Autumn Leaves.pdf');
+    expect(calledFiles[1].relativePath).toBe('Bb/Autumn Leaves.pdf');
+
+    // Staging preview should show group title "Autumn Leaves" and trans chips [C] and [Bb]
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Autumn Leaves');
+      expect(container.textContent).toContain('Merges into existing song');
+    });
+
+    const chips = Array.from(container.querySelectorAll('[class*="transChip"]')).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(chips).toContain('C');
+    expect(chips).toContain('Bb');
+
+    // Transposition pill selector should be rendered
+    const pillGroup = container.querySelector('[data-testid="transposition-pill-group"]');
+    expect(pillGroup).not.toBeNull();
+
+    // Check changing transposition pill calls analyzeProjectBookImport with new defaultTransposition
+    const bbPill = container.querySelector(
+      '[data-testid="transposition-pill-Bb"]',
+    ) as HTMLButtonElement;
+    expect(bbPill).not.toBeNull();
+    bbPill.click();
+
+    await vi.waitFor(() => {
+      expect(analyzeSpy).toHaveBeenCalledTimes(2);
+      expect(analyzeSpy.mock.calls[1][0].defaultTransposition).toBe('Bb');
+    });
+
+    // Inline edit second file's transposition to 'Eb'
+    const transSelects = container.querySelectorAll('[class*="transSelect"]');
+    expect(transSelects.length).toBe(2);
+    const secondSelect = transSelects[1] as HTMLSelectElement;
+    secondSelect.value = 'Eb';
+    secondSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Wait until submit button is enabled
+    let submitBtn!: HTMLButtonElement;
+    await vi.waitFor(() => {
+      submitBtn = container.querySelector('[data-testid="import-submit-btn"]') as HTMLButtonElement;
+      expect(submitBtn).not.toBeNull();
+      expect(submitBtn.disabled).toBe(false);
+    });
+
+    submitBtn.click();
+
+    await vi.waitFor(() => {
+      expect(applySpy).toHaveBeenCalled();
+    });
+
+    const appliedEntries = applySpy.mock.calls[0][0].plan.entries;
+    expect(appliedEntries[1].transposition).toBe('Eb');
   });
 });

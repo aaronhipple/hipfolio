@@ -1,6 +1,7 @@
 import { type Unzipped, unzip } from 'fflate';
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
 import type { InstrumentTransposition } from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
@@ -10,13 +11,18 @@ import {
   importFakebookFromCsv,
   importFakebookFromOutline,
 } from '../services/bookIndexService';
-import type { ImportIgbsetResult, ProjectBookDiffPlan } from '../services/importService';
+import type {
+  ImportIgbsetResult,
+  LoosePdfTranspositionChoice,
+  ProjectBookDiffEntry,
+  ProjectBookDiffPlan,
+} from '../services/importService';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
   importIgbsetWithPdfs,
 } from '../services/importService';
-import { openSetlist, projectsSignal } from '../state/appState';
+import { openSetlist, projectsSignal, songsSignal } from '../state/appState';
 import { putProject } from '../storage/db';
 import styles from './ImportModal.module.css';
 
@@ -29,6 +35,7 @@ export interface ImportModalProps {
 interface LoadedFile {
   name: string;
   bytes: Uint8Array;
+  relativePath?: string;
 }
 
 function asyncUnzip(data: Uint8Array): Promise<Unzipped> {
@@ -55,6 +62,21 @@ function hasValidBookmarks(items: PdfOutlineItem[]): boolean {
   return false;
 }
 
+function formatDetectedBy(detectedBy?: string): string {
+  switch (detectedBy) {
+    case 'folder':
+      return 'folder';
+    case 'filename':
+      return 'filename';
+    case 'pdf-text':
+      return 'pdf text';
+    case 'batch':
+      return 'batch';
+    default:
+      return detectedBy ?? 'auto';
+  }
+}
+
 export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -74,6 +96,10 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   // Project Book state
   const [projectBookPdfs, setProjectBookPdfs] = useState<LoadedFile[]>([]);
   const [diffPlan, setDiffPlan] = useState<ProjectBookDiffPlan | null>(null);
+  const [entries, setEntries] = useState<ProjectBookDiffEntry[]>([]);
+  const [defaultTransposition, setDefaultTransposition] = useState<
+    'auto' | InstrumentTransposition
+  >('auto');
   const [decisions, setDecisions] = useState<
     Record<string, 'replace' | 'separate' | 'new' | 'skip'>
   >({});
@@ -93,6 +119,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const [csvResult, setCsvResult] = useState<ImportFakebookFromCsvResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const companionPdfInputRef = useRef<HTMLInputElement>(null);
 
   // Synchronize targetProjectId if defaultProjectId changes
@@ -117,6 +144,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setIgbsetResult(null);
       setProjectBookPdfs([]);
       setDiffPlan(null);
+      setEntries([]);
+      setDefaultTransposition('auto');
       setDecisions({});
       setApplyResult(null);
       setOutlineResult(null);
@@ -129,34 +158,117 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     }
   }, [open]);
 
-  const analyzePdfsForProject = useCallback(async (pdfs: LoadedFile[], projId: string) => {
-    if (!projId || pdfs.length === 0) return;
-    setIsLoading(true);
-    setError(null);
-    try {
-      const plan = await analyzeProjectBookImport({
-        files: pdfs,
-        projectId: projId,
-      });
-      setDiffPlan(plan);
-      const initDecisions: Record<string, 'replace' | 'separate' | 'new' | 'skip'> = {};
-      for (const entry of plan.entries) {
-        if (entry.status === 'unchanged' || entry.status === 'stale') {
-          initDecisions[entry.hash] = 'skip';
-        } else if (entry.status === 'updated') {
-          initDecisions[entry.hash] = 'replace';
-        } else {
-          initDecisions[entry.hash] = 'new';
+  const analyzePdfsForProject = useCallback(
+    async (
+      pdfs: LoadedFile[],
+      projId: string,
+      defTrans: 'auto' | InstrumentTransposition = defaultTransposition,
+    ) => {
+      if (!projId || pdfs.length === 0) return;
+      setIsLoading(true);
+      setError(null);
+      try {
+        const plan = await analyzeProjectBookImport({
+          files: pdfs,
+          projectId: projId,
+          defaultTransposition: defTrans,
+        });
+        setDiffPlan(plan);
+        setEntries(plan.entries);
+        const initDecisions: Record<string, 'replace' | 'separate' | 'new' | 'skip'> = {};
+        for (const entry of plan.entries) {
+          if (entry.status === 'unchanged' || entry.status === 'stale') {
+            initDecisions[entry.hash] = 'skip';
+          } else if (entry.status === 'updated') {
+            initDecisions[entry.hash] = 'replace';
+          } else {
+            initDecisions[entry.hash] = 'new';
+          }
         }
+        setDecisions(initDecisions);
+      } catch (err) {
+        console.error('Project book analysis error:', err);
+        setError(err instanceof Error ? err.message : 'Analysis failed');
+      } finally {
+        setIsLoading(false);
       }
-      setDecisions(initDecisions);
-    } catch (err) {
-      console.error('Project book analysis error:', err);
-      setError(err instanceof Error ? err.message : 'Analysis failed');
-    } finally {
-      setIsLoading(false);
+    },
+    [defaultTransposition],
+  );
+
+  const handleTranspositionPillChange = async (trans: 'auto' | InstrumentTransposition) => {
+    setDefaultTransposition(trans);
+    if (mode === 'project-book' && projectBookPdfs.length > 0 && targetProjectId) {
+      await analyzePdfsForProject(projectBookPdfs, targetProjectId, trans);
     }
-  }, []);
+  };
+
+  const handleEntryTitleChange = (index: number, newTitle: string) => {
+    setEntries((prev) => {
+      const next = [...prev];
+      const norm = normalizeTitle(newTitle);
+      const matched = songsSignal.value.find(
+        (s) => s.normalizedTitle === norm || normalizeTitle(s.title) === norm,
+      );
+      next[index] = {
+        ...next[index],
+        cleanTitle: newTitle,
+        matchedExistingSongId: matched?.id,
+      };
+      return next;
+    });
+  };
+
+  const handleEntryTranspositionChange = (index: number, newTrans: LoosePdfTranspositionChoice) => {
+    setEntries((prev) => {
+      const next = [...prev];
+      next[index] = {
+        ...next[index],
+        transposition: newTrans,
+      };
+      return next;
+    });
+  };
+
+  const groupedEntries = useMemo(() => {
+    const groups: Array<{
+      normTitle: string;
+      displayTitle: string;
+      hasExistingMatch: boolean;
+      transpositions: string[];
+      items: Array<{ entry: ProjectBookDiffEntry; originalIndex: number }>;
+    }> = [];
+
+    const map = new Map<string, (typeof groups)[0]>();
+
+    entries.forEach((entry, idx) => {
+      const cleanTitle = entry.cleanTitle || stripFilenameNoise(entry.filename);
+      const norm = normalizeTitle(cleanTitle);
+      let group = map.get(norm);
+      if (!group) {
+        group = {
+          normTitle: norm,
+          displayTitle: cleanTitle,
+          hasExistingMatch: Boolean(entry.matchedExistingSongId),
+          transpositions: [],
+          items: [],
+        };
+        map.set(norm, group);
+        groups.push(group);
+      }
+      if (entry.matchedExistingSongId) {
+        group.hasExistingMatch = true;
+      }
+      const transLabel =
+        entry.transposition === 'edition' ? 'Edition' : (entry.transposition ?? 'C');
+      if (!group.transpositions.includes(transLabel)) {
+        group.transpositions.push(transLabel);
+      }
+      group.items.push({ entry, originalIndex: idx });
+    });
+
+    return groups;
+  }, [entries]);
 
   const processFileList = useCallback(
     async (fileList: FileList | File[]) => {
@@ -178,13 +290,15 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               const name = path.split('/').pop() || path;
               const lower = name.toLowerCase();
               if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
-                extracted.push({ name, bytes: ubytes });
+                extracted.push({ name, bytes: ubytes, relativePath: path });
               }
             }
           } else {
             const lower = file.name.toLowerCase();
             if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
-              extracted.push({ name: file.name, bytes });
+              const relPath =
+                (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+              extracted.push({ name: file.name, bytes, relativePath: relPath });
             }
           }
         }
@@ -241,7 +355,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
             }
           }
 
-          await analyzePdfsForProject(pdfs, activeProjId);
+          await analyzePdfsForProject(pdfs, activeProjId, defaultTransposition);
         }
       } catch (err) {
         console.error('File parsing error:', err);
@@ -249,7 +363,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
         setIsLoading(false);
       }
     },
-    [targetProjectId, analyzePdfsForProject],
+    [targetProjectId, analyzePdfsForProject, defaultTransposition],
   );
 
   const handleDrop = useCallback(
@@ -300,7 +414,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     const newProjId = e.currentTarget.value;
     setTargetProjectId(newProjId);
     if (mode === 'project-book' && projectBookPdfs.length > 0 && newProjId) {
-      await analyzePdfsForProject(projectBookPdfs, newProjId);
+      await analyzePdfsForProject(projectBookPdfs, newProjId, defaultTransposition);
     }
   };
 
@@ -331,8 +445,12 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     setIsLoading(true);
     setError(null);
     try {
+      const planToApply: ProjectBookDiffPlan = {
+        ...diffPlan,
+        entries,
+      };
       const res = await applyProjectBookImport({
-        plan: diffPlan,
+        plan: planToApply,
         decisions,
         projectId: targetProjectId,
       });
@@ -458,6 +576,15 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 className={styles.fileInput}
                 onChange={handleFileInputChange}
               />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                data-testid="import-folder-input"
+                className={styles.fileInput}
+                onChange={handleFileInputChange}
+              />
               <div className={styles.dropzoneIcon}>📂</div>
               <h3 className={styles.dropzoneTitle}>
                 Drop PDF files, .igbset, .csv, or .zip archive here
@@ -466,13 +593,23 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                 HipFolio will automatically detect iGigBook setlists, CSV fakebook indexes, or batch
                 sync PDFs to a Project Book.
               </p>
-              <button
-                type="button"
-                className={styles.browseButton}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Browse Files
-              </button>
+              <div className={styles.dropzoneActions}>
+                <button
+                  type="button"
+                  className={styles.browseButton}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Browse Files
+                </button>
+                <button
+                  type="button"
+                  data-testid="import-folder-btn"
+                  className={styles.secondaryButton}
+                  onClick={() => folderInputRef.current?.click()}
+                >
+                  Select Folder
+                </button>
+              </div>
             </div>
           )}
 
@@ -757,6 +894,40 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   </select>
                 </div>
 
+                <div className={styles.fieldGroup}>
+                  <label className={styles.fieldLabel}>Transposition</label>
+                  <div
+                    className={styles.pillGroup}
+                    role="radiogroup"
+                    aria-label="Transposition"
+                    data-testid="transposition-pill-group"
+                  >
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto-detect' },
+                        { id: 'C', label: 'C' },
+                        { id: 'Bb', label: 'Bb' },
+                        { id: 'Eb', label: 'Eb' },
+                        { id: 'Bass', label: 'Bass' },
+                      ] as const
+                    ).map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={defaultTransposition === id}
+                        data-testid={`transposition-pill-${id}`}
+                        className={`${styles.pill} ${
+                          defaultTransposition === id ? styles.pillActive : ''
+                        }`}
+                        onClick={() => handleTranspositionPillChange(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {projectBookPdfs.length === 1 && (
                   <div className={styles.bookmarkHintBox}>
                     <span>
@@ -785,65 +956,130 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                     </div>
 
                     <div className={styles.diffList}>
-                      {diffPlan.entries.map((entry) => {
-                        const currentDecision =
-                          decisions[entry.hash] ??
-                          (entry.status === 'unchanged' || entry.status === 'stale'
-                            ? 'skip'
-                            : entry.status === 'updated'
-                              ? 'replace'
-                              : 'new');
-
-                        const statusBadgeClass =
-                          entry.status === 'unchanged'
-                            ? styles.diffChipUnchanged
-                            : entry.status === 'updated'
-                              ? styles.diffChipUpdated
-                              : entry.status === 'new'
-                                ? styles.diffChipNew
-                                : styles.diffChipStale;
-
-                        return (
-                          <div key={entry.hash} className={styles.diffItem}>
-                            <div className={styles.diffItemInfo}>
-                              <div className={styles.diffItemName}>{entry.filename}</div>
-                              <div className={styles.diffItemDetail}>
-                                <span className={`${styles.diffChip} ${statusBadgeClass}`}>
-                                  {entry.status}
+                      {groupedEntries.map((group) => (
+                        <div key={group.normTitle} className={styles.stagingGroup}>
+                          <div className={styles.stagingGroupHeader}>
+                            <div className={styles.stagingGroupTitleRow}>
+                              <span className={styles.stagingGroupTitle}>{group.displayTitle}</span>
+                              {group.hasExistingMatch && (
+                                <span className={styles.mergesBadge}>
+                                  Merges into existing song
                                 </span>
-                                {entry.candidate && (
-                                  <span>
-                                    {' '}
-                                    Match: "{entry.candidate.existingTitle}" (
-                                    {Math.round(entry.candidate.similarity * 100)}
-                                    %)
-                                  </span>
-                                )}
-                              </div>
+                              )}
                             </div>
-                            <select
-                              className={styles.actionSelect}
-                              value={currentDecision}
-                              onChange={(e) => {
-                                const val = e.currentTarget.value as
-                                  | 'replace'
-                                  | 'separate'
-                                  | 'new'
-                                  | 'skip';
-                                setDecisions((prev) => ({
-                                  ...prev,
-                                  [entry.hash]: val,
-                                }));
-                              }}
-                            >
-                              <option value="replace">Replace as newer version</option>
-                              <option value="separate">Keep as separate chart</option>
-                              <option value="new">Import as new Song</option>
-                              <option value="skip">Skip</option>
-                            </select>
+                            <div className={styles.transChips}>
+                              {group.transpositions.map((trans) => (
+                                <span key={trans} className={styles.transChip}>
+                                  {trans}
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                        );
-                      })}
+
+                          <div className={styles.stagingGroupItems}>
+                            {group.items.map(({ entry, originalIndex }) => {
+                              const currentDecision =
+                                decisions[entry.hash] ??
+                                (entry.status === 'unchanged' || entry.status === 'stale'
+                                  ? 'skip'
+                                  : entry.status === 'updated'
+                                    ? 'replace'
+                                    : 'new');
+
+                              const statusBadgeClass =
+                                entry.status === 'unchanged'
+                                  ? styles.diffChipUnchanged
+                                  : entry.status === 'updated'
+                                    ? styles.diffChipUpdated
+                                    : entry.status === 'new'
+                                      ? styles.diffChipNew
+                                      : styles.diffChipStale;
+
+                              const rowKey = `${entry.hash}-${entry.file.relativePath || entry.filename}`;
+
+                              return (
+                                <div key={rowKey} className={styles.stagingRow}>
+                                  <div className={styles.stagingRowMain}>
+                                    <input
+                                      type="text"
+                                      className={styles.inlineTitleInput}
+                                      value={entry.cleanTitle ?? ''}
+                                      placeholder="Song Title"
+                                      aria-label={`Title for ${entry.filename}`}
+                                      onInput={(e) =>
+                                        handleEntryTitleChange(originalIndex, e.currentTarget.value)
+                                      }
+                                    />
+                                    <div className={styles.stagingRowFilename}>
+                                      {entry.file.relativePath || entry.filename}
+                                      {entry.candidate && (
+                                        <span>
+                                          {' '}
+                                          · Match: "{entry.candidate.existingTitle}" (
+                                          {Math.round(entry.candidate.similarity * 100)}%)
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.stagingRowControls}>
+                                    <span
+                                      className={styles.detectedByBadge}
+                                      title={`Detected via ${formatDetectedBy(entry.detectedBy)}`}
+                                    >
+                                      {formatDetectedBy(entry.detectedBy)}
+                                    </span>
+
+                                    <select
+                                      className={styles.transSelect}
+                                      value={entry.transposition ?? 'C'}
+                                      aria-label={`Transposition for ${entry.filename}`}
+                                      onChange={(e) =>
+                                        handleEntryTranspositionChange(
+                                          originalIndex,
+                                          e.currentTarget.value as LoosePdfTranspositionChoice,
+                                        )
+                                      }
+                                    >
+                                      <option value="C">C</option>
+                                      <option value="Bb">Bb</option>
+                                      <option value="Eb">Eb</option>
+                                      <option value="Bass">Bass</option>
+                                      <option value="edition">Separate Edition</option>
+                                    </select>
+
+                                    <span className={`${styles.diffChip} ${statusBadgeClass}`}>
+                                      {entry.status}
+                                    </span>
+
+                                    <select
+                                      className={styles.actionSelect}
+                                      value={currentDecision}
+                                      aria-label={`Action for ${entry.filename}`}
+                                      onChange={(e) => {
+                                        const val = e.currentTarget.value as
+                                          | 'replace'
+                                          | 'separate'
+                                          | 'new'
+                                          | 'skip';
+                                        setDecisions((prev) => ({
+                                          ...prev,
+                                          [entry.hash]: val,
+                                        }));
+                                      }}
+                                    >
+                                      <option value="replace">Replace</option>
+                                      <option value="separate">Keep as separate</option>
+                                      <option value="new">New Song</option>
+                                      <option value="skip">Skip</option>
+                                    </select>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </>
                 )}
