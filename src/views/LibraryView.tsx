@@ -1343,67 +1343,6 @@ export function LibraryView() {
             </div>
           </div>
 
-          {/* Books Section */}
-          <div className={styles.sidebarSection} data-testid="sidebar-books-section">
-            <div className={styles.sectionHeaderRow}>
-              <button
-                type="button"
-                className={styles.sectionToggleBtn}
-                onClick={() => toggleSidebarSection('books')}
-                aria-expanded={!collapsedSections.books}
-                data-testid="sidebar-toggle-books"
-              >
-                <span className={styles.sectionChevron} aria-hidden="true">
-                  {collapsedSections.books ? '▸' : '▾'}
-                </span>
-                <span className={styles.sectionLabel}>Books</span>
-                <span className={styles.sectionCount}>({books.length})</span>
-              </button>
-              <button
-                type="button"
-                data-testid="books-manage-btn"
-                className={styles.addInlineBtn}
-                onClick={() => {
-                  setIsBookManagerOpen(true);
-                  setIsDrawerOpen(false);
-                }}
-              >
-                Manage
-              </button>
-            </div>
-
-            {!collapsedSections.books && (
-              <div className={styles.navList}>
-                {books.map((book) => {
-                  const count = bookChartCounts.get(book.id) ?? 0;
-                  return (
-                    <button
-                      key={book.id}
-                      type="button"
-                      data-testid="book-nav-item"
-                      className={`${styles.navItem} ${currentBookId === book.id ? styles.navItemActive : ''}`}
-                      onClick={() => {
-                        selectedBookId.value = book.id;
-                        selectedProjectId.value = null;
-                        setBookSortMode('page');
-                        setIsDrawerOpen(false);
-                      }}
-                    >
-                      <div className={styles.navItemLeft}>
-                        <span>📖</span>
-                        <span className={styles.navItemText}>{book.title}</span>
-                      </div>
-                      <span className={styles.itemCountBadge}>{count}</span>
-                    </button>
-                  );
-                })}
-                {books.length === 0 && (
-                  <div className={styles.sidebarEmptyHint}>No books installed</div>
-                )}
-              </div>
-            )}
-          </div>
-
           {/* Setlists Section */}
           <div className={styles.sidebarSection}>
             <div className={styles.sectionHeaderRow}>
@@ -1498,22 +1437,71 @@ export function LibraryView() {
               </div>
             )}
           </div>
+
+          {/* Books Section */}
+          <div className={styles.sidebarSection} data-testid="sidebar-books-section">
+            <div className={styles.sectionHeaderRow}>
+              <button
+                type="button"
+                className={styles.sectionToggleBtn}
+                onClick={() => toggleSidebarSection('books')}
+                aria-expanded={!collapsedSections.books}
+                data-testid="sidebar-toggle-books"
+              >
+                <span className={styles.sectionChevron} aria-hidden="true">
+                  {collapsedSections.books ? '▸' : '▾'}
+                </span>
+                <span className={styles.sectionLabel}>Books</span>
+                <span className={styles.sectionCount}>({books.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="books-manager-btn"
+                className={styles.addInlineBtn}
+                onClick={() => {
+                  setIsBookManagerOpen(true);
+                  setIsDrawerOpen(false);
+                }}
+              >
+                Manage Books
+              </button>
+            </div>
+
+            {!collapsedSections.books && (
+              <div className={styles.navList}>
+                {books.map((book) => {
+                  const count = bookChartCounts.get(book.id) ?? 0;
+                  return (
+                    <button
+                      key={book.id}
+                      type="button"
+                      data-testid="book-nav-item"
+                      className={`${styles.navItem} ${currentBookId === book.id ? styles.navItemActive : ''}`}
+                      onClick={() => {
+                        selectedBookId.value = book.id;
+                        selectedProjectId.value = null;
+                        setBookSortMode('page');
+                        setIsDrawerOpen(false);
+                      }}
+                    >
+                      <div className={styles.navItemLeft}>
+                        <span>📖</span>
+                        <span className={styles.navItemText}>{book.title}</span>
+                      </div>
+                      <span className={styles.itemCountBadge}>{count}</span>
+                    </button>
+                  );
+                })}
+                {books.length === 0 && (
+                  <div className={styles.sidebarEmptyHint}>No books installed</div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Bottom Nav */}
         <div className={styles.sidebarFooter}>
-          <button
-            type="button"
-            data-testid="books-manager-btn"
-            className={styles.sidebarNavBtn}
-            onClick={() => {
-              setIsBookManagerOpen(true);
-              setIsDrawerOpen(false);
-            }}
-          >
-            <span aria-hidden="true">📖</span>
-            <span>Books &amp; Indexes</span>
-          </button>
           <button
             type="button"
             data-testid="nav-transfer-btn"
