@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
 import {
-  activeView,
   booksSignal,
   chartsSignal,
+  openLibrary,
   pdfFilesSignal,
   projectsSignal,
   setlistsSignal,
@@ -159,7 +159,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
     if (onBack) {
       onBack();
     } else {
-      activeView.value = 'library';
+      openLibrary();
     }
   };
 

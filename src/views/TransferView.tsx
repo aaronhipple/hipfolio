@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BundleScope } from '../model/types';
 import { exportBundle, type ImportBundleResult, importBundle } from '../services/bundleService';
 import {
-  activeView,
   booksSignal,
   chartsSignal,
+  openLibrary,
   pdfFilesSignal,
   projectsSignal,
   setlistsSignal,
@@ -100,7 +100,7 @@ export function TransferView({ onBack }: TransferViewProps) {
     if (onBack) {
       onBack();
     } else {
-      activeView.value = 'library';
+      openLibrary();
     }
   };
 

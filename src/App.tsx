@@ -2,7 +2,7 @@ import type { JSX } from 'preact';
 import { useEffect } from 'preact/hooks';
 import styles from './App.module.css';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
-import { type AppView, activeView, startAppStateSync } from './state/appState';
+import { type AppView, activeView, openLibrary, startAppStateSync } from './state/appState';
 import { LibraryView } from './views/LibraryView';
 import { SetlistView } from './views/SetlistView';
 import { SettingsView } from './views/SettingsView';
@@ -21,7 +21,7 @@ function renderActiveView(view: AppView): JSX.Element {
       return (
         <TransferView
           onBack={() => {
-            activeView.value = 'library';
+            openLibrary();
           }}
         />
       );
@@ -29,7 +29,7 @@ function renderActiveView(view: AppView): JSX.Element {
       return (
         <SettingsView
           onBack={() => {
-            activeView.value = 'library';
+            openLibrary();
           }}
         />
       );

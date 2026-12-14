@@ -5,15 +5,16 @@ import { MetadataModal } from '../components/MetadataModal';
 import type { Book, Chart, PdfFile, Project, Setlist, Song } from '../model/types';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
-  activeView,
   booksSignal,
   chartsSignal,
   getChartEffectiveProjectIds,
   openChartInReader,
+  openSetlist,
+  openSettings,
+  openTransfer,
   pdfFilesSignal,
   projectsSignal,
   selectedProjectId,
-  selectedSetlistId,
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
@@ -348,8 +349,7 @@ export function LibraryView() {
       updatedAt: Date.now(),
     };
     await putSetlist(newSetlist);
-    selectedSetlistId.value = newSetlist.id;
-    activeView.value = 'setlist';
+    openSetlist(newSetlist.id);
     setNewSetlistName('');
     setIsCreatingSetlist(false);
   };
@@ -738,8 +738,7 @@ export function LibraryView() {
                   data-testid="setlist-nav-item"
                   className={styles.navItem}
                   onClick={() => {
-                    selectedSetlistId.value = setlist.id;
-                    activeView.value = 'setlist';
+                    openSetlist(setlist.id);
                     setIsDrawerOpen(false);
                   }}
                 >
@@ -784,7 +783,7 @@ export function LibraryView() {
             data-testid="nav-transfer-btn"
             className={styles.sidebarNavBtn}
             onClick={() => {
-              activeView.value = 'transfer';
+              openTransfer();
               setIsDrawerOpen(false);
             }}
           >
@@ -796,7 +795,7 @@ export function LibraryView() {
             data-testid="nav-settings-btn"
             className={styles.sidebarNavBtn}
             onClick={() => {
-              activeView.value = 'settings';
+              openSettings();
               setIsDrawerOpen(false);
             }}
           >

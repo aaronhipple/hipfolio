@@ -27,6 +27,35 @@ import { blobStore } from '../storage/blobStore';
 import { putChart, putPdfFile, putSetlist } from '../storage/db';
 import styles from './StageReaderView.module.css';
 
+// Gesture Math Helpers
+const clampPan = (
+  newPan: { x: number; y: number },
+  currentZoom: number,
+  containerWidth: number,
+  containerHeight: number,
+): { x: number; y: number } => {
+  if (currentZoom <= 1.0) {
+    return { x: 0, y: 0 };
+  }
+  const maxX = (containerWidth * (currentZoom - 0.7)) / 2 + 50;
+  const maxY = (containerHeight * (currentZoom - 0.7)) / 2 + 50;
+  return {
+    x: Math.max(-maxX, Math.min(maxX, newPan.x)),
+    y: Math.max(-maxY, Math.min(maxY, newPan.y)),
+  };
+};
+
+const getTouchDistance = (t1: Touch, t2: Touch): number => {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+};
+
+const getTouchMidpoint = (t1: Touch, t2: Touch): { x: number; y: number } => {
+  return {
+    x: (t1.clientX + t2.clientX) / 2,
+    y: (t1.clientY + t2.clientY) / 2,
+  };
+};
+
 interface ToastMessage {
   title: string;
   subtitle?: string;
@@ -229,6 +258,30 @@ export function StageReaderView(): JSX.Element {
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const didSwipeRef = useRef<boolean>(false);
 
+  // Stage Zoom & Pan State (1.0 to 3.0)
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const zoomRef = useRef<number>(1.0);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const pinchStartRef = useRef<{
+    dist: number;
+    midpoint: { x: number; y: number };
+    zoom: number;
+    pan: { x: number; y: number };
+  } | null>(null);
+  const panStartRef = useRef<{ x: number; y: number } | null>(null);
+  const isPinchingRef = useRef<boolean>(false);
+  const isPanningRef = useRef<boolean>(false);
+  const didPanRef = useRef<boolean>(false);
+  const lastTapRef = useRef<{
+    time: number;
+    x: number;
+    y: number;
+    hudToggled: boolean;
+    prevHudVisible: boolean;
+  } | null>(null);
+
   // 3. Current Item Resolution
   const isAudible = Boolean(audibleChartId);
 
@@ -350,6 +403,41 @@ export function StageReaderView(): JSX.Element {
       ? resolvedPages[Math.min(chartPageIndex, resolvedPages.length - 1)]
       : undefined;
   const page2Num = isLandscapeSpread ? resolvedPages[chartPageIndex + 1] : undefined;
+
+  const resetZoom = useCallback(() => {
+    setZoom(1.0);
+    setPan({ x: 0, y: 0 });
+    zoomRef.current = 1.0;
+    panRef.current = { x: 0, y: 0 };
+  }, []);
+
+  const prevNavRef = useRef({
+    chartPageIndex,
+    itemIndex,
+    chartId: currentChart?.id,
+    isLandscape,
+  });
+
+  // Auto-reset zoom & pan whenever chartPageIndex, itemIndex, currentChart?.id, or isLandscape changes
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    const changed =
+      prev.chartPageIndex !== chartPageIndex ||
+      prev.itemIndex !== itemIndex ||
+      prev.chartId !== currentChart?.id ||
+      prev.isLandscape !== isLandscape;
+
+    prevNavRef.current = {
+      chartPageIndex,
+      itemIndex,
+      chartId: currentChart?.id,
+      isLandscape,
+    };
+
+    if (changed) {
+      resetZoom();
+    }
+  }, [chartPageIndex, itemIndex, currentChart?.id, isLandscape, resetZoom]);
 
   // Toast banner trigger
   const showToast = useCallback((title: string, subtitle?: string) => {
@@ -693,23 +781,181 @@ export function StageReaderView(): JSX.Element {
     settings.pedalPrevKeys,
   ]);
 
-  // Touch Swipe & Tap gesture handlers
+  // Touch Swipe, Pinch Zoom, Pan & Tap gesture handlers
+  const isContinuousRef = useRef(isContinuous);
+  const goToPrevRef = useRef(goToPrev);
+  const goToNextRef = useRef(goToNext);
+  const isHudVisibleRef = useRef(isHudVisible);
+
+  useEffect(() => {
+    isContinuousRef.current = isContinuous;
+  }, [isContinuous]);
+
+  useEffect(() => {
+    goToPrevRef.current = goToPrev;
+  }, [goToPrev]);
+
+  useEffect(() => {
+    goToNextRef.current = goToNext;
+  }, [goToNext]);
+
+  useEffect(() => {
+    isHudVisibleRef.current = isHudVisible;
+  }, [isHudVisible]);
+
   const handleTouchStart = (e: TouchEvent) => {
+    if (isContinuousRef.current) return;
+
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, select, textarea, [data-interactive="true"]')) {
       touchStartRef.current = null;
+      pinchStartRef.current = null;
       return;
     }
-    const touch = e.touches[0];
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+
+    if (e.touches.length === 2) {
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const dist = getTouchDistance(t1, t2);
+      const midpoint = getTouchMidpoint(t1, t2);
+      pinchStartRef.current = {
+        dist,
+        midpoint,
+        zoom: zoomRef.current,
+        pan: { ...panRef.current },
+      };
+      isPinchingRef.current = true;
+      touchStartRef.current = null;
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      const touch = e.touches[0];
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+      panStartRef.current = { ...panRef.current };
+      isPanningRef.current = false;
+      didPanRef.current = false;
+    }
+  };
+
+  const handleTouchMove = (e: TouchEvent) => {
+    if (isContinuousRef.current) return;
+
+    // 1. Two-finger Pinch Zoom
+    if (e.touches.length === 2 && pinchStartRef.current) {
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      const t1 = e.touches[0];
+      const t2 = e.touches[1];
+      const currentDist = getTouchDistance(t1, t2);
+      const currentMidpoint = getTouchMidpoint(t1, t2);
+
+      const {
+        dist: startDist,
+        midpoint: startMidpoint,
+        zoom: startZoom,
+        pan: startPan,
+      } = pinchStartRef.current;
+      if (startDist <= 0) return;
+
+      const scaleRatio = currentDist / startDist;
+      const rawZoom = startZoom * scaleRatio;
+      const clampedZoom = Math.max(1.0, Math.min(3.0, rawZoom));
+
+      if (clampedZoom < 1.05) {
+        setZoom(1.0);
+        setPan({ x: 0, y: 0 });
+        zoomRef.current = 1.0;
+        panRef.current = { x: 0, y: 0 };
+      } else {
+        const rect = containerRef.current?.getBoundingClientRect();
+        const width = rect?.width || window.innerWidth || 1024;
+        const height = rect?.height || window.innerHeight || 768;
+        const cx = (rect?.left ?? 0) + width / 2;
+        const cy = (rect?.top ?? 0) + height / 2;
+
+        const scaleChange = clampedZoom / startZoom;
+        const newPanX = currentMidpoint.x - cx - (startMidpoint.x - cx - startPan.x) * scaleChange;
+        const newPanY = currentMidpoint.y - cy - (startMidpoint.y - cy - startPan.y) * scaleChange;
+
+        const clampedPan = clampPan({ x: newPanX, y: newPanY }, clampedZoom, width, height);
+        setZoom(clampedZoom);
+        setPan(clampedPan);
+        zoomRef.current = clampedZoom;
+        panRef.current = clampedPan;
+      }
+      return;
+    }
+
+    // 2. One-finger Pan when zoomed (zoom > 1.05)
+    if (e.touches.length === 1 && touchStartRef.current) {
+      const touch = e.touches[0];
+      const dx = touch.clientX - touchStartRef.current.x;
+      const dy = touch.clientY - touchStartRef.current.y;
+      const moveDist = Math.hypot(dx, dy);
+
+      if (moveDist > 6) {
+        if (zoomRef.current > 1.05) {
+          if (e.cancelable) {
+            e.preventDefault();
+          }
+          isPanningRef.current = true;
+          didPanRef.current = true;
+
+          const rect = containerRef.current?.getBoundingClientRect();
+          const width = rect?.width || window.innerWidth || 1024;
+          const height = rect?.height || window.innerHeight || 768;
+
+          const initialPan = panStartRef.current || { x: 0, y: 0 };
+          const rawPan = {
+            x: initialPan.x + dx,
+            y: initialPan.y + dy,
+          };
+          const clamped = clampPan(rawPan, zoomRef.current, width, height);
+          setPan(clamped);
+          panRef.current = clamped;
+        } else if (moveDist > 15) {
+          didPanRef.current = true;
+        }
+      }
+    }
   };
 
   const handleTouchEnd = (e: TouchEvent) => {
+    if (isContinuousRef.current) return;
+
+    if (isPinchingRef.current) {
+      if (e.touches.length === 0) {
+        isPinchingRef.current = false;
+        pinchStartRef.current = null;
+        didPanRef.current = true;
+      } else if (e.touches.length === 1) {
+        const remaining = e.touches[0];
+        touchStartRef.current = {
+          x: remaining.clientX,
+          y: remaining.clientY,
+          time: Date.now(),
+        };
+        panStartRef.current = { ...panRef.current };
+        pinchStartRef.current = null;
+        didPanRef.current = true;
+      }
+      return;
+    }
+
     if (!touchStartRef.current) return;
     const start = touchStartRef.current;
     touchStartRef.current = null;
 
+    if (isPanningRef.current || zoomRef.current > 1.05) {
+      isPanningRef.current = false;
+      return;
+    }
+
     const touch = e.changedTouches[0];
+    if (!touch) return;
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
     const dt = Date.now() - start.time;
@@ -717,12 +963,81 @@ export function StageReaderView(): JSX.Element {
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) && dt < 800) {
       didSwipeRef.current = true;
       if (dx > 0) {
-        goToPrev();
+        goToPrevRef.current();
       } else {
-        goToNext();
+        goToNextRef.current();
       }
     }
   };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+    pinchStartRef.current = null;
+    isPinchingRef.current = false;
+    isPanningRef.current = false;
+  };
+
+  const handleWheel = (e: WheelEvent) => {
+    if (isContinuousRef.current) return;
+    if (!e.ctrlKey && !e.metaKey) return;
+
+    e.preventDefault();
+
+    const currentZoom = zoomRef.current;
+    const factor = 1 - e.deltaY * 0.005;
+    const newZoom = Math.max(1.0, Math.min(3.0, currentZoom * factor));
+
+    if (newZoom < 1.05) {
+      resetZoom();
+      return;
+    }
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    const width = rect?.width || window.innerWidth || 1024;
+    const height = rect?.height || window.innerHeight || 768;
+    const cx = (rect?.left ?? 0) + width / 2;
+    const cy = (rect?.top ?? 0) + height / 2;
+
+    const mx = e.clientX - cx;
+    const my = e.clientY - cy;
+
+    const currentPan = panRef.current;
+    const scaleChange = newZoom / currentZoom;
+    const rawPanX = mx - (mx - currentPan.x) * scaleChange;
+    const rawPanY = my - (my - currentPan.y) * scaleChange;
+
+    const clampedPan = clampPan({ x: rawPanX, y: rawPanY }, newZoom, width, height);
+    setZoom(newZoom);
+    setPan(clampedPan);
+    zoomRef.current = newZoom;
+    panRef.current = clampedPan;
+  };
+
+  // Attach touch and wheel listeners to stage container with non-passive flags
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => handleTouchStart(e);
+    const onTouchMove = (e: TouchEvent) => handleTouchMove(e);
+    const onTouchEnd = (e: TouchEvent) => handleTouchEnd(e);
+    const onTouchCancel = () => handleTouchCancel();
+    const onWheel = (e: WheelEvent) => handleWheel(e);
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, []);
 
   const handleContainerClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement | null;
@@ -735,17 +1050,116 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
+    if (didPanRef.current) {
+      didPanRef.current = false;
+      return;
+    }
+
+    if (isContinuousRef.current) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const width = rect ? rect.width : window.innerWidth || 1024;
+      const clickX = rect ? e.clientX - rect.left : e.clientX;
+      const ratio = clickX / width;
+
+      if (ratio < 0.25) {
+        goToPrev();
+      } else if (ratio > 0.75) {
+        goToNext();
+      } else {
+        setIsHudVisible((v) => !v);
+      }
+      return;
+    }
+
     const rect = containerRef.current?.getBoundingClientRect();
-    const width = rect ? rect.width : window.innerWidth || 1024;
-    const clickX = rect ? e.clientX - rect.left : e.clientX;
+    const width =
+      rect && rect.width > 0
+        ? rect.width
+        : typeof window !== 'undefined'
+          ? window.innerWidth
+          : 1024;
+    const height =
+      rect && rect.height > 0
+        ? rect.height
+        : typeof window !== 'undefined'
+          ? window.innerHeight
+          : 768;
+    const clickX = rect && rect.width > 0 ? e.clientX - rect.left : e.clientX;
+    const clickY = rect && rect.height > 0 ? e.clientY - rect.top : e.clientY;
     const ratio = clickX / width;
 
-    if (ratio < 0.25) {
-      goToPrev();
-    } else if (ratio > 0.75) {
-      goToNext();
+    const now = Date.now();
+    const lastTap = lastTapRef.current;
+    const isDoubleTap =
+      lastTap !== null &&
+      now - lastTap.time < 300 &&
+      Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+
+    if (isDoubleTap) {
+      lastTapRef.current = null;
+      if (zoomRef.current > 1.05) {
+        resetZoom();
+        if (lastTap.hudToggled) {
+          setIsHudVisible(lastTap.prevHudVisible);
+        }
+      } else {
+        const cx = width / 2;
+        const cy = height / 2;
+        const dx = clickX - cx;
+        const dy = clickY - cy;
+        const targetPan = clampPan({ x: -dx * 0.8, y: -dy * 0.8 }, 1.8, width, height);
+        setZoom(1.8);
+        setPan(targetPan);
+        zoomRef.current = 1.8;
+        panRef.current = targetPan;
+        if (lastTap.hudToggled) {
+          setIsHudVisible(lastTap.prevHudVisible);
+        }
+      }
+      return;
+    }
+
+    // Single Tap
+    if (zoomRef.current > 1.05) {
+      // Zoomed in: edge page turns are disabled to prevent accidents while reading zoomed
+      if (ratio >= 0.25 && ratio <= 0.75) {
+        const prevHud = isHudVisibleRef.current;
+        setIsHudVisible((v) => !v);
+        lastTapRef.current = {
+          time: now,
+          x: e.clientX,
+          y: e.clientY,
+          hudToggled: true,
+          prevHudVisible: prevHud,
+        };
+      } else {
+        lastTapRef.current = {
+          time: now,
+          x: e.clientX,
+          y: e.clientY,
+          hudToggled: false,
+          prevHudVisible: isHudVisibleRef.current,
+        };
+      }
     } else {
-      setIsHudVisible((v) => !v);
+      // Normal 1x zoom
+      if (ratio < 0.25) {
+        goToPrev();
+        lastTapRef.current = null;
+      } else if (ratio > 0.75) {
+        goToNext();
+        lastTapRef.current = null;
+      } else {
+        const prevHud = isHudVisibleRef.current;
+        setIsHudVisible((v) => !v);
+        lastTapRef.current = {
+          time: now,
+          x: e.clientX,
+          y: e.clientY,
+          hudToggled: true,
+          prevHudVisible: prevHud,
+        };
+      }
     }
   };
 
@@ -1297,18 +1711,23 @@ export function StageReaderView(): JSX.Element {
       ref={containerRef}
       className={styles.stageContainer}
       onClick={handleContainerClick}
+      onWheel={handleWheel}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           setIsHudVisible((v) => !v);
         }
       }}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
       aria-label="Stage Sheet Music Reader"
       data-testid="stage-reader-container"
     >
       {/* 1. Stage Canvas & Card Area */}
-      <div className={styles.stageCanvasArea}>
+      <div
+        className={`${styles.stageCanvasArea} ${!isContinuous ? styles.stageCanvasAreaPaged : ''}`}
+      >
         {isSectionLanding && (
           <div className={styles.intermissionCard} data-testid="intermission-card">
             <div className={styles.intermissionBadge}>Intermission / Set Section</div>
@@ -1372,34 +1791,66 @@ export function StageReaderView(): JSX.Element {
                 </div>
               ))}
             </div>
-          ) : isLandscape ? (
-            <div className={styles.landscapeSpread} data-testid="landscape-spread">
-              <canvas
-                ref={canvas1Ref}
-                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
-                data-testid="pdf-page-canvas"
-                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
-              />
-              {isLandscapeSpread && page2Num !== undefined && (
-                <canvas
-                  ref={canvas2Ref}
-                  key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}-${viewportSize.width}x${viewportSize.height}`}
-                  data-testid="pdf-page-canvas"
-                  className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
-                />
-              )}
-            </div>
           ) : (
-            <div className={styles.singlePageContainer}>
-              <canvas
-                ref={canvas1Ref}
-                key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
-                data-testid="pdf-page-canvas"
-                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
-              />
+            <div
+              className={styles.zoomPanWrapper}
+              style={
+                zoom === 1 && pan.x === 0 && pan.y === 0
+                  ? undefined
+                  : {
+                      transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                      transformOrigin: 'center center',
+                    }
+              }
+              data-testid="zoom-pan-wrapper"
+            >
+              {isLandscape ? (
+                <div className={styles.landscapeSpread} data-testid="landscape-spread">
+                  <canvas
+                    ref={canvas1Ref}
+                    key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
+                    data-testid="pdf-page-canvas"
+                    className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
+                  />
+                  {isLandscapeSpread && page2Num !== undefined && (
+                    <canvas
+                      ref={canvas2Ref}
+                      key={`p2-${currentPdfFile?.id ?? ''}-${page2Num}-${viewportSize.width}x${viewportSize.height}`}
+                      data-testid="pdf-page-canvas"
+                      className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className={styles.singlePageContainer}>
+                  <canvas
+                    ref={canvas1Ref}
+                    key={`p1-${currentPdfFile?.id ?? ''}-${page1Num ?? ''}-${viewportSize.width}x${viewportSize.height}`}
+                    data-testid="pdf-page-canvas"
+                    className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
+                  />
+                </div>
+              )}
             </div>
           ))}
       </div>
+
+      {/* Zoom Reset Pill (when zoomed > 1.05) */}
+      {zoom > 1.05 && (
+        <button
+          type="button"
+          className={`${styles.resetZoomPill} ${isHudVisible ? styles.resetZoomPillWithHud : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            resetZoom();
+          }}
+          data-testid="reset-zoom-btn"
+          aria-label={`Reset zoom (${zoom.toFixed(1)}x) to 1x`}
+        >
+          <span className={styles.resetZoomText}>{zoom.toFixed(1)}×</span>
+          <span className={styles.resetZoomLabel}>Reset</span>
+        </button>
+      )}
 
       {/* 2. Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
       {!isLandscape &&

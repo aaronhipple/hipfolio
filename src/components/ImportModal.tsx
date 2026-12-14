@@ -16,7 +16,7 @@ import {
   applyProjectBookImport,
   importIgbsetWithPdfs,
 } from '../services/importService';
-import { activeView, projectsSignal, selectedSetlistId } from '../state/appState';
+import { openSetlist, projectsSignal } from '../state/appState';
 import { putProject } from '../storage/db';
 import styles from './ImportModal.module.css';
 
@@ -869,8 +869,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   className={styles.primaryButton}
                   style={{ minHeight: '52px' }}
                   onClick={() => {
-                    selectedSetlistId.value = igbsetResult.setlist.id;
-                    activeView.value = 'setlist';
+                    openSetlist(igbsetResult.setlist.id);
                     onClose();
                   }}
                 >

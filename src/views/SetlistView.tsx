@@ -12,10 +12,10 @@ import type {
   Song,
 } from '../model/types';
 import {
-  activeView,
   booksSignal,
   chartsSignal,
   getChartEffectiveProjectIds,
+  openLibrary,
   openSetlistInReader,
   pdfFilesSignal,
   projectsSignal,
@@ -105,7 +105,7 @@ export function SetlistView() {
             type="button"
             className={styles.backBtn}
             onClick={() => {
-              activeView.value = 'library';
+              openLibrary();
             }}
           >
             ← Return to Library
@@ -406,7 +406,7 @@ export function SetlistView() {
             type="button"
             className={styles.backBtn}
             onClick={() => {
-              activeView.value = 'library';
+              openLibrary();
             }}
             aria-label="Back to Library"
           >

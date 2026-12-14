@@ -34,14 +34,148 @@ export interface ReaderState {
   audibleChartId: string | null;
 }
 
-export const readerState = signal<ReaderState>({
+export const defaultReaderState: ReaderState = {
   setlistId: null,
   itemIndex: 0,
   chartId: null,
   audibleChartId: null,
-});
+};
+
+export const readerState = signal<ReaderState>({ ...defaultReaderState });
+
+export interface NavigationHistoryState {
+  view: AppView;
+  activeSetlistId: string | null;
+  reader: ReaderState;
+}
+
+export function currentNavigationSnapshot(): NavigationHistoryState {
+  return {
+    view: activeView.value,
+    activeSetlistId: selectedSetlistId.value,
+    reader: { ...readerState.value },
+  };
+}
+
+export const currentSnapshot = currentNavigationSnapshot;
+
+let isRestoringHistory = false;
+let historySyncInitialized = false;
+
+function pushHistoryState(): void {
+  if (isRestoringHistory || typeof window === 'undefined') return;
+  try {
+    window.history.pushState(currentNavigationSnapshot(), '');
+  } catch {
+    // ignore in restricted environments
+  }
+}
+
+function replaceHistoryState(): void {
+  if (isRestoringHistory || typeof window === 'undefined') return;
+  try {
+    window.history.replaceState(currentNavigationSnapshot(), '');
+  } catch {
+    // ignore in restricted environments
+  }
+}
+
+const VALID_VIEWS: ReadonlySet<string> = new Set<AppView>([
+  'library',
+  'setlist',
+  'reader',
+  'transfer',
+  'settings',
+]);
+
+function isValidView(val: unknown): val is AppView {
+  return typeof val === 'string' && VALID_VIEWS.has(val);
+}
+
+function handlePopState(event: PopStateEvent): void {
+  isRestoringHistory = true;
+  try {
+    const raw = event.state as Partial<NavigationHistoryState> | null | undefined;
+    if (raw && typeof raw === 'object' && isValidView(raw.view)) {
+      activeView.value = raw.view;
+      selectedSetlistId.value = raw.activeSetlistId ?? null;
+      readerState.value = raw.reader
+        ? {
+            setlistId: raw.reader.setlistId ?? null,
+            itemIndex: raw.reader.itemIndex ?? 0,
+            chartId: raw.reader.chartId ?? null,
+            audibleChartId: raw.reader.audibleChartId ?? null,
+          }
+        : { ...defaultReaderState };
+    } else {
+      activeView.value = 'library';
+      selectedSetlistId.value = null;
+      readerState.value = { ...defaultReaderState };
+    }
+  } finally {
+    isRestoringHistory = false;
+  }
+}
+
+export function initHistorySync(): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+  if (!historySyncInitialized) {
+    historySyncInitialized = true;
+    try {
+      window.history.replaceState(currentNavigationSnapshot(), '');
+    } catch {
+      // ignore in restricted environments
+    }
+    window.addEventListener('popstate', handlePopState);
+  }
+  return () => {
+    window.removeEventListener('popstate', handlePopState);
+    historySyncInitialized = false;
+  };
+}
+
+if (typeof window !== 'undefined') {
+  initHistorySync();
+}
+
+export function resetNavigationState(): void {
+  activeView.value = 'library';
+  selectedSetlistId.value = null;
+  readerState.value = { ...defaultReaderState };
+}
 
 let activeDb: HipFolioDb = db;
+
+export function openSetlist(setlistId: string): void {
+  selectedSetlistId.value = setlistId;
+  activeView.value = 'setlist';
+  pushHistoryState();
+}
+
+export function openSettings(): void {
+  activeView.value = 'settings';
+  pushHistoryState();
+}
+
+export function openTransfer(): void {
+  activeView.value = 'transfer';
+  pushHistoryState();
+}
+
+export function closeSetlist(): void {
+  activeView.value = 'library';
+  selectedSetlistId.value = null;
+  replaceHistoryState();
+}
+
+export function openLibrary(): void {
+  activeView.value = 'library';
+  replaceHistoryState();
+}
+
+export const goHome = openLibrary;
 
 export function openChartInReader(chartId: string): void {
   readerState.value = {
@@ -51,6 +185,7 @@ export function openChartInReader(chartId: string): void {
     audibleChartId: null,
   };
   activeView.value = 'reader';
+  pushHistoryState();
 }
 
 export function openSetlistInReader(setlistId: string, startIndex = 0): void {
@@ -66,6 +201,7 @@ export function openSetlistInReader(setlistId: string, startIndex = 0): void {
     audibleChartId: null,
   };
   activeView.value = 'reader';
+  pushHistoryState();
 }
 
 export function openAudibleInReader(chartId: string): void {
@@ -74,6 +210,7 @@ export function openAudibleInReader(chartId: string): void {
     audibleChartId: chartId,
   };
   activeView.value = 'reader';
+  pushHistoryState();
 }
 
 export function returnToSetlist(): void {
@@ -81,6 +218,7 @@ export function returnToSetlist(): void {
     ...readerState.value,
     audibleChartId: null,
   };
+  replaceHistoryState();
 }
 
 export function closeReader(): void {
@@ -90,6 +228,7 @@ export function closeReader(): void {
     audibleChartId: null,
   };
   activeView.value = hasSetlist ? 'setlist' : 'library';
+  replaceHistoryState();
 }
 
 export async function updateSettings(
