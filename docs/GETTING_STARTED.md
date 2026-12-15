@@ -91,3 +91,15 @@ HipFolio uses portable **`.gigbundle`** archives (streaming ZIPs with SHA-256 ve
 3. Transfer the file to your other device and drop it into **Transfer & Backup → Import** (or **`+ Import`**).
 
 > **Safe Non-Clobbering Merge:** Importing a `.gigbundle` deduplicates songs and charts automatically, unions tags and project memberships, skips PDFs already on the device, and **preserves your recipient device's Settings and calibrated page offsets**.
+
+---
+
+## 6. Keeping Your Library Safe (Browser Storage & Backups)
+
+Because HipFolio is 100% local-first with no cloud account, **your browser's site data *is* your library**. Keep these browser behaviors in mind:
+
+- **Clearing "Site Data" or Android "Clear Storage / App Data" erases your library.** Clearing only *"Cached images and files"* usually preserves IndexedDB/OPFS, but clearing site data or uninstalling the browser wipes all local PDFs, indexes, and setlists on that device.
+- **iPadOS / iOS Safari 7-day eviction:** Safari can automatically clear storage for regular browser tabs that haven't been visited in 7 days. Installing HipFolio via **Share → Add to Home Screen** avoids this limit.
+- **Enable Persistent Storage:** Visit **Settings → Storage** to request persistent storage so the browser won't silently evict your library when disk space runs low.
+- **Keep a `.gigbundle` backup:** After major library imports or setlist edits, export a **Full Library** `.gigbundle` from **Transfer & Backup** and save it on your laptop, iCloud Drive, Google Drive, or USB drive. Restoring on a new or wiped device takes one drop.
+
