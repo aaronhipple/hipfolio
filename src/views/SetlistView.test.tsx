@@ -558,29 +558,29 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     linkBtn?.click();
 
     await vi.waitFor(() => {
-      const banner = container.querySelector('[data-testid="linking-banner"]');
-      expect(banner).not.toBeNull();
-      expect(banner?.textContent).toContain('Linking #1 · Blue Bossa — pick a chart');
+      const modal = container.querySelector('[data-testid="choose-chart-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain('Link Chart · #1 Blue Bossa');
     });
 
     const searchInput = container.querySelector(
-      'input[aria-label="Search charts"]',
+      'input[aria-label="Search charts to link"]',
     ) as HTMLInputElement;
     // Search stays empty while Best Matches surfaces fuzzy candidates for 1-tap linking
     expect(searchInput.value).toBe('');
-    const suggested = container.querySelector('[data-testid="suggested-matches-section"]');
-    expect(suggested).not.toBeNull();
-    expect(suggested?.textContent).toContain('Blue Bossa');
+    const list = container.querySelector('[data-testid="choose-chart-list"]');
+    expect(list).not.toBeNull();
+    expect(list?.textContent).toContain('Blue Bossa');
 
-    // Click the chart's + button to bind in-place
-    const bindChartBtn = suggested?.querySelector(
+    // Click the chart option to bind in-place
+    const bindChartBtn = list?.querySelector(
       'button[aria-label="Link Blue Bossa to placeholder"]',
     ) as HTMLButtonElement | null;
     expect(bindChartBtn).not.toBeNull();
     bindChartBtn?.click();
 
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="linking-banner"]')).toBeNull();
+      expect(container.querySelector('[data-testid="choose-chart-modal"]')).toBeNull();
       const updated = setlistsSignal.value.find((s) => s.id === 'sl-manual-link');
       const linked = updated?.items[1] as SetlistChartItem;
       expect(linked.id).toBe('ph-link');

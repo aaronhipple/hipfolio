@@ -129,10 +129,21 @@ export function SetlistView() {
   const [editDraftTempo, setEditDraftTempo] = useState('');
   const [editDraftNote, setEditDraftNote] = useState('');
 
-  // Manual 1-tap placeholder linking & auto-match status
+  // Manual 1-tap placeholder linking / chart swap modal & auto-match status
   const [linkingItemIndex, setLinkingItemIndex] = useState<number | null>(null);
+  const [linkModalSearch, setLinkModalSearch] = useState('');
+  const linkSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [matchStatus, setMatchStatus] = useState<string | null>(null);
   const matchStatusTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (linkingItemIndex !== null) {
+      // Auto-focus modal search input on open
+      window.requestAnimationFrame(() => {
+        linkSearchInputRef.current?.focus();
+      });
+    }
+  }, [linkingItemIndex]);
 
   useEffect(() => {
     return () => {
@@ -615,13 +626,12 @@ export function SetlistView() {
   const handleStartLinking = (idx: number, _title: string) => {
     setEditingItemIndex(null);
     setLinkingItemIndex(idx);
-    setSearchQuery('');
-    setMobileTab('add-charts');
+    setLinkModalSearch('');
   };
 
   const handleCancelLinking = () => {
     setLinkingItemIndex(null);
-    setSearchQuery('');
+    setLinkModalSearch('');
   };
 
   const handleAutoMatchPlaceholders = async () => {
@@ -1000,12 +1010,35 @@ export function SetlistView() {
     });
   };
 
-  const getChartSourceTitle = (chart: Chart): string =>
-    (chart.bookId ? bookTitlesById.get(chart.bookId) : undefined) ?? chart.label ?? 'Standalone';
+  const projectNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projectsSignal.value) {
+      map.set(p.id, p.name);
+    }
+    return map;
+  }, [projectsSignal.value]);
+
+  const getChartSourceTitle = (chart: Chart): string => {
+    if (chart.bookId) {
+      return bookTitlesById.get(chart.bookId) ?? chart.label ?? 'Book';
+    }
+    if (chart.projectIds.length > 0) {
+      const names = chart.projectIds
+        .map((pid) => projectNamesById.get(pid))
+        .filter((n): n is string => Boolean(n));
+      if (names.length > 0) return names.join(', ');
+    }
+    return chart.label ?? 'Standalone';
+  };
 
   const placeholderCount = setlist.items.filter((it) => it.kind === 'placeholder').length;
 
-  const linkingItem = useMemo<{ kind: 'placeholder' | 'chart'; title: string } | null>(() => {
+  const linkingItem = useMemo<{
+    kind: 'placeholder' | 'chart';
+    title: string;
+    currentChartId?: string;
+    currentSource?: string;
+  } | null>(() => {
     if (linkingItemIndex === null) return null;
     const raw = setlist.items[linkingItemIndex];
     if (!raw || raw.kind === 'section') return null;
@@ -1014,8 +1047,9 @@ export function SetlistView() {
     }
     const c = chartsMap.get(raw.chartId);
     const title = songsMap.get(c?.songId ?? '')?.title ?? c?.label ?? 'Chart';
-    return { kind: 'chart', title };
-  }, [linkingItemIndex, setlist.items, chartsMap, songsMap]);
+    const currentSource = c ? getChartSourceTitle(c) : undefined;
+    return { kind: 'chart', title, currentChartId: raw.chartId, currentSource };
+  }, [linkingItemIndex, setlist.items, chartsMap, songsMap, bookTitlesById, projectNamesById]);
 
   const linkingTuneNumber = useMemo(() => {
     if (linkingItemIndex === null || !linkingItem) return null;
@@ -1026,17 +1060,56 @@ export function SetlistView() {
     return count;
   }, [linkingItemIndex, linkingItem, setlist.items]);
 
-  // Fuzzy "Best Matches" when linking a placeholder and search box is empty
-  const suggestedSongGroups = useMemo<PickerSongGroup[]>(() => {
-    if (!linkingItem || searchQuery.trim()) return [];
+  // Flat individual-chart list for the focused Choose Chart modal (shows every edition side-by-side)
+  const linkModalCandidates = useMemo<
+    Array<{ chart: Chart; song: Song; sourceTitle: string }>
+  >(() => {
+    if (!linkingItem) return [];
+    const q = linkModalSearch.trim().toLowerCase();
+    const activeProjId = prioritizedProjectId || setlist.projectId;
+
+    if (q) {
+      const matches: Array<{ chart: Chart; song: Song; sourceTitle: string; boost: number }> = [];
+      for (const group of sortedSongGroups) {
+        const { song, charts: groupCharts } = group;
+        const songHit =
+          song.title.toLowerCase().includes(q) ||
+          Boolean(song.composer?.toLowerCase().includes(q)) ||
+          Boolean(song.aliases?.some((a) => a.toLowerCase().includes(q))) ||
+          Boolean(song.tags?.some((t) => t.toLowerCase().includes(q)));
+
+        for (const chart of groupCharts) {
+          const sourceTitle = getChartSourceTitle(chart);
+          const chartHit =
+            songHit ||
+            sourceTitle.toLowerCase().includes(q) ||
+            Boolean(chart.label?.toLowerCase().includes(q)) ||
+            Boolean(chart.tags?.some((t) => t.toLowerCase().includes(q)));
+          if (!chartHit) continue;
+
+          const inActiveProj =
+            activeProjId !== undefined &&
+            activeProjId.length > 0 &&
+            chartBelongsToProject(chart, activeProjId, bookProjectMap);
+          matches.push({ chart, song, sourceTitle, boost: inActiveProj ? 1 : 0 });
+        }
+      }
+      matches.sort((a, b) => b.boost - a.boost);
+      return matches.slice(0, 60).map(({ chart, song, sourceTitle }) => ({
+        chart,
+        song,
+        sourceTitle,
+      }));
+    }
+
+    // Empty search -> surface fuzzy Best Matches (including ALL sibling editions of matching songs)
     const targetTitle = linkingItem.title;
     const targetNorm = normalizeTitle(targetTitle);
     if (!targetNorm) return [];
     const targetTokens = new Set(targetNorm.split(' ').filter((t) => t.length >= 2));
     const targetDialect = targetNorm.replace(/\bin\b/g, 'ing');
-    const activeProjId = prioritizedProjectId || setlist.projectId;
 
-    const scored: Array<{ group: PickerSongGroup; score: number }> = [];
+    const scored: Array<{ chart: Chart; song: Song; sourceTitle: string; score: number }> = [];
     for (const group of sortedSongGroups) {
       const songNorm = normalizeTitle(group.song.title);
       if (!songNorm) continue;
@@ -1062,23 +1135,36 @@ export function SetlistView() {
       }
 
       if (score >= 0.35) {
-        const inActiveProj =
-          activeProjId !== undefined &&
-          activeProjId.length > 0 &&
-          group.charts.some((c) => chartBelongsToProject(c, activeProjId, bookProjectMap));
-        scored.push({ group, score: score + (inActiveProj ? 0.08 : 0) });
+        for (const chart of group.charts) {
+          const inActiveProj =
+            activeProjId !== undefined &&
+            activeProjId.length > 0 &&
+            chartBelongsToProject(chart, activeProjId, bookProjectMap);
+          scored.push({
+            chart,
+            song: group.song,
+            sourceTitle: getChartSourceTitle(chart),
+            score: score + (inActiveProj ? 0.08 : 0),
+          });
+        }
       }
     }
 
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 5).map((s) => s.group);
+    return scored.slice(0, 16).map(({ chart, song, sourceTitle }) => ({
+      chart,
+      song,
+      sourceTitle,
+    }));
   }, [
     linkingItem,
-    searchQuery,
+    linkModalSearch,
     sortedSongGroups,
     prioritizedProjectId,
     setlist.projectId,
     bookProjectMap,
+    bookTitlesById,
+    projectNamesById,
   ]);
 
   // Live lightweight summary for the Paste Setlist modal
@@ -1509,22 +1595,6 @@ export function SetlistView() {
           className={`${styles.libraryPane} ${mobileTab !== 'add-charts' ? styles.libraryPaneMobileHidden : ''}`}
           aria-label="Library Charts"
         >
-          {linkingItem && linkingTuneNumber !== null && (
-            <div className={styles.linkingBanner} data-testid="linking-banner">
-              <span className={styles.linkingBannerText}>
-                {linkingItem.kind === 'chart' ? 'Swapping' : 'Linking'} #{linkingTuneNumber} ·{' '}
-                {linkingItem.title} — pick a chart
-              </span>
-              <button
-                type="button"
-                className={styles.linkingCancelBtn}
-                data-testid="cancel-linking-btn"
-                onClick={handleCancelLinking}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
           <div className={styles.libraryHeader}>
             <span className={styles.libraryTitle}>Library Charts</span>
             <div className={styles.librarySearchControls}>
@@ -1573,13 +1643,6 @@ export function SetlistView() {
             )}
           </div>
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
-            {linkingItem && !searchQuery.trim() && suggestedSongGroups.length > 0 && (
-              <div className={styles.suggestedSection} data-testid="suggested-matches-section">
-                <div className={styles.otherProjectsDivider}>Best Matches</div>
-                {suggestedSongGroups.map((group) => renderSongGroup(group))}
-                <div className={styles.otherProjectsDivider}>All Charts</div>
-              </div>
-            )}
             {filteredSongGroups.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
             ) : prioritizedProjectId ? (
@@ -1734,6 +1797,17 @@ export function SetlistView() {
                               <span className={styles.rowMetaSummary}>{inlineSummary}</span>
                             )}
                           </div>
+                        )}
+                        {isChart && chartObj && (
+                          <button
+                            type="button"
+                            className={styles.rowSourceBtn}
+                            data-testid="row-source-btn"
+                            title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
+                            onClick={() => handleStartLinking(idx, chartTitle)}
+                          >
+                            {getChartSourceTitle(chartObj)}
+                          </button>
                         )}
 
                         {/* Placeholder Item — Single Line */}
@@ -2122,6 +2196,110 @@ export function SetlistView() {
               <button type="button" className={styles.submitBtn} onClick={handlePasteSubmit}>
                 Add to Setlist
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {linkingItem && linkingTuneNumber !== null && linkingItemIndex !== null && (
+        <div
+          className={styles.modalBackdrop}
+          data-testid="choose-chart-modal"
+          onClick={handleCancelLinking}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') handleCancelLinking();
+          }}
+        >
+          <div
+            className={`${styles.modalDialog} ${styles.chooseChartModal}`}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <h2 className={styles.modalTitle}>
+                {linkingItem.kind === 'chart' ? 'Swap Chart' : 'Link Chart'} · #{linkingTuneNumber}{' '}
+                {linkingItem.title}
+              </h2>
+              <button
+                type="button"
+                className={styles.actionBtn}
+                data-testid="cancel-linking-btn"
+                onClick={handleCancelLinking}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+
+            {linkingItem.kind === 'chart' && linkingItem.currentSource && (
+              <div className={styles.currentLinkBar}>
+                <span className={styles.currentLinkText}>
+                  Current: <strong>{linkingItem.title}</strong> · {linkingItem.currentSource}
+                </span>
+                <button
+                  type="button"
+                  className={styles.detailsSecondaryBtn}
+                  data-testid="modal-unlink-chart-btn"
+                  onClick={() =>
+                    void handleUnlinkChartToPlaceholder(linkingItemIndex, linkingItem.title)
+                  }
+                >
+                  Make Chartless
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={linkSearchInputRef}
+              type="search"
+              className={styles.librarySearchInput}
+              placeholder="Search any song, project, book, or composer..."
+              value={linkModalSearch}
+              onInput={(e) => setLinkModalSearch(e.currentTarget.value)}
+              aria-label="Search charts to link"
+            />
+
+            <div className={styles.chooseChartList} data-testid="choose-chart-list">
+              {!linkModalSearch.trim() && linkModalCandidates.length > 0 && (
+                <div className={styles.otherProjectsDivider}>Best Matches</div>
+              )}
+              {linkModalCandidates.length === 0 ? (
+                <p className={styles.emptyList}>
+                  {linkModalSearch.trim()
+                    ? 'No matching charts found.'
+                    : 'No close matches — type above to search your library.'}
+                </p>
+              ) : (
+                linkModalCandidates.map(({ chart, song, sourceTitle }) => {
+                  const isCurrent = linkingItem.currentChartId === chart.id;
+                  const keyDisplay = chart.key?.display;
+                  return (
+                    <button
+                      key={chart.id}
+                      type="button"
+                      className={`${styles.chooseChartRow} ${isCurrent ? styles.chooseChartRowCurrent : ''}`}
+                      data-testid="choose-chart-option"
+                      aria-label={`Link ${song.title} to placeholder`}
+                      onClick={() => void handleSelectLibraryChart(chart.id)}
+                    >
+                      <div className={styles.chooseChartRowInfo}>
+                        <span className={styles.chooseChartRowTitle}>{song.title}</span>
+                        <span className={styles.chooseChartRowMeta}>
+                          {sourceTitle}
+                          {chart.bookPage ? ` · p. ${chart.bookPage}` : ''}
+                          {chart.label && chart.label !== sourceTitle ? ` · ${chart.label}` : ''}
+                          {keyDisplay ? ` · ${keyDisplay}` : ''}
+                          {chart.chordChart ? ' · Chords' : ''}
+                        </span>
+                      </div>
+                      {isCurrent ? (
+                        <span className={styles.currentTag}>Current</span>
+                      ) : (
+                        <span className={styles.chooseChartSelectHint}>Select</span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
