@@ -20,15 +20,15 @@ describe('igbsetSerializer', () => {
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
         '<plist version="1.0">',
         '<array>',
-        '  <string>1~70~my-set.pdf~0~0~0~2~Autumn Leaves||Real Book 6th</string>',
+        '\t<string>1~70~my-set.pdf~2263~0~0~2~Autumn Leaves||Real Book 6th</string>',
         '</array>',
         '</plist>',
         '',
-      ].join('\n'),
+      ].join('\r\n'),
     );
   });
 
-  it('escapes XML entities (&, <, >, ", \') cleanly and round-trips through parseIgbset', () => {
+  it('escapes XML text entities (&, <, >) cleanly while preserving literal quotes/apostrophes and round-trips through parseIgbset', () => {
     const entries: IgbsetExportEntry[] = [
       {
         startPage: 1,
@@ -41,7 +41,7 @@ describe('igbsetSerializer', () => {
 
     const xml = serializeIgbset(entries);
     expect(xml).toContain('gig&amp;set.pdf');
-    expect(xml).toContain('Question &amp; Answer||&lt;Live&gt; &quot;Take 1&quot; &apos;Alt&apos;');
+    expect(xml).toContain('Question &amp; Answer||&lt;Live&gt; "Take 1" \'Alt\'');
 
     const parsed = parseIgbset(xml);
     expect(parsed).toHaveLength(1);
@@ -49,7 +49,7 @@ describe('igbsetSerializer', () => {
       startPage: 1,
       pageCount: 1,
       sourceTypeId: 70,
-      composerId: 0,
+      composerId: 2263,
       pdfFilename: 'gig&set.pdf',
       title: 'Question & Answer',
       subtitle: '<Live> "Take 1" \'Alt\'',

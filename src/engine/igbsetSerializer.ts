@@ -4,17 +4,12 @@ export interface IgbsetExportEntry {
   pdfFilename: string;
   title: string;
   subtitle?: string;
-  sourceTypeId?: number; // default 70 (matches set-dec-2026_flat.igbset)
-  composerId?: number; // default 0
+  sourceTypeId?: number; // default 70 (My Scores / flattened PDF)
+  composerId?: number; // default 2263 (matches standard My Scores entries)
 }
 
 function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function sanitizeField(value: string): string {
@@ -42,19 +37,19 @@ export function serializeIgbset(entries: IgbsetExportEntry[]): string {
     const startPage = Math.max(1, Math.trunc(entry.startPage));
     const pageCount = Math.max(1, Math.trunc(entry.pageCount));
     const sourceTypeId = entry.sourceTypeId ?? 70;
-    const composerId = entry.composerId ?? 0;
+    const composerId = entry.composerId ?? 2263;
     const pdfFilename = sanitizeField(entry.pdfFilename);
     const title = sanitizeField(entry.title) || 'Untitled';
     const subtitle = entry.subtitle ? sanitizeField(entry.subtitle) : '';
     const titleField = subtitle.length > 0 ? `${title}||${subtitle}` : title;
 
     const rawLine = `${startPage}~${sourceTypeId}~${pdfFilename}~${composerId}~0~0~${pageCount}~${titleField}`;
-    lines.push(`  <string>${escapeXml(rawLine)}</string>`);
+    lines.push(`\t<string>${escapeXml(rawLine)}</string>`);
   }
 
   lines.push('</array>');
   lines.push('</plist>');
   lines.push('');
 
-  return lines.join('\n');
+  return lines.join('\r\n');
 }
