@@ -1358,11 +1358,26 @@ export function SetlistView() {
     return { tunes, sections, keyed };
   }, [showPasteModal, pasteText]);
 
+  // Count how many times each songId is currently in the setlist (persists across sessions)
+  const songCountInSetlist = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of setlist.items) {
+      if (item.kind === 'chart') {
+        const c = chartsMap.get(item.chartId);
+        if (c) counts.set(c.songId, (counts.get(c.songId) ?? 0) + 1);
+      } else if (item.kind === 'placeholder' && item.songId) {
+        counts.set(item.songId, (counts.get(item.songId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [setlist.items, chartsMap]);
+
   const renderSongGroup = (group: PickerSongGroup) => {
     const { song, charts: groupCharts } = group;
     const title = song.title || 'Untitled Chart';
     const preferredChart = groupCharts[0];
     const isLinking = linkingItem !== null;
+    const inSetCount = songCountInSetlist.get(song.id) ?? 0;
 
     if (groupCharts.length === 1) {
       const keyDisplay = preferredChart.key?.display;
@@ -1389,6 +1404,11 @@ export function SetlistView() {
           <div className={styles.chartInfo}>
             <span className={styles.chartTitle}>{title}</span>
             <div className={styles.chartMeta}>
+              {inSetCount > 0 && (
+                <span className={styles.inSetBadge} data-testid="picker-in-set-badge">
+                  {inSetCount > 1 ? `In set ×${inSetCount}` : 'In set'}
+                </span>
+              )}
               {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
               {preferredChart.chordChart && <span className={styles.chordBadge}>Chords</span>}
               <span className={styles.pickerSourceLabel} title={sourceTitle}>
@@ -1441,6 +1461,11 @@ export function SetlistView() {
               <span className={styles.pickerEditionCount}>({groupCharts.length})</span>
             </div>
             <div className={styles.chartMeta}>
+              {inSetCount > 0 && (
+                <span className={styles.inSetBadge} data-testid="picker-in-set-badge">
+                  {inSetCount > 1 ? `In set ×${inSetCount}` : 'In set'}
+                </span>
+              )}
               {preferredKeyDisplay && (
                 <span className={styles.keyBadge}>{preferredKeyDisplay}</span>
               )}
