@@ -1731,3 +1731,118 @@
   font-weight: var(--font-weight-medium);
   color: var(--text-muted);
 }
+
+/* Delete Setlist confirmation modal */
+.confirmModal {
+  width: 100%;
+  max-width: 460px;
+  max-height: 90dvh;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.confirmModalBody {
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.confirmModalLead {
+  margin: 0;
+  font-size: var(--font-size-base);
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.confirmModalText {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.confirmModalActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-base);
+
+  @media (max-width: 480px) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}
+
+.confirmCancelBtn,
+.confirmSecondaryDangerBtn,
+.confirmDangerBtn {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+
+  @media (pointer: coarse) {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+}
+
+.confirmCancelBtn {
+  background-color: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+
+  &:hover {
+    background-color: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+.confirmSecondaryDangerBtn {
+  background-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 55%, var(--border-medium));
+  color: var(--color-danger);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  }
+}
+
+.confirmDangerBtn {
+  background-color: var(--color-danger);
+  border: 1px solid var(--color-danger);
+  color: #ffffff;
+  font-weight: var(--font-weight-semibold);
+
+  &:hover {
+    filter: brightness(1.08);
+  }
+}
+
+/* Streamline "< Library" to "<" on compact phones so setlist title gets +50px */
+.backBtnLabel {
+  @media (max-width: 440px) {
+    display: none;
+  }
+}
+
+/* Add a small buffer before the destructive Remove [x] button on desktop/tablet rows */
+.removeBtn {
+  margin-left: 6px;
+}

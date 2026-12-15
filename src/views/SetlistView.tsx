@@ -669,6 +669,7 @@ export function SetlistView() {
 
   useEscapeKey(() => setShowPasteModal(false), showPasteModal);
   useEscapeKey(() => setHeaderMenuOpen(false), headerMenuOpen);
+  useEscapeKey(() => setConfirmingDelete(false), confirmingDelete);
   useEscapeKey(handleCancelLinking, linkingItemIndex !== null);
 
   useEffect(() => {
@@ -1516,7 +1517,7 @@ export function SetlistView() {
             aria-label="Back to Library"
           >
             <IconChevronLeft size={16} />
-            <span>Library</span>
+            <span className={styles.backBtnLabel}>Library</span>
           </button>
           <input
             type="text"
@@ -1533,152 +1534,99 @@ export function SetlistView() {
         </div>
 
         <div className={styles.headerRight}>
-          {confirmingDelete ? (
-            <div className={styles.deleteConfirmGroup}>
-              {exclusiveStandalonePdfs.length > 0 ? (
-                <>
-                  <button
-                    type="button"
-                    className={styles.deleteConfirmBtn}
-                    data-testid="confirm-delete-setlist-with-pdfs-btn"
-                    onClick={() => void handleDeleteSetlist(true)}
-                    title={`Delete setlist and remove ${exclusiveStandalonePdfs.map((p) => p.filename).join(', ')}`}
-                  >
-                    Delete + {exclusiveStandalonePdfs.length} PDF
-                    {exclusiveStandalonePdfs.length === 1 ? '' : 's'}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.deleteCancelBtn}
-                    data-testid="confirm-delete-setlist-btn"
-                    onClick={() => void handleDeleteSetlist(false)}
-                    title="Delete setlist only and keep its PDF charts in your library"
-                  >
-                    Keep PDF{exclusiveStandalonePdfs.length === 1 ? '' : 's'}
-                  </button>
-                </>
-              ) : (
+          <button
+            type="button"
+            className={`${styles.deleteSetlistBtn} ${styles.headerDesktopOnly}`}
+            data-testid="delete-setlist-btn"
+            onClick={() => setConfirmingDelete(true)}
+            title="Delete this setlist"
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
+            data-testid="duplicate-setlist-btn"
+            onClick={() => void handleDuplicateSetlist()}
+            title="Duplicate this setlist as a starting point for another gig"
+          >
+            <span>Duplicate</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
+            data-testid="export-setlist-btn"
+            disabled={setlist.items.length === 0}
+            onClick={() => setShowExportModal(true)}
+            title="Export setlist as merged PDF or portable .igbset packet"
+          >
+            <IconDownload size={14} />
+            <span>Export</span>
+          </button>
+          <div className={styles.headerOverflowContainer}>
+            <button
+              type="button"
+              className={styles.itemMenuBtn}
+              data-testid="setlist-header-overflow-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setHeaderMenuOpen((prev) => !prev);
+              }}
+              aria-label="Setlist actions"
+              aria-haspopup="true"
+              aria-expanded={headerMenuOpen}
+              title="Setlist actions"
+            >
+              <IconMoreVertical size={18} />
+            </button>
+            {headerMenuOpen && (
+              <div className={styles.itemMenuPopover} role="menu">
                 <button
                   type="button"
-                  className={styles.deleteConfirmBtn}
-                  data-testid="confirm-delete-setlist-btn"
-                  onClick={() => void handleDeleteSetlist(false)}
+                  className={styles.itemMenuItem}
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    void handleDuplicateSetlist();
+                  }}
                 >
-                  Delete?
+                  <span>Duplicate Setlist</span>
                 </button>
-              )}
-              <button
-                type="button"
-                className={styles.deleteCancelBtn}
-                data-testid="cancel-delete-setlist-btn"
-                onClick={() => setConfirmingDelete(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className={`${styles.deleteSetlistBtn} ${styles.headerDesktopOnly}`}
-              data-testid="delete-setlist-btn"
-              onClick={() => setConfirmingDelete(true)}
-              title="Delete this setlist"
-            >
-              Delete
-            </button>
-          )}
-          {!confirmingDelete && (
-            <button
-              type="button"
-              className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
-              data-testid="duplicate-setlist-btn"
-              onClick={() => void handleDuplicateSetlist()}
-              title="Duplicate this setlist as a starting point for another gig"
-            >
-              <span>Duplicate</span>
-            </button>
-          )}
-          {!confirmingDelete && (
-            <button
-              type="button"
-              className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
-              data-testid="export-setlist-btn"
-              disabled={setlist.items.length === 0}
-              onClick={() => setShowExportModal(true)}
-              title="Export setlist as merged PDF or portable .igbset packet"
-            >
-              <IconDownload size={14} />
-              <span>Export</span>
-            </button>
-          )}
-          {!confirmingDelete && (
-            <div className={styles.headerOverflowContainer}>
-              <button
-                type="button"
-                className={styles.itemMenuBtn}
-                data-testid="setlist-header-overflow-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setHeaderMenuOpen((prev) => !prev);
-                }}
-                aria-label="Setlist actions"
-                aria-haspopup="true"
-                aria-expanded={headerMenuOpen}
-                title="Setlist actions"
-              >
-                <IconMoreVertical size={18} />
-              </button>
-              {headerMenuOpen && (
-                <div className={styles.itemMenuPopover} role="menu">
-                  <button
-                    type="button"
-                    className={styles.itemMenuItem}
-                    role="menuitem"
-                    onClick={() => {
-                      setHeaderMenuOpen(false);
-                      void handleDuplicateSetlist();
-                    }}
-                  >
-                    <span>Duplicate Setlist</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.itemMenuItem}
-                    role="menuitem"
-                    disabled={setlist.items.length === 0}
-                    onClick={() => {
-                      setHeaderMenuOpen(false);
-                      setShowExportModal(true);
-                    }}
-                  >
-                    <span>Export Setlist…</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
-                    role="menuitem"
-                    onClick={() => {
-                      setHeaderMenuOpen(false);
-                      setConfirmingDelete(true);
-                    }}
-                  >
-                    <span>Delete Setlist</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          {!confirmingDelete && (
-            <button
-              type="button"
-              className={styles.playGigBtn}
-              data-testid="play-setlist-btn"
-              onClick={() => openSetlistInReader(setlist.id, 0)}
-            >
-              <span>Play Gig</span>
-              <IconPlay size={14} />
-            </button>
-          )}
+                <button
+                  type="button"
+                  className={styles.itemMenuItem}
+                  role="menuitem"
+                  disabled={setlist.items.length === 0}
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShowExportModal(true);
+                  }}
+                >
+                  <span>Export Setlist…</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setConfirmingDelete(true);
+                  }}
+                >
+                  <span>Delete Setlist</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className={styles.playGigBtn}
+            data-testid="play-setlist-btn"
+            onClick={() => openSetlistInReader(setlist.id, 0)}
+          >
+            <span>Play Gig</span>
+            <IconPlay size={14} />
+          </button>
         </div>
       </header>
 
@@ -2012,9 +1960,11 @@ export function SetlistView() {
                             {chartObj?.chordChart && (
                               <span className={styles.chordBadge}>Chords</span>
                             )}
-                            {chartObj?.label && (
-                              <span className={styles.editionLabel}>{chartObj.label}</span>
-                            )}
+                            {chartObj?.label &&
+                              chartObj.label.trim().toLowerCase() !==
+                                getChartSourceTitle(chartObj).trim().toLowerCase() && (
+                                <span className={styles.editionLabel}>{chartObj.label}</span>
+                              )}
                             {inlineSummary && (
                               <span className={styles.rowMetaSummary}>{inlineSummary}</span>
                             )}
@@ -2541,6 +2491,95 @@ export function SetlistView() {
                     </button>
                   );
                 })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmingDelete && (
+        <div
+          className={styles.modalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-setlist-modal-title"
+          data-testid="delete-setlist-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmingDelete(false);
+          }}
+        >
+          <div className={styles.confirmModal}>
+            <div className={styles.modalHeader}>
+              <h2 id="delete-setlist-modal-title" className={styles.modalTitle}>
+                Delete Setlist
+              </h2>
+              <button
+                type="button"
+                className={styles.modalCloseBtn}
+                onClick={() => setConfirmingDelete(false)}
+                aria-label="Close"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.confirmModalBody}>
+              <p className={styles.confirmModalLead}>
+                Delete <strong>{setlist.name}</strong>?
+              </p>
+              {exclusiveStandalonePdfs.length > 0 ? (
+                <p className={styles.confirmModalText}>
+                  This setlist owns{' '}
+                  <strong>
+                    {exclusiveStandalonePdfs.length} exclusive PDF
+                    {exclusiveStandalonePdfs.length === 1 ? '' : 's'}
+                  </strong>{' '}
+                  ({exclusiveStandalonePdfs.map((p) => p.filename).join(', ')}). Remove the PDF
+                  {exclusiveStandalonePdfs.length === 1 ? '' : 's'} from your library as well, or
+                  delete the setlist only and keep the charts?
+                </p>
+              ) : (
+                <p className={styles.confirmModalText}>
+                  Your underlying books and library charts will not be affected.
+                </p>
+              )}
+            </div>
+            <div className={styles.confirmModalActions}>
+              <button
+                type="button"
+                className={styles.confirmCancelBtn}
+                data-testid="cancel-delete-setlist-btn"
+                onClick={() => setConfirmingDelete(false)}
+              >
+                Cancel
+              </button>
+              {exclusiveStandalonePdfs.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.confirmSecondaryDangerBtn}
+                    data-testid="confirm-delete-setlist-btn"
+                    onClick={() => void handleDeleteSetlist(false)}
+                  >
+                    Delete Setlist Only
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.confirmDangerBtn}
+                    data-testid="confirm-delete-setlist-with-pdfs-btn"
+                    onClick={() => void handleDeleteSetlist(true)}
+                  >
+                    Delete Setlist &amp; {exclusiveStandalonePdfs.length} PDF
+                    {exclusiveStandalonePdfs.length === 1 ? '' : 's'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.confirmDangerBtn}
+                  data-testid="confirm-delete-setlist-btn"
+                  onClick={() => void handleDeleteSetlist(false)}
+                >
+                  Delete Setlist
+                </button>
               )}
             </div>
           </div>

@@ -29,6 +29,7 @@ import {
 } from '../engine/chartPriority';
 import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { ChartSchema, SongSchema } from '../model/schemas';
 import type {
   Book,
@@ -439,6 +440,24 @@ export function LibraryView() {
     [charts, flattenedPacketIdSet],
   );
 
+  const selectedPacketPdf = useMemo(
+    () =>
+      selectedPacketPdfId
+        ? (flattenedPackets.find((p) => p.id === selectedPacketPdfId) ?? null)
+        : null,
+    [flattenedPackets, selectedPacketPdfId],
+  );
+
+  const confirmDeletePacketPdf = useMemo(
+    () =>
+      confirmDeletePacketId
+        ? (flattenedPackets.find((p) => p.id === confirmDeletePacketId) ?? null)
+        : null,
+    [flattenedPackets, confirmDeletePacketId],
+  );
+
+  useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
+
   const handleConfirmDeletePacket = async (pdfId: string) => {
     if (isDeletingPacket) return;
     setIsDeletingPacket(true);
@@ -560,6 +579,14 @@ export function LibraryView() {
     () => charts.filter((c) => !isChartMissingInBookPdf(c)),
     [charts, isChartMissingInBookPdf],
   );
+
+  const allProjectsBadgeCount = useMemo(() => {
+    if (!hasPermanentCharts) return visibleLibraryCharts.length;
+    return visibleLibraryCharts.filter(
+      (c) =>
+        !(!c.bookId && c.projectIds.length === 0 && c.pdfId && flattenedPacketIdSet.has(c.pdfId)),
+    ).length;
+  }, [visibleLibraryCharts, hasPermanentCharts, flattenedPacketIdSet]);
 
   const bookChartCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -2010,7 +2037,7 @@ export function LibraryView() {
                   <IconLayers size={15} className={styles.navIcon} />
                   <span className={styles.navItemText}>All Projects</span>
                 </div>
-                <span className={styles.itemCountBadge}>{visibleLibraryCharts.length}</span>
+                <span className={styles.itemCountBadge}>{allProjectsBadgeCount}</span>
               </button>
 
               {!collapsedSections.projects &&
@@ -2286,7 +2313,6 @@ export function LibraryView() {
                 <div className={styles.navList}>
                   {flattenedPackets.map((pdf) => {
                     const count = packetChartCounts.get(pdf.id) ?? 0;
-                    const isConfirming = confirmDeletePacketId === pdf.id;
                     return (
                       <div key={pdf.id} className={styles.navItemRow}>
                         <button
@@ -2307,40 +2333,19 @@ export function LibraryView() {
                           </div>
                           <span className={styles.itemCountBadge}>{count}</span>
                         </button>
-                        {isConfirming ? (
-                          <div className={styles.packetDeleteConfirm}>
-                            <button
-                              type="button"
-                              className={styles.packetDeleteBtnConfirm}
-                              data-testid="confirm-delete-packet-btn"
-                              disabled={isDeletingPacket}
-                              onClick={() => void handleConfirmDeletePacket(pdf.id)}
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.packetDeleteBtnCancel}
-                              onClick={() => setConfirmDeletePacketId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className={styles.navItemActionBtn}
-                            data-testid="delete-packet-btn"
-                            aria-label={`Delete packet ${pdf.filename}`}
-                            title={`Delete ${pdf.filename} and its exclusive charts`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setConfirmDeletePacketId(pdf.id);
-                            }}
-                          >
-                            <IconX size={13} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className={styles.navItemActionBtn}
+                          data-testid="delete-packet-btn"
+                          aria-label={`Delete packet ${pdf.filename}`}
+                          title={`Delete ${pdf.filename} and its exclusive charts`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeletePacketId(pdf.id);
+                          }}
+                        >
+                          <IconX size={13} />
+                        </button>
                       </div>
                     );
                   })}
@@ -2625,6 +2630,38 @@ export function LibraryView() {
 
         {/* Song-Grouped List Area */}
         <div className={styles.listContainer}>
+          {selectedPacketPdf && !selectedBook && (
+            <section className={styles.bookBanner} data-testid="packet-view-banner">
+              <div className={styles.bookBannerTop}>
+                <div className={styles.chordBookHeaderInfo}>
+                  <h2 className={styles.bookBannerTitle}>{selectedPacketPdf.filename}</h2>
+                  <span className={styles.chordBookSubtitle}>
+                    Setlist Packet ·{' '}
+                    {(packetChartCounts.get(selectedPacketPdf.id) ?? 0).toLocaleString()}{' '}
+                    {(packetChartCounts.get(selectedPacketPdf.id) ?? 0) === 1 ? 'chart' : 'charts'}
+                  </span>
+                </div>
+                <div className={styles.chordBookActions}>
+                  <button
+                    type="button"
+                    className={styles.chordBookActionBtn}
+                    data-testid="packet-view-all-btn"
+                    onClick={() => setSelectedPacketPdfId(null)}
+                  >
+                    View All
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.chordBookActionBtn} ${styles.chordBookDeleteBtn}`}
+                    data-testid="packet-banner-delete-btn"
+                    onClick={() => setConfirmDeletePacketId(selectedPacketPdf.id)}
+                  >
+                    Delete Packet
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
           {selectedBook && (
             <section className={styles.bookBanner} data-testid="book-view-banner">
               {isSelectedBookChordBook ? (
@@ -3461,6 +3498,67 @@ export function LibraryView() {
                 onClick={() => void handleSaveBulkMetadata()}
               >
                 {isSavingBulkMetadata ? 'Saving…' : 'Apply to Selected'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Setlist Packet Confirmation Modal */}
+      {confirmDeletePacketPdf && (
+        <div
+          className={styles.mergeBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-packet-modal-title"
+          data-testid="delete-packet-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmDeletePacketId(null);
+          }}
+        >
+          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.mergeHeader}>
+              <h2 id="delete-packet-modal-title" className={styles.mergeTitle}>
+                Delete Setlist Packet
+              </h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={() => setConfirmDeletePacketId(null)}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.mergeBody}>
+              <p className={styles.packetDeleteLead}>
+                Permanently delete <strong>{confirmDeletePacketPdf.filename}</strong> and its{' '}
+                <strong>{packetChartCounts.get(confirmDeletePacketPdf.id) ?? 0}</strong> exclusive{' '}
+                {(packetChartCounts.get(confirmDeletePacketPdf.id) ?? 0) === 1 ? 'chart' : 'charts'}
+                ?
+              </p>
+              <p className={styles.bulkMetaHint}>
+                The PDF file will be removed from local storage. Any songs that also appear in your
+                books or other PDFs will remain untouched.
+              </p>
+            </div>
+            <div className={styles.mergeFooter}>
+              <button
+                type="button"
+                className={styles.mergeCancelBtn}
+                data-testid="cancel-delete-packet-btn"
+                onClick={() => setConfirmDeletePacketId(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.packetDeleteModalBtn}
+                data-testid="confirm-delete-packet-btn"
+                disabled={isDeletingPacket}
+                onClick={() => void handleConfirmDeletePacket(confirmDeletePacketPdf.id)}
+              >
+                {isDeletingPacket ? 'Deleting…' : 'Delete Packet'}
               </button>
             </div>
           </div>
