@@ -801,22 +801,29 @@ export async function importBundle(
         } else {
           const aliases = Array.from(new Set([...existing.aliases, ...pdf.aliases]));
           const projectIds = Array.from(new Set([...existing.projectIds, ...pdf.projectIds]));
-          // Preserve recipient's existing calibration (pageAnchors & missingBookPages) rather than clobbering
-          const pageAnchors =
-            existing.pageAnchors && existing.pageAnchors.length > 0
+          // Adopt incoming calibration (pageAnchors & missingBookPages) when incoming has a strictly
+          // newer updatedAt; otherwise preserve recipient's existing calibration (backfilling if empty).
+          const incomingCalibrationNewer = (pdf.updatedAt ?? 0) > (existing.updatedAt ?? 0);
+          const pageAnchors = incomingCalibrationNewer
+            ? pdf.pageAnchors
+            : existing.pageAnchors && existing.pageAnchors.length > 0
               ? existing.pageAnchors
               : pdf.pageAnchors;
-          const missingBookPages =
-            existing.missingBookPages && existing.missingBookPages.length > 0
+          const missingBookPages = incomingCalibrationNewer
+            ? pdf.missingBookPages
+            : existing.missingBookPages && existing.missingBookPages.length > 0
               ? existing.missingBookPages
               : pdf.missingBookPages;
+          const mergedUpdatedAt =
+            Math.max(existing.updatedAt ?? 0, pdf.updatedAt ?? 0) || undefined;
           const updated: PdfFile = PdfFileSchema.parse({
             ...pdf,
             ...existing,
             aliases,
             projectIds,
             pageAnchors,
-            ...(missingBookPages ? { missingBookPages } : {}),
+            missingBookPages,
+            ...(mergedUpdatedAt !== undefined ? { updatedAt: mergedUpdatedAt } : {}),
           });
           pdfMap.set(updated.id, updated);
           pdfFilesToPut.push(updated);

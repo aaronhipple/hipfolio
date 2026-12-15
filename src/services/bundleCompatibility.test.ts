@@ -112,6 +112,7 @@ describe('bundleService compatibility & completeness guardrails', () => {
       ],
       missingBookPages: [198, 305],
       createdAt: 1700000300,
+      updatedAt: 1700000350,
     });
 
     const song = SongSchema.parse({
@@ -626,5 +627,85 @@ describe('bundleService compatibility & completeness guardrails', () => {
     expect(await recipientDb.projects.count()).toBe(0);
     expect(await recipientStore.has(hashA)).toBe(true);
     expect(await recipientStore.has(hashC)).toBe(false);
+  });
+
+  it('propagates newer upstream PdfFile calibrations (pageAnchors & missingBookPages) while protecting against older/unstamped bundles', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    // Recipient has an older calibration on pdf-1
+    await db.pdfFiles.put(
+      PdfFileSchema.parse({
+        id: 'sha-same-scan',
+        filename: 'realbk1.pdf',
+        pageCount: 400,
+        byteSize: 1000,
+        kind: 'fakebook',
+        pageAnchors: [{ bookPage: 1, pdfPage: 13 }],
+        missingBookPages: [99],
+        createdAt: 1000,
+        updatedAt: 2000,
+      }),
+    );
+
+    // 1. Newer upstream calibration (updatedAt: 5000) MUST propagate cleanly
+    const newerCalibrationBundle = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 5000,
+      scope: 'full',
+      pdfFiles: [
+        {
+          id: 'sha-same-scan',
+          filename: 'realbk1.pdf',
+          pageCount: 400,
+          byteSize: 1000,
+          kind: 'fakebook',
+          pageAnchors: [
+            { bookPage: 1, pdfPage: 13 },
+            { bookPage: 200, pdfPage: 215 },
+          ],
+          missingBookPages: [99, 198],
+          createdAt: 1000,
+          updatedAt: 5000,
+        },
+      ],
+    });
+
+    await importBundle(newerCalibrationBundle, { db, blobStore });
+    const afterNewer = await db.pdfFiles.get('sha-same-scan');
+    expect(afterNewer?.pageAnchors).toEqual([
+      { bookPage: 1, pdfPage: 13 },
+      { bookPage: 200, pdfPage: 215 },
+    ]);
+    expect(afterNewer?.missingBookPages).toEqual([99, 198]);
+    expect(afterNewer?.updatedAt).toBe(5000);
+
+    // 2. Older / unstamped bundle MUST NOT clobber the newer calibration
+    const staleBundle = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 3000,
+      scope: 'full',
+      pdfFiles: [
+        {
+          id: 'sha-same-scan',
+          filename: 'realbk1.pdf',
+          pageCount: 400,
+          byteSize: 1000,
+          kind: 'fakebook',
+          pageAnchors: [{ bookPage: 1, pdfPage: 10 }],
+          createdAt: 1000,
+          updatedAt: 3000,
+        },
+      ],
+    });
+
+    await importBundle(staleBundle, { db, blobStore });
+    const afterStale = await db.pdfFiles.get('sha-same-scan');
+    expect(afterStale?.pageAnchors).toEqual([
+      { bookPage: 1, pdfPage: 13 },
+      { bookPage: 200, pdfPage: 215 },
+    ]);
+    expect(afterStale?.missingBookPages).toEqual([99, 198]);
+    expect(afterStale?.updatedAt).toBe(5000);
   });
 });

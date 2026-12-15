@@ -632,6 +632,7 @@ export function LibraryView() {
     const updatedPdf: PdfFile = {
       ...activeBookPdf,
       pageAnchors: sorted,
+      updatedAt: Date.now(),
     };
     setIsSavingOffset(true);
     try {
@@ -695,6 +696,7 @@ export function LibraryView() {
     const updatedPdf: PdfFile = {
       ...activeBookPdf,
       missingBookPages: normalized.length > 0 ? normalized : undefined,
+      updatedAt: Date.now(),
     };
     setIsSavingOffset(true);
     try {

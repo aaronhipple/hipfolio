@@ -61,6 +61,7 @@ export const PdfFileSchema = z.object({
   pageAnchors: z.array(PageAnchorSchema).default([]),
   missingBookPages: z.array(z.number().int().min(1)).optional(),
   createdAt: z.number(),
+  updatedAt: z.number().optional(),
 });
 
 export const SongCopyrightStatusSchema = z.enum(['public-domain', 'copyrighted', 'unknown']);

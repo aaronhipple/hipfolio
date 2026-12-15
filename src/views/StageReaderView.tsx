@@ -3174,6 +3174,7 @@ export function StageReaderView(): JSX.Element {
     const updatedPdf: PdfFile = {
       ...currentPdfFile,
       pageAnchors: [globalAnchor],
+      updatedAt: Date.now(),
     };
     await putPdfFile(updatedPdf);
     pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
@@ -3210,6 +3211,7 @@ export function StageReaderView(): JSX.Element {
     const updatedPdf: PdfFile = {
       ...currentPdfFile,
       pageAnchors: updatedAnchors,
+      updatedAt: Date.now(),
     };
     await putPdfFile(updatedPdf);
     pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
@@ -3257,6 +3259,7 @@ export function StageReaderView(): JSX.Element {
     const updatedPdf: PdfFile = {
       ...currentPdfFile,
       missingBookPages: nextMissing,
+      updatedAt: Date.now(),
     };
     await putPdfFile(updatedPdf);
     pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>

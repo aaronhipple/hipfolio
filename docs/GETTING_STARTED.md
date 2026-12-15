@@ -90,7 +90,7 @@ HipFolio uses portable **`.gigbundle`** archives (streaming ZIPs with SHA-256 ve
    - **Book Indexes:** Any checked subset of books + song metadata (lightweight `.json`, or toggle **Include PDF & Audio files** to bundle the linked scans).
 3. Transfer the file to your other device and drop it into **Transfer & Backup → Import** (or **`+ Import`**).
 
-> **Safe Non-Clobbering Merge:** Importing a `.gigbundle` deduplicates songs and charts automatically, unions tags and project memberships, skips PDFs already on the device, and **preserves your recipient device's Settings and calibrated page offsets**.
+> **Safe Non-Clobbering Merge:** Importing a `.gigbundle` deduplicates songs and charts automatically, unions tags and project memberships, skips PDFs already on the device, preserves your recipient device's Settings, and keeps the newest calibrated page offsets for each PDF.
 
 ---
 
