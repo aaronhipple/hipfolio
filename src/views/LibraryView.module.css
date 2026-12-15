@@ -30,10 +30,21 @@
     max-width: 320px;
     z-index: var(--z-drawer);
     transform: translateX(-100%);
-    box-shadow: 0 0 25px rgba(0, 0, 0, 0.6);
+    box-shadow: none;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform var(--transition-normal),
+      visibility 0s linear var(--transition-normal);
 
     &.sidebarOpen {
       transform: translateX(0);
+      box-shadow: 0 0 25px rgba(0, 0, 0, 0.6);
+      visibility: visible;
+      pointer-events: auto;
+      transition:
+        transform var(--transition-normal),
+        visibility 0s linear 0s;
     }
   }
 }
