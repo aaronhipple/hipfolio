@@ -40,6 +40,8 @@ import type {
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
+import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import {
   previewSetlistExportPlan,
   sanitizeExportSlug,
@@ -648,6 +650,28 @@ export async function exportBundle({
   const blobIds = includeBlobs
     ? [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)]
     : [];
+
+  // In browser environments with Dedicated Workers, pack the ZIP completely off the main thread
+  if (typeof Worker !== 'undefined') {
+    const entries: ZipBlobEntry[] = [];
+    const seen = new Set<string>();
+    for (const id of blobIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const b = await blobStore.getBlob(id);
+      if (b) {
+        entries.push({ path: `blobs/${id}.bin`, blob: b });
+      }
+    }
+    const blob = await buildZipOffThread(JSON.stringify(bundle, null, 2), entries);
+    return {
+      filename: `${baseFilename}.gigbundle`,
+      mimeType: 'application/octet-stream',
+      blob,
+      data: new Uint8Array(0),
+    };
+  }
+
   const { blob, chunks } = await streamZipBundle(bundle, blobIds, blobStore);
 
   let cachedData: Uint8Array | null = null;
@@ -714,19 +738,18 @@ export async function exportCompactSetlistPacket({
   const pdfById = new Map<string, PdfFile>(allPdfFiles.map((p) => [p.id, p]));
   const planRowByItemId = new Map(plan.rows.map((r) => [r.itemId, r]));
 
-  // Build compact flattened PDF containing ONLY the PDF chart pages used in this gig
-  const { PDFDocument } = await import('pdf-lib');
-  const outDoc = await PDFDocument.create();
-  outDoc.setTitle(sanitizeWinAnsi(setlist.name || 'Setlist'));
-  outDoc.setCreator('HipFolio');
-  outDoc.setKeywords(['hipfolio:flattened-setlist']);
-
-  const loadedSourceDocs = new Map<string, Awaited<ReturnType<typeof PDFDocument.load>>>();
-  const remappedPdfRanges = new Map<
-    string,
-    { startPage: number; endPage: number; sourceChart: Chart }
-  >();
-  let currentOutPage = 1;
+  const sourceBlobMap = new Map<string, Blob>();
+  const extractRequests: PdfPageExtractRequest[] = [];
+  const pendingPacketItems: Array<{
+    itemIndex: number;
+    requestIndex: number;
+    packetChartId: string;
+    sourceChart: Chart;
+    fallbackTitle: string;
+    fallbackKey?: Chart['key'];
+    fallbackNote?: string;
+    fallbackTempo?: string;
+  }> = [];
 
   const exportedSongsMap = new Map<string, Song>();
   const exportedCharts: Chart[] = [];
@@ -795,12 +818,13 @@ export async function exportCompactSetlistPacket({
       }
     }
 
+    const fallbackTitle = song?.title ?? resolvedChart.label ?? 'Untitled';
     if (!sourcePdf) {
       exportedItems.push({
         id: item.id,
         kind: 'placeholder',
         songId: resolvedChart.songId,
-        title: song?.title ?? resolvedChart.label ?? 'Untitled',
+        title: fallbackTitle,
         key: item.targetKey ?? resolvedChart.key,
         note: item.note,
         tempo: item.tempo,
@@ -817,7 +841,7 @@ export async function exportCompactSetlistPacket({
         id: item.id,
         kind: 'placeholder',
         songId: resolvedChart.songId,
-        title: song?.title ?? resolvedChart.label ?? 'Untitled',
+        title: fallbackTitle,
         key: item.targetKey ?? resolvedChart.key,
         note: item.note,
         tempo: item.tempo,
@@ -825,52 +849,44 @@ export async function exportCompactSetlistPacket({
       continue;
     }
 
-    let srcDoc = loadedSourceDocs.get(sourcePdf.id);
-    if (!srcDoc) {
-      const srcBytes = await blobStore.get(sourcePdf.id);
-      if (!srcBytes) {
+    if (!sourceBlobMap.has(sourcePdf.id)) {
+      const srcBlob = await blobStore.getBlob(sourcePdf.id);
+      if (!srcBlob) {
         exportedItems.push({
           id: item.id,
           kind: 'placeholder',
           songId: resolvedChart.songId,
-          title: song?.title ?? resolvedChart.label ?? 'Untitled',
+          title: fallbackTitle,
           key: item.targetKey ?? resolvedChart.key,
           note: item.note,
           tempo: item.tempo,
         });
         continue;
       }
-      onProgress?.(`Extracting pages from ${sourcePdf.filename}…`);
-      srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
-      loadedSourceDocs.set(sourcePdf.id, srcDoc);
+      sourceBlobMap.set(sourcePdf.id, srcBlob);
     }
-
-    const pageCount = srcDoc.getPageCount();
-    const validZeroBased = pages
-      .map((p: number) => p - 1)
-      .filter((p: number) => p >= 0 && p < pageCount);
-    if (validZeroBased.length === 0) {
-      continue;
-    }
-
-    const copied = await outDoc.copyPages(srcDoc, validZeroBased);
-    for (const p of copied) {
-      outDoc.addPage(p);
-    }
-
-    const startPage = currentOutPage;
-    const endPage = currentOutPage + copied.length - 1;
-    currentOutPage = endPage + 1;
 
     const packetChartId = crypto.randomUUID();
-    remappedPdfRanges.set(packetChartId, {
-      startPage,
-      endPage,
-      sourceChart: resolvedChart,
+    const requestIndex = extractRequests.length;
+    extractRequests.push({
+      pdfId: sourcePdf.id,
+      filename: sourcePdf.filename,
+      zeroBasedPages: pages.map((p: number) => p - 1),
     });
+    const itemIndex = exportedItems.length;
     exportedItems.push({
       ...item,
       chartId: packetChartId,
+    });
+    pendingPacketItems.push({
+      itemIndex,
+      requestIndex,
+      packetChartId,
+      sourceChart: resolvedChart,
+      fallbackTitle,
+      fallbackKey: item.targetKey ?? resolvedChart.key,
+      fallbackNote: item.note,
+      fallbackTempo: item.tempo,
     });
   }
 
@@ -880,46 +896,73 @@ export async function exportCompactSetlistPacket({
   let compactPdfBytes: Uint8Array | null = null;
   let compactPdfId: string | null = null;
 
-  if (outDoc.getPageCount() > 0) {
-    onProgress?.('Saving compact gig PDF…');
-    compactPdfBytes = await outDoc.save();
-    compactPdfId = await sha256Hex(compactPdfBytes);
+  if (extractRequests.length > 0) {
+    // Run pdf-lib extraction + SHA-256 completely off the main thread in the Dedicated Worker!
+    const extracted = await extractGigPagesOffThread(
+      {
+        title: sanitizeWinAnsi(setlist.name || 'Setlist'),
+        keywords: ['hipfolio:flattened-setlist'],
+        sourceBlobs: Array.from(sourceBlobMap.entries()).map(([pdfId, blob]) => ({
+          pdfId,
+          blob,
+        })),
+        requests: extractRequests,
+      },
+      onProgress,
+    );
 
-    const packetPdfFile: PdfFile = PdfFileSchema.parse({
-      id: compactPdfId,
-      filename: `${slug}-${hornSuffix}-packet.pdf`,
-      aliases: [],
-      pageCount: outDoc.getPageCount(),
-      byteSize: compactPdfBytes.byteLength,
-      kind: 'flattened-setlist',
-      ownerSetlistId: setlist.id,
-      writtenFor: instrument,
-      pageOffset: 0,
-      pageAnchors: [],
-      missingBookPages: [],
-      projectIds: [],
-      createdAt: Date.now(),
-    });
-    pdfFiles.push(packetPdfFile);
+    if (extracted.pageCount > 0 && extracted.pdfBytes.byteLength > 0) {
+      compactPdfBytes = extracted.pdfBytes;
+      compactPdfId = extracted.sha256;
 
-    for (const [packetChartId, entry] of remappedPdfRanges) {
-      const src = entry.sourceChart;
-      exportedCharts.push(
-        ChartSchema.parse({
-          id: packetChartId,
-          songId: src.songId,
-          pdfId: compactPdfId,
-          pdfStartPage: entry.startPage,
-          pdfEndPage: entry.endPage,
-          pageCount: entry.endPage - entry.startPage + 1,
-          writtenFor: instrument,
-          key: src.key,
-          label: src.label,
-          tags: src.tags,
-          projectIds: [],
-          updatedAt: Date.now(),
-        }),
-      );
+      const packetPdfFile: PdfFile = PdfFileSchema.parse({
+        id: compactPdfId,
+        filename: `${slug}-${hornSuffix}-packet.pdf`,
+        aliases: [],
+        pageCount: extracted.pageCount,
+        byteSize: compactPdfBytes.byteLength,
+        kind: 'flattened-setlist',
+        ownerSetlistId: setlist.id,
+        writtenFor: instrument,
+        pageAnchors: [],
+        missingBookPages: [],
+        projectIds: [],
+        createdAt: Date.now(),
+      });
+      pdfFiles.push(packetPdfFile);
+
+      for (const entry of pendingPacketItems) {
+        const range = extracted.ranges[entry.requestIndex];
+        if (!range) {
+          exportedItems[entry.itemIndex] = {
+            id: exportedItems[entry.itemIndex].id,
+            kind: 'placeholder',
+            songId: entry.sourceChart.songId,
+            title: entry.fallbackTitle,
+            key: entry.fallbackKey,
+            note: entry.fallbackNote,
+            tempo: entry.fallbackTempo,
+          };
+          continue;
+        }
+        const src = entry.sourceChart;
+        exportedCharts.push(
+          ChartSchema.parse({
+            id: entry.packetChartId,
+            songId: src.songId,
+            pdfId: compactPdfId,
+            pdfStartPage: range.startPage,
+            pdfEndPage: range.endPage,
+            pageCount: range.endPage - range.startPage + 1,
+            writtenFor: instrument,
+            key: src.key,
+            label: src.label,
+            tags: src.tags,
+            projectIds: [],
+            updatedAt: Date.now(),
+          }),
+        );
+      }
     }
   }
 
@@ -948,53 +991,27 @@ export async function exportCompactSetlistPacket({
     annotations: [],
   });
 
-  // Build ZIP with manifest.json + optional compact PDF blob
-  const zipChunks: Uint8Array[] = [];
-  let resolveZip!: () => void;
-  let rejectZip!: (err: Error) => void;
-  const zipDone = new Promise<void>((res, rej) => {
-    resolveZip = res;
-    rejectZip = rej;
-  });
+  const manifestJson = JSON.stringify(bundle, null, 2);
+  const zipEntries: ZipBlobEntry[] =
+    compactPdfBytes && compactPdfId
+      ? [
+          {
+            path: `blobs/${compactPdfId}.bin`,
+            blob: new Blob([compactPdfBytes as BlobPart], { type: 'application/pdf' }),
+          },
+        ]
+      : [];
 
-  const zipper = new Zip((err, chunk, final) => {
-    if (err) {
-      rejectZip(err);
-      return;
-    }
-    if (chunk && chunk.byteLength > 0) {
-      zipChunks.push(chunk);
-    }
-    if (final) {
-      resolveZip();
-    }
-  });
+  // Package ZIP off the main thread in the Dedicated Worker (with transparent test fallback)
+  const blob = await buildZipOffThread(manifestJson, zipEntries, onProgress);
+  const dataBytes =
+    typeof Worker === 'undefined' ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array(0);
 
-  const manifestEntry = new ZipDeflate('manifest.json', { level: 6 });
-  zipper.add(manifestEntry);
-  manifestEntry.push(strToU8(JSON.stringify(bundle, null, 2)), true);
-
-  if (compactPdfBytes && compactPdfId) {
-    const pdfEntry = new ZipPassThrough(`blobs/${compactPdfId}.bin`);
-    zipper.add(pdfEntry);
-    pdfEntry.push(compactPdfBytes, true);
-  }
-
-  zipper.end();
-  await zipDone;
-
-  const blob = new Blob(zipChunks as BlobPart[], { type: 'application/octet-stream' });
-  let cachedData: Uint8Array | null = null;
   return {
     filename: `${slug}-${hornSuffix}-packet.gigbundle`,
     mimeType: 'application/octet-stream',
     blob,
-    get data(): Uint8Array {
-      if (!cachedData) {
-        cachedData = concatChunks(zipChunks);
-      }
-      return cachedData;
-    },
+    data: dataBytes,
   };
 }
 

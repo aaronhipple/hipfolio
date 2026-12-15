@@ -1,0 +1,78 @@
+import {
+  buildZipFromBlobs,
+  type ExtractGigPagesInput,
+  extractGigPagesToPdf,
+  type ZipBlobEntry,
+} from './pdfPackerCore';
+
+export type ExportWorkerRequest =
+  | {
+      id: number;
+      op: 'extractGigPages';
+      payload: ExtractGigPagesInput;
+    }
+  | {
+      id: number;
+      op: 'buildZip';
+      payload: {
+        manifestJson: string;
+        entries: ZipBlobEntry[];
+      };
+    };
+
+export type ExportWorkerResponse =
+  | {
+      id: number;
+      kind: 'progress';
+      message: string;
+    }
+  | {
+      id: number;
+      kind: 'result';
+      data: unknown;
+    }
+  | {
+      id: number;
+      kind: 'error';
+      error: string;
+    };
+
+const ctx = self as unknown as {
+  onmessage: ((event: MessageEvent<ExportWorkerRequest>) => void) | null;
+  postMessage: (message: ExportWorkerResponse, transfer?: Transferable[]) => void;
+};
+
+ctx.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
+  const req = event.data;
+  const sendProgress = (message: string) => {
+    ctx.postMessage({ id: req.id, kind: 'progress', message });
+  };
+
+  try {
+    if (req.op === 'extractGigPages') {
+      const result = await extractGigPagesToPdf(req.payload, sendProgress);
+      const transfer: Transferable[] =
+        result.pdfBytes.byteLength > 0 ? [result.pdfBytes.buffer] : [];
+      ctx.postMessage({ id: req.id, kind: 'result', data: result }, transfer);
+      return;
+    }
+
+    if (req.op === 'buildZip') {
+      const blob = await buildZipFromBlobs(
+        req.payload.manifestJson,
+        req.payload.entries,
+        sendProgress,
+      );
+      ctx.postMessage({ id: req.id, kind: 'result', data: blob });
+      return;
+    }
+
+    ctx.postMessage({ id: (req as { id: number }).id, kind: 'error', error: 'Unknown worker op' });
+  } catch (err) {
+    ctx.postMessage({
+      id: req.id,
+      kind: 'error',
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+};
