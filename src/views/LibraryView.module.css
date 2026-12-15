@@ -1329,9 +1329,9 @@
     color var(--transition-fast);
 
   @media (pointer: coarse) {
-    min-height: var(--touch-min); /* 52px */
+    min-height: 44px;
     min-width: 44px;
-    border-color: var(--border-medium);
+    border-color: transparent;
     font-size: var(--font-size-base);
   }
 
