@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
-import '@fontsource/roboto-condensed/500.css';
-import '@fontsource/roboto-condensed/700.css';
+import '@fontsource/antonio/400.css';
+import '@fontsource/antonio/500.css';
 import { useMemo } from 'preact/hooks';
 import {
   formatIrealComposer,
