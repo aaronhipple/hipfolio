@@ -295,11 +295,26 @@ export function ChordChartCanvas({
                         ? '|'
                         : undefined);
 
+                    const nextCell =
+                      colIdx + 1 < row.cells.length ? row.cells[colIdx + 1] : undefined;
                     const timeSigParts = cell.timeSignature?.split('/');
                     const aboveTexts = cell.texts.filter((t) => t.position === 'above');
                     const belowTexts = cell.texts.filter((t) => t.position === 'below');
                     const isRepeatSymbol =
                       cell.chord?.kind === 'repeat-one' || cell.chord?.kind === 'repeat-two';
+                    const chordCharLen =
+                      (cell.chord?.root?.length ?? 0) + (cell.chord?.quality?.length ?? 0);
+                    const hasNearbyBoundary =
+                      Boolean(nextCell?.chord) ||
+                      Boolean(nextCell?.openBarline) ||
+                      Boolean(nextCell?.closeBarline) ||
+                      Boolean(cell.closeBarline);
+                    const isTightChord =
+                      Boolean(cell.chord) &&
+                      !cell.chord?.small &&
+                      cell.chord?.kind === 'chord' &&
+                      chordCharLen >= 4 &&
+                      hasNearbyBoundary;
 
                     return (
                       <div
@@ -436,7 +451,12 @@ export function ChordChartCanvas({
                           {renderOpenBarline(effectiveOpenBarline)}
 
                           {timeSigParts && timeSigParts.length === 2 && (
-                            <span className={styles.timeSig} aria-label={cell.timeSignature}>
+                            <span
+                              className={`${styles.timeSig} ${
+                                colIdx === 0 ? styles.timeSigOuter : ''
+                              }`}
+                              aria-label={cell.timeSignature}
+                            >
                               <span>{timeSigParts[0]}</span>
                               <span>{timeSigParts[1]}</span>
                             </span>
@@ -450,7 +470,11 @@ export function ChordChartCanvas({
                             {cell.chord && (
                               <span
                                 className={`${styles.chordToken} ${
-                                  cell.chord.small ? styles.chordSmall : ''
+                                  cell.chord.small
+                                    ? styles.chordSmall
+                                    : isTightChord
+                                      ? styles.chordTight
+                                      : ''
                                 }`}
                               >
                                 {renderChordGlyph(cell.chord)}

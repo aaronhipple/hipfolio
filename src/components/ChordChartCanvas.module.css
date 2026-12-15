@@ -115,6 +115,7 @@
   display: flex;
   flex-direction: column;
   gap: clamp(6px, 1.1vh, 12px);
+  padding-left: clamp(12px, 2vw, 18px);
   font-family: "Roboto Condensed", "Arial Narrow", system-ui, -apple-system, sans-serif;
 }
 
@@ -228,11 +229,11 @@
 }
 
 .chordTrackOpenRepeat {
-  padding-left: 13px;
+  padding-left: 9px;
 }
 
 .chordTrackOpenDouble {
-  padding-left: 7px;
+  padding-left: 6px;
 }
 
 /* Flush Barlines */
@@ -342,12 +343,19 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 0 clamp(2px, 0.5vw, 5px) 0 clamp(4px, 0.7vw, 8px);
-  font-size: clamp(0.625rem, 1.35vw, 0.875rem);
-  font-weight: 800;
-  line-height: 0.92;
+  padding: 0 2px 0 3px;
+  font-size: clamp(0.6875rem, 1.6vw, 0.95rem);
+  font-weight: 700;
+  line-height: 0.88;
   color: var(--text-secondary);
-  z-index: 1;
+  z-index: 2;
+}
+
+.timeSigOuter {
+  position: absolute;
+  right: 100%;
+  margin-right: 2px;
+  padding: 0;
 }
 
 /* Main Chord Slot */
@@ -356,7 +364,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  padding-left: clamp(4px, 0.7vw, 8px);
+  padding-left: clamp(2px, 0.5vw, 6px);
   min-width: 0;
   overflow: visible;
   z-index: 1;
@@ -378,11 +386,33 @@
   color: var(--text-primary);
 }
 
+.chordTight {
+  transform: scaleX(0.78);
+  transform-origin: left center;
+  letter-spacing: -0.03em;
+}
+
 .chordSmall {
   font-size: clamp(1.0625rem, 3.4vw, 1.75rem);
   transform: scaleX(0.72);
   transform-origin: left center;
   letter-spacing: -0.03em;
+}
+
+@media (max-width: 520px) {
+  .chordToken {
+    font-size: clamp(1.0625rem, 3.3vw, 1.25rem);
+    transform: scaleX(0.86);
+    transform-origin: left center;
+  }
+
+  .chordTight {
+    transform: scaleX(0.72);
+  }
+
+  .chordSmall {
+    transform: scaleX(0.66);
+  }
 }
 
 .chordStack {
