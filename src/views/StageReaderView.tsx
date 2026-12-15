@@ -89,6 +89,20 @@ const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
   Bass: 'Bass',
 };
 
+const INSTRUMENT_SHORT_LABELS: Record<InstrumentTransposition, string> = {
+  C: 'C inst',
+  Bb: 'B♭ inst',
+  Eb: 'E♭ inst',
+  Bass: 'Bass clef',
+};
+
+const INSTRUMENT_LONG_LABELS: Record<InstrumentTransposition, string> = {
+  C: 'C instruments',
+  Bb: 'B♭ instruments',
+  Eb: 'E♭ instruments',
+  Bass: 'Bass clef',
+};
+
 const INSTRUMENT_OPTIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
 
 const CHORD_KEY_DISPLAY_LABELS: readonly string[] = [
@@ -3545,19 +3559,26 @@ export function StageReaderView(): JSX.Element {
                   aria-label={
                     isChordChart
                       ? 'Charts and editions'
-                      : `Chart edition: ${activeWrittenFor}${activeKey?.display ? ` (Key: ${activeKey.display})` : ''}. Open editions picker`
+                      : `${activeKey?.display ? `Key ${activeKey.display}, ` : ''}${INSTRUMENT_LONG_LABELS[activeWrittenFor]}. Open editions picker`
                   }
                   title="Chart & Editions"
                 >
-                  <span className={styles.transpositionText}>
-                    {isChordChart
-                      ? 'Editions'
-                      : activeKey?.display
-                        ? `${TRANSPOSITION_LABELS[activeWrittenFor] ?? activeWrittenFor} · ${activeKey.display}`
-                        : `${TRANSPOSITION_LABELS[activeWrittenFor] ?? activeWrittenFor} Edition`}
-                  </span>
+                  {isChordChart ? (
+                    <span className={styles.transpositionText}>Editions</span>
+                  ) : activeKey?.display ? (
+                    <>
+                      <span className={styles.transpositionText}>{activeKey.display}</span>
+                      <span className={styles.transpositionEditionSub}>
+                        {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
+                      </span>
+                    </>
+                  ) : (
+                    <span className={styles.transpositionText}>
+                      {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
+                    </span>
+                  )}
                   {chartVariants.length > 1 && (
-                    <span className={styles.transpositionSubtleIndicator}> ▾</span>
+                    <span className={styles.transpositionSubtleIndicator}>▾</span>
                   )}
                 </button>
               )}
@@ -3728,13 +3749,8 @@ export function StageReaderView(): JSX.Element {
                     <div className={styles.editionItemTitle}>
                       <span>{variant.title}</span>
                       <span className={styles.variantBadges}>
-                        {variant.isChordChart ? (
+                        {variant.isChordChart && (
                           <span className={styles.variantChordBadge}>Chords</span>
-                        ) : (
-                          <span className={styles.variantWrittenBadge}>{variant.writtenFor}</span>
-                        )}
-                        {variant.keyDisplay && (
-                          <span className={styles.variantKeyBadge}>{variant.keyDisplay}</span>
                         )}
                         {variant.isActive && (
                           <span className={styles.placeholderBadge}>Active</span>
@@ -3742,9 +3758,33 @@ export function StageReaderView(): JSX.Element {
                       </span>
                     </div>
                     <div className={styles.editionItemMeta}>
-                      {variant.isChordChart
-                        ? 'Interactive Chords · 12-Key'
-                        : `${variant.pageCount} ${variant.pageCount === 1 ? 'page' : 'pages'}`}
+                      {variant.isChordChart ? (
+                        <>
+                          {variant.keyDisplay && (
+                            <>
+                              <span className={styles.editionKeyPrimary}>{variant.keyDisplay}</span>
+                              <span className={styles.editionMetaSep}>·</span>
+                            </>
+                          )}
+                          <span>Interactive Chords · 12-Key</span>
+                        </>
+                      ) : (
+                        <>
+                          {variant.keyDisplay && (
+                            <>
+                              <span className={styles.editionKeyPrimary}>{variant.keyDisplay}</span>
+                              <span className={styles.editionMetaSep}>·</span>
+                            </>
+                          )}
+                          <span className={styles.editionInstrumentSub}>
+                            {INSTRUMENT_LONG_LABELS[variant.writtenFor]}
+                          </span>
+                          <span className={styles.editionMetaSep}>·</span>
+                          <span>
+                            {variant.pageCount} {variant.pageCount === 1 ? 'page' : 'pages'}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </button>
                 ))}
