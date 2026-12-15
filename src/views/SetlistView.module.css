@@ -768,15 +768,30 @@
   flex-shrink: 0;
   transition:
     background-color var(--transition-fast),
+    color var(--transition-fast),
     transform var(--transition-fast);
 
-  &:hover {
-    background-color: var(--accent-primary);
-    color: var(--text-on-accent);
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--accent-primary);
+      color: var(--text-on-accent);
+    }
   }
 
   &:active {
     transform: scale(0.95);
+  }
+}
+
+.addChartBtnAdded {
+  background-color: var(--color-success, #22c55e);
+  color: #ffffff;
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--color-success, #22c55e);
+      color: #ffffff;
+    }
   }
 }
 

@@ -281,6 +281,8 @@ export function LibraryView() {
   const [confirmDeletePacketId, setConfirmDeletePacketId] = useState<string | null>(null);
   const [isDeletingPacket, setIsDeletingPacket] = useState(false);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
+  const [isBulkNewSetlistOpen, setIsBulkNewSetlistOpen] = useState(false);
+  const [bulkNewSetlistName, setBulkNewSetlistName] = useState('');
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
@@ -461,6 +463,7 @@ export function LibraryView() {
 
   useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
+  useEscapeKey(() => setIsBulkNewSetlistOpen(false), isBulkNewSetlistOpen);
 
   useEffect(() => {
     if (selectedChartIds.size === 0) {
@@ -1226,6 +1229,11 @@ export function LibraryView() {
 
   const handleAddToSetlist = async (setlistId: string) => {
     if (!setlistId || selectedChartIds.size === 0) return;
+    if (setlistId === '__new__') {
+      setBulkNewSetlistName('');
+      setIsBulkNewSetlistOpen(true);
+      return;
+    }
     const targetSetlist = setlists.find((s) => s.id === setlistId);
     if (!targetSetlist) return;
 
@@ -1243,6 +1251,33 @@ export function LibraryView() {
 
     await putSetlist(updated);
     setSelectedChartIds(new Set());
+    showToast(
+      `Added ${newItems.length} ${newItems.length === 1 ? 'chart' : 'charts'} to ${targetSetlist.name}`,
+    );
+  };
+
+  const handleCreateSetlistFromSelection = async () => {
+    const name = bulkNewSetlistName.trim();
+    if (!name || selectedChartIds.size === 0) return;
+    const newItems = Array.from(selectedChartIds).map((cid) => ({
+      id: crypto.randomUUID(),
+      kind: 'chart' as const,
+      chartId: cid,
+    }));
+    const newSetlist: Setlist = {
+      id: crypto.randomUUID(),
+      name,
+      projectId: currentProjectId ?? undefined,
+      items: newItems,
+      updatedAt: Date.now(),
+    };
+    await putSetlist(newSetlist);
+    setIsBulkNewSetlistOpen(false);
+    setBulkNewSetlistName('');
+    setSelectedChartIds(new Set());
+    showToast(
+      `Created "${name}" with ${newItems.length} ${newItems.length === 1 ? 'chart' : 'charts'}`,
+    );
   };
 
   const handleAssignToProject = async (projId: string) => {
@@ -2609,6 +2644,7 @@ export function LibraryView() {
                 <option value="" disabled>
                   Add to Setlist...
                 </option>
+                <option value="__new__">+ New Setlist…</option>
                 {setlists.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -2652,6 +2688,7 @@ export function LibraryView() {
                 <option value="" disabled>
                   Setlist ▾
                 </option>
+                <option value="__new__">+ New Setlist…</option>
                 {setlists.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -3627,6 +3664,73 @@ export function LibraryView() {
                 onClick={() => void handleSaveBulkMetadata()}
               >
                 {isSavingBulkMetadata ? 'Saving…' : 'Apply to Selected'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline New Setlist from Selection Modal */}
+      {isBulkNewSetlistOpen && (
+        <div
+          className={styles.mergeBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-new-setlist-title"
+          data-testid="bulk-new-setlist-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsBulkNewSetlistOpen(false);
+          }}
+        >
+          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.mergeHeader}>
+              <h2 id="bulk-new-setlist-title" className={styles.mergeTitle}>
+                New Setlist ({selectedChartIds.size}{' '}
+                {selectedChartIds.size === 1 ? 'chart' : 'charts'})
+              </h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={() => setIsBulkNewSetlistOpen(false)}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.mergeBody}>
+              <label className={styles.modalFieldLabel}>
+                <span>Setlist Name</span>
+                <input
+                  type="text"
+                  className={styles.inlineInput}
+                  data-testid="bulk-new-setlist-input"
+                  placeholder="e.g. Friday Quartet"
+                  value={bulkNewSetlistName}
+                  onInput={(e) => setBulkNewSetlistName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && bulkNewSetlistName.trim()) {
+                      void handleCreateSetlistFromSelection();
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className={styles.mergeFooter}>
+              <button
+                type="button"
+                className={styles.mergeCancelBtn}
+                onClick={() => setIsBulkNewSetlistOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.mergeConfirmBtn}
+                data-testid="bulk-new-setlist-create-btn"
+                disabled={!bulkNewSetlistName.trim()}
+                onClick={() => void handleCreateSetlistFromSelection()}
+              >
+                Create &amp; Add
               </button>
             </div>
           </div>

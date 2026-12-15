@@ -944,6 +944,15 @@
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   position: relative;
+
+  /* On touch devices with 7,000+ virtualized rows, the native scrollbar shrinks to a 2px glitch dot */
+  @media (pointer: coarse) {
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 .virtualFlowSpacer {
