@@ -28,21 +28,11 @@ import {
   sortChartsByPreference,
 } from '../engine/chartPriority';
 import { ChartSchema } from '../model/schemas';
-import type {
-  Book,
-  Chart,
-  InstrumentTransposition,
-  PageAnchor,
-  PdfFile,
-  Project,
-  Setlist,
-  Song,
-} from '../model/types';
+import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
 import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
 import { deleteChartsAtomically, deleteProjectAtomically } from '../services/integrityService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
-  availableTranspositionsSignal,
   booksSignal,
   buildBookProjectMap,
   chartBelongsToProject,
@@ -60,7 +50,6 @@ import {
   setlistsSignal,
   settingsSignal,
   songsSignal,
-  updateSettings,
 } from '../state/appState';
 import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
 import styles from './LibraryView.module.css';
@@ -75,13 +64,6 @@ const PALETTE = [
   '#4ade80',
   '#e879f9',
 ];
-
-const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
-  C: 'C',
-  Bb: 'B♭',
-  Eb: 'E♭',
-  Bass: 'Bass',
-};
 
 const FINE_POINTER_QUERY = '(pointer: fine) and (hover: hover)';
 const ROW_HEIGHT_FINE = 38;
@@ -379,7 +361,6 @@ export function LibraryView() {
   const activeInstrument = settingsSignal.value.activeInstrument;
   const preferredBookIds = settingsSignal.value.preferredBookIds;
   const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
-  const availableTranspositions = availableTranspositionsSignal.value;
 
   // Lookup maps
   const songMap = useMemo(() => {
@@ -1462,7 +1443,7 @@ export function LibraryView() {
           aria-expanded={isExpanded}
           onClick={() => {
             if (multiEditionClickAction === 'open-preferred' && preferredChart) {
-              openChartInReader(preferredChart.id, { autoResolved: true });
+              openChartInReader(preferredChart.id);
             } else {
               toggleSongExpand(group.song.id);
             }
@@ -2161,33 +2142,6 @@ export function LibraryView() {
                     onClick={() => setChartTypeFilter(id)}
                   >
                     {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {availableTranspositions.length >= 2 && (
-            <div
-              className={styles.instrumentSwitcher}
-              data-testid="library-instrument-switcher"
-              role="group"
-              aria-label="Active instrument transposition"
-            >
-              {availableTranspositions.map((inst) => {
-                const isActive = activeInstrument === inst;
-                return (
-                  <button
-                    key={inst}
-                    type="button"
-                    className={`${styles.instrumentBtn} ${isActive ? styles.instrumentBtnActive : ''}`}
-                    aria-pressed={isActive}
-                    data-testid={`library-instrument-btn-${inst}`}
-                    onClick={() => {
-                      void updateSettings({ activeInstrument: inst });
-                    }}
-                  >
-                    {TRANSPOSITION_LABELS[inst]}
                   </button>
                 );
               })}

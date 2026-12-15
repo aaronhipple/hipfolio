@@ -37,7 +37,6 @@ import type {
 } from '../model/types';
 import { deleteSetlistAtomically } from '../services/integrityService';
 import {
-  availableTranspositionsSignal,
   booksSignal,
   buildBookProjectMap,
   chartBelongsToProject,
@@ -50,7 +49,6 @@ import {
   setlistsSignal,
   settingsSignal,
   songsSignal,
-  updateSettings,
 } from '../state/appState';
 import { putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
@@ -210,7 +208,6 @@ export function SetlistView() {
   const books = booksSignal.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
   const preferredBookIds = settingsSignal.value.preferredBookIds;
-  const availableTranspositions = availableTranspositionsSignal.value;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
   const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
@@ -1546,32 +1543,6 @@ export function SetlistView() {
           <span className={styles.matchStatus} role="status" data-testid="auto-match-status">
             {matchStatus}
           </span>
-        )}
-        {availableTranspositions.length >= 2 && (
-          <div
-            className={styles.instrumentSwitcher}
-            data-testid="setlist-instrument-switcher"
-            role="group"
-            aria-label="Active instrument transposition"
-          >
-            {availableTranspositions.map((inst) => {
-              const isActive = activeInstrument === inst;
-              return (
-                <button
-                  key={inst}
-                  type="button"
-                  className={`${styles.instrumentBtn} ${isActive ? styles.instrumentBtnActive : ''}`}
-                  aria-pressed={isActive}
-                  data-testid={`setlist-instrument-btn-${inst}`}
-                  onClick={() => {
-                    void updateSettings({ activeInstrument: inst });
-                  }}
-                >
-                  {TRANSPOSITION_LABELS[inst]}
-                </button>
-              );
-            })}
-          </div>
         )}
       </div>
 

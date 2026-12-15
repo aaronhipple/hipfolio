@@ -942,38 +942,10 @@ describe('LibraryView - Progressive Multi-Transposition Horn Switcher', () => {
     vi.restoreAllMocks();
   });
 
-  it('hides horn switcher when only C exists', () => {
-    pdfFilesSignal.value = [pdfC];
+  it('does not clutter the Library toolbar with a global horn switcher', () => {
+    pdfFilesSignal.value = [pdfC, pdfBb];
     render(<LibraryView />, container);
     expect(container.querySelector('[data-testid="library-instrument-switcher"]')).toBeNull();
-  });
-
-  it('shows horn switcher when C and Bb exist and updates activeInstrument on click', async () => {
-    const putSettingsSpy = vi.spyOn(dbModule, 'putAppSettings').mockResolvedValue('app');
-    pdfFilesSignal.value = [pdfC, pdfBb];
-
-    render(<LibraryView />, container);
-
-    const switcher = container.querySelector('[data-testid="library-instrument-switcher"]');
-    expect(switcher).not.toBeNull();
-
-    const cBtn = container.querySelector(
-      '[data-testid="library-instrument-btn-C"]',
-    ) as HTMLButtonElement;
-    const bbBtn = container.querySelector(
-      '[data-testid="library-instrument-btn-Bb"]',
-    ) as HTMLButtonElement;
-    expect(cBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(bbBtn.getAttribute('aria-pressed')).toBe('false');
-
-    bbBtn.click();
-    await vi.waitFor(() => {
-      expect(settingsSignal.value.activeInstrument).toBe('Bb');
-    });
-    expect(putSettingsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ activeInstrument: 'Bb' }),
-      expect.anything(),
-    );
   });
 });
 

@@ -539,35 +539,6 @@ export function StageReaderView(): JSX.Element {
 
   const activeChordInstrument: InstrumentTransposition = desiredInstrument;
 
-  // Genuine automatic horn fallback ONLY (never fires when the user explicitly clicked a transposed chart
-  // or manually chose a variant/horn in the Stage Reader picker).
-  const isAutoResolvedContext =
-    Boolean(currentChart?.bookId) ||
-    (Boolean(currentSetlist) && !isAudible) ||
-    Boolean(readerState.value.autoResolved);
-
-  const hornFallbackLabel = useMemo<string | null>(() => {
-    if (isChordChart || !currentPdfFile) return null;
-    if (selectedBookPdfId || sessionVariant) return null;
-    if (!isAutoResolvedContext) return null;
-    const pdfHorn = currentChart?.bookId
-      ? currentPdfFile.writtenFor
-      : (currentChart?.writtenFor ?? currentPdfFile.writtenFor);
-    if (!pdfHorn || pdfHorn === desiredInstrument) return null;
-    return pdfHorn === 'C'
-      ? 'Concert C fallback'
-      : `${TRANSPOSITION_LABELS[pdfHorn] ?? pdfHorn} fallback`;
-  }, [
-    isChordChart,
-    currentPdfFile,
-    selectedBookPdfId,
-    sessionVariant,
-    isAutoResolvedContext,
-    currentChart?.bookId,
-    currentChart?.writtenFor,
-    desiredInstrument,
-  ]);
-
   const calledKeyMismatchLabel = useMemo<string | null>(() => {
     if (isChordChart || isAudible || currentItem?.kind !== 'chart') return null;
     const target = currentItem.targetKey;
@@ -600,17 +571,6 @@ export function StageReaderView(): JSX.Element {
     }
     return concertDisplay;
   }, [effectiveChordConcertKey, activeChordInstrument]);
-
-  const currentBookLinkedTranspositions = useMemo(() => {
-    if (!currentChart?.bookId) return [];
-    const found = new Set<InstrumentTransposition>();
-    for (const p of pdfFiles) {
-      if (p.bookId === currentChart.bookId && p.writtenFor) {
-        found.add(p.writtenFor);
-      }
-    }
-    return Array.from(found);
-  }, [currentChart?.bookId, pdfFiles]);
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
@@ -1000,20 +960,6 @@ export function StageReaderView(): JSX.Element {
     setSessionInstrumentOverride(null);
     setDismissedCalledKey(false);
   }, [currentSongId, itemIndex]);
-
-  // Announce genuine automatic horn fallbacks via the auto-fading toast (never covering the music permanently)
-  const lastAnnouncedFallbackRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!hornFallbackLabel || !effectiveChartId) {
-      lastAnnouncedFallbackRef.current = null;
-      return;
-    }
-    const key = `${effectiveChartId}:${itemIndex}:${hornFallbackLabel}`;
-    if (lastAnnouncedFallbackRef.current === key) return;
-    lastAnnouncedFallbackRef.current = key;
-    const title = currentSong?.title ?? currentChart?.label ?? 'Chart';
-    showToast(title, hornFallbackLabel);
-  }, [hornFallbackLabel, effectiveChartId, itemIndex, currentSong?.title, currentChart?.label]);
 
   // Reset page index and UI dock state on chart switch
   useEffect(() => {
@@ -3198,30 +3144,25 @@ export function StageReaderView(): JSX.Element {
               {currentChart && (!isChordChart || chartVariants.length > 1) && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.transpositionBtn} ${hornFallbackLabel ? styles.transpositionBtnFallback : ''}`}
+                  className={`${styles.hudButton} ${styles.transpositionBtn}`}
                   onClick={() => {
                     setIsChordKeyPickerOpen(false);
                     setIsEditionPickerOpen((v) => !v);
                   }}
                   data-testid="transposition-edition-btn"
-                  data-horn-fallback={hornFallbackLabel ? 'true' : undefined}
                   aria-label={
                     isChordChart
-                      ? 'Charts and variants'
-                      : hornFallbackLabel
-                        ? `Chart variant: ${activeWrittenFor} (${hornFallbackLabel}). Open chart and variant picker`
-                        : `Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`
+                      ? 'Charts and editions'
+                      : `Chart edition: ${activeWrittenFor}${activeKey?.display ? ` (Key: ${activeKey.display})` : ''}. Open editions picker`
                   }
-                  title={
-                    hornFallbackLabel ? `${hornFallbackLabel} — tap to switch` : 'Chart & Variants'
-                  }
+                  title="Chart & Editions"
                 >
                   <span className={styles.transpositionText}>
                     {isChordChart
-                      ? 'Chords'
+                      ? 'Editions'
                       : activeKey?.display
-                        ? `${activeWrittenFor} · ${activeKey.display}`
-                        : activeWrittenFor}
+                        ? `Key: ${activeKey.display}`
+                        : `${activeWrittenFor} Edition`}
                   </span>
                   {chartVariants.length > 1 && (
                     <span className={styles.transpositionSubtleIndicator}> ▾</span>
@@ -3373,13 +3314,11 @@ export function StageReaderView(): JSX.Element {
                         readerState.value = {
                           ...readerState.value,
                           audibleChartId: variant.chart.id,
-                          autoResolved: false,
                         };
                       } else {
                         readerState.value = {
                           ...readerState.value,
                           chartId: variant.chart.id,
-                          autoResolved: false,
                         };
                       }
 
@@ -3418,22 +3357,6 @@ export function StageReaderView(): JSX.Element {
                   </button>
                 ))}
               </div>
-              {currentBookLinkedTranspositions.length >= 2 &&
-                activeWrittenFor !== settings.activeInstrument && (
-                  <div className={styles.popoverDefaultActionRow}>
-                    <button
-                      type="button"
-                      className={styles.setDefaultInstrumentBtn}
-                      data-testid="set-default-instrument-btn"
-                      onClick={() => {
-                        void updateSettings({ activeInstrument: activeWrittenFor });
-                        showToast(`Default horn set to ${TRANSPOSITION_LABELS[activeWrittenFor]}`);
-                      }}
-                    >
-                      Set {TRANSPOSITION_LABELS[activeWrittenFor]} as default
-                    </button>
-                  </div>
-                )}
             </div>
           </div>
         </div>

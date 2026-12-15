@@ -633,11 +633,6 @@
   }
 }
 
-.transpositionBtnFallback {
-  border-color: var(--color-warning);
-  color: var(--color-warning);
-}
-
 .toastBannerWithHud {
   top: calc(env(safe-area-inset-top, 0px) + 72px);
 }

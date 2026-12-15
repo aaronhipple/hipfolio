@@ -69,8 +69,6 @@ export interface ReaderState {
   itemIndex: number;
   chartId: string | null;
   audibleChartId: string | null;
-  /** True when the chart was auto-selected (e.g. collapsed multi-edition song row) rather than explicitly clicked. */
-  autoResolved?: boolean;
 }
 
 export const defaultReaderState: ReaderState = {
@@ -216,13 +214,12 @@ export function openLibrary(): void {
 
 export const goHome = openLibrary;
 
-export function openChartInReader(chartId: string, options?: { autoResolved?: boolean }): void {
+export function openChartInReader(chartId: string): void {
   readerState.value = {
     setlistId: null,
     itemIndex: 0,
     chartId,
     audibleChartId: null,
-    autoResolved: Boolean(options?.autoResolved),
   };
   activeView.value = 'reader';
   pushHistoryState();

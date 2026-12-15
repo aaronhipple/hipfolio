@@ -1840,12 +1840,8 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
       expect(container.querySelector('[data-testid="switch-edition-popover"]')).not.toBeNull();
     });
 
-    // "Set E♭ as default" button should be visible because displayed horn (Eb) != activeInstrument (C)
-    const setDefaultBtn = container.querySelector(
-      '[data-testid="set-default-instrument-btn"]',
-    ) as HTMLButtonElement;
-    expect(setDefaultBtn).not.toBeNull();
-    expect(setDefaultBtn.textContent).toContain('Set E♭ as default');
+    // Global "Set as default" control is intentionally omitted from stage edition picker
+    expect(container.querySelector('[data-testid="set-default-instrument-btn"]')).toBeNull();
 
     // Tap Bb variant -> local session override takes precedence over item.instrumentOverride
     const bbVariant = container.querySelector(
@@ -1860,32 +1856,9 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
       ).toContain('Bb');
     });
 
-    // Re-open popover and tap "Set B♭ as default"
-    (
-      container.querySelector('[data-testid="transposition-edition-btn"]') as HTMLButtonElement
-    ).click();
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="set-default-instrument-btn"]')).not.toBeNull();
-    });
-
-    const setBbDefaultBtn = container.querySelector(
-      '[data-testid="set-default-instrument-btn"]',
-    ) as HTMLButtonElement;
-    expect(setBbDefaultBtn.textContent).toContain('Set B♭ as default');
-    setBbDefaultBtn.click();
-
-    await vi.waitFor(() => {
-      expect(settingsSignal.value.activeInstrument).toBe('Bb');
-    });
-    expect(putSettingsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ activeInstrument: 'Bb' }),
-      expect.anything(),
-    );
-
-    // Once activeInstrument matches displayed horn, button disappears
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="set-default-instrument-btn"]')).toBeNull();
-    });
+    // Switching edition on stage never mutates global settings.activeInstrument
+    expect(settingsSignal.value.activeInstrument).toBe('C');
+    expect(putSettingsSpy).not.toHaveBeenCalled();
   });
 
   it('applies horizontalScrollContainerLandscape class in landscape for 2+ page charts', () => {
