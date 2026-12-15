@@ -553,6 +553,75 @@
   transition: top var(--transition-fast) ease-out;
 }
 
+.stageAlertBar {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+  transition: bottom var(--transition-fast) ease-out;
+}
+
+.stageAlertBarWithHud {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+}
+
+.floatingAudiblePill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--touch-min);
+  max-width: min(92vw, 380px);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  background-color: rgba(20, 20, 22, 0.92);
+  border: 1px solid var(--accent-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+
+  &:hover {
+    background-color: var(--accent-primary);
+    color: var(--bg-app);
+  }
+}
+
+.floatingAudibleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stageWarningPill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  background-color: rgba(180, 83, 9, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #ffffff;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow-md);
+
+  @media (max-width: 640px) {
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+}
+
 .toastBannerWithHud {
   top: calc(env(safe-area-inset-top, 0px) + 72px);
 }

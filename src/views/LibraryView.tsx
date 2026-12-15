@@ -722,11 +722,23 @@ export function LibraryView() {
     return map;
   }, [pdfFiles]);
 
+  const projectNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) map.set(p.id, p.name);
+    return map;
+  }, [projects]);
+
   const getChartSource = (chart: Chart): string => {
     if (chart.chordChart) {
       if (chart.bookId) {
         const b = bookMap.get(chart.bookId);
         if (b?.title) return b.title;
+      }
+      if (chart.projectIds.length > 0) {
+        const names = chart.projectIds
+          .map((pid) => projectNameMap.get(pid))
+          .filter((n): n is string => Boolean(n));
+        if (names.length > 0) return names.join(', ');
       }
       return chart.label || 'iReal Pro';
     }
@@ -737,6 +749,16 @@ export function LibraryView() {
         return `${bookTitle} (${chart.label})`;
       }
       return bookTitle;
+    }
+    const projNames = chart.projectIds
+      .map((pid) => projectNameMap.get(pid))
+      .filter((n): n is string => Boolean(n));
+    if (projNames.length > 0) {
+      const projLabel = projNames.join(', ');
+      if (chart.label && chart.label.trim() !== projLabel.trim()) {
+        return `${projLabel} (${chart.label})`;
+      }
+      return projLabel;
     }
     if (chart.label) {
       return chart.label;
@@ -787,9 +809,19 @@ export function LibraryView() {
       if (chart.label?.toLowerCase().includes(q)) return true;
       if (chart.tags.some((t) => t.toLowerCase().includes(q))) return true;
       if (chart.key?.display.toLowerCase().includes(q)) return true;
+      if (chart.bookId) {
+        const b = bookMap.get(chart.bookId);
+        if (b?.title.toLowerCase().includes(q)) return true;
+        if (b?.projectIds?.some((pid) => projectNameMap.get(pid)?.toLowerCase().includes(q))) {
+          return true;
+        }
+      }
+      if (chart.projectIds.some((pid) => projectNameMap.get(pid)?.toLowerCase().includes(q))) {
+        return true;
+      }
       return false;
     },
-    [q, selectedTag, songMap, songSearchMap],
+    [q, selectedTag, songMap, songSearchMap, bookMap, projectNameMap],
   );
 
   // Classification into Main vs Other Projects

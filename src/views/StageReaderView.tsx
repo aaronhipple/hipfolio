@@ -25,6 +25,7 @@ import {
   closeReader,
   openAudibleInReader,
   pdfFilesSignal,
+  projectsSignal,
   readerState,
   returnToSetlist,
   setlistsSignal,
@@ -211,6 +212,12 @@ export function StageReaderView(): JSX.Element {
   const [showAllLibraryMatches, setShowAllLibraryMatches] = useState(false);
   const [chartPageIndex, setChartPageIndex] = useState(0);
   const [selectedBookPdfId, setSelectedBookPdfId] = useState<string | null>(null);
+  const [sessionVariant, setSessionVariant] = useState<{
+    itemIndex: number;
+    chartId: string;
+  } | null>(null);
+  const [sessionInstrumentOverride, setSessionInstrumentOverride] =
+    useState<InstrumentTransposition | null>(null);
   const [fixPageDelta, setFixPageDelta] = useState(0);
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -430,14 +437,45 @@ export function StageReaderView(): JSX.Element {
     return null;
   }, [currentSetlist, itemIndex, charts, songs]);
 
+  const currentItemInstrumentOverride =
+    !isAudible && currentItem?.kind === 'chart' ? currentItem.instrumentOverride : undefined;
+
+  const desiredInstrument: InstrumentTransposition =
+    sessionInstrumentOverride ?? currentItemInstrumentOverride ?? settings.activeInstrument;
+
   const effectiveChartId = useMemo(() => {
     if (audibleChartId) return audibleChartId;
+    if (sessionVariant && sessionVariant.itemIndex === itemIndex) {
+      return sessionVariant.chartId;
+    }
     if (currentItem) {
-      return currentItem.kind === 'chart' ? currentItem.chartId : null;
+      if (currentItem.kind !== 'chart') return null;
+      const baseChart = charts.find((c) => c.id === currentItem.chartId);
+      // For standalone PDFs with a per-slot horn override, resolve matching sibling chart if available
+      if (
+        baseChart &&
+        !baseChart.bookId &&
+        !baseChart.chordChart &&
+        currentItem.instrumentOverride
+      ) {
+        const basePdf = baseChart.pdfId
+          ? pdfFiles.find((p) => p.id === baseChart.pdfId)
+          : undefined;
+        const baseHorn = baseChart.writtenFor ?? basePdf?.writtenFor;
+        if (baseHorn !== currentItem.instrumentOverride) {
+          const siblingMatch = charts.find((c) => {
+            if (c.songId !== baseChart.songId || c.bookId || c.chordChart) return false;
+            const sibPdf = c.pdfId ? pdfFiles.find((p) => p.id === c.pdfId) : undefined;
+            return (c.writtenFor ?? sibPdf?.writtenFor) === currentItem.instrumentOverride;
+          });
+          if (siblingMatch) return siblingMatch.id;
+        }
+      }
+      return currentItem.chartId;
     }
     if (chartId) return chartId;
     return null;
-  }, [audibleChartId, currentItem, chartId]);
+  }, [audibleChartId, sessionVariant, itemIndex, currentItem, charts, pdfFiles, chartId]);
 
   const currentChart = useMemo(() => {
     if (!effectiveChartId) return null;
@@ -488,21 +526,41 @@ export function StageReaderView(): JSX.Element {
     [pdfFiles, settings.activeInstrument],
   );
 
-  const currentItemInstrumentOverride =
-    !isAudible && currentItem?.kind === 'chart' ? currentItem.instrumentOverride : undefined;
-
   const isChordChart = Boolean(currentChart?.chordChart);
 
   const currentPdfFile = useMemo(() => {
     if (!currentChart || currentChart.chordChart) return null;
-    return resolvePdfForChart(currentChart, selectedBookPdfId, currentItemInstrumentOverride);
-  }, [currentChart, resolvePdfForChart, selectedBookPdfId, currentItemInstrumentOverride]);
+    return resolvePdfForChart(currentChart, selectedBookPdfId, desiredInstrument);
+  }, [currentChart, resolvePdfForChart, selectedBookPdfId, desiredInstrument]);
 
   const activeWrittenFor: InstrumentTransposition =
     currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
 
-  const activeChordInstrument: InstrumentTransposition =
-    currentItemInstrumentOverride ?? settings.activeInstrument;
+  const activeChordInstrument: InstrumentTransposition = desiredInstrument;
+
+  // On-stage warnings for static PDFs: horn fallback & vocalist called-key mismatch
+  const hornFallbackLabel = useMemo<string | null>(() => {
+    if (isChordChart || !currentPdfFile) return null;
+    const pdfHorn = currentPdfFile.writtenFor ?? currentChart?.writtenFor;
+    if (!pdfHorn || pdfHorn === desiredInstrument) return null;
+    return pdfHorn === 'C'
+      ? 'Concert C Fallback'
+      : `Fallback: ${TRANSPOSITION_LABELS[pdfHorn] ?? pdfHorn}`;
+  }, [isChordChart, currentPdfFile, currentChart?.writtenFor, desiredInstrument]);
+
+  const calledKeyMismatchLabel = useMemo<string | null>(() => {
+    if (isChordChart || isAudible || currentItem?.kind !== 'chart') return null;
+    const target = currentItem.targetKey;
+    const printed = currentChart?.key;
+    if (!target) return null;
+    if (!printed) {
+      return `PLAY IN ${target.display}`;
+    }
+    if (target.pitchClass !== printed.pitchClass || target.quality !== printed.quality) {
+      return `PLAY IN ${target.display} (chart in ${printed.display})`;
+    }
+    return null;
+  }, [isChordChart, isAudible, currentItem, currentChart?.key]);
 
   const effectiveChordConcertKey: MusicalKey = useMemo(() => {
     if (liveConcertKey) return liveConcertKey;
@@ -912,12 +970,14 @@ export function StageReaderView(): JSX.Element {
     }, 1500);
   }, []);
 
-  // Reset explicit fakebook PDF override whenever the active song or setlist item changes
+  // Reset ephemeral stage overrides whenever the active song or setlist slot changes
   const currentSongId = currentSong?.id ?? null;
   useEffect(() => {
     void currentSongId;
     void itemIndex;
     setSelectedBookPdfId(null);
+    setSessionVariant(null);
+    setSessionInstrumentOverride(null);
   }, [currentSongId, itemIndex]);
 
   // Reset page index and UI dock state on chart switch
@@ -1429,7 +1489,7 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleTouchMove = (e: TouchEvent) => {
-    if (isHorizontalModeRef.current) {
+    if (isHorizontalModeRef.current || isChordChart) {
       if (e.touches.length === 1 && touchStartRef.current) {
         const touch = e.touches[0];
         const dx = touch.clientX - touchStartRef.current.x;
@@ -1671,6 +1731,21 @@ export function StageReaderView(): JSX.Element {
     }
 
     if (isChordChart) {
+      if (currentSetlist && !isAudible) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        const width = rect && rect.width > 0 ? rect.width : window.innerWidth || 1024;
+        const clickX = rect && rect.width > 0 ? e.clientX - rect.left : e.clientX;
+        const ratio = clickX / width;
+
+        if (ratio < 0.25) {
+          goToPrev();
+          return;
+        }
+        if (ratio > 0.75) {
+          goToNext();
+          return;
+        }
+      }
       setIsHudVisible((v) => !v);
       return;
     }
@@ -2426,13 +2501,20 @@ export function StageReaderView(): JSX.Element {
       });
     }
 
-    const libResults: Array<{
-      chart: Chart;
-      song?: Song;
-      bookTitle?: string;
-      title: string;
-      subtitle: string;
-    }> = [];
+    const projectsById = new Map(projectsSignal.value.map((p) => [p.id, p.name]));
+    const activeProjectId = currentSetlist?.projectId;
+    const groupedBySong = new Map<
+      string,
+      {
+        chart: Chart;
+        song?: Song;
+        bookTitle?: string;
+        title: string;
+        subtitle: string;
+        inProject: boolean;
+        editionCount: number;
+      }
+    >();
 
     for (const chart of charts) {
       if (matchedChartIds.has(chart.id)) continue;
@@ -2440,6 +2522,9 @@ export function StageReaderView(): JSX.Element {
 
       const song = songs.find((s) => s.id === chart.songId);
       const book = books.find((b) => b.id === chart.bookId);
+      const projectNames = chart.projectIds
+        .map((pid) => projectsById.get(pid))
+        .filter((n): n is string => Boolean(n));
 
       const titleMatch =
         song?.title.toLowerCase().includes(q) || song?.normalizedTitle.toLowerCase().includes(q);
@@ -2447,24 +2532,74 @@ export function StageReaderView(): JSX.Element {
       const labelMatch = chart.label?.toLowerCase().includes(q);
       const tagMatch = chart.tags?.some((t) => t.toLowerCase().includes(q));
       const bookMatch = book?.title.toLowerCase().includes(q);
+      const projectMatch =
+        projectNames.some((name) => name.toLowerCase().includes(q)) ||
+        (book?.projectIds?.some((pid) => projectsById.get(pid)?.toLowerCase().includes(q)) ??
+          false);
 
-      if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch) {
-        const sub = [chart.key ? `Key: ${chart.key.display}` : '', book?.title ?? chart.label ?? '']
+      if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch || projectMatch) {
+        const groupKey = song?.id ?? chart.id;
+        const inProject = Boolean(
+          activeProjectId &&
+            (chart.projectIds.includes(activeProjectId) ||
+              (book?.projectIds?.includes(activeProjectId) ?? false)),
+        );
+        const existing = groupedBySong.get(groupKey);
+        const sourceLabel =
+          book?.title ?? (projectNames.length > 0 ? projectNames.join(', ') : (chart.label ?? ''));
+        const sub = [chart.key ? `Key: ${chart.key.display}` : '', sourceLabel]
           .filter(Boolean)
           .join(' · ');
-        libResults.push({
-          chart,
-          song,
-          bookTitle: book?.title,
-          title: song?.title ?? chart.label ?? 'Chart',
-          subtitle: sub,
-        });
-        if (libResults.length >= 25) break;
+
+        if (!existing) {
+          groupedBySong.set(groupKey, {
+            chart,
+            song,
+            bookTitle: book?.title,
+            title: song?.title ?? chart.label ?? 'Chart',
+            subtitle: sub,
+            inProject,
+            editionCount: 1,
+          });
+        } else {
+          existing.editionCount += 1;
+          const prefersNew =
+            (inProject && !existing.inProject) ||
+            (inProject === existing.inProject &&
+              chart.writtenFor === settings.activeInstrument &&
+              existing.chart.writtenFor !== settings.activeInstrument);
+          if (prefersNew) {
+            existing.chart = chart;
+            existing.bookTitle = book?.title;
+            existing.subtitle = sub;
+            existing.inProject = inProject;
+          }
+        }
       }
     }
 
+    const libResults = Array.from(groupedBySong.values())
+      .sort((a, b) => Number(b.inProject) - Number(a.inProject))
+      .slice(0, 25)
+      .map(({ chart, song, bookTitle, title, subtitle, editionCount }) => ({
+        chart,
+        song,
+        bookTitle,
+        title,
+        subtitle: editionCount > 1 ? `${subtitle} · ${editionCount} editions` : subtitle,
+      }));
+
     return { setlistMatches: setlistResults, libraryMatches: libResults };
-  }, [searchQuery, currentSetlist, charts, songs, books, isChartMissingInBookPdf]);
+  }, [
+    searchQuery,
+    currentSetlist,
+    charts,
+    songs,
+    books,
+    projectsSignal.value,
+    isChartMissingInBookPdf,
+    settings.activeInstrument,
+  ]);
 
   // Fix Page calibration actions
   const openFixPage = () => {
@@ -2883,6 +3018,38 @@ export function StageReaderView(): JSX.Element {
           </button>
         )}
 
+      {/* 2.5 Persistent Stage Status Pills (Audible Return when HUD hidden, Horn Fallback, Called Key) */}
+      {((isAudible && !isHudVisible) || hornFallbackLabel || calledKeyMismatchLabel) && (
+        <div
+          className={`${styles.stageAlertBar} ${isHudVisible ? styles.stageAlertBarWithHud : ''}`}
+          data-interactive="true"
+        >
+          {isAudible && !isHudVisible && (
+            <button
+              type="button"
+              className={styles.floatingAudiblePill}
+              data-testid="floating-audible-pill"
+              onClick={returnToSetlist}
+            >
+              <IconChevronLeft size={16} />
+              <span className={styles.floatingAudibleText}>
+                Audible: {currentSong?.title ?? currentChart?.label ?? 'Chart'} · Return
+              </span>
+            </button>
+          )}
+          {calledKeyMismatchLabel && (
+            <span className={styles.stageWarningPill} data-testid="called-key-badge">
+              {calledKeyMismatchLabel}
+            </span>
+          )}
+          {hornFallbackLabel && (
+            <span className={styles.stageWarningPill} data-testid="horn-fallback-badge">
+              {hornFallbackLabel}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* 3. Toast Banner (1.5s tune advance or section header notification) */}
       {toast && (
         <output
@@ -3156,24 +3323,10 @@ export function StageReaderView(): JSX.Element {
                     data-testid={`variant-row-${variant.id}`}
                     data-variant-written-for={variant.writtenFor}
                     onClick={() => {
-                      if (currentSetlist && !isAudible && currentItem?.kind === 'chart') {
-                        const updatedItems = [...currentSetlist.items];
-                        updatedItems[itemIndex] = {
-                          ...currentItem,
-                          chartId: variant.chart.id,
-                        };
-                        const updatedSetlist = {
-                          ...currentSetlist,
-                          items: updatedItems,
-                          updatedAt: Date.now(),
-                        };
-                        setlistsSignal.value = setlistsSignal.value.map((s) =>
-                          s.id === updatedSetlist.id ? updatedSetlist : s,
-                        );
-                        void putSetlist(updatedSetlist);
-                      }
-
-                      if (isAudible) {
+                      // Ephemeral session override on stage (never mutates the saved setlist)
+                      if (currentSetlist && !isAudible) {
+                        setSessionVariant({ itemIndex, chartId: variant.chart.id });
+                      } else if (isAudible) {
                         readerState.value = {
                           ...readerState.value,
                           audibleChartId: variant.chart.id,
@@ -3374,8 +3527,8 @@ export function StageReaderView(): JSX.Element {
                         className={`${styles.chordInstrumentBtn} ${isSelected ? styles.chordInstrumentBtnActive : ''}`}
                         data-testid={`chord-instrument-${inst}`}
                         onClick={() => {
-                          void updateSettings({ activeInstrument: inst });
-                          showToast(`Instrument: ${TRANSPOSITION_LABELS[inst]}`);
+                          setSessionInstrumentOverride(inst);
+                          showToast(`Tune instrument: ${TRANSPOSITION_LABELS[inst]}`);
                         }}
                       >
                         {TRANSPOSITION_LABELS[inst]}

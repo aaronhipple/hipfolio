@@ -478,7 +478,7 @@ export function ImportModal({
           if (/irealb(?:ook)?:\/\//i.test(combinedText)) {
             setImportProgress('Importing iReal Pro charts...');
             const res = await importIrealPlaylist(combinedText, {
-              projectId: null,
+              projectId: defaultProjectId ?? null,
             });
             setIrealResult(res);
             setMode('ireal');
@@ -562,7 +562,7 @@ export function ImportModal({
     setImportProgress('Importing iReal Pro charts...');
     try {
       const res = await importIrealPlaylist(trimmed, {
-        projectId: null,
+        projectId: defaultProjectId ?? null,
       });
       setIrealResult(res);
       setMode('ireal');
@@ -572,7 +572,7 @@ export function ImportModal({
       setImportProgress(null);
       setIsLoading(false);
     }
-  }, [irealLinkInput]);
+  }, [irealLinkInput, defaultProjectId]);
 
   const handleDrop = useCallback(
     (e: TargetedDragEvent<HTMLDivElement>) => {

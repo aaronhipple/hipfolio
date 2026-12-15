@@ -938,6 +938,14 @@ export function SetlistView() {
     return groups;
   }, [charts, songsMap, activeBookPdfByBookId, chartPriorityOptions]);
 
+  const projectNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projectsSignal.value) {
+      map.set(p.id, p.name);
+    }
+    return map;
+  }, [projectsSignal.value]);
+
   // Filter pre-sorted song groups in O(N) with zero per-keystroke sorting
   const filteredSongGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -962,11 +970,30 @@ export function SetlistView() {
         if (chart.bookId) {
           const bookTitle = bookTitlesById.get(chart.bookId);
           if (bookTitle?.toLowerCase().includes(q)) return true;
+          const bookProjIds = bookProjectMap.get(chart.bookId);
+          if (
+            bookProjIds &&
+            Array.from(bookProjIds).some((pid) =>
+              projectNamesById.get(pid)?.toLowerCase().includes(q),
+            )
+          ) {
+            return true;
+          }
+        }
+        if (chart.projectIds.some((pid) => projectNamesById.get(pid)?.toLowerCase().includes(q))) {
+          return true;
         }
         return false;
       });
     });
-  }, [sortedSongGroups, searchQuery, selectedTag, bookTitlesById]);
+  }, [
+    sortedSongGroups,
+    searchQuery,
+    selectedTag,
+    bookTitlesById,
+    bookProjectMap,
+    projectNamesById,
+  ]);
 
   // Partition song groups if a project is prioritized
   const { visiblePrioritizedGroups, visibleOtherGroups, hasTruncatedPicker } = useMemo(() => {
@@ -1009,14 +1036,6 @@ export function SetlistView() {
       return next;
     });
   };
-
-  const projectNamesById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of projectsSignal.value) {
-      map.set(p.id, p.name);
-    }
-    return map;
-  }, [projectsSignal.value]);
 
   const getChartSourceTitle = (chart: Chart): string => {
     if (chart.bookId) {
@@ -1080,8 +1099,17 @@ export function SetlistView() {
 
         for (const chart of groupCharts) {
           const sourceTitle = getChartSourceTitle(chart);
+          const bookProjIds = chart.bookId ? bookProjectMap.get(chart.bookId) : undefined;
+          const projectHit =
+            chart.projectIds.some((pid) => projectNamesById.get(pid)?.toLowerCase().includes(q)) ||
+            (bookProjIds
+              ? Array.from(bookProjIds).some((pid) =>
+                  projectNamesById.get(pid)?.toLowerCase().includes(q),
+                )
+              : false);
           const chartHit =
             songHit ||
+            projectHit ||
             sourceTitle.toLowerCase().includes(q) ||
             Boolean(chart.label?.toLowerCase().includes(q)) ||
             Boolean(chart.tags?.some((t) => t.toLowerCase().includes(q)));
@@ -2011,21 +2039,35 @@ export function SetlistView() {
                               />
                             </label>
                             {isChart &&
-                              chartObj?.bookId &&
-                              availableTranspositions.length >= 2 &&
+                              chartObj &&
                               (() => {
-                                const bookTranspositionSet = new Set<InstrumentTransposition>();
-                                for (const p of pdfFiles) {
-                                  if (p.bookId === chartObj.bookId && p.writtenFor) {
-                                    bookTranspositionSet.add(p.writtenFor);
+                                const transpositionSet = new Set<InstrumentTransposition>();
+                                if (chartObj.chordChart) {
+                                  for (const t of CANONICAL_TRANSPOSITION_ORDER) {
+                                    transpositionSet.add(t);
+                                  }
+                                } else if (chartObj.bookId) {
+                                  for (const p of pdfFiles) {
+                                    if (p.bookId === chartObj.bookId && p.writtenFor) {
+                                      transpositionSet.add(p.writtenFor);
+                                    }
+                                  }
+                                } else {
+                                  // Standalone chart: check sibling charts for this song
+                                  for (const sibling of charts) {
+                                    if (sibling.songId === chartObj.songId) {
+                                      const siblingPdf = sibling.pdfId
+                                        ? pdfFiles.find((p) => p.id === sibling.pdfId)
+                                        : undefined;
+                                      const horn = sibling.writtenFor ?? siblingPdf?.writtenFor;
+                                      if (horn) transpositionSet.add(horn);
+                                    }
                                   }
                                 }
-                                const hornOptions =
-                                  bookTranspositionSet.size > 0
-                                    ? CANONICAL_TRANSPOSITION_ORDER.filter((t) =>
-                                        bookTranspositionSet.has(t),
-                                      )
-                                    : availableTranspositions;
+                                if (transpositionSet.size < 2) return null;
+                                const hornOptions = CANONICAL_TRANSPOSITION_ORDER.filter((t) =>
+                                  transpositionSet.has(t),
+                                );
                                 return (
                                   <label className={styles.detailsField}>
                                     <span className={styles.detailsLabel}>Horn</span>
