@@ -23,6 +23,30 @@ export interface ParsedIrealMeasure {
   systemBreakBefore?: boolean; // 'Y' vertical spacer / explicit system break
 }
 
+export interface IrealCellText {
+  text: string;
+  position: 'above' | 'below';
+}
+
+export interface IrealGridCell {
+  openBarline?: '|' | '[' | '{';
+  closeBarline?: '|' | ']' | '}' | 'Z';
+  section?: string; // 'A', 'B', 'C', 'D', 'V', 'i' (render 'i' as 'in')
+  timeSignature?: string; // '4/4', '3/4', '5/4', '6/4', '6/8', etc.
+  ending?: string; // '1', '2', '3' (N1, N2, N3)
+  segno?: boolean; // 'S'
+  coda?: boolean; // 'Q'
+  fermata?: boolean; // 'f' or 'U'
+  chord?: ParsedIrealChord; // main chord in this 1/16th cell (or undefined if blank space cell)
+  alternateChord?: ParsedIrealChord; // floating chord ABOVE this cell (from `(Bb-7)`)
+  texts: IrealCellText[]; // `<*NN...>` (NN >= 50 -> 'above', else 'below') or plain `<...>` -> 'below'
+}
+
+export interface IrealGridRow {
+  cells: IrealGridCell[]; // up to 16 cells
+  verticalGapBefore?: boolean; // true when 'Y' appeared before/at start of this row
+}
+
 export interface ParsedIrealSong {
   title: string;
   composer: string;
@@ -611,4 +635,459 @@ export function parseIrealProgression(rawProgression: string): ParsedIrealMeasur
 
   // Strip empty spacer measures that have no chords, no barlines, no texts, and no symbols
   return measures.filter((m) => hasMeasureAnything(m));
+}
+
+/**
+ * Formats an iReal Pro composer string from "Last First" to natural "First Last" order.
+ * Leaves multi-composer strings, band names, or strings with punctuation/digits untouched.
+ */
+export function formatIrealComposer(rawComposer: string): string {
+  const trimmed = rawComposer.trim();
+  if (!trimmed) return '';
+
+  if (/[,()&/\d]/.test(trimmed) || /^the\s+/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const words = trimmed.split(/\s+/);
+  if (words.length === 2) {
+    return `${words[1]} ${words[0]}`;
+  }
+
+  return trimmed;
+}
+
+interface PendingGridCellMeta {
+  openBarline?: '|' | '[' | '{';
+  section?: string;
+  timeSignature?: string;
+  ending?: string;
+  segno?: boolean;
+  coda?: boolean;
+  fermata?: boolean;
+  alternateChord?: ParsedIrealChord;
+  texts: IrealCellText[];
+}
+
+function createEmptyPendingMeta(): PendingGridCellMeta {
+  return { texts: [] };
+}
+
+function isGridCellNonEmpty(cell: IrealGridCell): boolean {
+  return Boolean(
+    cell.chord ||
+      cell.alternateChord ||
+      cell.openBarline ||
+      cell.closeBarline ||
+      cell.section ||
+      cell.timeSignature ||
+      cell.ending ||
+      cell.segno ||
+      cell.coda ||
+      cell.fermata ||
+      cell.texts.length > 0,
+  );
+}
+
+function isGridRowNonEmpty(row: IrealGridRow): boolean {
+  return row.cells.some(isGridCellNonEmpty);
+}
+
+function hasPendingBarOrHeader(pending: PendingGridCellMeta): boolean {
+  return Boolean(pending.openBarline || pending.section || pending.timeSignature || pending.ending);
+}
+
+function hasAnyPendingMeta(pending: PendingGridCellMeta): boolean {
+  return Boolean(
+    hasPendingBarOrHeader(pending) ||
+      pending.segno ||
+      pending.coda ||
+      pending.fermata ||
+      pending.alternateChord ||
+      pending.texts.length > 0,
+  );
+}
+
+function parseStaffTextToken(rawInner: string): IrealCellText | null {
+  const posMatch = rawInner.match(/^\*(\d{2})/);
+  let position: 'above' | 'below' = 'below';
+  let text = rawInner;
+
+  if (posMatch) {
+    const posNum = Number.parseInt(posMatch[1], 10);
+    position = posNum >= 50 ? 'above' : 'below';
+    text = rawInner.slice(3).trim();
+  } else {
+    text = rawInner.replace(/^\*\d*/, '').trim();
+  }
+
+  if (!text) return null;
+  return { text, position };
+}
+
+/**
+ * Parses an unscrambled iReal Pro progression string into an authentic 16-column cell grid.
+ * Each row holds up to 16 cells; spaces and chord/repeat tokens consume 1 cell, while barlines,
+ * commas, section markers, time signatures, endings, symbols, alternate chords, and staff text
+ * attach as metadata without consuming cells.
+ */
+export function parseIrealGrid(rawProgression: string): IrealGridRow[] {
+  if (!rawProgression) return [];
+
+  const rows: IrealGridRow[] = [];
+  let currentRow: IrealGridRow = { cells: [] };
+  let pending: PendingGridCellMeta = createEmptyPendingMeta();
+  let smallMode = false;
+  let pendingVerticalGap = false;
+  let lastTokenWasChord = false;
+
+  const ensureRowForNewCell = () => {
+    if (currentRow.cells.length >= 16) {
+      rows.push(currentRow);
+      currentRow = {
+        cells: [],
+        ...(pendingVerticalGap ? { verticalGapBefore: true } : {}),
+      };
+      pendingVerticalGap = false;
+    } else if (pendingVerticalGap) {
+      currentRow.verticalGapBefore = true;
+      pendingVerticalGap = false;
+    }
+  };
+
+  const pushCell = (chord?: ParsedIrealChord, extraAlt?: ParsedIrealChord) => {
+    ensureRowForNewCell();
+
+    const cell: IrealGridCell = {
+      ...(pending.openBarline ? { openBarline: pending.openBarline } : {}),
+      ...(pending.section ? { section: pending.section } : {}),
+      ...(pending.timeSignature ? { timeSignature: pending.timeSignature } : {}),
+      ...(pending.ending ? { ending: pending.ending } : {}),
+      ...(pending.segno ? { segno: true } : {}),
+      ...(pending.coda ? { coda: true } : {}),
+      ...(pending.fermata ? { fermata: true } : {}),
+      ...(chord ? { chord } : {}),
+      ...(extraAlt
+        ? { alternateChord: extraAlt }
+        : pending.alternateChord
+          ? { alternateChord: pending.alternateChord }
+          : {}),
+      texts: pending.texts.length > 0 ? [...pending.texts] : [],
+    };
+
+    currentRow.cells.push(cell);
+    pending = createEmptyPendingMeta();
+  };
+
+  const getMostRecentCell = (): IrealGridCell | undefined => {
+    if (currentRow.cells.length > 0) {
+      return currentRow.cells[currentRow.cells.length - 1];
+    }
+    if (rows.length > 0) {
+      const prevRow = rows[rows.length - 1];
+      if (prevRow.cells.length > 0) {
+        return prevRow.cells[prevRow.cells.length - 1];
+      }
+    }
+    return undefined;
+  };
+
+  let i = 0;
+  const len = rawProgression.length;
+
+  while (i < len) {
+    const ch = rawProgression[i];
+
+    // Comma separates adjacent tokens without consuming a cell
+    if (ch === ',' || ch === '\r' || ch === '\n' || ch === '\t') {
+      i++;
+      continue;
+    }
+
+    // Space consumes 1 cell (flushing any pending metadata)
+    if (ch === ' ') {
+      pushCell(undefined);
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    // Vertical gap ('Y')
+    if (ch === 'Y') {
+      while (i < len && rawProgression[i] === 'Y') {
+        i++;
+      }
+      if (isGridRowNonEmpty(currentRow)) {
+        rows.push(currentRow);
+        currentRow = { cells: [], verticalGapBefore: true };
+        pendingVerticalGap = false;
+      } else {
+        // Empty row or leading blank spacer cells (e.g. `    Y[QE^7...`)
+        currentRow.verticalGapBefore = true;
+      }
+      lastTokenWasChord = false;
+      continue;
+    }
+
+    // Staff text `<...>`
+    if (ch === '<') {
+      const closeIdx = rawProgression.indexOf('>', i + 1);
+      if (closeIdx !== -1) {
+        const parsedText = parseStaffTextToken(rawProgression.slice(i + 1, closeIdx));
+        if (parsedText) {
+          const nextCh = rawProgression[closeIdx + 1];
+          const isBeforeClosingBar =
+            nextCh === undefined || nextCh === '}' || nextCh === ']' || nextCh === 'Z';
+
+          if (
+            (lastTokenWasChord || isBeforeClosingBar) &&
+            !hasPendingBarOrHeader(pending) &&
+            currentRow.cells.length > 0
+          ) {
+            currentRow.cells[currentRow.cells.length - 1].texts.push(parsedText);
+          } else {
+            pending.texts.push(parsedText);
+          }
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    // Alternate chord in parentheses `(...)`
+    if (ch === '(') {
+      const closeIdx = rawProgression.indexOf(')', i + 1);
+      if (closeIdx !== -1) {
+        const inner = rawProgression.slice(i + 1, closeIdx).trim();
+        const altChord = parseIrealChord(inner, true);
+        if (altChord) {
+          const prevCell =
+            !hasPendingBarOrHeader(pending) && currentRow.cells.length > 0
+              ? currentRow.cells[currentRow.cells.length - 1]
+              : undefined;
+
+          if (prevCell && !prevCell.alternateChord) {
+            // Attach to previous cell (whether chord cell like `Co7(Ch7)` or space cell like `Eb^7  (F-7)`)
+            prevCell.alternateChord = altChord;
+          } else if (prevCell?.alternateChord) {
+            // Multiple adjacent alternates: advance to a new cell so walkups space out cleanly
+            pushCell(undefined, altChord);
+          } else {
+            pending.alternateChord = altChord;
+          }
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    // Section marker `*A`, `*B`, `*C`, `*D`, `*V`, `*i`
+    if (ch === '*' && i + 1 < len && /[A-Za-z]/.test(rawProgression[i + 1])) {
+      pending.section = rawProgression[i + 1];
+      lastTokenWasChord = false;
+      i += 2;
+      continue;
+    }
+
+    // Time signature `T44`, `T34`, `T54`, `T64`, `T12`, etc.
+    if (ch === 'T' && i + 2 < len && /\d\d/.test(rawProgression.slice(i + 1, i + 3))) {
+      const code = rawProgression.slice(i, i + 3);
+      pending.timeSignature =
+        TIME_SIGNATURE_MAP[code] ?? `${rawProgression[i + 1]}/${rawProgression[i + 2]}`;
+      lastTokenWasChord = false;
+      i += 3;
+      continue;
+    }
+
+    // Ending `N1`, `N2`, `N3` (consume `N0` without rendering an ending label)
+    if (ch === 'N' && i + 1 < len && /[0-3]/.test(rawProgression[i + 1])) {
+      if (rawProgression[i + 1] !== '0') {
+        pending.ending = rawProgression[i + 1];
+      }
+      lastTokenWasChord = false;
+      i += 2;
+      continue;
+    }
+
+    // Opening barlines `{` and `[`
+    if (ch === '{' || ch === '[') {
+      pending.openBarline = ch;
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    // Single barline `|`
+    if (ch === '|') {
+      const nextCh = rawProgression[i + 1];
+      const isAtRowEnd = currentRow.cells.length === 16 && !currentRow.cells[15].closeBarline;
+      const isTrailingBeforeBreakOrEnd =
+        currentRow.cells.length > 0 &&
+        !currentRow.cells[currentRow.cells.length - 1].closeBarline &&
+        (nextCh === undefined || nextCh === 'Y');
+
+      if (isAtRowEnd) {
+        currentRow.cells[15].closeBarline = '|';
+      } else if (isTrailingBeforeBreakOrEnd) {
+        currentRow.cells[currentRow.cells.length - 1].closeBarline = '|';
+      } else {
+        pending.openBarline = '|';
+      }
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    // Closing barlines `}`, `]`, `Z`
+    if (ch === '}' || ch === ']' || ch === 'Z') {
+      const targetCell = getMostRecentCell();
+      if (targetCell) {
+        targetCell.closeBarline = ch;
+      }
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    // Navigation & symbol tokens
+    if (ch === 'S') {
+      pending.segno = true;
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    if (ch === 'Q') {
+      const nextCh = rawProgression[i + 1];
+      const isAtBarEnd = nextCh === '|' || nextCh === '}' || nextCh === ']' || nextCh === 'Z';
+      if (
+        (lastTokenWasChord || isAtBarEnd) &&
+        !hasPendingBarOrHeader(pending) &&
+        currentRow.cells.length > 0
+      ) {
+        currentRow.cells[currentRow.cells.length - 1].coda = true;
+      } else {
+        pending.coda = true;
+      }
+      lastTokenWasChord = false;
+      i++;
+      continue;
+    }
+
+    if (ch === 'f' || ch === 'U') {
+      const nextCh = rawProgression[i + 1];
+      const isAtBarEnd =
+        nextCh === undefined ||
+        nextCh === '|' ||
+        nextCh === '}' ||
+        nextCh === ']' ||
+        nextCh === 'Z';
+      if (
+        (lastTokenWasChord || isAtBarEnd) &&
+        !hasPendingBarOrHeader(pending) &&
+        currentRow.cells.length > 0
+      ) {
+        currentRow.cells[currentRow.cells.length - 1].fermata = true;
+      } else {
+        pending.fermata = true;
+      }
+      i++;
+      continue;
+    }
+
+    // Chord sizing toggles
+    if (ch === 's') {
+      smallMode = true;
+      i++;
+      continue;
+    }
+    if (ch === 'l') {
+      smallMode = false;
+      i++;
+      continue;
+    }
+
+    // Special chord tokens: n, p, x, r (consume 1 cell)
+    if (ch === 'n' || ch === 'p' || ch === 'x' || ch === 'r') {
+      const parsed = parseIrealChord(ch, smallMode);
+      if (parsed) {
+        pushCell(parsed);
+        lastTokenWasChord = true;
+      }
+      i++;
+      continue;
+    }
+
+    // Invisible root `W` or `W/<bass>` (consumes 1 cell)
+    if (ch === 'W') {
+      const slashMatch = rawProgression.slice(i).match(/^W\/([A-G][#b]?)/);
+      if (slashMatch) {
+        const parsed = parseIrealChord(slashMatch[0], smallMode);
+        if (parsed) {
+          pushCell(parsed);
+          lastTokenWasChord = true;
+        }
+        i += slashMatch[0].length;
+      } else {
+        const parsed = parseIrealChord('W', smallMode);
+        if (parsed) {
+          pushCell(parsed);
+          lastTokenWasChord = true;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Standard chord starting with A-G (consumes 1 cell)
+    if (ch >= 'A' && ch <= 'G') {
+      const remaining = rawProgression.slice(i);
+      const chordMatch = remaining.match(PREFIX_CHORD_REGEX);
+      if (chordMatch) {
+        const parsed = parseIrealChord(chordMatch[0], smallMode);
+        if (parsed) {
+          pushCell(parsed);
+          lastTokenWasChord = true;
+        }
+        i += chordMatch[0].length;
+        continue;
+      }
+    }
+
+    // Unknown/ignored character
+    i++;
+  }
+
+  // Flush any leftover pending metadata onto the most recent cell if no trailing space/chord followed
+  if (hasAnyPendingMeta(pending)) {
+    const lastCell = getMostRecentCell();
+    if (lastCell && !hasPendingBarOrHeader(pending)) {
+      if (pending.segno) lastCell.segno = true;
+      if (pending.coda) lastCell.coda = true;
+      if (pending.fermata) lastCell.fermata = true;
+      if (pending.alternateChord && !lastCell.alternateChord) {
+        lastCell.alternateChord = pending.alternateChord;
+      }
+      if (pending.texts.length > 0) {
+        lastCell.texts.push(...pending.texts);
+      }
+    } else {
+      pushCell(undefined);
+    }
+  }
+
+  if (currentRow.cells.length > 0) {
+    rows.push(currentRow);
+  }
+
+  // Trim trailing completely-empty rows
+  while (rows.length > 0 && !isGridRowNonEmpty(rows[rows.length - 1])) {
+    rows.pop();
+  }
+
+  return rows;
 }

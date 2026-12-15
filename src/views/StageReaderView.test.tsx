@@ -2017,10 +2017,12 @@ describe('StageReaderView - iReal Pro Chord Chart & Live 12-Key Transposition', 
     ebBtn.click();
 
     await vi.waitFor(() => {
-      const measures = container.querySelectorAll('[data-testid="chord-chart-measure"]');
-      expect(measures[0]?.textContent).toContain('E♭Δ7');
-      expect(measures[1]?.textContent).toContain('Fm7');
-      expect(measures[1]?.textContent).toContain('B♭7');
+      const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
+      expect(cells.length).toBeGreaterThan(0);
+      const canvasText = container.querySelector('[data-testid="chord-chart-canvas"]')?.textContent;
+      expect(canvasText).toContain('E♭Δ7');
+      expect(canvasText).toContain('Fm7');
+      expect(canvasText).toContain('B♭7');
     });
 
     expect(container.querySelector('[data-testid="chord-chart-key-badge"]')?.textContent).toContain(

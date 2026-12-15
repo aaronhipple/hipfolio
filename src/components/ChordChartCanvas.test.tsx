@@ -6,9 +6,10 @@ import { ChordChartCanvas, formatChordChartKeyLabels } from './ChordChartCanvas'
 describe('ChordChartCanvas', () => {
   let container: HTMLDivElement;
 
+  // Authentic 16-cell-per-row progression (2 rows of 16 cells)
   const sampleChordChart: ChordChart = {
     sourceFormat: 'ireal',
-    rawProgression: '{*AT44C^7 |D-7 G7 |C^7 A-7 |D-7 G7 }[*BF^7 |F-7 Bb7 |C^7 |G7 Z',
+    rawProgression: '{*AT44C^7   |D-7 G7 |C^7 A-7 |D-7 G7 }[*BF^7   |F-7 Bb7 |C^7   |G7   Z',
     style: 'Medium Swing',
     tempo: 132,
   };
@@ -26,11 +27,11 @@ describe('ChordChartCanvas', () => {
     container.remove();
   });
 
-  it('renders title, composer, style, tempo, note, and all parsed measures', () => {
+  it('renders title, flipped composer, style, tempo, note, and 16-column grid rows/cells', () => {
     render(
       <ChordChartCanvas
         title="All The Things You Are"
-        composer="Jerome Kern"
+        composer="Kern Jerome"
         chordChart={sampleChordChart}
         originalKey={concertC}
         activeInstrument="C"
@@ -46,11 +47,14 @@ describe('ChordChartCanvas', () => {
     expect(container.textContent).toContain('132 BPM');
     expect(container.textContent).toContain('Count off 4 bars on hi-hat');
 
-    const measures = container.querySelectorAll('[data-testid="chord-chart-measure"]');
-    expect(measures.length).toBe(8);
-    expect(measures[0]?.textContent).toContain('CΔ7');
-    expect(measures[1]?.textContent).toContain('Dm7');
-    expect(measures[1]?.textContent).toContain('G7');
+    const rows = container.querySelectorAll('[data-testid="chord-chart-row"]');
+    expect(rows.length).toBe(2);
+
+    const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
+    expect(cells.length).toBe(32);
+    expect(cells[0]?.textContent).toContain('CΔ7');
+    expect(cells[4]?.textContent).toContain('Dm7');
+    expect(cells[6]?.textContent).toContain('G7');
 
     const keyBadge = container.querySelector('[data-testid="chord-chart-key-badge"]');
     expect(keyBadge?.textContent).toBe('Key: C');
@@ -67,12 +71,12 @@ describe('ChordChartCanvas', () => {
       container,
     );
 
-    const measures = container.querySelectorAll('[data-testid="chord-chart-measure"]');
+    const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
     // Concert C^7 (+2 semitones for Bb horn) -> Written DΔ7
-    expect(measures[0]?.textContent).toContain('DΔ7');
+    expect(cells[0]?.textContent).toContain('DΔ7');
     // Concert D-7 G7 -> Written Em7 A7
-    expect(measures[1]?.textContent).toContain('Em7');
-    expect(measures[1]?.textContent).toContain('A7');
+    expect(cells[4]?.textContent).toContain('Em7');
+    expect(cells[6]?.textContent).toContain('A7');
 
     const keyBadge = container.querySelector('[data-testid="chord-chart-key-badge"]');
     expect(keyBadge?.textContent).toBe('Concert C · Written D (B♭)');
@@ -90,12 +94,47 @@ describe('ChordChartCanvas', () => {
       container,
     );
 
-    const measures = container.querySelectorAll('[data-testid="chord-chart-measure"]');
+    const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
     // Original C -> Concert Ab (+8) -> Written Bb (+2) = +10 semitones total: C^7 -> B♭Δ7
-    expect(measures[0]?.textContent).toContain('B♭Δ7');
+    expect(cells[0]?.textContent).toContain('B♭Δ7');
 
     const keyBadge = container.querySelector('[data-testid="chord-chart-key-badge"]');
     expect(keyBadge?.textContent).toBe('Transposed to A♭ (Concert) · Written B♭ (B♭)');
+  });
+
+  it('renders intro section as "in", alternate chords without parentheses, slash bass, and above/below text', () => {
+    const richChart: ChordChart = {
+      sourceFormat: 'ireal',
+      rawProgression: '[*iT44Co7(Ch7)   |Ab^7/Bb   |Eb-7 W/D <*75open>  |F#-7   <Fine>fZ',
+      style: 'Ballad',
+    };
+
+    render(
+      <ChordChartCanvas
+        title="Round Midnight"
+        composer="Monk Thelonious"
+        chordChart={richChart}
+        originalKey={concertC}
+        activeInstrument="C"
+      />,
+      container,
+    );
+
+    expect(container.textContent).toContain('Thelonious Monk');
+    expect(container.textContent).toContain('in');
+    // Alternate chord Ch7 -> Cø7 rendered above without parens
+    expect(container.textContent).toContain('C°7');
+    expect(container.textContent).toContain('Cø7');
+    expect(container.textContent).not.toContain('(Cø7)');
+    // Slash bass and W/D
+    expect(container.textContent).toContain('A♭Δ7');
+    expect(container.textContent).toContain('/B♭');
+    expect(container.textContent).toContain('/D');
+    // Untransposed sharp preserved
+    expect(container.textContent).toContain('F♯m7');
+    // Above and below texts
+    expect(container.textContent).toContain('open');
+    expect(container.textContent).toContain('Fine');
   });
 
   it('formats written key labels cleanly across major, minor, Bb, and Eb instruments', () => {

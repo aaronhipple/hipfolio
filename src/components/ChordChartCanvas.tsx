@@ -1,14 +1,16 @@
 import type { JSX } from 'preact';
 import { useMemo } from 'preact/hooks';
 import {
+  formatIrealComposer,
+  type IrealGridCell,
+  type IrealGridRow,
   type ParsedIrealChord,
-  type ParsedIrealMeasure,
-  parseIrealProgression,
+  parseIrealGrid,
 } from '../engine/irealParser';
 import {
   formatIrealQuality,
   shouldPreferFlatsForKey,
-  transposeIrealMeasures,
+  transposeIrealGrid,
   transposePitchName,
 } from '../engine/irealTransposer';
 import { concertToWrittenPitchClass } from '../engine/transposition';
@@ -68,37 +70,16 @@ export function formatChordChartKeyLabels(
   };
 }
 
-function groupMeasuresIntoSystems(measures: ParsedIrealMeasure[]): ParsedIrealMeasure[][] {
-  const systems: ParsedIrealMeasure[][] = [];
-  let currentRow: ParsedIrealMeasure[] = [];
-
-  for (const measure of measures) {
-    const shouldBreakBefore =
-      currentRow.length >= 4 ||
-      (currentRow.length > 0 && (Boolean(measure.systemBreakBefore) || Boolean(measure.section)));
-
-    if (shouldBreakBefore) {
-      systems.push(currentRow);
-      currentRow = [];
-    }
-    currentRow.push(measure);
-  }
-
-  if (currentRow.length > 0) {
-    systems.push(currentRow);
-  }
-
-  return systems;
+function formatSectionLabel(section: string): string {
+  return section === 'i' ? 'in' : section;
 }
 
-function renderOpenBarline(
-  barline: ParsedIrealMeasure['openBarline'],
-  isFirstInRow: boolean,
-): JSX.Element | null {
-  const effective = barline ?? (isFirstInRow ? '|' : '|');
-  if (effective === '{') {
+function renderOpenBarline(barline?: IrealGridCell['openBarline']): JSX.Element | null {
+  if (!barline) return null;
+
+  if (barline === '{') {
     return (
-      <span className={styles.barlineEdge} aria-hidden="true">
+      <span className={`${styles.barlineEdge} ${styles.barlineLeft}`} aria-hidden="true">
         <span className={styles.barRepeatStart}>
           <span className={styles.barThick} />
           <span className={styles.barThin} />
@@ -110,27 +91,26 @@ function renderOpenBarline(
       </span>
     );
   }
-  if (effective === '[') {
+  if (barline === '[') {
     return (
-      <span className={styles.barlineEdge} aria-hidden="true">
+      <span className={`${styles.barlineEdge} ${styles.barlineLeft}`} aria-hidden="true">
         <span className={styles.barDouble} />
       </span>
     );
   }
   return (
-    <span className={styles.barlineEdge} aria-hidden="true">
+    <span className={`${styles.barlineEdge} ${styles.barlineLeft}`} aria-hidden="true">
       <span className={styles.barSingle} />
     </span>
   );
 }
 
-function renderCloseBarline(
-  barline: ParsedIrealMeasure['closeBarline'],
-  isLastInRow: boolean,
-): JSX.Element | null {
+function renderCloseBarline(barline?: IrealGridCell['closeBarline']): JSX.Element | null {
+  if (!barline) return null;
+
   if (barline === '}') {
     return (
-      <span className={styles.barlineEdge} aria-hidden="true">
+      <span className={`${styles.barlineEdge} ${styles.barlineRight}`} aria-hidden="true">
         <span className={styles.barRepeatEnd}>
           <span className={styles.repeatDots}>
             <span className={styles.repeatDot} />
@@ -144,30 +124,26 @@ function renderCloseBarline(
   }
   if (barline === 'Z') {
     return (
-      <span className={styles.barlineEdge} aria-hidden="true">
+      <span className={`${styles.barlineEdge} ${styles.barlineRight}`} aria-hidden="true">
         <span className={styles.barFinal} />
       </span>
     );
   }
   if (barline === ']') {
     return (
-      <span className={styles.barlineEdge} aria-hidden="true">
+      <span className={`${styles.barlineEdge} ${styles.barlineRight}`} aria-hidden="true">
         <span className={styles.barDouble} />
       </span>
     );
   }
-  if (isLastInRow || barline === '|') {
-    if (!isLastInRow) return null;
-    return (
-      <span className={styles.barlineEdge} aria-hidden="true">
-        <span className={styles.barSingle} />
-      </span>
-    );
-  }
-  return null;
+  return (
+    <span className={`${styles.barlineEdge} ${styles.barlineRight}`} aria-hidden="true">
+      <span className={styles.barSingle} />
+    </span>
+  );
 }
 
-function renderChordInline(chord: ParsedIrealChord): JSX.Element {
+function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Element {
   switch (chord.kind) {
     case 'no-chord':
       return <span className={styles.noChord}>N.C.</span>;
@@ -179,18 +155,42 @@ function renderChordInline(chord: ParsedIrealChord): JSX.Element {
       return <span className={styles.repeatSymbol}>%%</span>;
     case 'chord': {
       const formattedQuality = formatIrealQuality(chord.quality);
+      // Invisible-root slash chord like `W/E`
+      if (!chord.root && chord.bass) {
+        return <span className={styles.invisibleRootBass}>/{chord.bass}</span>;
+      }
       return (
-        <>
-          {chord.root && <span className={styles.chordRoot}>{chord.root}</span>}
-          {formattedQuality && <sup className={styles.chordQuality}>{formattedQuality}</sup>}
-          {chord.bass && <span className={styles.chordBass}>/{chord.bass}</span>}
-          {chord.alternate && (
-            <span className={styles.chordAlt}>({renderChordInline(chord.alternate)})</span>
+        <span className={styles.chordStack}>
+          <span className={styles.chordMainLine}>
+            {chord.root && <span className={styles.chordRoot}>{chord.root}</span>}
+            {formattedQuality && <sup className={styles.chordQuality}>{formattedQuality}</sup>}
+          </span>
+          {chord.bass && (
+            <span className={isAlternate ? styles.chordAltBass : styles.chordBass}>
+              /{chord.bass}
+            </span>
           )}
-        </>
+        </span>
       );
     }
   }
+}
+
+function rowHasTopTrackContent(row: IrealGridRow): boolean {
+  return row.cells.some(
+    (cell) =>
+      Boolean(cell.section) ||
+      Boolean(cell.ending) ||
+      Boolean(cell.segno) ||
+      Boolean(cell.coda) ||
+      Boolean(cell.fermata) ||
+      Boolean(cell.alternateChord) ||
+      cell.texts.some((t) => t.position === 'above'),
+  );
+}
+
+function rowHasBottomTrackContent(row: IrealGridRow): boolean {
+  return row.cells.some((cell) => cell.texts.some((t) => t.position === 'below'));
 }
 
 export function ChordChartCanvas({
@@ -209,17 +209,20 @@ export function ChordChartCanvas({
   const totalSemitones = (((writtenPc - baseConcertPc) % 12) + 12) % 12;
   const preferFlats = shouldPreferFlatsForKey(writtenPc, effectiveConcertKey.quality);
 
-  const parsedMeasures = useMemo(
-    () => parseIrealProgression(chordChart.rawProgression),
+  const parsedRows = useMemo(
+    () => parseIrealGrid(chordChart.rawProgression),
     [chordChart.rawProgression],
   );
 
-  const transposedMeasures = useMemo(
-    () => transposeIrealMeasures(parsedMeasures, totalSemitones, preferFlats),
-    [parsedMeasures, totalSemitones, preferFlats],
+  const transposedRows = useMemo(
+    () => transposeIrealGrid(parsedRows, totalSemitones, preferFlats),
+    [parsedRows, totalSemitones, preferFlats],
   );
 
-  const systems = useMemo(() => groupMeasuresIntoSystems(transposedMeasures), [transposedMeasures]);
+  const formattedComposer = useMemo(
+    () => (composer ? formatIrealComposer(composer) : ''),
+    [composer],
+  );
 
   const { concertDisplay, writtenDisplay, instrumentLabel } = useMemo(
     () => formatChordChartKeyLabels(effectiveConcertKey, activeInstrument),
@@ -257,7 +260,7 @@ export function ChordChartCanvas({
         <header className={styles.header}>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{title}</h1>
-            {composer && <div className={styles.composer}>{composer}</div>}
+            {formattedComposer && <div className={styles.composer}>{formattedComposer}</div>}
           </div>
           <div className={styles.metaRow}>
             {chordChart.style && <span className={styles.styleBadge}>{chordChart.style}</span>}
@@ -269,88 +272,212 @@ export function ChordChartCanvas({
           {note && <div className={styles.stageNoteBanner}>{note}</div>}
         </header>
 
-        {systems.length === 0 ? (
+        {transposedRows.length === 0 ? (
           <div className={styles.emptyChartMessage}>No chord measures found in this chart.</div>
         ) : (
-          <div className={styles.systems}>
-            {systems.map((row, rowIdx) => (
-              <div key={`sys-${rowIdx}`} className={styles.systemRow}>
-                {row.map((measure, colIdx) => {
-                  const isFirstInRow = colIdx === 0;
-                  const isLastInRow = colIdx === row.length - 1;
-                  const timeSigParts = measure.timeSignature?.split('/');
-                  const chordCount = measure.chords.length;
-                  const densityClass =
-                    chordCount >= 4
-                      ? styles.veryDenseChords
-                      : chordCount === 3
-                        ? styles.denseChords
-                        : '';
+          <div className={styles.grid}>
+            {transposedRows.map((row, rowIdx) => {
+              const hasTopTrack = rowHasTopTrackContent(row);
+              const hasBottomTrack = rowHasBottomTrackContent(row);
+              const rowClass = `${styles.gridRow} ${
+                row.verticalGapBefore && rowIdx > 0 ? styles.rowGapBefore : ''
+              }`;
 
-                  return (
-                    <div
-                      key={`m-${rowIdx}-${colIdx}`}
-                      className={styles.measure}
-                      data-testid="chord-chart-measure"
-                    >
-                      <div className={styles.annotationStrip}>
-                        {measure.section && (
-                          <span className={styles.sectionBadge}>{measure.section}</span>
-                        )}
-                        {measure.ending && (
-                          <span className={styles.endingBracket}>{measure.ending}.</span>
-                        )}
-                        {measure.segno && (
-                          <span className={styles.musicSymbol} title="Segno">
-                            𝄋
-                          </span>
-                        )}
-                        {measure.coda && (
-                          <span className={styles.musicSymbol} title="Coda">
-                            𝄌
-                          </span>
-                        )}
-                        {measure.fermata && (
-                          <span className={styles.musicSymbol} title="Fermata">
-                            𝄐
-                          </span>
-                        )}
-                        {measure.fine && <span className={styles.fineBadge}>Fine</span>}
-                        {measure.texts.map((txt, tIdx) => (
-                          <span key={`t-${tIdx}`} className={styles.staffText} title={txt}>
-                            {txt}
-                          </span>
-                        ))}
-                      </div>
+              return (
+                <div key={`row-${rowIdx}`} className={rowClass} data-testid="chord-chart-row">
+                  {row.cells.map((cell, colIdx) => {
+                    const effectiveOpenBarline =
+                      cell.openBarline ??
+                      (colIdx === 0 &&
+                      (cell.chord || cell.section || cell.timeSignature || cell.ending)
+                        ? '|'
+                        : undefined);
 
-                      <div className={styles.measureBody}>
-                        {renderOpenBarline(measure.openBarline, isFirstInRow)}
+                    const timeSigParts = cell.timeSignature?.split('/');
+                    const aboveTexts = cell.texts.filter((t) => t.position === 'above');
+                    const belowTexts = cell.texts.filter((t) => t.position === 'below');
+                    const isRepeatSymbol =
+                      cell.chord?.kind === 'repeat-one' || cell.chord?.kind === 'repeat-two';
 
-                        {timeSigParts && timeSigParts.length === 2 && (
-                          <span className={styles.timeSig} aria-label={measure.timeSignature}>
-                            <span>{timeSigParts[0]}</span>
-                            <span>{timeSigParts[1]}</span>
-                          </span>
+                    return (
+                      <div
+                        key={`c-${rowIdx}-${colIdx}`}
+                        className={styles.cell}
+                        data-testid="chord-chart-cell"
+                      >
+                        {hasTopTrack && (
+                          <div className={styles.topTrack}>
+                            {cell.section && (
+                              <span className={styles.sectionBadge}>
+                                {formatSectionLabel(cell.section)}
+                              </span>
+                            )}
+                            {cell.ending && (
+                              <span className={styles.endingBracket}>{cell.ending}.</span>
+                            )}
+                            {cell.segno && (
+                              <span className={styles.musicSymbol} title="Segno" aria-label="Segno">
+                                <svg
+                                  width="13"
+                                  height="15"
+                                  viewBox="0 0 14 16"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M9.8 3.2C9.8 2.1 8.6 1.4 7.2 1.4C5.6 1.4 4.6 2.3 4.6 3.5C4.6 5.4 9.6 6.2 9.6 9.8C9.6 11.9 8.2 13.6 6.1 13.6C4.6 13.6 3.6 12.8 3.6 11.7"
+                                    stroke="currentColor"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                  />
+                                  <line
+                                    x1="2.2"
+                                    y1="13.8"
+                                    x2="11.8"
+                                    y2="1.6"
+                                    stroke="currentColor"
+                                    strokeWidth="1.3"
+                                    strokeLinecap="round"
+                                  />
+                                  <circle cx="3.2" cy="7.5" r="1.15" fill="currentColor" />
+                                  <circle cx="10.8" cy="7.5" r="1.15" fill="currentColor" />
+                                </svg>
+                              </span>
+                            )}
+                            {cell.coda && (
+                              <span className={styles.musicSymbol} title="Coda" aria-label="Coda">
+                                <svg
+                                  width="14"
+                                  height="16"
+                                  viewBox="0 0 16 18"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <ellipse
+                                    cx="8"
+                                    cy="9"
+                                    rx="4.6"
+                                    ry="5.6"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                  />
+                                  <line
+                                    x1="8"
+                                    y1="1"
+                                    x2="8"
+                                    y2="17"
+                                    stroke="currentColor"
+                                    strokeWidth="1.4"
+                                    strokeLinecap="round"
+                                  />
+                                  <line
+                                    x1="1.2"
+                                    y1="9"
+                                    x2="14.8"
+                                    y2="9"
+                                    stroke="currentColor"
+                                    strokeWidth="1.4"
+                                    strokeLinecap="round"
+                                  />
+                                </svg>
+                              </span>
+                            )}
+                            {cell.fermata && (
+                              <span
+                                className={styles.musicSymbol}
+                                title="Fermata"
+                                aria-label="Fermata"
+                              >
+                                <svg
+                                  width="16"
+                                  height="11"
+                                  viewBox="0 0 18 12"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M1.5 10C1.5 5 4.8 1.5 9 1.5C13.2 1.5 16.5 5 16.5 10"
+                                    stroke="currentColor"
+                                    strokeWidth="1.7"
+                                    strokeLinecap="round"
+                                  />
+                                  <circle cx="9" cy="8.4" r="1.5" fill="currentColor" />
+                                </svg>
+                              </span>
+                            )}
+                            {aboveTexts.map((txt, tIdx) => (
+                              <span
+                                key={`ta-${tIdx}`}
+                                className={styles.staffTextAbove}
+                                title={txt.text}
+                              >
+                                {txt.text}
+                              </span>
+                            ))}
+                            {cell.alternateChord && (
+                              <span className={styles.alternateChord}>
+                                {renderChordGlyph(cell.alternateChord, true)}
+                              </span>
+                            )}
+                          </div>
                         )}
 
-                        <div className={`${styles.chordsRow} ${densityClass}`}>
-                          {measure.chords.map((chord, cIdx) => (
-                            <span
-                              key={`c-${cIdx}`}
-                              className={`${styles.chordToken} ${chord.small ? styles.chordSmall : ''}`}
-                            >
-                              {renderChordInline(chord)}
+                        <div
+                          className={`${styles.chordTrack} ${
+                            effectiveOpenBarline === '{'
+                              ? styles.chordTrackOpenRepeat
+                              : effectiveOpenBarline === '['
+                                ? styles.chordTrackOpenDouble
+                                : ''
+                          }`}
+                        >
+                          {renderOpenBarline(effectiveOpenBarline)}
+
+                          {timeSigParts && timeSigParts.length === 2 && (
+                            <span className={styles.timeSig} aria-label={cell.timeSignature}>
+                              <span>{timeSigParts[0]}</span>
+                              <span>{timeSigParts[1]}</span>
                             </span>
-                          ))}
+                          )}
+
+                          <div
+                            className={`${styles.chordSlot} ${
+                              isRepeatSymbol ? styles.chordSlotCentered : ''
+                            }`}
+                          >
+                            {cell.chord && (
+                              <span
+                                className={`${styles.chordToken} ${
+                                  cell.chord.small ? styles.chordSmall : ''
+                                }`}
+                              >
+                                {renderChordGlyph(cell.chord)}
+                              </span>
+                            )}
+                          </div>
+
+                          {renderCloseBarline(cell.closeBarline)}
                         </div>
 
-                        {renderCloseBarline(measure.closeBarline, isLastInRow)}
+                        {hasBottomTrack && (
+                          <div className={styles.bottomTrack}>
+                            {belowTexts.map((txt, tIdx) => (
+                              <span
+                                key={`tb-${tIdx}`}
+                                className={styles.staffTextBelow}
+                                title={txt.text}
+                              >
+                                {txt.text}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

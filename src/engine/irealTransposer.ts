@@ -1,4 +1,4 @@
-import type { ParsedIrealChord, ParsedIrealMeasure } from './irealParser';
+import type { IrealGridRow, ParsedIrealChord, ParsedIrealMeasure } from './irealParser';
 import { parseMusicalKey, transposePitchClass } from './transposition';
 import type { MusicalKey, PitchClass } from './types';
 
@@ -81,13 +81,20 @@ export function formatIrealQuality(quality?: string): string {
 /**
  * Transposes a single pitch name (e.g. "C", "F#", "Bb", "B♭") by `semitones`
  * and formats the accidental using `♭` or `♯` according to `preferFlats`.
+ * When `semitones === 0` (mod 12), preserves the original sharp/flat spelling
+ * and only converts ASCII `#`/`b` to `♯`/`♭`.
  */
 export function transposePitchName(note: string, semitones: number, preferFlats: boolean): string {
   const normalized = note.trim().replace(/♯/g, '#').replace(/♭/g, 'b');
   const pc = NOTE_TO_PITCH_CLASS[normalized];
   if (pc === undefined) return note;
 
-  const nextPc = transposePitchClass(pc, semitones);
+  const normalizedSemitones = ((semitones % 12) + 12) % 12;
+  if (normalizedSemitones === 0) {
+    return normalized.replace(/#/g, '♯').replace(/b/g, '♭');
+  }
+
+  const nextPc = transposePitchClass(pc, normalizedSemitones);
   return preferFlats ? FLAT_NOTE_NAMES[nextPc] : SHARP_NOTE_NAMES[nextPc];
 }
 
@@ -122,6 +129,28 @@ export function transposeIrealMeasures(
     ...measure,
     texts: [...measure.texts],
     chords: measure.chords.map((chord) => transposeChord(chord, semitones, preferFlats)),
+  }));
+}
+
+/**
+ * Pure, non-mutating transposition of a parsed 16-column iReal Pro cell grid.
+ * Transposes every cell's `chord` and `alternateChord`.
+ */
+export function transposeIrealGrid(
+  rows: IrealGridRow[],
+  semitones: number,
+  preferFlats: boolean,
+): IrealGridRow[] {
+  return rows.map((row) => ({
+    ...row,
+    cells: row.cells.map((cell) => ({
+      ...cell,
+      texts: cell.texts.map((text) => ({ ...text })),
+      ...(cell.chord ? { chord: transposeChord(cell.chord, semitones, preferFlats) } : {}),
+      ...(cell.alternateChord
+        ? { alternateChord: transposeChord(cell.alternateChord, semitones, preferFlats) }
+        : {}),
+    })),
   }));
 }
 

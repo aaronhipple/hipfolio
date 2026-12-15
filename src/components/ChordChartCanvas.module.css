@@ -7,10 +7,10 @@
   -webkit-overflow-scrolling: touch;
   background: var(--bg-app);
   color: var(--text-primary);
-  padding: calc(env(safe-area-inset-top, 0px) + clamp(16px, 3vh, 32px))
-    calc(env(safe-area-inset-right, 0px) + clamp(10px, 3vw, 28px))
+  padding: calc(env(safe-area-inset-top, 0px) + clamp(14px, 2.6vh, 28px))
+    calc(env(safe-area-inset-right, 0px) + clamp(8px, 2.5vw, 24px))
     calc(env(safe-area-inset-bottom, 0px) + clamp(24px, 4vh, 48px))
-    calc(env(safe-area-inset-left, 0px) + clamp(10px, 3vw, 28px));
+    calc(env(safe-area-inset-left, 0px) + clamp(8px, 2.5vw, 24px));
   box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
@@ -110,108 +110,147 @@
   line-height: 1.4;
 }
 
-/* Systems Grid — 4 bars per phrase at all widths */
-.systems {
+/* 16-Column Authentic iReal Pro Cell Grid */
+.grid {
   display: flex;
   flex-direction: column;
-  gap: clamp(8px, 1.4vh, 14px);
+  gap: clamp(6px, 1.1vh, 12px);
 }
 
-.systemRow {
+.gridRow {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(16, minmax(0, 1fr));
   align-items: stretch;
   width: 100%;
+  padding: 2px 0;
 }
 
-/* Individual Measure */
-.measure {
+.rowGapBefore {
+  margin-top: clamp(14px, 2.4vh, 24px);
+}
+
+/* Individual 1/16th Cell */
+.cell {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: clamp(54px, 7.6vh, 78px);
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  overflow: visible;
 }
 
-/* Top Annotation Strip (section, volta, segno, coda, fermata, texts) */
-.annotationStrip {
+/* Top Track: Section badge, Volta ending, Segno/Coda/Fermata, Above text, Alternate chord */
+.topTrack {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-height: 20px;
-  padding: 3px 5px 0 6px;
-  font-size: clamp(0.625rem, 1.3vw, 0.75rem);
-  line-height: 1.1;
+  align-items: flex-end;
+  gap: 3px;
+  min-height: clamp(18px, 2.6vh, 26px);
+  padding: 0 2px 2px 3px;
+  overflow: visible;
+  z-index: 2;
+  font-size: clamp(0.875rem, 2.4vw, 1.5rem);
 }
 
 .sectionBadge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
+  flex-shrink: 0;
+  min-width: clamp(16px, 2.4vw, 22px);
+  height: clamp(16px, 2.4vw, 22px);
   padding: 0 4px;
   border-radius: var(--radius-xs);
   background: var(--text-primary);
   color: var(--bg-app);
   font-weight: 800;
-  font-size: clamp(0.6875rem, 1.4vw, 0.8125rem);
+  font-size: clamp(0.625rem, 1.35vw, 0.8125rem);
+  line-height: 1;
   letter-spacing: 0.01em;
 }
 
 .endingBracket {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px 1px 4px;
+  flex-shrink: 0;
+  min-width: 240%;
+  padding: 1px 6px 0 4px;
   border-top: 2px solid var(--accent-primary);
   border-left: 2px solid var(--accent-primary);
   color: var(--accent-primary);
   font-weight: var(--font-weight-bold);
-  font-size: clamp(0.625rem, 1.3vw, 0.75rem);
+  font-size: clamp(0.625rem, 1.3vw, 0.78rem);
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .musicSymbol {
-  color: var(--color-warning);
-  font-weight: var(--font-weight-bold);
-  font-size: clamp(0.75rem, 1.5vw, 0.9375rem);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-primary);
   line-height: 1;
 }
 
-.fineBadge {
-  color: var(--color-warning);
-  font-weight: var(--font-weight-bold);
-  font-style: italic;
-}
-
-.staffText {
+.staffTextAbove {
   color: var(--text-secondary);
   font-style: italic;
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
+  font-size: clamp(0.625rem, 1.3vw, 0.8125rem);
+  line-height: 1.1;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
+  overflow: visible;
+  z-index: 2;
 }
 
-/* Measure Body (Barlines + Time Sig + Chords) */
-.measureBody {
+.alternateChord {
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 0.62em;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: visible;
+  z-index: 2;
+}
+
+/* Middle Chord Track (Barlines + Time Sig + Chord) */
+.chordTrack {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
-  min-width: 0;
-  padding: 4px 0 8px 0;
+  min-height: clamp(32px, 4.8vh, 48px);
+  padding: 3px 0;
+  overflow: visible;
 }
 
-/* Barlines */
+.chordTrackOpenRepeat {
+  padding-left: 13px;
+}
+
+.chordTrackOpenDouble {
+  padding-left: 7px;
+}
+
+/* Flush Barlines */
 .barlineEdge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
-  align-self: stretch;
-  flex-shrink: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.barlineLeft {
+  left: 0;
+}
+
+.barlineRight {
+  right: 0;
 }
 
 .barSingle {
@@ -222,7 +261,7 @@
 
 .barDouble {
   display: flex;
-  gap: 2.5px;
+  gap: 2px;
   height: 100%;
 }
 
@@ -236,7 +275,7 @@
 
 .barFinal {
   display: flex;
-  gap: 2.5px;
+  gap: 2px;
   height: 100%;
 }
 
@@ -249,7 +288,7 @@
 
 .barFinal::after {
   content: "";
-  width: 4px;
+  width: 3.5px;
   height: 100%;
   background: var(--text-primary);
 }
@@ -257,19 +296,19 @@
 .barRepeatStart {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1.5px;
   height: 100%;
 }
 
 .barRepeatEnd {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1.5px;
   height: 100%;
 }
 
 .barThick {
-  width: 3.5px;
+  width: 3px;
   height: 100%;
   background: var(--text-primary);
 }
@@ -284,13 +323,13 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
-  padding: 0 2px;
+  gap: 4px;
+  padding: 0 1.5px;
 }
 
 .repeatDot {
-  width: 4px;
-  height: 4px;
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 50%;
   background: var(--text-primary);
 }
@@ -302,49 +341,58 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 0 clamp(2px, 0.7vw, 6px) 0 clamp(3px, 0.8vw, 7px);
-  font-size: clamp(0.6875rem, 1.5vw, 0.9375rem);
+  padding: 0 clamp(2px, 0.5vw, 5px) 0 clamp(4px, 0.7vw, 8px);
+  font-size: clamp(0.625rem, 1.35vw, 0.875rem);
   font-weight: 800;
   line-height: 0.92;
   color: var(--text-secondary);
+  z-index: 1;
 }
 
-/* Chords Row */
-.chordsRow {
+/* Main Chord Slot */
+.chordSlot {
   flex: 1;
   display: flex;
-  align-items: baseline;
-  justify-content: space-evenly;
-  flex-wrap: nowrap;
-  gap: clamp(2px, 0.7vw, 8px);
-  padding: 0 clamp(3px, 0.9vw, 10px);
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: clamp(4px, 0.7vw, 8px);
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
+  z-index: 1;
+}
+
+.chordSlotCentered {
+  justify-content: center;
+  padding-left: 0;
 }
 
 .chordToken {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   white-space: nowrap;
-  min-width: 0;
-  font-size: clamp(0.875rem, 2.5vw, 1.55rem);
+  font-size: clamp(0.875rem, 2.4vw, 1.5rem);
   font-weight: var(--font-weight-bold);
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
   color: var(--text-primary);
-}
-
-.denseChords .chordToken {
-  font-size: clamp(0.72rem, 1.9vw, 1.25rem);
-}
-
-.veryDenseChords .chordToken {
-  font-size: clamp(0.625rem, 1.55vw, 1.05rem);
 }
 
 .chordSmall {
   font-size: 0.78em;
-  opacity: 0.9;
+  opacity: 0.92;
+}
+
+.chordStack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.02;
+}
+
+.chordMainLine {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
 }
 
 .chordRoot {
@@ -352,7 +400,7 @@
 }
 
 .chordQuality {
-  font-size: 0.64em;
+  font-size: 0.62em;
   font-weight: var(--font-weight-semibold);
   vertical-align: super;
   line-height: 0;
@@ -361,21 +409,32 @@
 }
 
 .chordBass {
-  font-size: 0.76em;
+  display: block;
+  font-size: 0.68em;
   font-weight: var(--font-weight-semibold);
   color: var(--text-secondary);
+  line-height: 1;
+  margin-top: 1px;
+}
+
+.chordAltBass {
+  display: inline;
+  font-size: 0.85em;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  line-height: 1;
   margin-left: 1px;
 }
 
-.chordAlt {
-  font-size: 0.65em;
-  font-weight: var(--font-weight-medium);
+.invisibleRootBass {
+  font-size: 0.82em;
+  font-weight: var(--font-weight-bold);
   color: var(--text-secondary);
-  margin-left: 3px;
+  line-height: 1;
 }
 
 .noChord {
-  font-size: 0.78em;
+  font-size: 0.76em;
   font-weight: var(--font-weight-semibold);
   color: var(--text-secondary);
   letter-spacing: 0.02em;
@@ -391,6 +450,29 @@
   font-size: 0.95em;
   font-weight: var(--font-weight-bold);
   color: var(--text-secondary);
+}
+
+/* Bottom Track: Below-staff text annotations */
+.bottomTrack {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: clamp(14px, 2vh, 20px);
+  padding: 1px 2px 0 4px;
+  overflow: visible;
+  z-index: 2;
+}
+
+.staffTextBelow {
+  color: var(--text-secondary);
+  font-style: italic;
+  font-weight: var(--font-weight-medium);
+  font-size: clamp(0.625rem, 1.3vw, 0.8125rem);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: visible;
+  z-index: 2;
 }
 
 .emptyChartMessage {

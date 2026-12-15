@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatIrealComposer,
   parseIrealChord,
+  parseIrealGrid,
   parseIrealInput,
   parseIrealProgression,
   unscrambleIrealProgression,
@@ -258,6 +260,160 @@ describe('irealParser', () => {
       const measures = parseIrealProgression(prog);
       expect(measures).toHaveLength(1);
       expect(measures[0].chords[0]).toMatchObject({ root: 'C', quality: '^7' });
+    });
+  });
+
+  describe('formatIrealComposer', () => {
+    it('flips clean two-word Last First names into First Last', () => {
+      expect(formatIrealComposer('Arlen Harold')).toBe('Harold Arlen');
+      expect(formatIrealComposer('Monk Thelonious')).toBe('Thelonious Monk');
+      expect(formatIrealComposer('Hancock Herbie')).toBe('Herbie Hancock');
+      expect(formatIrealComposer('Corea Chick')).toBe('Chick Corea');
+      expect(formatIrealComposer('Kosma Joseph')).toBe('Joseph Kosma');
+    });
+
+    it('leaves names with punctuation, digits, articles, or >2 words untouched', () => {
+      expect(formatIrealComposer('The Jackson 5 (Mizell-Gordy)')).toBe(
+        'The Jackson 5 (Mizell-Gordy)',
+      );
+      expect(formatIrealComposer('Rodgers & Hart')).toBe('Rodgers & Hart');
+      expect(formatIrealComposer('Lennon/McCartney')).toBe('Lennon/McCartney');
+      expect(formatIrealComposer('Jobim, Antonio Carlos')).toBe('Jobim, Antonio Carlos');
+      expect(formatIrealComposer('The Beatles')).toBe('The Beatles');
+      expect(formatIrealComposer('')).toBe('');
+    });
+  });
+
+  describe('parseIrealGrid', () => {
+    it('aligns Blues In The Night with N2 at col 8 directly under N1 and verticalGapBefore on Coda', () => {
+      // 16 cells per row:
+      // Row 0: {*AT44Bb7   |Eb7   |Bb7   |Bb7   |
+      // Row 1: Eb7   |Eb7   |Bb7   |Bb7   |
+      // Row 2: F7   |Eb7   |N1Bb7   |F7   }
+      // Row 3:         |N2Bb7   |Bb7   |
+      // Row 4 (Coda after Y): [QBb7   |Eb7   |Bb7   Z
+      const bluesInTheNight = [
+        '{*AT44Bb7   |Eb7   |Bb7   |Bb7   |',
+        'Eb7   |Eb7   |Bb7   |Bb7   |',
+        'F7   |Eb7   |N1Bb7   |F7   }',
+        '        |N2Bb7   |Bb7   |',
+        'Y[QBb7   |Eb7   |Bb7   Z',
+      ].join('');
+
+      const rows = parseIrealGrid(bluesInTheNight);
+      expect(rows).toHaveLength(5);
+
+      // Row 0 has 16 cells, openBarline '{', section 'A', timeSignature '4/4' at col 0, closeBarline '|' at col 15
+      expect(rows[0].cells).toHaveLength(16);
+      expect(rows[0].cells[0]).toMatchObject({
+        openBarline: '{',
+        section: 'A',
+        timeSignature: '4/4',
+        chord: { root: 'Bb', quality: '7' },
+      });
+      expect(rows[0].cells[15].closeBarline).toBe('|');
+
+      // Row 2: N1 starts at column 8, repeat end '}' at col 15
+      expect(rows[2].cells).toHaveLength(16);
+      expect(rows[2].cells[8]).toMatchObject({
+        openBarline: '|',
+        ending: '1',
+        chord: { root: 'Bb', quality: '7' },
+      });
+      expect(rows[2].cells[15].closeBarline).toBe('}');
+
+      // Row 3: 8 leading blank cells, N2 starts at column 8 directly under N1
+      expect(rows[3].cells).toHaveLength(16);
+      for (let c = 0; c < 8; c++) {
+        expect(rows[3].cells[c].chord).toBeUndefined();
+      }
+      expect(rows[3].cells[8]).toMatchObject({
+        openBarline: '|',
+        ending: '2',
+        chord: { root: 'Bb', quality: '7' },
+      });
+
+      // Row 4: Coda row has verticalGapBefore: true
+      expect(rows[4].verticalGapBefore).toBe(true);
+      expect(rows[4].cells[0]).toMatchObject({
+        openBarline: '[',
+        coda: true,
+        chord: { root: 'Bb', quality: '7' },
+      });
+      expect(rows[4].cells[rows[4].cells.length - 1].closeBarline).toBe('Z');
+    });
+
+    it('parses Tell Me A Bedtime Story with 8 measures in 16 cells on row 0 and 4-cell indented Coda', () => {
+      // Row 0: 8 two-cell measures = 16 cells
+      // Row 1: 4 leading spaces + Y + Coda starting at col 4
+      const bedtimeStory =
+        '[*AT44E^7 |D^7 |C^7 |B^7 |A^7 |G^7 |F#-7 |B7 ]    Y[QE^7   |D^7   |E^7   Z';
+
+      const rows = parseIrealGrid(bedtimeStory);
+      expect(rows).toHaveLength(2);
+
+      // Row 0: 16 cells containing 8 chords at even columns 0, 2, 4, 6, 8, 10, 12, 14
+      expect(rows[0].cells).toHaveLength(16);
+      const row0Chords = rows[0].cells.filter((c) => c.chord !== undefined);
+      expect(row0Chords).toHaveLength(8);
+      expect(rows[0].cells[12].chord).toMatchObject({ root: 'F#', quality: '-7' });
+      expect(rows[0].cells[15].closeBarline).toBe(']');
+
+      // Row 1: verticalGapBefore true, indented by 4 blank cells, Coda at col 4
+      expect(rows[1].verticalGapBefore).toBe(true);
+      for (let c = 0; c < 4; c++) {
+        expect(rows[1].cells[c].chord).toBeUndefined();
+        expect(rows[1].cells[c].openBarline).toBeUndefined();
+      }
+      expect(rows[1].cells[4]).toMatchObject({
+        openBarline: '[',
+        coda: true,
+        chord: { root: 'E', quality: '^7' },
+      });
+    });
+
+    it('parses Round Midnight alternate chords, W/D slash bass, <Fine> below text, and fermata', () => {
+      const roundMidnight =
+        '[*AT44Eb-7 W/D |Co7(Ch7) F7b9 |Bb-7 <*75half x feel>  |Eb-7   <Fine>fZ';
+
+      const rows = parseIrealGrid(roundMidnight);
+      expect(rows).toHaveLength(1);
+      const cells = rows[0].cells;
+
+      // Col 0: Eb-7, Col 1: space, Col 2: W/D (slash bass /D)
+      expect(cells[0].chord).toMatchObject({ root: 'Eb', quality: '-7' });
+      expect(cells[2].chord).toEqual({ raw: 'W/D', bass: 'D', kind: 'chord' });
+
+      // Co7(Ch7) attaches Ch7 as alternateChord on the Co7 cell without consuming a cell
+      const co7Idx = cells.findIndex((c) => c.chord?.raw === 'Co7');
+      expect(co7Idx).toBeGreaterThan(-1);
+      expect(cells[co7Idx].alternateChord).toMatchObject({
+        root: 'C',
+        quality: 'h7',
+        small: true,
+      });
+
+      // `<*75half x feel>` has position 'above' (75 >= 50)
+      const aboveTextCell = cells.find((c) =>
+        c.texts.some((t) => t.text === 'half x feel' && t.position === 'above'),
+      );
+      expect(aboveTextCell).toBeDefined();
+
+      // `<Fine>` has position 'below', and `f` sets fermata on the last cell
+      const lastCell = cells[cells.length - 1];
+      expect(lastCell.texts).toContainEqual({ text: 'Fine', position: 'below' });
+      expect(lastCell.fermata).toBe(true);
+      expect(lastCell.closeBarline).toBe('Z');
+    });
+
+    it('spaces out multiple alternate chords on blank cells and trims trailing empty rows', () => {
+      const prog = '[*AT44Eb^7  (F-7) (F#-7)(G-7)|C^7   Z                ';
+      const rows = parseIrealGrid(prog);
+      expect(rows).toHaveLength(1);
+      const altRoots = rows[0].cells
+        .filter((c) => c.alternateChord)
+        .map((c) => c.alternateChord?.root);
+      expect(altRoots).toEqual(['F', 'F#', 'G']);
     });
   });
 });

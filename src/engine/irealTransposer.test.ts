@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseIrealProgression } from './irealParser';
+import { parseIrealGrid, parseIrealProgression } from './irealParser';
 import {
   formatIrealQuality,
   parseIrealKey,
   shouldPreferFlatsForKey,
+  transposeIrealGrid,
   transposeIrealMeasures,
   transposePitchName,
 } from './irealTransposer';
@@ -45,6 +46,15 @@ describe('irealTransposer', () => {
       expect(transposePitchName('G', 9, false)).toBe('E');
       expect(transposePitchName('E', 2, false)).toBe('F♯');
       expect(transposePitchName('B♭', -2, true)).toBe('A♭');
+    });
+
+    it('preserves original sharp/flat spelling when semitones === 0', () => {
+      // Giant Steps / Tell Me A Bedtime Story keep C# / F# even when preferFlats is true
+      expect(transposePitchName('C#', 0, true)).toBe('C♯');
+      expect(transposePitchName('F#', 0, true)).toBe('F♯');
+      expect(transposePitchName('Bb', 0, false)).toBe('B♭');
+      expect(transposePitchName('Eb', 0, false)).toBe('E♭');
+      expect(transposePitchName('F#', 12, true)).toBe('F♯');
     });
   });
 
@@ -129,6 +139,32 @@ describe('irealTransposer', () => {
       expect(shifted[0].chords[0].root).toBe('F');
       expect(shifted[1].chords[0].root).toBe('B♭');
       expect(shifted[2].chords[0].root).toBe('E♭');
+    });
+  });
+
+  describe('transposeIrealGrid', () => {
+    it('transposes both main chords and alternateChords without mutating input', () => {
+      const grid = parseIrealGrid('[*AT44C#-7(F#7)   |Co7(Ch7)   |Eb-7 W/D   Z');
+      const snapshot = JSON.stringify(grid);
+
+      // Untransposed (semitones === 0) preserves C# and F# even with preferFlats = true
+      const untransposed = transposeIrealGrid(grid, 0, true);
+      expect(JSON.stringify(grid)).toBe(snapshot);
+      expect(untransposed[0].cells[0].chord?.root).toBe('C♯');
+      expect(untransposed[0].cells[0].alternateChord?.root).toBe('F♯');
+
+      // Transposed +2 semitones (Bb horn, sharp spelling)
+      const transposed = transposeIrealGrid(grid, 2, false);
+      expect(JSON.stringify(grid)).toBe(snapshot);
+      expect(transposed[0].cells[0].chord?.root).toBe('D♯');
+      expect(transposed[0].cells[0].alternateChord?.root).toBe('G♯');
+
+      const co7Cell = transposed[0].cells.find((c) => c.chord?.raw === 'Co7');
+      expect(co7Cell?.chord?.root).toBe('D');
+      expect(co7Cell?.alternateChord?.root).toBe('D');
+
+      const slashCell = transposed[0].cells.find((c) => c.chord?.raw === 'W/D');
+      expect(slashCell?.chord?.bass).toBe('E');
     });
   });
 });
