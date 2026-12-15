@@ -54,6 +54,11 @@
   gap: var(--space-3);
   flex: 1;
   min-width: 220px;
+
+  @media (max-width: 640px) {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .backBtn {
@@ -110,6 +115,51 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+
+  @media (max-width: 640px) {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+.exportSetlistBtn {
+  min-height: var(--control-height);
+
+  @media (pointer: coarse) {
+    min-height: var(--touch-min);
+  }
+  padding: 0 var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 1px solid var(--border-medium);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background-color var(--transition-fast);
+
+  &:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background-color: var(--bg-surface-hover);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
 }
 
 .deleteSetlistBtn {

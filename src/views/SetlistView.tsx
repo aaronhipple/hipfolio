@@ -3,12 +3,14 @@ import {
   IconChevronDown,
   IconChevronLeft,
   IconChevronUp,
+  IconDownload,
   IconGripVertical,
   IconMoreVertical,
   IconPencil,
   IconPlay,
   IconX,
 } from '../components/Icons';
+import { SetlistExportModal } from '../components/SetlistExportModal';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
@@ -85,6 +87,7 @@ export function SetlistView() {
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -990,6 +993,19 @@ export function SetlistView() {
           {!confirmingDelete && (
             <button
               type="button"
+              className={styles.exportSetlistBtn}
+              data-testid="export-setlist-btn"
+              disabled={setlist.items.length === 0}
+              onClick={() => setShowExportModal(true)}
+              title="Export setlist as merged PDF or iGigBook packet"
+            >
+              <IconDownload size={14} />
+              <span>Export</span>
+            </button>
+          )}
+          {!confirmingDelete && (
+            <button
+              type="button"
               className={styles.playGigBtn}
               data-testid="play-setlist-btn"
               onClick={() => openSetlistInReader(setlist.id, 0)}
@@ -1683,6 +1699,9 @@ export function SetlistView() {
             </div>
           </div>
         </div>
+      )}
+      {showExportModal && (
+        <SetlistExportModal setlist={setlist} onClose={() => setShowExportModal(false)} />
       )}
     </div>
   );

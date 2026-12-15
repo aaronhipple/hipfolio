@@ -1,0 +1,589 @@
+import { strFromU8, unzipSync } from 'fflate';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { describe, expect, it, vi } from 'vitest';
+import { parseIgbset } from '../engine/igbsetParser';
+import type { Book, Chart, PdfFile, Setlist, Song } from '../model/types';
+import type { BlobStore } from '../storage/blobStore';
+import { exportSetlistPacket, sanitizeExportSlug, sanitizeWinAnsi } from './setlistExportService';
+
+async function createSyntheticPdf(pageCount: number, labelPrefix: string): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= pageCount; i++) {
+    const page = doc.addPage([612, 792]);
+    page.drawText(`${labelPrefix} - Page ${i}`, { x: 72, y: 700, size: 18, font });
+  }
+  return doc.save();
+}
+
+function createMemoryBlobStore(initial: Record<string, Uint8Array>): BlobStore & {
+  getCalls: Map<string, number>;
+} {
+  const map = new Map<string, Uint8Array>(Object.entries(initial));
+  const getCalls = new Map<string, number>();
+
+  return {
+    getCalls,
+    async put(hash: string, bytes: Uint8Array) {
+      map.set(hash, bytes);
+    },
+    async putBlob(hash: string, blob: Blob) {
+      map.set(hash, new Uint8Array(await blob.arrayBuffer()));
+    },
+    async get(hash: string) {
+      getCalls.set(hash, (getCalls.get(hash) ?? 0) + 1);
+      return map.get(hash) ?? null;
+    },
+    async getBlob(hash: string) {
+      const bytes = map.get(hash);
+      return bytes ? new Blob([new Uint8Array(bytes)]) : null;
+    },
+    async has(hash: string) {
+      return map.has(hash);
+    },
+    async delete(hash: string) {
+      map.delete(hash);
+    },
+    async listHashes() {
+      return Array.from(map.keys());
+    },
+    async clear() {
+      map.clear();
+    },
+  };
+}
+
+describe('setlistExportService', () => {
+  describe('sanitizeExportSlug', () => {
+    it('normalizes names into clean ASCII slugs with fallback', () => {
+      expect(sanitizeExportSlug('Dec 2026 Gig!')).toBe('dec-2026-gig');
+      expect(sanitizeExportSlug('  Café Jazz — Set #1  ')).toBe('cafe-jazz-set-1');
+      expect(sanitizeExportSlug('!!!')).toBe('setlist');
+      expect(sanitizeExportSlug('')).toBe('setlist');
+    });
+  });
+
+  describe('sanitizeWinAnsi', () => {
+    it('normalizes Unicode music and punctuation glyphs to WinAnsi-safe ASCII', () => {
+      expect(sanitizeWinAnsi('B♭ Maj7 — F♯m7 – “Swing” ‘Hard’')).toBe(
+        'Bb Maj7 - F#m7 - "Swing" \'Hard\'',
+      );
+    });
+  });
+
+  it('merges fakebook (with pageAnchors, horn selection, and slot override) + standalone PDF and caches source docs', async () => {
+    const rbCPdfBytes = await createSyntheticPdf(10, 'RealBook-C');
+    const rbBbPdfBytes = await createSyntheticPdf(10, 'RealBook-Bb');
+    const standaloneBytes = await createSyntheticPdf(2, 'Standalone');
+
+    const store = createMemoryBlobStore({
+      'pdf-rb-c': rbCPdfBytes,
+      'pdf-rb-bb': rbBbPdfBytes,
+      'pdf-standalone': standaloneBytes,
+    });
+
+    const books: Book[] = [{ id: 'book-rb', title: 'Real Book 6th', projectIds: [], updatedAt: 1 }];
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-rb-c',
+        filename: 'realbook-c.pdf',
+        aliases: [],
+        pageCount: 10,
+        byteSize: rbCPdfBytes.byteLength,
+        bookId: 'book-rb',
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [{ bookPage: 1, pdfPage: 3 }], // +2 offset
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-rb-bb',
+        filename: 'realbook-bb.pdf',
+        aliases: [],
+        pageCount: 10,
+        byteSize: rbBbPdfBytes.byteLength,
+        bookId: 'book-rb',
+        kind: 'fakebook',
+        writtenFor: 'Bb',
+        projectIds: [],
+        pageAnchors: [{ bookPage: 1, pdfPage: 2 }], // +1 offset
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-standalone',
+        filename: 'autumn-leaves.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: standaloneBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+
+    const songs: Song[] = [
+      {
+        id: 'song-1',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-2',
+        title: 'All The Things You Are',
+        normalizedTitle: 'all the things you are',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-3',
+        title: 'Autumn Leaves',
+        normalizedTitle: 'autumn leaves',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const charts: Chart[] = [
+      {
+        id: 'chart-1',
+        songId: 'song-1',
+        bookId: 'book-rb',
+        bookPage: 2, // Bb -> pdfPage 3 (1 page)
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-2',
+        songId: 'song-2',
+        bookId: 'book-rb',
+        bookPage: 5, // With override 'C' -> pdfPage 7-8 (2 pages)
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-3',
+        songId: 'song-3',
+        pdfId: 'pdf-standalone',
+        pdfStartPage: 1,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const setlist: Setlist = {
+      id: 'set-1',
+      name: 'Dec 2026 Gig!',
+      updatedAt: 1,
+      items: [
+        { id: 'item-1', kind: 'chart', chartId: 'chart-1' },
+        { id: 'item-2', kind: 'chart', chartId: 'chart-2', instrumentOverride: 'C' },
+        { id: 'item-3', kind: 'chart', chartId: 'chart-1' }, // second reference to Bb fakebook to test caching
+        { id: 'item-4', kind: 'chart', chartId: 'chart-3' },
+      ],
+    };
+
+    const progressSpy = vi.fn();
+
+    const result = await exportSetlistPacket({
+      setlist,
+      format: 'pdf',
+      instrument: 'Bb',
+      respectSlotOverrides: true,
+      charts,
+      songs,
+      books,
+      pdfFiles,
+      blobStore: store,
+      onProgress: progressSpy,
+    });
+
+    expect(result.filename).toBe('dec-2026-gig-bb.pdf');
+    expect(result.pdfFilename).toBe('dec-2026-gig-bb.pdf');
+    expect(result.igbsetFilename).toBeUndefined();
+    expect(result.totalPages).toBe(6); // 1 + 2 + 1 + 2
+    expect(result.exportedItemCount).toBe(4);
+    expect(result.warnings).toEqual([]);
+    expect(progressSpy).toHaveBeenCalledTimes(4);
+
+    // Verify source PDF caching: pdf-rb-bb was used twice but fetched once
+    expect(store.getCalls.get('pdf-rb-bb')).toBe(1);
+    expect(store.getCalls.get('pdf-rb-c')).toBe(1);
+    expect(store.getCalls.get('pdf-standalone')).toBe(1);
+
+    // Verify output PDF loads cleanly with expected page count
+    const outBytes = new Uint8Array(await result.blob.arrayBuffer());
+    const outDoc = await PDFDocument.load(outBytes);
+    expect(outDoc.getPageCount()).toBe(6);
+  });
+
+  it('renders placeholder stage cards with Unicode music symbols (B♭, F♯, em-dash) and section dividers without WinAnsi errors', async () => {
+    const standaloneBytes = await createSyntheticPdf(1, 'Chart1');
+    const store = createMemoryBlobStore({ 'pdf-1': standaloneBytes });
+
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-1',
+        filename: 'chart1.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: standaloneBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 'song-1',
+        title: 'Bye-Ya',
+        normalizedTitle: 'bye-ya',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'chart-1',
+        songId: 'song-1',
+        pdfId: 'pdf-1',
+        pdfStartPage: 1,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const setlist: Setlist = {
+      id: 'set-2',
+      name: 'Stage Card Test',
+      updatedAt: 1,
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1 — Opener' },
+        {
+          id: 'ph-1',
+          kind: 'placeholder',
+          title: 'Blues in B♭ / F♯',
+          key: { pitchClass: 10, display: 'B♭', quality: 'maj' },
+          tempo: '132 BPM – Swing',
+          note: 'Vamp on B♭7 — cue horn hits on bridge; “shout chorus” at end.',
+        },
+        { id: 'ch-1', kind: 'chart', chartId: 'chart-1' },
+      ],
+    };
+
+    const result = await exportSetlistPacket({
+      setlist,
+      format: 'igigbook-zip',
+      instrument: 'C',
+      includePlaceholders: true,
+      includeSectionDividers: true,
+      charts,
+      songs,
+      books: [],
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(result.totalPages).toBe(3); // 1 divider + 1 placeholder + 1 chart
+    expect(result.warnings).toEqual([]);
+
+    const zipBytes = new Uint8Array(await result.blob.arrayBuffer());
+    const unzipped = unzipSync(zipBytes);
+    expect(result.igbsetFilename).toBe('stage-card-test-c_flat.igbset');
+    const igbsetXml = strFromU8(unzipped['stage-card-test-c_flat.igbset']);
+    const parsed = parseIgbset(igbsetXml);
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      startPage: 2, // after section divider on page 1
+      pageCount: 1,
+      title: 'Blues in B♭ / F♯',
+      subtitle: 'Key: B♭',
+    });
+    expect(parsed[1]).toMatchObject({
+      startPage: 3,
+      pageCount: 1,
+      title: 'Bye-Ya',
+    });
+  });
+
+  it('shifts page numbers and .igbset startPage accurately when includeCoverToc is enabled', async () => {
+    const standaloneBytes = await createSyntheticPdf(3, 'MultiPage');
+    const store = createMemoryBlobStore({ 'pdf-1': standaloneBytes });
+
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-1',
+        filename: 'multi.pdf',
+        aliases: [],
+        pageCount: 3,
+        byteSize: standaloneBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 's1',
+        title: 'Tune One',
+        normalizedTitle: 'tune one',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        title: 'Tune Two',
+        normalizedTitle: 'tune two',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'c1',
+        songId: 's1',
+        pdfId: 'pdf-1',
+        pdfStartPage: 1,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c2',
+        songId: 's2',
+        pdfId: 'pdf-1',
+        pdfStartPage: 3,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const setlist: Setlist = {
+      id: 'set-toc',
+      name: 'TOC Set',
+      updatedAt: 1,
+      items: [
+        { id: 'i1', kind: 'chart', chartId: 'c1' },
+        { id: 'i2', kind: 'chart', chartId: 'c2' },
+      ],
+    };
+
+    const result = await exportSetlistPacket({
+      setlist,
+      format: 'igigbook-zip',
+      instrument: 'Eb',
+      includeCoverToc: true,
+      charts,
+      songs,
+      books: [],
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(result.filename).toBe('toc-set-eb-igigbook.zip');
+    expect(result.totalPages).toBe(4); // 1 TOC page + 2 pages + 1 page
+
+    const unzipped = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
+    expect(Object.keys(unzipped).sort()).toEqual(['toc-set-eb.pdf', 'toc-set-eb_flat.igbset']);
+
+    const embeddedPdf = await PDFDocument.load(unzipped['toc-set-eb.pdf']);
+    expect(embeddedPdf.getPageCount()).toBe(4);
+
+    const parsed = parseIgbset(strFromU8(unzipped['toc-set-eb_flat.igbset']));
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]).toMatchObject({
+      startPage: 2, // shifted by +1 for TOC
+      pageCount: 2,
+      pdfFilename: 'toc-set-eb.pdf',
+      title: 'Tune One',
+    });
+    expect(parsed[1]).toMatchObject({
+      startPage: 4, // shifted by +1 for TOC
+      pageCount: 1,
+      pdfFilename: 'toc-set-eb.pdf',
+      title: 'Tune Two',
+    });
+  });
+
+  it('gracefully warns and skips missing blobs and missing book pages without failing export', async () => {
+    const validBytes = await createSyntheticPdf(5, 'ValidBook');
+    const store = createMemoryBlobStore({ 'pdf-valid': validBytes });
+
+    const books: Book[] = [{ id: 'b1', title: 'Book One', projectIds: [], updatedAt: 1 }];
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-valid',
+        filename: 'valid-book.pdf',
+        aliases: [],
+        pageCount: 5,
+        byteSize: validBytes.byteLength,
+        bookId: 'b1',
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        missingBookPages: [3],
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-missing-blob',
+        filename: 'missing.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: 100,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 's1',
+        title: 'Good Chart',
+        normalizedTitle: 'good chart',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        title: 'Missing Book Page',
+        normalizedTitle: 'missing book page',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's3',
+        title: 'Missing Blob Chart',
+        normalizedTitle: 'missing blob chart',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'c1',
+        songId: 's1',
+        bookId: 'b1',
+        bookPage: 2,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c2',
+        songId: 's2',
+        bookId: 'b1',
+        bookPage: 3, // marked missing in pdf-valid
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c3',
+        songId: 's3',
+        pdfId: 'pdf-missing-blob',
+        pdfStartPage: 1,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const setlist: Setlist = {
+      id: 'set-warn',
+      name: 'Partial Set',
+      updatedAt: 1,
+      items: [
+        { id: 'i1', kind: 'chart', chartId: 'c1' },
+        { id: 'i2', kind: 'chart', chartId: 'c2' },
+        { id: 'i3', kind: 'chart', chartId: 'c3' },
+      ],
+    };
+
+    const result = await exportSetlistPacket({
+      setlist,
+      format: 'pdf',
+      instrument: 'C',
+      charts,
+      songs,
+      books,
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(result.totalPages).toBe(1);
+    expect(result.exportedItemCount).toBe(1);
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings[0]).toContain('Missing Book Page');
+    expect(result.warnings[0]).toContain('marked missing');
+    expect(result.warnings[1]).toContain('Missing Blob Chart');
+    expect(result.warnings[1]).toContain('unavailable in storage');
+  });
+
+  it('throws a descriptive error when no exportable pages exist', async () => {
+    const store = createMemoryBlobStore({});
+    const setlist: Setlist = {
+      id: 'set-empty',
+      name: 'Empty Set',
+      updatedAt: 1,
+      items: [{ id: 'sec-1', kind: 'section', title: 'Set 1' }],
+    };
+
+    await expect(
+      exportSetlistPacket({
+        setlist,
+        format: 'pdf',
+        instrument: 'C',
+        includeSectionDividers: false,
+        charts: [],
+        songs: [],
+        books: [],
+        pdfFiles: [],
+        blobStore: store,
+      }),
+    ).rejects.toThrowError('No exportable pages found in this setlist.');
+  });
+});

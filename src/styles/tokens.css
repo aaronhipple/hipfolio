@@ -126,6 +126,10 @@
   --accent-hover: #0369a1;
   --accent-subtle: rgba(2, 132, 199, 0.1);
 
+  --color-warning: #b45309;
+  --color-danger: #dc2626;
+  --color-success: #15803d;
+
   --stage-card-bg: #ffffff;
   --stage-card-border: #e2e8f0;
   --stage-cue-bg: rgba(2, 132, 199, 0.15);

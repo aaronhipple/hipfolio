@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { InstrumentTransposition, Setlist } from '../model/types';
+import {
+  exportSetlistPacket,
+  type SetlistExportFormat,
+  type SetlistExportResult,
+  triggerBlobDownload,
+} from '../services/setlistExportService';
+import { chartsSignal, settingsSignal } from '../state/appState';
+import { IconCheck, IconDownload, IconX } from './Icons';
+import styles from './SetlistExportModal.module.css';
+
+interface SetlistExportModalProps {
+  setlist: Setlist;
+  onClose: () => void;
+}
+
+const INSTRUMENTS: readonly { value: InstrumentTransposition; label: string }[] = [
+  { value: 'C', label: 'C' },
+  { value: 'Bb', label: 'B♭' },
+  { value: 'Eb', label: 'E♭' },
+  { value: 'Bass', label: 'Bass' },
+];
+
+export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps) {
+  const [format, setFormat] = useState<SetlistExportFormat>('pdf');
+  const [instrument, setInstrument] = useState<InstrumentTransposition>(
+    () => settingsSignal.value.activeInstrument,
+  );
+  const [includeCoverToc, setIncludeCoverToc] = useState(false);
+  const [includePlaceholders, setIncludePlaceholders] = useState(true);
+  const [includeSectionDividers, setIncludeSectionDividers] = useState(false);
+  const [respectSlotOverrides, setRespectSlotOverrides] = useState(true);
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [progress, setProgress] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SetlistExportResult | null>(null);
+
+  const charts = chartsSignal.value;
+
+  const stats = useMemo(() => {
+    const chartMap = new Map(charts.map((c) => [c.id, c]));
+    let chartCount = 0;
+    let placeholderCount = 0;
+    let sectionCount = 0;
+    let slotOverrideCount = 0;
+    let estimatedPages = 0;
+    let tocLines = 0;
+
+    for (const item of setlist.items) {
+      if (item.kind === 'chart') {
+        chartCount++;
+        if (item.instrumentOverride) slotOverrideCount++;
+        const chart = chartMap.get(item.chartId);
+        const pages =
+          chart?.pdfPages && chart.pdfPages.length > 0
+            ? chart.pdfPages.length
+            : Math.max(1, chart?.pageCount ?? 1);
+        estimatedPages += pages;
+        tocLines++;
+      } else if (item.kind === 'placeholder') {
+        placeholderCount++;
+        if (includePlaceholders) {
+          estimatedPages += 1;
+          tocLines++;
+        }
+      } else if (item.kind === 'section') {
+        sectionCount++;
+        tocLines++;
+        if (includeSectionDividers) {
+          estimatedPages += 1;
+        }
+      }
+    }
+
+    if (includeCoverToc && estimatedPages > 0) {
+      estimatedPages += Math.max(1, Math.ceil(tocLines / 32));
+    }
+
+    return {
+      chartCount,
+      placeholderCount,
+      sectionCount,
+      slotOverrideCount,
+      estimatedPages,
+    };
+  }, [charts, setlist.items, includePlaceholders, includeSectionDividers, includeCoverToc]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExporting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isExporting, onClose]);
+
+  const summaryParts: string[] = [];
+  if (stats.chartCount > 0) {
+    summaryParts.push(`${stats.chartCount} ${stats.chartCount === 1 ? 'chart' : 'charts'}`);
+  }
+  if (stats.placeholderCount > 0 && includePlaceholders) {
+    summaryParts.push(
+      `${stats.placeholderCount} ${stats.placeholderCount === 1 ? 'placeholder' : 'placeholders'}`,
+    );
+  }
+  if (stats.sectionCount > 0 && includeSectionDividers) {
+    summaryParts.push(`${stats.sectionCount} ${stats.sectionCount === 1 ? 'divider' : 'dividers'}`);
+  }
+  summaryParts.push(`~${stats.estimatedPages} ${stats.estimatedPages === 1 ? 'page' : 'pages'}`);
+
+  const handleExport = async () => {
+    setError(null);
+    setResult(null);
+    setIsExporting(true);
+    setProgress({ current: 0, total: setlist.items.length, label: 'Preparing...' });
+
+    try {
+      const exportResult = await exportSetlistPacket({
+        setlist,
+        format,
+        instrument,
+        respectSlotOverrides,
+        includeCoverToc,
+        includePlaceholders,
+        includeSectionDividers,
+        onProgress: (p) => setProgress(p),
+      });
+
+      triggerBlobDownload(exportResult.blob, exportResult.filename);
+      setResult(exportResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to export setlist.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const progressPct =
+    progress && progress.total > 0
+      ? Math.min(100, Math.round((progress.current / progress.total) * 100))
+      : 0;
+
+  return (
+    <div
+      className={styles.backdrop}
+      onClick={() => {
+        if (!isExporting) onClose();
+      }}
+      data-testid="setlist-export-modal"
+    >
+      <div
+        className={styles.dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="setlist-export-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className={styles.header}>
+          <div className={styles.headerTitleGroup}>
+            <h2 id="setlist-export-title" className={styles.title}>
+              Export Setlist
+            </h2>
+            <span className={styles.subtitle}>{setlist.name}</span>
+          </div>
+          <button
+            type="button"
+            className={styles.closeBtn}
+            onClick={onClose}
+            disabled={isExporting}
+            aria-label="Close export modal"
+          >
+            <IconX size={16} />
+          </button>
+        </div>
+
+        <div className={styles.body}>
+          {/* Format */}
+          <div className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>Format</span>
+            <div className={styles.segmented} role="radiogroup" aria-label="Export format">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={format === 'pdf'}
+                className={`${styles.segmentBtn} ${format === 'pdf' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-pdf"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('pdf');
+                  setResult(null);
+                }}
+              >
+                Merged PDF (.pdf)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={format === 'igigbook-zip'}
+                className={`${styles.segmentBtn} ${format === 'igigbook-zip' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-igigbook"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('igigbook-zip');
+                  setResult(null);
+                }}
+              >
+                iGigBook Packet (.zip)
+              </button>
+            </div>
+          </div>
+
+          {/* Instrument */}
+          <div className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>Instrument</span>
+            <div className={styles.instrumentRow} role="radiogroup" aria-label="Export instrument">
+              {INSTRUMENTS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={instrument === opt.value}
+                  className={`${styles.instrumentBtn} ${instrument === opt.value ? styles.segmentBtnActive : ''}`}
+                  data-testid={`export-instrument-${opt.value}`}
+                  disabled={isExporting}
+                  onClick={() => {
+                    setInstrument(opt.value);
+                    setResult(null);
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Options */}
+          <div className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>Options</span>
+            <div className={styles.checkboxList}>
+              <label className={styles.checkboxRow}>
+                <input
+                  type="checkbox"
+                  className={styles.checkboxInput}
+                  checked={includeCoverToc}
+                  disabled={isExporting}
+                  data-testid="export-opt-toc"
+                  onChange={(e) => {
+                    setIncludeCoverToc(e.currentTarget.checked);
+                    setResult(null);
+                  }}
+                />
+                <span>Include Table of Contents (Page 1)</span>
+              </label>
+
+              {stats.placeholderCount > 0 && (
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    className={styles.checkboxInput}
+                    checked={includePlaceholders}
+                    disabled={isExporting}
+                    data-testid="export-opt-placeholders"
+                    onChange={(e) => {
+                      setIncludePlaceholders(e.currentTarget.checked);
+                      setResult(null);
+                    }}
+                  />
+                  <span>Include chartless tunes as stage cards</span>
+                </label>
+              )}
+
+              {stats.sectionCount > 0 && (
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    className={styles.checkboxInput}
+                    checked={includeSectionDividers}
+                    disabled={isExporting}
+                    data-testid="export-opt-dividers"
+                    onChange={(e) => {
+                      setIncludeSectionDividers(e.currentTarget.checked);
+                      setResult(null);
+                    }}
+                  />
+                  <span>Include section divider pages</span>
+                </label>
+              )}
+
+              {stats.slotOverrideCount > 0 && (
+                <label className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    className={styles.checkboxInput}
+                    checked={respectSlotOverrides}
+                    disabled={isExporting}
+                    data-testid="export-opt-slot-overrides"
+                    onChange={(e) => {
+                      setRespectSlotOverrides(e.currentTarget.checked);
+                      setResult(null);
+                    }}
+                  />
+                  <span>Keep per-slot horn overrides</span>
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Summary Readout */}
+          <div className={styles.summaryBar} data-testid="export-summary">
+            <span>{summaryParts.join(' · ')}</span>
+          </div>
+
+          {/* Live Progress */}
+          {isExporting && progress && (
+            <div className={styles.progressBox} data-testid="export-progress">
+              <div className={styles.progressHeader}>
+                <span>
+                  Exporting {progress.current} / {progress.total}…
+                </span>
+                <span className={styles.progressLabel}>{progress.label}</span>
+              </div>
+              <div className={styles.progressTrack}>
+                <div className={styles.progressFill} style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* Error Banner */}
+          {error && (
+            <div className={styles.errorBanner} role="alert" data-testid="export-error">
+              {error}
+            </div>
+          )}
+
+          {/* Completion State */}
+          {result && (
+            <div className={styles.successBanner} data-testid="export-success">
+              <IconCheck size={16} className={styles.successIcon} />
+              <span>
+                Downloaded {result.filename} ({result.totalPages}{' '}
+                {result.totalPages === 1 ? 'page' : 'pages'})
+              </span>
+            </div>
+          )}
+
+          {/* Non-blocking Warnings */}
+          {result && result.warnings.length > 0 && (
+            <div className={styles.warningBox} data-testid="export-warnings">
+              <span className={styles.warningTitle}>
+                Skipped or partial items ({result.warnings.length})
+              </span>
+              <ul className={styles.warningList}>
+                {result.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className={styles.footer}>
+          {result ? (
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              data-testid="export-done-btn"
+              onClick={onClose}
+            >
+              Done
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={onClose}
+                disabled={isExporting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                data-testid="export-confirm-btn"
+                disabled={isExporting || stats.estimatedPages === 0}
+                onClick={() => void handleExport()}
+              >
+                <IconDownload size={15} />
+                <span>
+                  {isExporting
+                    ? 'Exporting…'
+                    : format === 'igigbook-zip'
+                      ? 'Export Packet'
+                      : 'Export PDF'}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

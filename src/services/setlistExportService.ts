@@ -1,0 +1,819 @@
+import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
+import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
+import { type IgbsetExportEntry, serializeIgbset } from '../engine/igbsetSerializer';
+import { resolveChartPdfPages } from '../engine/pageResolver';
+import type {
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PdfFile,
+  Setlist,
+  SetlistPlaceholderItem,
+  Song,
+} from '../model/types';
+import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state/appState';
+import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+
+export type SetlistExportFormat = 'pdf' | 'igigbook-zip';
+
+export interface SetlistExportOptions {
+  setlist: Setlist;
+  format: SetlistExportFormat;
+  instrument: InstrumentTransposition;
+  respectSlotOverrides?: boolean; // default true
+  includeCoverToc?: boolean; // default false
+  includePlaceholders?: boolean; // default true
+  includeSectionDividers?: boolean; // default false
+  // Injectable dependencies (defaulting to app signals / blobStore) for clean unit testing:
+  charts?: Chart[];
+  songs?: Song[];
+  books?: Book[];
+  pdfFiles?: PdfFile[];
+  blobStore?: BlobStore;
+  onProgress?: (progress: { current: number; total: number; label: string }) => void;
+}
+
+export interface SetlistExportResult {
+  blob: Blob;
+  filename: string;
+  pdfFilename: string;
+  igbsetFilename?: string;
+  totalPages: number;
+  exportedItemCount: number;
+  warnings: string[];
+}
+
+const PAGE_WIDTH = 612; // US Letter 8.5 in * 72 pt
+const PAGE_HEIGHT = 792; // US Letter 11 in * 72 pt
+const MARGIN_X = 54;
+const LINES_PER_TOC_PAGE = 32;
+
+const INSTRUMENT_DISPLAY: Record<InstrumentTransposition, string> = {
+  C: 'Concert (C)',
+  Bb: 'Bb Transposition',
+  Eb: 'Eb Transposition',
+  Bass: 'Bass Clef',
+};
+
+/**
+ * Converts a setlist name into a filesystem-safe lowercase ASCII slug.
+ * Example: "Dec 2026 Gig!" -> "dec-2026-gig", fallback "setlist".
+ */
+export function sanitizeExportSlug(name: string): string {
+  const normalized = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return normalized.length > 0 ? normalized : 'setlist';
+}
+
+/**
+ * Normalizes common Unicode music and punctuation glyphs to WinAnsi-safe characters
+ * so pdf-lib's StandardFonts (Helvetica / HelveticaBold) never throw encoding errors.
+ */
+export function sanitizeWinAnsi(text: string): string {
+  const replaced = text
+    .replace(/♭/g, 'b')
+    .replace(/♯/g, '#')
+    .replace(/♮/g, '')
+    .replace(/[∆Δ]/g, 'maj7')
+    .replace(/ø/g, 'm7b5')
+    .replace(/[–—−]/g, '-')
+    .replace(/[‘’‚]/g, "'")
+    .replace(/[“”„]/g, '"')
+    .replace(/…/g, '...')
+    .replace(/[•·]/g, '-')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\t/g, '  ');
+
+  // Keep printable ASCII (0x20-0x7E), newline (0x0A), and Latin-1 Supplement (0xA0-0xFF)
+  let out = '';
+  for (let i = 0; i < replaced.length; i++) {
+    const code = replaced.charCodeAt(i);
+    if (code === 0x0a || (code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+      out += replaced[i];
+    } else if (code === 0x0d) {
+      // ignore CR
+    } else {
+      out += ' ';
+    }
+  }
+  return out;
+}
+
+function wrapText(text: string, font: PDFFont, fontSize: number, maxWidth: number): string[] {
+  const safe = sanitizeWinAnsi(text);
+  const paragraphs = safe.split('\n');
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+
+    const words = trimmed.split(/\s+/);
+    let currentLine = '';
+
+    for (const word of words) {
+      const candidate = currentLine ? `${currentLine} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
+        currentLine = candidate;
+      } else {
+        if (currentLine) {
+          lines.push(currentLine);
+          currentLine = '';
+        }
+        // If a single word exceeds maxWidth, break it character by character
+        if (font.widthOfTextAtSize(word, fontSize) > maxWidth) {
+          let chunk = '';
+          for (const ch of word) {
+            if (font.widthOfTextAtSize(chunk + ch, fontSize) <= maxWidth) {
+              chunk += ch;
+            } else {
+              if (chunk) lines.push(chunk);
+              chunk = ch;
+            }
+          }
+          currentLine = chunk;
+        } else {
+          currentLine = word;
+        }
+      }
+    }
+
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+  }
+
+  return lines;
+}
+
+function truncateTextToWidth(
+  text: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number,
+): string {
+  const safe = sanitizeWinAnsi(text).replace(/\n/g, ' ').trim();
+  if (font.widthOfTextAtSize(safe, fontSize) <= maxWidth) {
+    return safe;
+  }
+  const ellipsis = '...';
+  const ellipsisWidth = font.widthOfTextAtSize(ellipsis, fontSize);
+  let out = '';
+  for (const ch of safe) {
+    if (font.widthOfTextAtSize(out + ch, fontSize) + ellipsisWidth > maxWidth) {
+      break;
+    }
+    out += ch;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
+}
+
+type TocEntry =
+  | {
+      kind: 'section';
+      title: string;
+    }
+  | {
+      kind: 'item';
+      orderNumber: number;
+      title: string;
+      subtitle?: string;
+      key?: string;
+      startPage: number;
+      pageCount: number;
+      isPlaceholder?: boolean;
+    };
+
+interface DrawColors {
+  ink: RGB;
+  secondary: RGB;
+  muted: RGB;
+  rule: RGB;
+  surface: RGB;
+  accent: RGB;
+}
+
+function renderSectionDividerPage(
+  page: PDFPage,
+  setlistName: string,
+  sectionTitle: string,
+  instrument: InstrumentTransposition,
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+  colors: DrawColors,
+): void {
+  const safeSetlist = truncateTextToWidth(setlistName, fontRegular, 12, PAGE_WIDTH - MARGIN_X * 2);
+  page.drawText(safeSetlist, {
+    x: MARGIN_X,
+    y: PAGE_HEIGHT - 64,
+    size: 12,
+    font: fontRegular,
+    color: colors.muted,
+  });
+
+  page.drawLine({
+    start: { x: MARGIN_X, y: PAGE_HEIGHT - 78 },
+    end: { x: PAGE_WIDTH - MARGIN_X, y: PAGE_HEIGHT - 78 },
+    thickness: 1,
+    color: colors.rule,
+  });
+
+  const titleSize = 36;
+  const maxWidth = PAGE_WIDTH - MARGIN_X * 2;
+  const titleLines = wrapText(sectionTitle || 'Section', fontBold, titleSize, maxWidth);
+  const lineHeight = titleSize * 1.25;
+  const blockHeight = titleLines.length * lineHeight;
+  let y = PAGE_HEIGHT / 2 + blockHeight / 2 - titleSize * 0.35;
+
+  for (const line of titleLines) {
+    const textWidth = fontBold.widthOfTextAtSize(line, titleSize);
+    page.drawText(line, {
+      x: (PAGE_WIDTH - textWidth) / 2,
+      y,
+      size: titleSize,
+      font: fontBold,
+      color: colors.ink,
+    });
+    y -= lineHeight;
+  }
+
+  const instLabel = INSTRUMENT_DISPLAY[instrument];
+  const instWidth = fontRegular.widthOfTextAtSize(instLabel, 11);
+  page.drawText(instLabel, {
+    x: (PAGE_WIDTH - instWidth) / 2,
+    y: 54,
+    size: 11,
+    font: fontRegular,
+    color: colors.muted,
+  });
+}
+
+function renderPlaceholderStageCardPage(
+  page: PDFPage,
+  setlistName: string,
+  item: SetlistPlaceholderItem,
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+  colors: DrawColors,
+): void {
+  const maxWidth = PAGE_WIDTH - MARGIN_X * 2;
+
+  // Header
+  const safeSetlist = truncateTextToWidth(setlistName, fontRegular, 11, maxWidth - 110);
+  page.drawText(safeSetlist, {
+    x: MARGIN_X,
+    y: PAGE_HEIGHT - 58,
+    size: 11,
+    font: fontRegular,
+    color: colors.muted,
+  });
+
+  const badgeText = 'STAGE CARD';
+  const badgeWidth = fontBold.widthOfTextAtSize(badgeText, 10);
+  page.drawText(badgeText, {
+    x: PAGE_WIDTH - MARGIN_X - badgeWidth,
+    y: PAGE_HEIGHT - 58,
+    size: 10,
+    font: fontBold,
+    color: colors.accent,
+  });
+
+  page.drawLine({
+    start: { x: MARGIN_X, y: PAGE_HEIGHT - 72 },
+    end: { x: PAGE_WIDTH - MARGIN_X, y: PAGE_HEIGHT - 72 },
+    thickness: 1,
+    color: colors.rule,
+  });
+
+  // Title
+  let cursorY = PAGE_HEIGHT - 134;
+  const titleSize = 32;
+  const titleLines = wrapText(item.title || 'Untitled Tune', fontBold, titleSize, maxWidth);
+  for (const line of titleLines) {
+    page.drawText(line, {
+      x: MARGIN_X,
+      y: cursorY,
+      size: titleSize,
+      font: fontBold,
+      color: colors.ink,
+    });
+    cursorY -= titleSize * 1.25;
+  }
+
+  // Key & Tempo metadata row
+  const metaParts: string[] = [];
+  if (item.key?.display) {
+    metaParts.push(`Key: ${sanitizeWinAnsi(item.key.display)}`);
+  }
+  if (item.tempo?.trim()) {
+    metaParts.push(`Tempo: ${sanitizeWinAnsi(item.tempo.trim())}`);
+  }
+
+  if (metaParts.length > 0) {
+    cursorY -= 12;
+    const metaText = metaParts.join('    |    ');
+    const metaLines = wrapText(metaText, fontBold, 18, maxWidth);
+    for (const line of metaLines) {
+      page.drawText(line, {
+        x: MARGIN_X,
+        y: cursorY,
+        size: 18,
+        font: fontBold,
+        color: colors.secondary,
+      });
+      cursorY -= 26;
+    }
+  }
+
+  cursorY -= 14;
+  page.drawLine({
+    start: { x: MARGIN_X, y: cursorY },
+    end: { x: PAGE_WIDTH - MARGIN_X, y: cursorY },
+    thickness: 1,
+    color: colors.rule,
+  });
+
+  // Stage notes
+  if (item.note?.trim()) {
+    cursorY -= 32;
+    page.drawText('STAGE NOTES', {
+      x: MARGIN_X,
+      y: cursorY,
+      size: 10,
+      font: fontBold,
+      color: colors.muted,
+    });
+
+    cursorY -= 24;
+    const noteFontSize = 16;
+    const noteLineHeight = 24;
+    const noteLines = wrapText(item.note.trim(), fontRegular, noteFontSize, maxWidth);
+
+    for (const line of noteLines) {
+      if (cursorY < 72) break;
+      if (line.length > 0) {
+        page.drawText(line, {
+          x: MARGIN_X,
+          y: cursorY,
+          size: noteFontSize,
+          font: fontRegular,
+          color: colors.ink,
+        });
+      }
+      cursorY -= noteLineHeight;
+    }
+  }
+
+  if (item.sourceHint) {
+    const hintText = truncateTextToWidth(
+      `Source hint: ${item.sourceHint.pdfFilename} (p. ${item.sourceHint.startPage})`,
+      fontRegular,
+      10,
+      maxWidth,
+    );
+    page.drawText(hintText, {
+      x: MARGIN_X,
+      y: 48,
+      size: 10,
+      font: fontRegular,
+      color: colors.muted,
+    });
+  }
+}
+
+function renderTocPages(
+  outDoc: PDFDocument,
+  setlistName: string,
+  instrument: InstrumentTransposition,
+  tocEntries: TocEntry[],
+  totalPages: number,
+  tocPageCount: number,
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+  colors: DrawColors,
+): void {
+  const maxWidth = PAGE_WIDTH - MARGIN_X * 2;
+
+  for (let pageIdx = 0; pageIdx < tocPageCount; pageIdx++) {
+    const page = outDoc.insertPage(pageIdx, [PAGE_WIDTH, PAGE_HEIGHT]);
+    const slice = tocEntries.slice(
+      pageIdx * LINES_PER_TOC_PAGE,
+      (pageIdx + 1) * LINES_PER_TOC_PAGE,
+    );
+
+    // Header
+    const headerTitle =
+      pageIdx === 0
+        ? truncateTextToWidth(setlistName || 'Setlist', fontBold, 22, maxWidth)
+        : truncateTextToWidth(`${setlistName || 'Setlist'} (cont.)`, fontBold, 18, maxWidth);
+
+    page.drawText(headerTitle, {
+      x: MARGIN_X,
+      y: PAGE_HEIGHT - 60,
+      size: pageIdx === 0 ? 22 : 18,
+      font: fontBold,
+      color: colors.ink,
+    });
+
+    const subtitleText = `${INSTRUMENT_DISPLAY[instrument]}  -  ${totalPages} pages${
+      tocPageCount > 1 ? `  -  Index ${pageIdx + 1} / ${tocPageCount}` : ''
+    }`;
+    page.drawText(sanitizeWinAnsi(subtitleText), {
+      x: MARGIN_X,
+      y: PAGE_HEIGHT - 82,
+      size: 11,
+      font: fontRegular,
+      color: colors.muted,
+    });
+
+    page.drawLine({
+      start: { x: MARGIN_X, y: PAGE_HEIGHT - 94 },
+      end: { x: PAGE_WIDTH - MARGIN_X, y: PAGE_HEIGHT - 94 },
+      thickness: 1,
+      color: colors.rule,
+    });
+
+    let y = PAGE_HEIGHT - 120;
+    const rowHeight = 19.5;
+
+    for (const entry of slice) {
+      if (entry.kind === 'section') {
+        const secLabel = truncateTextToWidth(entry.title.toUpperCase(), fontBold, 10, maxWidth);
+        page.drawText(secLabel, {
+          x: MARGIN_X,
+          y,
+          size: 10,
+          font: fontBold,
+          color: colors.accent,
+        });
+      } else {
+        const pageRange =
+          entry.pageCount > 1
+            ? `p. ${entry.startPage}-${entry.startPage + entry.pageCount - 1}`
+            : `p. ${entry.startPage}`;
+        const pageWidth = fontBold.widthOfTextAtSize(pageRange, 11);
+
+        const numPrefix = `${entry.orderNumber}. `;
+        const metaParts: string[] = [];
+        if (entry.key) metaParts.push(`[${sanitizeWinAnsi(entry.key)}]`);
+        if (entry.subtitle) metaParts.push(sanitizeWinAnsi(entry.subtitle));
+        const metaSuffix = metaParts.length > 0 ? `  -  ${metaParts.join('  ')}` : '';
+
+        const availableTitleWidth = maxWidth - pageWidth - 20;
+        const leftText = truncateTextToWidth(
+          `${numPrefix}${entry.title}${metaSuffix}`,
+          fontRegular,
+          11,
+          availableTitleWidth,
+        );
+
+        page.drawText(leftText, {
+          x: MARGIN_X,
+          y,
+          size: 11,
+          font: fontRegular,
+          color: entry.isPlaceholder ? colors.secondary : colors.ink,
+        });
+
+        page.drawText(pageRange, {
+          x: PAGE_WIDTH - MARGIN_X - pageWidth,
+          y,
+          size: 11,
+          font: fontBold,
+          color: colors.ink,
+        });
+      }
+      y -= rowHeight;
+    }
+  }
+}
+
+/**
+ * Exports a setlist to either a merged PDF or an iGigBook packet ZIP
+ * containing the merged PDF and matching `_flat.igbset` index.
+ */
+export async function exportSetlistPacket(
+  options: SetlistExportOptions,
+): Promise<SetlistExportResult> {
+  const {
+    setlist,
+    format,
+    instrument,
+    respectSlotOverrides = true,
+    includeCoverToc = false,
+    includePlaceholders = true,
+    includeSectionDividers = false,
+    onProgress,
+  } = options;
+
+  const charts = options.charts ?? chartsSignal.value;
+  const songs = options.songs ?? songsSignal.value;
+  const books = options.books ?? booksSignal.value;
+  const pdfFiles = options.pdfFiles ?? pdfFilesSignal.value;
+  const store = options.blobStore ?? defaultBlobStore;
+
+  const chartsMap = new Map<string, Chart>(charts.map((c) => [c.id, c]));
+  const songsMap = new Map<string, Song>(songs.map((s) => [s.id, s]));
+  const booksMap = new Map<string, Book>(books.map((b) => [b.id, b]));
+  const pdfFilesMap = new Map<string, PdfFile>(pdfFiles.map((p) => [p.id, p]));
+
+  const slug = sanitizeExportSlug(setlist.name);
+  const instSlug = instrument.toLowerCase();
+  const baseName = `${slug}-${instSlug}`;
+  const pdfFilename = `${baseName}.pdf`;
+  const igbsetFilename = format === 'igigbook-zip' ? `${baseName}_flat.igbset` : undefined;
+  const filename = format === 'igigbook-zip' ? `${baseName}-igigbook.zip` : pdfFilename;
+
+  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
+
+  const outDoc = await PDFDocument.create();
+  outDoc.setTitle(sanitizeWinAnsi(setlist.name || 'Setlist'));
+  outDoc.setCreator('HipFolio');
+
+  const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await outDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const colors: DrawColors = {
+    ink: rgb(0.08, 0.1, 0.14),
+    secondary: rgb(0.28, 0.34, 0.42),
+    muted: rgb(0.45, 0.5, 0.58),
+    rule: rgb(0.82, 0.85, 0.9),
+    surface: rgb(0.96, 0.97, 0.98),
+    accent: rgb(0.01, 0.52, 0.78),
+  };
+
+  const sourceDocCache = new Map<string, PDFDocument | null>();
+
+  async function loadSourceDoc(pdfFile: PdfFile): Promise<PDFDocument | null> {
+    if (sourceDocCache.has(pdfFile.id)) {
+      return sourceDocCache.get(pdfFile.id) ?? null;
+    }
+    try {
+      const bytes = await store.get(pdfFile.id);
+      if (!bytes || bytes.byteLength === 0) {
+        sourceDocCache.set(pdfFile.id, null);
+        return null;
+      }
+      const loaded = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      sourceDocCache.set(pdfFile.id, loaded);
+      return loaded;
+    } catch {
+      sourceDocCache.set(pdfFile.id, null);
+      return null;
+    }
+  }
+
+  const igbsetEntries: IgbsetExportEntry[] = [];
+  const tocEntries: TocEntry[] = [];
+  const warnings: string[] = [];
+  let exportedItemCount = 0;
+  let tocOrderNumber = 0;
+
+  const totalItems = setlist.items.length;
+
+  for (let i = 0; i < totalItems; i++) {
+    const item = setlist.items[i];
+
+    if (item.kind === 'section') {
+      onProgress?.({ current: i + 1, total: totalItems, label: item.title });
+      tocEntries.push({ kind: 'section', title: item.title });
+
+      if (includeSectionDividers) {
+        const dividerPage = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        renderSectionDividerPage(
+          dividerPage,
+          setlist.name,
+          item.title,
+          instrument,
+          fontRegular,
+          fontBold,
+          colors,
+        );
+        exportedItemCount++;
+      }
+      continue;
+    }
+
+    if (item.kind === 'placeholder') {
+      onProgress?.({ current: i + 1, total: totalItems, label: item.title });
+      if (!includePlaceholders) {
+        continue;
+      }
+
+      const startPage = outDoc.getPageCount() + 1;
+      const cardPage = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+      renderPlaceholderStageCardPage(cardPage, setlist.name, item, fontRegular, fontBold, colors);
+
+      const subtitle = item.key?.display ? `Key: ${item.key.display}` : 'Stage Card';
+      igbsetEntries.push({
+        startPage,
+        pageCount: 1,
+        pdfFilename,
+        title: item.title,
+        subtitle,
+      });
+
+      tocOrderNumber++;
+      tocEntries.push({
+        kind: 'item',
+        orderNumber: tocOrderNumber,
+        title: item.title,
+        subtitle: 'Stage Card',
+        key: item.key?.display,
+        startPage,
+        pageCount: 1,
+        isPlaceholder: true,
+      });
+
+      exportedItemCount++;
+      continue;
+    }
+
+    // item.kind === 'chart'
+    const chart = chartsMap.get(item.chartId);
+    if (!chart) {
+      warnings.push(`Skipped missing chart reference (${item.chartId}).`);
+      onProgress?.({ current: i + 1, total: totalItems, label: 'Missing chart' });
+      continue;
+    }
+
+    const song = songsMap.get(chart.songId);
+    const book = chart.bookId ? booksMap.get(chart.bookId) : undefined;
+    const displayTitle = song?.title ?? chart.label ?? 'Untitled';
+
+    onProgress?.({ current: i + 1, total: totalItems, label: displayTitle });
+
+    const effectiveInstrument: InstrumentTransposition =
+      respectSlotOverrides && item.instrumentOverride ? item.instrumentOverride : instrument;
+
+    const pdfFile = chart.bookId
+      ? resolveActiveBookPdf(chart.bookId, pdfFiles, effectiveInstrument)
+      : chart.pdfId
+        ? pdfFilesMap.get(chart.pdfId)
+        : undefined;
+
+    if (!pdfFile) {
+      warnings.push(
+        `Skipped "${displayTitle}": no PDF file linked${book ? ` for "${book.title}"` : ''}.`,
+      );
+      continue;
+    }
+
+    if (isBookPageMissingInPdf(chart.bookPage, pdfFile)) {
+      warnings.push(
+        `Skipped "${displayTitle}": book page ${chart.bookPage} is marked missing in "${pdfFile.filename}".`,
+      );
+      continue;
+    }
+
+    const sourceDoc = await loadSourceDoc(pdfFile);
+    if (!sourceDoc) {
+      warnings.push(
+        `Skipped "${displayTitle}": PDF blob for "${pdfFile.filename}" is unavailable in storage.`,
+      );
+      continue;
+    }
+
+    const resolvedPages = resolveChartPdfPages(chart, pdfFile, {
+      targetKey: item.targetKey,
+      activeInstrument: effectiveInstrument,
+      twelveKeyLayout: pdfFile.twelveKeyLayout ?? book?.twelveKeyLayout,
+    });
+
+    const sourcePageCount = sourceDoc.getPageCount();
+    const validPages = resolvedPages.filter((p) => p >= 1 && p <= sourcePageCount);
+
+    if (validPages.length === 0) {
+      warnings.push(
+        `Skipped "${displayTitle}": resolved page(s) [${resolvedPages.join(', ')}] out of range for "${pdfFile.filename}" (${sourcePageCount} pages).`,
+      );
+      continue;
+    }
+
+    if (validPages.length < resolvedPages.length) {
+      warnings.push(
+        `Partially exported "${displayTitle}": some resolved pages exceeded "${pdfFile.filename}" (${sourcePageCount} pages).`,
+      );
+    }
+
+    const startPage = outDoc.getPageCount() + 1;
+    const copiedPages = await outDoc.copyPages(
+      sourceDoc,
+      validPages.map((p) => p - 1),
+    );
+    for (const page of copiedPages) {
+      outDoc.addPage(page);
+    }
+
+    const subtitle = book?.title ?? chart.label;
+    igbsetEntries.push({
+      startPage,
+      pageCount: copiedPages.length,
+      pdfFilename,
+      title: displayTitle,
+      ...(subtitle ? { subtitle } : {}),
+    });
+
+    tocOrderNumber++;
+    tocEntries.push({
+      kind: 'item',
+      orderNumber: tocOrderNumber,
+      title: displayTitle,
+      ...(subtitle ? { subtitle } : {}),
+      key: item.targetKey?.display ?? chart.key?.display,
+      startPage,
+      pageCount: copiedPages.length,
+    });
+
+    exportedItemCount++;
+  }
+
+  if (outDoc.getPageCount() === 0) {
+    throw new Error('No exportable pages found in this setlist.');
+  }
+
+  if (includeCoverToc) {
+    const tocPageCount = Math.max(1, Math.ceil(tocEntries.length / LINES_PER_TOC_PAGE));
+    for (const entry of igbsetEntries) {
+      entry.startPage += tocPageCount;
+    }
+    for (const entry of tocEntries) {
+      if (entry.kind === 'item') {
+        entry.startPage += tocPageCount;
+      }
+    }
+
+    const finalTotalPages = outDoc.getPageCount() + tocPageCount;
+    renderTocPages(
+      outDoc,
+      setlist.name,
+      instrument,
+      tocEntries,
+      finalTotalPages,
+      tocPageCount,
+      fontRegular,
+      fontBold,
+      colors,
+    );
+  }
+
+  const totalPages = outDoc.getPageCount();
+  const pdfBytes = await outDoc.save();
+
+  if (format === 'igigbook-zip' && igbsetFilename) {
+    const { zipSync, strToU8 } = await import('fflate');
+    const igbsetXml = serializeIgbset(igbsetEntries);
+    const zipBytes = zipSync(
+      {
+        [pdfFilename]: pdfBytes,
+        [igbsetFilename]: strToU8(igbsetXml),
+      },
+      { level: 0 },
+    );
+    const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
+    return {
+      blob,
+      filename,
+      pdfFilename,
+      igbsetFilename,
+      totalPages,
+      exportedItemCount,
+      warnings,
+    };
+  }
+
+  const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+  return {
+    blob,
+    filename,
+    pdfFilename,
+    totalPages,
+    exportedItemCount,
+    warnings,
+  };
+}
+
+/**
+ * Triggers a browser file download for a Blob.
+ */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
