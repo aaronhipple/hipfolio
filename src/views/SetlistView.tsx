@@ -850,7 +850,7 @@ export function SetlistView() {
   const filteredCharts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const matched = charts.filter((chart) => {
-      if (chart.bookId) {
+      if (chart.bookId && !chart.chordChart) {
         const resolvedBookPdf = activeBookPdfByBookId.get(chart.bookId);
         if (isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf)) {
           return false;
@@ -961,7 +961,8 @@ export function SetlistView() {
           <span className={styles.chartTitle}>{title}</span>
           <div className={styles.chartMeta}>
             {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
-            {chart.writtenFor && <span>{chart.writtenFor}</span>}
+            {chart.chordChart && <span className={styles.chordBadge}>Chords</span>}
+            {!chart.chordChart && chart.writtenFor && <span>{chart.writtenFor}</span>}
             {chart.label && <span className={styles.editionLabel}>{chart.label}</span>}
           </div>
         </div>
@@ -1436,6 +1437,9 @@ export function SetlistView() {
                         {isChart && (
                           <div className={styles.singleLineContent}>
                             <span className={styles.rowTitle}>{chartTitle}</span>
+                            {chartObj?.chordChart && (
+                              <span className={styles.chordBadge}>Chords</span>
+                            )}
                             {chartObj?.label && (
                               <span className={styles.editionLabel}>{chartObj.label}</span>
                             )}

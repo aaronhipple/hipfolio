@@ -961,6 +961,19 @@
   flex-shrink: 0;
 }
 
+.chordBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background-color: var(--accent-subtle);
+  color: var(--accent-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Placeholder styling */
 .placeholderRow {
   background-color: var(--stage-card-bg);

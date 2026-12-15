@@ -9,6 +9,7 @@ import {
   applyProjectBookImport,
   createSetlistFromText,
   importIgbsetWithPdfs,
+  importIrealPlaylist,
   resolvePlaceholdersForPdf,
 } from './importService';
 
@@ -537,5 +538,99 @@ describe('importService', () => {
       const resolvedAgain = await resolvePlaceholdersForPdf(pdfFile, { db: testDb, projectId });
       expect(resolvedAgain).toBe(0);
     }
+  });
+
+  it('imports an iReal Pro playlist, matches existing songs without duplicates, persists chordChart, and is idempotent', async () => {
+    // Seed an existing Song without composer (e.g. from a PDF import)
+    await testDb.songs.put({
+      id: 'existing-autumn-leaves',
+      title: 'Autumn Leaves',
+      normalizedTitle: 'autumn leaves',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    });
+
+    const payload = [
+      'Autumn Leaves=Kosma Joseph==Medium Swing=G-==[*AT44C-7 |F7 |Bb^7 |Eb^7 Z=Jazz=140=3',
+      'Blue Bossa=Dorham Kenny==Bossa Nova=C-==[*AT44C-7 |F-7 |Dh7 G7b9 |C-7 Z',
+      'Jazz 1460',
+    ].join('===');
+    const irealUrl = `irealb://${encodeURIComponent(payload)}`;
+
+    const res1 = await importIrealPlaylist(irealUrl, {
+      projectId: 'proj-jazz',
+      db: testDb,
+    });
+
+    expect(res1.playlistCount).toBe(1);
+    expect(res1.songCount).toBe(2);
+    expect(res1.matchedExistingSongs).toBe(1);
+    expect(res1.newSongs).toBe(1);
+    expect(res1.bookTitles).toEqual(['Jazz 1460 (iReal)']);
+
+    const books = await testDb.books.toArray();
+    expect(books).toHaveLength(1);
+    expect(books[0].id).toBe('book:ireal-jazz-1460');
+    expect(books[0].title).toBe('Jazz 1460 (iReal)');
+    expect(books[0].projectIds).toEqual(['proj-jazz']);
+
+    const songs = await testDb.songs.toArray();
+    expect(songs).toHaveLength(2);
+    const autumnSong = songs.find((s) => s.id === 'existing-autumn-leaves');
+    expect(autumnSong?.composer).toBe('Kosma Joseph'); // Backfilled missing composer!
+
+    const charts = await testDb.charts.toArray();
+    expect(charts).toHaveLength(2);
+    const autumnChart = charts.find((c) => c.songId === 'existing-autumn-leaves');
+    expect(autumnChart?.bookId).toBe('book:ireal-jazz-1460');
+    expect(autumnChart?.key).toEqual({ pitchClass: 7, display: 'Gm', quality: 'min' });
+    expect(autumnChart?.chordChart).toEqual({
+      sourceFormat: 'ireal',
+      rawProgression: '[*AT44C-7 |F7 |Bb^7 |Eb^7 Z',
+      style: 'Medium Swing',
+      tempo: 140,
+      repeats: 3,
+    });
+
+    // Re-importing the exact same playlist must be 100% idempotent (same IDs, no duplicate charts/songs/books)
+    const res2 = await importIrealPlaylist(irealUrl, {
+      projectId: 'proj-jazz',
+      db: testDb,
+    });
+
+    expect(res2.songCount).toBe(2);
+    expect(res2.matchedExistingSongs).toBe(2);
+    expect(res2.newSongs).toBe(0);
+
+    expect(await testDb.books.count()).toBe(1);
+    expect(await testDb.songs.count()).toBe(2);
+    expect(await testDb.charts.count()).toBe(2);
+    const chartsAfter = await testDb.charts.toArray();
+    expect(chartsAfter.find((c) => c.songId === 'existing-autumn-leaves')?.id).toBe(
+      autumnChart?.id,
+    );
+  });
+
+  it('imports a single-song iReal Pro link without creating a book and throws on invalid input', async () => {
+    const singleUrl = `irealb://${encodeURIComponent(
+      'So What=Davis Miles==Medium Swing=D-==[*AT44D-7 |D-7 |Eb-7 |D-7 Z',
+    )}`;
+
+    const res = await importIrealPlaylist(singleUrl, { db: testDb });
+    expect(res.songCount).toBe(1);
+    expect(res.newSongs).toBe(1);
+    expect(res.bookTitles).toEqual([]);
+    expect(await testDb.books.count()).toBe(0);
+
+    const charts = await testDb.charts.toArray();
+    expect(charts).toHaveLength(1);
+    expect(charts[0].bookId).toBeUndefined();
+    expect(charts[0].label).toBe('iReal Pro');
+    expect(charts[0].chordChart?.sourceFormat).toBe('ireal');
+
+    await expect(importIrealPlaylist('not a valid link', { db: testDb })).rejects.toThrow(
+      /No valid iReal Pro songs/i,
+    );
   });
 });

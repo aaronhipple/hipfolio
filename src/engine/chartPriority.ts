@@ -56,7 +56,10 @@ function buildSortKey(
   let resolvedPdf: PdfFile | undefined;
   let isPlayable = true;
 
-  if (chart.bookId) {
+  if (chart.chordChart) {
+    // Live chord charts (e.g. iReal Pro) are self-contained and always playable
+    isPlayable = true;
+  } else if (chart.bookId) {
     const bookPdfs = options.bookPdfsByBookId?.get(chart.bookId);
     resolvedPdf =
       resolveBookPdfForPriority(bookPdfs, options.activeInstrument) ??
@@ -79,10 +82,15 @@ function buildSortKey(
 
   let instrumentRank = 0;
   if (options.activeInstrument) {
-    const effectiveWrittenFor = chart.bookId
-      ? (resolvedPdf?.writtenFor ?? chart.writtenFor)
-      : (chart.writtenFor ?? resolvedPdf?.writtenFor);
-    instrumentRank = effectiveWrittenFor === options.activeInstrument ? 0 : 1;
+    if (chart.chordChart) {
+      // Live chord charts transpose on the fly to any instrument (C/Bb/Eb/Bass)
+      instrumentRank = 0;
+    } else {
+      const effectiveWrittenFor = chart.bookId
+        ? (resolvedPdf?.writtenFor ?? chart.writtenFor)
+        : (chart.writtenFor ?? resolvedPdf?.writtenFor);
+      instrumentRank = effectiveWrittenFor === options.activeInstrument ? 0 : 1;
+    }
   }
 
   const titleKey =

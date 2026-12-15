@@ -764,6 +764,43 @@
   }
 }
 
+.irealPasteBox {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.irealPasteLabel {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.irealPasteRow {
+  display: flex;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+
+.irealPasteRow .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.irealSummaryText {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
 @media (max-width: 640px) {
   .backdrop {
     align-items: flex-end;

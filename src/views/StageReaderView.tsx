@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { ChordChartCanvas, formatChordChartKeyLabels } from '../components/ChordChartCanvas';
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -11,8 +12,9 @@ import {
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPriority';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
+import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
-import type { Chart, InstrumentTransposition, PdfFile, Song } from '../model/types';
+import type { Chart, InstrumentTransposition, MusicalKey, PdfFile, Song } from '../model/types';
 import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import { blitCroppedCanvas, type ContentBounds, detectContentBounds } from '../pdf/marginCrop';
 import { PageCache } from '../pdf/pageCache';
@@ -86,11 +88,29 @@ const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
   Bass: 'Bass',
 };
 
+const INSTRUMENT_OPTIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
+
+const CHORD_KEY_DISPLAY_LABELS: readonly string[] = [
+  'C',
+  'D♭',
+  'D',
+  'E♭',
+  'E',
+  'F',
+  'G♭',
+  'G',
+  'A♭',
+  'A',
+  'B♭',
+  'B',
+];
+
 interface ChartVariantOption {
   id: string;
   chart: Chart;
   pdfFile?: PdfFile;
   isFakebookScan: boolean;
+  isChordChart?: boolean;
   title: string;
   writtenFor: InstrumentTransposition;
   keyDisplay?: string;
@@ -182,6 +202,8 @@ export function StageReaderView(): JSX.Element {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isFixPageOpen, setIsFixPageOpen] = useState(false);
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
+  const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
+  const [liveConcertKey, setLiveConcertKey] = useState<MusicalKey | null>(null);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -469,13 +491,37 @@ export function StageReaderView(): JSX.Element {
   const currentItemInstrumentOverride =
     !isAudible && currentItem?.kind === 'chart' ? currentItem.instrumentOverride : undefined;
 
+  const isChordChart = Boolean(currentChart?.chordChart);
+
   const currentPdfFile = useMemo(() => {
-    if (!currentChart) return null;
+    if (!currentChart || currentChart.chordChart) return null;
     return resolvePdfForChart(currentChart, selectedBookPdfId, currentItemInstrumentOverride);
   }, [currentChart, resolvePdfForChart, selectedBookPdfId, currentItemInstrumentOverride]);
 
   const activeWrittenFor: InstrumentTransposition =
     currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
+
+  const activeChordInstrument: InstrumentTransposition =
+    currentItemInstrumentOverride ?? settings.activeInstrument;
+
+  const effectiveChordConcertKey: MusicalKey = useMemo(() => {
+    if (liveConcertKey) return liveConcertKey;
+    if (!isAudible && currentItem?.kind === 'chart' && currentItem.targetKey) {
+      return currentItem.targetKey;
+    }
+    return currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' };
+  }, [liveConcertKey, isAudible, currentItem, currentChart?.key]);
+
+  const chordKeyHudLabel = useMemo(() => {
+    const { concertDisplay, writtenDisplay, instrumentLabel } = formatChordChartKeyLabels(
+      effectiveChordConcertKey,
+      activeChordInstrument,
+    );
+    if (activeChordInstrument === 'Bb' || activeChordInstrument === 'Eb') {
+      return `${writtenDisplay} (${instrumentLabel})`;
+    }
+    return concertDisplay;
+  }, [effectiveChordConcertKey, activeChordInstrument]);
 
   const currentBookLinkedTranspositions = useMemo(() => {
     if (!currentChart?.bookId) return [];
@@ -490,7 +536,7 @@ export function StageReaderView(): JSX.Element {
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
-      if (!chart.bookId) return false;
+      if (chart.chordChart || !chart.bookId) return false;
       const resolvedBookPdf = resolveActiveBookPdf(
         chart.bookId,
         pdfFiles,
@@ -522,6 +568,23 @@ export function StageReaderView(): JSX.Element {
     const variants: ChartVariantOption[] = [];
 
     for (const c of songCharts) {
+      if (c.chordChart) {
+        const book = c.bookId ? books.find((b) => b.id === c.bookId) : undefined;
+        const title = book?.title || c.label || 'iReal Pro Chords';
+        variants.push({
+          id: c.id,
+          chart: c,
+          isFakebookScan: false,
+          isChordChart: true,
+          title,
+          writtenFor: settings.activeInstrument,
+          keyDisplay: c.key?.display,
+          pageCount: c.pageCount,
+          isActive: c.id === currentChart?.id,
+        });
+        continue;
+      }
+
       if (c.bookId) {
         const book = books.find((b) => b.id === c.bookId);
         const bookPdfs = pdfFiles
@@ -646,6 +709,7 @@ export function StageReaderView(): JSX.Element {
   const isHorizontalMode =
     settings.readerMode === 'horizontal' &&
     !isSectionLanding &&
+    !isChordChart &&
     currentItem?.kind !== 'placeholder';
 
   const isLandscapeSpread = isLandscape && displayPages.length >= 2;
@@ -865,6 +929,8 @@ export function StageReaderView(): JSX.Element {
     pendingStartPageIndexRef.current = null;
     setChartPageIndex(initialPageIndex);
     setIsFixPageOpen(false);
+    setIsChordKeyPickerOpen(false);
+    setLiveConcertKey(null);
     setFixPageDelta(0);
     setRotateCueDismissed(false);
     programmaticScrollTargetRef.current = null;
@@ -1604,6 +1670,11 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
+    if (isChordChart) {
+      setIsHudVisible((v) => !v);
+      return;
+    }
+
     if (isHorizontalModeRef.current) {
       const rect = containerRef.current?.getBoundingClientRect();
       const width = rect && rect.width > 0 ? rect.width : window.innerWidth || 1024;
@@ -1721,11 +1792,15 @@ export function StageReaderView(): JSX.Element {
 
     if (
       !currentChart ||
+      isChordChart ||
       !currentPdfFile ||
       displayPages.length === 0 ||
       currentItem?.kind === 'placeholder' ||
       isSectionLanding
     ) {
+      if (isChordChart) {
+        setErrorMsg(null);
+      }
       if (canvas1Ref.current) {
         clearCanvas(canvas1Ref.current);
       }
@@ -2235,6 +2310,7 @@ export function StageReaderView(): JSX.Element {
     };
   }, [
     currentChart,
+    isChordChart,
     currentPdfFile,
     resolvedPages,
     displayPages,
@@ -2654,7 +2730,20 @@ export function StageReaderView(): JSX.Element {
 
         {!isSectionLanding &&
           currentItem?.kind !== 'placeholder' &&
-          (errorMsg ? (
+          (isChordChart && currentChart?.chordChart ? (
+            <div className={styles.chordChartStageWrapper} data-testid="stage-chord-chart-view">
+              <ChordChartCanvas
+                title={currentSong?.title ?? currentChart.label ?? 'Chord Chart'}
+                composer={currentSong?.composer}
+                chordChart={currentChart.chordChart}
+                originalKey={currentChart.key}
+                targetConcertKey={effectiveChordConcertKey}
+                activeInstrument={activeChordInstrument}
+                note={!isAudible && currentItem?.kind === 'chart' ? currentItem.note : undefined}
+                tempo={!isAudible && currentItem?.kind === 'chart' ? currentItem.tempo : undefined}
+              />
+            </div>
+          ) : errorMsg ? (
             <div className={styles.emptyStateMessage}>{errorMsg}</div>
           ) : isHorizontalMode ? (
             <div
@@ -2756,7 +2845,8 @@ export function StageReaderView(): JSX.Element {
       )}
 
       {/* 2. Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
-      {!isLandscape &&
+      {!isChordChart &&
+        !isLandscape &&
         resolvedPages.length >= 2 &&
         settings.cueRotateForMultiPage &&
         !rotateCueDismissed && (
@@ -2883,19 +2973,45 @@ export function StageReaderView(): JSX.Element {
                 </svg>
               </button>
 
-              {currentChart && (
+              {isChordChart && (
                 <button
                   type="button"
                   className={`${styles.hudButton} ${styles.transpositionBtn}`}
-                  onClick={() => setIsEditionPickerOpen((v) => !v)}
+                  onClick={() => {
+                    setIsEditionPickerOpen(false);
+                    setIsChordKeyPickerOpen((v) => !v);
+                  }}
+                  data-testid="chord-key-btn"
+                  aria-label={`Transpose key and horn (${chordKeyHudLabel})`}
+                  title="Transpose Key & Horn"
+                >
+                  <span className={styles.transpositionText}>{chordKeyHudLabel}</span>
+                  <span className={styles.transpositionSubtleIndicator}> ▾</span>
+                </button>
+              )}
+
+              {currentChart && (!isChordChart || chartVariants.length > 1) && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.transpositionBtn}`}
+                  onClick={() => {
+                    setIsChordKeyPickerOpen(false);
+                    setIsEditionPickerOpen((v) => !v);
+                  }}
                   data-testid="transposition-edition-btn"
-                  aria-label={`Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`}
+                  aria-label={
+                    isChordChart
+                      ? 'Charts and variants'
+                      : `Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`
+                  }
                   title="Chart & Variants"
                 >
                   <span className={styles.transpositionText}>
-                    {activeKey?.display
-                      ? `${activeWrittenFor} · ${activeKey.display}`
-                      : activeWrittenFor}
+                    {isChordChart
+                      ? 'Chords'
+                      : activeKey?.display
+                        ? `${activeWrittenFor} · ${activeKey.display}`
+                        : activeWrittenFor}
                   </span>
                   {chartVariants.length > 1 && (
                     <span className={styles.transpositionSubtleIndicator}> ▾</span>
@@ -2903,31 +3019,36 @@ export function StageReaderView(): JSX.Element {
                 </button>
               )}
 
-              {currentChart && currentPdfFile && currentPdfFile.kind === 'fakebook' && (
+              {!isChordChart &&
+                currentChart &&
+                currentPdfFile &&
+                currentPdfFile.kind === 'fakebook' && (
+                  <button
+                    type="button"
+                    className={styles.hudButton}
+                    onClick={openFixPage}
+                    data-testid="fix-page-button"
+                  >
+                    Fix Page
+                  </button>
+                )}
+
+              {!isChordChart && (
                 <button
                   type="button"
                   className={styles.hudButton}
-                  onClick={openFixPage}
-                  data-testid="fix-page-button"
+                  onClick={() => {
+                    const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
+                    void updateSettings({ readerMode: nextMode });
+                    showToast(nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode');
+                  }}
+                  data-testid="hud-reader-mode-toggle"
+                  aria-label={`Reading mode: ${settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
+                  title="Switch Reading Mode"
                 >
-                  Fix Page
+                  {settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
                 </button>
               )}
-
-              <button
-                type="button"
-                className={styles.hudButton}
-                onClick={() => {
-                  const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
-                  void updateSettings({ readerMode: nextMode });
-                  showToast(nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode');
-                }}
-                data-testid="hud-reader-mode-toggle"
-                aria-label={`Reading mode: ${settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
-                title="Switch Reading Mode"
-              >
-                {settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
-              </button>
 
               {canFullscreen && (
                 <button
@@ -3078,7 +3199,11 @@ export function StageReaderView(): JSX.Element {
                     <div className={styles.editionItemTitle}>
                       <span>{variant.title}</span>
                       <span className={styles.variantBadges}>
-                        <span className={styles.variantWrittenBadge}>{variant.writtenFor}</span>
+                        {variant.isChordChart ? (
+                          <span className={styles.variantChordBadge}>Chords</span>
+                        ) : (
+                          <span className={styles.variantWrittenBadge}>{variant.writtenFor}</span>
+                        )}
                         {variant.keyDisplay && (
                           <span className={styles.variantKeyBadge}>{variant.keyDisplay}</span>
                         )}
@@ -3088,7 +3213,9 @@ export function StageReaderView(): JSX.Element {
                       </span>
                     </div>
                     <div className={styles.editionItemMeta}>
-                      {variant.pageCount} {variant.pageCount === 1 ? 'page' : 'pages'}
+                      {variant.isChordChart
+                        ? 'Interactive Chords · 12-Key'
+                        : `${variant.pageCount} ${variant.pageCount === 1 ? 'page' : 'pages'}`}
                     </div>
                   </button>
                 ))}
@@ -3109,6 +3236,154 @@ export function StageReaderView(): JSX.Element {
                     </button>
                   </div>
                 )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. 12-Key Live Transposition & Instrument Picker (Chord Charts) */}
+      {isChordChart && isChordKeyPickerOpen && (
+        <div
+          className={styles.popoverBackdrop}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsChordKeyPickerOpen(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setIsChordKeyPickerOpen(false);
+          }}
+        >
+          <div className={styles.popover} data-testid="chord-key-popover" data-interactive="true">
+            <div className={styles.popoverHeader}>
+              <div>
+                <h3 className={styles.popoverTitle}>Transpose Key & Horn</h3>
+                <div className={styles.popoverSubtitle}>
+                  {currentSong?.title || currentChart?.label || 'Chord Chart'} · Concert Key
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.popoverCloseBtn}
+                onClick={() => setIsChordKeyPickerOpen(false)}
+                aria-label="Close"
+              >
+                <IconX size={18} />
+              </button>
+            </div>
+
+            <div className={styles.popoverScrollContent}>
+              <div className={styles.popoverSection}>
+                <div className={styles.popoverSectionHeader}>
+                  Concert Key ({effectiveChordConcertKey.quality === 'min' ? 'Minor' : 'Major'})
+                </div>
+                <div className={styles.chordKeyGrid}>
+                  {PITCH_CLASS_LABELS.map(({ pitchClass, label }) => {
+                    const isMinor = effectiveChordConcertKey.quality === 'min';
+                    const prettyRoot = CHORD_KEY_DISPLAY_LABELS[pitchClass] ?? label;
+                    const displayLabel = isMinor ? `${prettyRoot}m` : prettyRoot;
+                    const canonicalDisplay = isMinor ? `${label}m` : label;
+                    const isSelected = effectiveChordConcertKey.pitchClass === pitchClass;
+
+                    return (
+                      <button
+                        key={pitchClass}
+                        type="button"
+                        className={`${styles.chordKeyBtn} ${isSelected ? styles.chordKeyBtnActive : ''}`}
+                        data-testid={`chord-key-option-${label}`}
+                        aria-label={`Transpose to ${displayLabel}`}
+                        onClick={() => {
+                          setLiveConcertKey({
+                            pitchClass,
+                            display: canonicalDisplay,
+                            quality: effectiveChordConcertKey.quality,
+                          });
+                        }}
+                      >
+                        {displayLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className={styles.chordKeyActionsRow}>
+                  <button
+                    type="button"
+                    className={styles.chordKeyActionBtn}
+                    data-testid="chord-key-reset-btn"
+                    onClick={() => {
+                      const original = currentChart?.key ?? {
+                        pitchClass: 0,
+                        display: 'C',
+                        quality: 'maj' as const,
+                      };
+                      const setlistTarget =
+                        !isAudible && currentItem?.kind === 'chart'
+                          ? currentItem.targetKey
+                          : undefined;
+                      if (setlistTarget && setlistTarget.pitchClass !== original.pitchClass) {
+                        setLiveConcertKey(original);
+                      } else {
+                        setLiveConcertKey(null);
+                      }
+                      showToast(`Reset to original key (${original.display})`);
+                    }}
+                  >
+                    Reset to Original
+                  </button>
+
+                  {currentSetlist &&
+                    !isAudible &&
+                    currentItem?.kind === 'chart' &&
+                    liveConcertKey !== null && (
+                      <button
+                        type="button"
+                        className={styles.chordKeySaveBtn}
+                        data-testid="chord-key-save-setlist-btn"
+                        onClick={() => {
+                          const updatedItems = [...currentSetlist.items];
+                          updatedItems[itemIndex] = {
+                            ...currentItem,
+                            targetKey: liveConcertKey,
+                          };
+                          const updatedSetlist = {
+                            ...currentSetlist,
+                            items: updatedItems,
+                            updatedAt: Date.now(),
+                          };
+                          setlistsSignal.value = setlistsSignal.value.map((s) =>
+                            s.id === updatedSetlist.id ? updatedSetlist : s,
+                          );
+                          void putSetlist(updatedSetlist);
+                          showToast(`Saved key ${liveConcertKey.display} to setlist`);
+                        }}
+                      >
+                        Save Key to Setlist
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              <div className={styles.popoverSection}>
+                <div className={styles.popoverSectionHeader}>Instrument Transposition</div>
+                <div className={styles.chordInstrumentGrid}>
+                  {INSTRUMENT_OPTIONS.map((inst) => {
+                    const isSelected = activeChordInstrument === inst;
+                    return (
+                      <button
+                        key={inst}
+                        type="button"
+                        className={`${styles.chordInstrumentBtn} ${isSelected ? styles.chordInstrumentBtnActive : ''}`}
+                        data-testid={`chord-instrument-${inst}`}
+                        onClick={() => {
+                          void updateSettings({ activeInstrument: inst });
+                          showToast(`Instrument: ${TRANSPOSITION_LABELS[inst]}`);
+                        }}
+                      >
+                        {TRANSPOSITION_LABELS[inst]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         </div>

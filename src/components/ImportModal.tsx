@@ -15,6 +15,7 @@ import {
 import { type ImportBundleResult, importBundle } from '../services/bundleService';
 import type {
   ImportIgbsetResult,
+  ImportIrealResult,
   LoosePdfTranspositionChoice,
   ProjectBookDiffEntry,
   ProjectBookDiffPlan,
@@ -23,6 +24,7 @@ import {
   analyzeProjectBookImport,
   applyProjectBookImport,
   importIgbsetWithPdfs,
+  importIrealPlaylist,
 } from '../services/importService';
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
@@ -86,12 +88,14 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle'>(
-    'idle',
-  );
+  const [mode, setMode] = useState<
+    'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle' | 'ireal'
+  >('idle');
   const [bundleResult, setBundleResult] = useState<
     (ImportBundleResult & { filename: string }) | null
   >(null);
+  const [irealLinkInput, setIrealLinkInput] = useState('');
+  const [irealResult, setIrealResult] = useState<ImportIrealResult | null>(null);
   const [targetProjectId, setTargetProjectId] = useState<string>(
     defaultProjectId ?? projectsSignal.value[0]?.id ?? '',
   );
@@ -158,6 +162,8 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setError(null);
       setMode('idle');
       setBundleResult(null);
+      setIrealLinkInput('');
+      setIrealResult(null);
       setIgbsetFile(null);
       setCompanionPdfs([]);
       setSetlistName('');
@@ -415,13 +421,27 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               }
               const name = path.split('/').pop() || path;
               const lower = name.toLowerCase();
-              if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
+              if (
+                lower.endsWith('.pdf') ||
+                lower.endsWith('.igbset') ||
+                lower.endsWith('.csv') ||
+                lower.endsWith('.html') ||
+                lower.endsWith('.htm') ||
+                lower.endsWith('.ireal')
+              ) {
                 extracted.push({ name, bytes: ubytes, relativePath: path });
               }
             }
           } else {
             const lower = file.name.toLowerCase();
-            if (lower.endsWith('.pdf') || lower.endsWith('.igbset') || lower.endsWith('.csv')) {
+            if (
+              lower.endsWith('.pdf') ||
+              lower.endsWith('.igbset') ||
+              lower.endsWith('.csv') ||
+              lower.endsWith('.html') ||
+              lower.endsWith('.htm') ||
+              lower.endsWith('.ireal')
+            ) {
               const relPath =
                 (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
               extracted.push({ name: file.name, bytes, relativePath: relPath });
@@ -430,9 +450,38 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
         }
 
         if (extracted.length === 0) {
-          setError('No valid .pdf, .gigbundle, .json, .igbset, or .csv files found in selection.');
+          setError(
+            'No valid .pdf, .gigbundle, .json, .igbset, .csv, .html, or .ireal files found in selection.',
+          );
           setIsLoading(false);
           return;
+        }
+
+        const irealFiles = extracted.filter((f) => {
+          const lower = f.name.toLowerCase();
+          return lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.ireal');
+        });
+        if (irealFiles.length > 0) {
+          const decoder = new TextDecoder();
+          const combinedText = irealFiles.map((f) => decoder.decode(f.bytes)).join('\n');
+          if (/irealb(?:ook)?:\/\//i.test(combinedText)) {
+            setImportProgress('Importing iReal Pro charts...');
+            const res = await importIrealPlaylist(combinedText, {
+              projectId: activeTargetProjectId || null,
+            });
+            setIrealResult(res);
+            setMode('ireal');
+            setImportProgress(null);
+            setIsLoading(false);
+            return;
+          }
+          if (irealFiles.length === extracted.length) {
+            setError(
+              'No irealb:// or irealbook:// links found inside the selected HTML/iReal file.',
+            );
+            setIsLoading(false);
+            return;
+          }
         }
 
         const csvs = extracted.filter((f) => f.name.toLowerCase().endsWith('.csv'));
@@ -491,8 +540,28 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
         setIsLoading(false);
       }
     },
-    [targetProjectId, analyzePdfsForProject, defaultTransposition],
+    [targetProjectId, activeTargetProjectId, analyzePdfsForProject, defaultTransposition],
   );
+
+  const handleImportIrealLink = useCallback(async () => {
+    const trimmed = irealLinkInput.trim();
+    if (!trimmed) return;
+    setIsLoading(true);
+    setError(null);
+    setImportProgress('Importing iReal Pro charts...');
+    try {
+      const res = await importIrealPlaylist(trimmed, {
+        projectId: activeTargetProjectId || null,
+      });
+      setIrealResult(res);
+      setMode('ireal');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to import iReal Pro link');
+    } finally {
+      setImportProgress(null);
+      setIsLoading(false);
+    }
+  }, [irealLinkInput, activeTargetProjectId]);
 
   const handleDrop = useCallback(
     (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -773,12 +842,12 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
               <h3 className={styles.dropzoneTitle} data-testid="import-modal-status">
                 {isLoading && importProgress
                   ? importProgress
-                  : 'Drop PDFs, .gigbundle, .igbset, .csv, or .zip here'}
+                  : 'Drop PDFs, .gigbundle, .igbset, .csv, .html, or .zip here'}
               </h3>
               <p className={styles.dropzoneHint}>
                 {isLoading && importProgress
                   ? 'Please keep this tab open while importing...'
-                  : 'Auto-detects HipFolio backups, iGigBook setlists, CSV indexes, and Project Book PDFs.'}
+                  : 'Auto-detects HipFolio backups, iReal Pro playlists, iGigBook setlists, CSV indexes, and Project Book PDFs.'}
               </p>
               <div className={styles.dropzoneActions}>
                 <button
@@ -797,6 +866,80 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   onClick={() => folderInputRef.current?.click()}
                 >
                   Select Folder
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'idle' && (
+            <div className={styles.irealPasteBox}>
+              <label htmlFor="ireal-link-input" className={styles.irealPasteLabel}>
+                Paste iReal Pro Link
+              </label>
+              <div className={styles.irealPasteRow}>
+                <input
+                  id="ireal-link-input"
+                  type="text"
+                  className={styles.input}
+                  data-testid="ireal-link-input"
+                  placeholder="irealb://… (from irealpro.com or forums)"
+                  value={irealLinkInput}
+                  disabled={isLoading}
+                  onInput={(e) => setIrealLinkInput(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && irealLinkInput.trim() && !isLoading) {
+                      e.preventDefault();
+                      void handleImportIrealLink();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  data-testid="ireal-import-btn"
+                  disabled={isLoading || !irealLinkInput.trim()}
+                  onClick={() => void handleImportIrealLink()}
+                >
+                  Import Link
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mode === 'ireal' && irealResult && (
+            <div className={styles.summaryCard} data-testid="ireal-import-summary">
+              <h3 className={styles.summaryTitle}>
+                <IconCheck size={16} />
+                iReal Pro Charts Imported
+              </h3>
+              <p className={styles.irealSummaryText}>
+                Imported {irealResult.songCount.toLocaleString()} chord chart
+                {irealResult.songCount === 1 ? '' : 's'}
+                {irealResult.bookTitles.length > 0
+                  ? ` into "${irealResult.bookTitles.join(', ')}"`
+                  : ''}{' '}
+                ({irealResult.matchedExistingSongs.toLocaleString()} matched existing songs,{' '}
+                {irealResult.newSongs.toLocaleString()} new)
+              </p>
+              <div className={styles.summaryStats}>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{irealResult.songCount.toLocaleString()}</div>
+                  <div className={styles.statLabel}>Chord Charts</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>
+                    {irealResult.matchedExistingSongs.toLocaleString()}
+                  </div>
+                  <div className={styles.statLabel}>Matched Existing</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{irealResult.newSongs.toLocaleString()}</div>
+                  <div className={styles.statLabel}>New Songs</div>
+                </div>
+              </div>
+              <div className={styles.summaryActions}>
+                <button type="button" className={styles.primaryButton} onClick={onClose}>
+                  Done
                 </button>
               </div>
             </div>

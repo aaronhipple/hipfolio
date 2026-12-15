@@ -1,0 +1,401 @@
+.container {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  padding: calc(env(safe-area-inset-top, 0px) + clamp(16px, 3vh, 32px))
+    calc(env(safe-area-inset-right, 0px) + clamp(10px, 3vw, 28px))
+    calc(env(safe-area-inset-bottom, 0px) + clamp(24px, 4vh, 48px))
+    calc(env(safe-area-inset-left, 0px) + clamp(10px, 3vw, 28px));
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.8vh, 18px);
+}
+
+/* Header */
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(1.25rem, 3vw, 2rem);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.composer {
+  font-size: clamp(0.875rem, 1.8vw, 1.0625rem);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.styleBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: clamp(0.75rem, 1.5vw, 0.875rem);
+  font-weight: var(--font-weight-semibold);
+}
+
+.keyBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--accent-subtle);
+  border: 1px solid var(--accent-primary);
+  color: var(--accent-primary);
+  font-size: clamp(0.75rem, 1.5vw, 0.875rem);
+  font-weight: var(--font-weight-bold);
+}
+
+.tempoBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: clamp(0.75rem, 1.5vw, 0.875rem);
+  font-weight: var(--font-weight-medium);
+}
+
+.stageNoteBanner {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border-left: 3px solid var(--color-warning);
+  color: var(--text-primary);
+  font-size: clamp(0.8125rem, 1.6vw, 0.9375rem);
+  line-height: 1.4;
+}
+
+/* Systems Grid — 4 bars per phrase at all widths */
+.systems {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4vh, 14px);
+}
+
+.systemRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  width: 100%;
+}
+
+/* Individual Measure */
+.measure {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: clamp(54px, 7.6vh, 78px);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Top Annotation Strip (section, volta, segno, coda, fermata, texts) */
+.annotationStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 3px 5px 0 6px;
+  font-size: clamp(0.625rem, 1.3vw, 0.75rem);
+  line-height: 1.1;
+}
+
+.sectionBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--text-primary);
+  color: var(--bg-app);
+  font-weight: 800;
+  font-size: clamp(0.6875rem, 1.4vw, 0.8125rem);
+  letter-spacing: 0.01em;
+}
+
+.endingBracket {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px 1px 4px;
+  border-top: 2px solid var(--accent-primary);
+  border-left: 2px solid var(--accent-primary);
+  color: var(--accent-primary);
+  font-weight: var(--font-weight-bold);
+  font-size: clamp(0.625rem, 1.3vw, 0.75rem);
+}
+
+.musicSymbol {
+  color: var(--color-warning);
+  font-weight: var(--font-weight-bold);
+  font-size: clamp(0.75rem, 1.5vw, 0.9375rem);
+  line-height: 1;
+}
+
+.fineBadge {
+  color: var(--color-warning);
+  font-weight: var(--font-weight-bold);
+  font-style: italic;
+}
+
+.staffText {
+  color: var(--text-secondary);
+  font-style: italic;
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Measure Body (Barlines + Time Sig + Chords) */
+.measureBody {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 4px 0 8px 0;
+}
+
+/* Barlines */
+.barlineEdge {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.barSingle {
+  width: 1.5px;
+  height: 100%;
+  background: var(--border-strong);
+}
+
+.barDouble {
+  display: flex;
+  gap: 2.5px;
+  height: 100%;
+}
+
+.barDouble::before,
+.barDouble::after {
+  content: "";
+  width: 1.5px;
+  height: 100%;
+  background: var(--text-secondary);
+}
+
+.barFinal {
+  display: flex;
+  gap: 2.5px;
+  height: 100%;
+}
+
+.barFinal::before {
+  content: "";
+  width: 1.5px;
+  height: 100%;
+  background: var(--text-primary);
+}
+
+.barFinal::after {
+  content: "";
+  width: 4px;
+  height: 100%;
+  background: var(--text-primary);
+}
+
+.barRepeatStart {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.barRepeatEnd {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.barThick {
+  width: 3.5px;
+  height: 100%;
+  background: var(--text-primary);
+}
+
+.barThin {
+  width: 1.5px;
+  height: 100%;
+  background: var(--text-primary);
+}
+
+.repeatDots {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.repeatDot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+
+/* Time Signature */
+.timeSig {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0 clamp(2px, 0.7vw, 6px) 0 clamp(3px, 0.8vw, 7px);
+  font-size: clamp(0.6875rem, 1.5vw, 0.9375rem);
+  font-weight: 800;
+  line-height: 0.92;
+  color: var(--text-secondary);
+}
+
+/* Chords Row */
+.chordsRow {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-evenly;
+  flex-wrap: nowrap;
+  gap: clamp(2px, 0.7vw, 8px);
+  padding: 0 clamp(3px, 0.9vw, 10px);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chordToken {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: clamp(0.875rem, 2.5vw, 1.55rem);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.denseChords .chordToken {
+  font-size: clamp(0.72rem, 1.9vw, 1.25rem);
+}
+
+.veryDenseChords .chordToken {
+  font-size: clamp(0.625rem, 1.55vw, 1.05rem);
+}
+
+.chordSmall {
+  font-size: 0.78em;
+  opacity: 0.9;
+}
+
+.chordRoot {
+  font-weight: 800;
+}
+
+.chordQuality {
+  font-size: 0.64em;
+  font-weight: var(--font-weight-semibold);
+  vertical-align: super;
+  line-height: 0;
+  margin-left: 0.5px;
+  color: var(--text-primary);
+}
+
+.chordBass {
+  font-size: 0.76em;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  margin-left: 1px;
+}
+
+.chordAlt {
+  font-size: 0.65em;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+  margin-left: 3px;
+}
+
+.noChord {
+  font-size: 0.78em;
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.slashChord {
+  font-size: 0.85em;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-muted);
+}
+
+.repeatSymbol {
+  font-size: 0.95em;
+  font-weight: var(--font-weight-bold);
+  color: var(--text-secondary);
+}
+
+.emptyChartMessage {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+}

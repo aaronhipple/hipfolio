@@ -1901,3 +1901,131 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
     expect(filmstrip.className).toContain('horizontalScrollContainerLandscape');
   });
 });
+
+describe('StageReaderView - iReal Pro Chord Chart & Live 12-Key Transposition', () => {
+  let container: HTMLDivElement;
+
+  const chordSong: Song = {
+    id: 'song-ireal-1',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    composer: 'Joseph Kosma',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const chordChartObj: Chart = {
+    id: 'chart-ireal-1',
+    songId: 'song-ireal-1',
+    bookId: 'book:ireal-jazz-1460',
+    label: 'Jazz 1460',
+    key: { pitchClass: 0, display: 'C', quality: 'maj' },
+    pageCount: 1,
+    chordChart: {
+      sourceFormat: 'ireal',
+      rawProgression: '{*AT44C^7 |D-7 G7 |C^7 A-7 |D-7 G7 Z',
+      style: 'Medium Swing',
+      tempo: 128,
+    },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    booksSignal.value = [
+      {
+        id: 'book:ireal-jazz-1460',
+        title: 'Jazz 1460 (iReal)',
+        projectIds: [],
+        updatedAt: 1,
+      },
+    ];
+    songsSignal.value = [chordSong];
+    pdfFilesSignal.value = [];
+    chartsSignal.value = [chordChartObj];
+    setlistsSignal.value = [];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      readerMode: 'horizontal',
+    };
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-ireal-1',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('renders ChordChartCanvas without attempting to load a PDF', async () => {
+    const { sharedDocCache } = await import('../pdf/docCache');
+    render(<StageReaderView />, container);
+
+    const chordStage = container.querySelector('[data-testid="stage-chord-chart-view"]');
+    expect(chordStage).not.toBeNull();
+    const canvas = container.querySelector('[data-testid="chord-chart-canvas"]');
+    expect(canvas).not.toBeNull();
+    expect(canvas?.textContent).toContain('Autumn Leaves');
+    expect(canvas?.textContent).toContain('CΔ7');
+    expect(container.querySelector('[data-testid="pdf-page-canvas"]')).toBeNull();
+    expect(sharedDocCache.getOrOpenBlob).not.toHaveBeenCalled();
+  });
+
+  it('opens the 12-key picker and live-transposes displayed chords when tapping Eb', async () => {
+    render(<StageReaderView />, container);
+
+    // Tap stage container to reveal HUD
+    const stageContainer = container.querySelector(
+      '[data-testid="stage-reader-container"]',
+    ) as HTMLElement;
+    stageContainer.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="chord-key-btn"]')).not.toBeNull();
+    });
+
+    // PDF-only HUD controls should be hidden
+    expect(container.querySelector('[data-testid="hud-reader-mode-toggle"]')).toBeNull();
+    expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+
+    // Open 12-key picker
+    const keyBtn = container.querySelector('[data-testid="chord-key-btn"]') as HTMLButtonElement;
+    expect(keyBtn.textContent?.trim()).toMatch(/^C\b/);
+    keyBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="chord-key-popover"]')).not.toBeNull();
+    });
+
+    // Tap Eb
+    const ebBtn = container.querySelector(
+      '[data-testid="chord-key-option-Eb"]',
+    ) as HTMLButtonElement;
+    ebBtn.click();
+
+    await vi.waitFor(() => {
+      const measures = container.querySelectorAll('[data-testid="chord-chart-measure"]');
+      expect(measures[0]?.textContent).toContain('E♭Δ7');
+      expect(measures[1]?.textContent).toContain('Fm7');
+      expect(measures[1]?.textContent).toContain('B♭7');
+    });
+
+    expect(container.querySelector('[data-testid="chord-chart-key-badge"]')?.textContent).toContain(
+      'Transposed to E♭ (Concert)',
+    );
+    expect(keyBtn.textContent?.trim()).toMatch(/^E♭/);
+  });
+});

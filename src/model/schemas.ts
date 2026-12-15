@@ -78,6 +78,14 @@ export const SongSchema = z.object({
   updatedAt: z.number(),
 });
 
+export const ChordChartSchema = z.object({
+  sourceFormat: z.literal('ireal'),
+  rawProgression: z.string(),
+  style: z.string().optional(),
+  tempo: z.number().int().positive().optional(),
+  repeats: z.number().int().positive().optional(),
+});
+
 export const ChartSchema = z.object({
   id: z.string(),
   songId: z.string(),
@@ -90,6 +98,7 @@ export const ChartSchema = z.object({
   pdfStartPage: z.number().int().positive().optional(),
   pdfPages: z.array(z.number().int().positive()).optional(),
   pageCount: z.number().int().positive(),
+  chordChart: ChordChartSchema.optional(),
   supersededPdfHashes: z.array(z.string()).default([]),
   projectIds: z.array(z.string()).default([]),
   tags: z.array(z.string()).default([]),

@@ -183,6 +183,47 @@ describe('chartPriority', () => {
     expect(sorted.map((c) => c.id)).toEqual(['c-1a', 'c-1a-0', 'c-1b', 'c-2']);
   });
 
+  it('treats chordChart editions as always playable and matching activeInstrument', () => {
+    const cUnlinkedPreferred = makeChart({
+      id: 'c-unlinked',
+      bookId: 'book:nrealbk1',
+      bookPage: 15,
+    });
+    const cPdfConcert = makeChart({
+      id: 'c-pdf-c',
+      pdfId: 'pdf-c',
+      label: 'A Concert PDF',
+      writtenFor: 'C',
+    });
+    const cIreal = makeChart({
+      id: 'c-ireal',
+      bookId: 'book:ireal-jazz-1460',
+      label: 'Jazz 1460 (iReal)',
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '[*AT44C^7 |D-7 G7 |C^7 Z',
+        style: 'Medium Swing',
+      },
+    });
+
+    const pdfs = [makePdf({ id: 'pdf-c', kind: 'standalone', writtenFor: 'C' })];
+
+    const sorted = sortChartsByPreference([cUnlinkedPreferred, cPdfConcert, cIreal], {
+      preferredBookIds: ['book:nrealbk1'],
+      activeInstrument: 'Bb',
+      bookTitlesById: new Map([
+        ['book:nrealbk1', 'The New Real Book Vol. 1'],
+        ['book:ireal-jazz-1460', 'Jazz 1460 (iReal)'],
+      ]),
+      pdfFilesById: new Map(pdfs.map((p) => [p.id, p])),
+      bookPdfsByBookId: buildBookPdfsByBookId(pdfs),
+    });
+
+    // cIreal is playable (no PDF needed) AND matches Bb (live transposing),
+    // so it ranks ahead of both the concert-only PDF and the unlinked preferred book!
+    expect(sorted.map((c) => c.id)).toEqual(['c-ireal', 'c-pdf-c', 'c-unlinked']);
+  });
+
   it('returns undefined from pickPreferredChart on empty list', () => {
     expect(pickPreferredChart([], { preferredBookIds: [] })).toBeUndefined();
   });

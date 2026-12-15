@@ -1,5 +1,7 @@
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseIgbset } from '../engine/igbsetParser';
+import { parseIrealInput } from '../engine/irealParser';
+import { parseIrealKey } from '../engine/irealTransposer';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import {
   normalizeFilenameKey,
@@ -12,6 +14,7 @@ import {
   detectTranspositionFromPdfText,
 } from '../engine/transpositionDetector';
 import type {
+  Book,
   Chart,
   InstrumentTransposition,
   MusicalKey,
@@ -1155,4 +1158,228 @@ export async function createSetlistFromText({
   await putSetlist(setlist, db);
 
   return { setlist, matchedCount, placeholderCount, sectionCount };
+}
+
+export interface ImportIrealOptions {
+  projectId?: string | null;
+  bookTitleOverride?: string;
+  db?: HipFolioDb;
+}
+
+export interface ImportIrealResult {
+  playlistCount: number;
+  songCount: number;
+  matchedExistingSongs: number;
+  newSongs: number;
+  bookTitles: string[];
+}
+
+function slugifyIrealBookName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'charts';
+}
+
+/**
+ * Imports one or more iReal Pro playlists or single-song links (`irealb://`, `irealbook://`, or `.html`).
+ *
+ * - Creates or reuses a logical `Book` (`book:ireal-<slug>`) for multi-song or named playlists.
+ * - Matches songs against existing `Song` records by `normalizeTitle` (backfilling missing `composer`,
+ *   never duplicating existing songs).
+ * - Upserts sibling `Chart` records with `chordChart` metadata using deterministic deduplication so
+ *   re-importing the same playlist is 100% idempotent.
+ * - Uses batched `bulkPut` inside a single Dexie transaction for high throughput (even 1,460+ songs).
+ */
+export async function importIrealPlaylist(
+  input: string,
+  options: ImportIrealOptions = {},
+): Promise<ImportIrealResult> {
+  const { projectId, bookTitleOverride, db = defaultDb } = options;
+  const playlists = parseIrealInput(input);
+  const totalParsedSongs = playlists.reduce((sum, p) => sum + p.songs.length, 0);
+
+  if (playlists.length === 0 || totalParsedSongs === 0) {
+    throw new Error('No valid iReal Pro songs found in input.');
+  }
+
+  let songCount = 0;
+  let matchedExistingSongs = 0;
+  let newSongs = 0;
+  const bookTitles: string[] = [];
+  const bookTitleSet = new Set<string>();
+
+  const now = Date.now();
+
+  await db.transaction('rw', [db.books, db.songs, db.charts], async () => {
+    const [existingBooks, existingSongs, existingCharts] = await Promise.all([
+      db.books.toArray(),
+      db.songs.toArray(),
+      db.charts.toArray(),
+    ]);
+
+    const booksById = new Map<string, Book>(existingBooks.map((b) => [b.id, b]));
+    const songsByNormTitle = new Map<string, Song>();
+    const preExistingSongIds = new Set<string>();
+    for (const s of existingSongs) {
+      const norm = s.normalizedTitle || normalizeTitle(s.title);
+      if (norm && !songsByNormTitle.has(norm)) {
+        songsByNormTitle.set(norm, s);
+      }
+      preExistingSongIds.add(s.id);
+    }
+
+    const chartsByBookAndSong = new Map<string, Chart>();
+    const standaloneIrealChartBySong = new Map<string, Chart>();
+    for (const c of existingCharts) {
+      if (c.chordChart?.sourceFormat !== 'ireal') continue;
+      if (c.bookId) {
+        chartsByBookAndSong.set(`${c.bookId}::${c.songId}`, c);
+      } else {
+        standaloneIrealChartBySong.set(c.songId, c);
+      }
+    }
+
+    const booksToPut = new Map<string, Book>();
+    const songsToPut = new Map<string, Song>();
+    const chartsToPut = new Map<string, Chart>();
+    const countedMatchedSongIds = new Set<string>();
+
+    for (const playlist of playlists) {
+      const useBook =
+        playlist.songs.length > 1 || Boolean(playlist.name) || Boolean(bookTitleOverride?.trim());
+
+      let bookId: string | undefined;
+      let bookTitle: string | undefined;
+
+      if (useBook) {
+        const baseName = bookTitleOverride?.trim() || playlist.name?.trim();
+        bookTitle = bookTitleOverride?.trim()
+          ? bookTitleOverride.trim()
+          : playlist.name?.trim()
+            ? `${playlist.name.trim()} (iReal)`
+            : 'iReal Pro Charts';
+        const slug = slugifyIrealBookName(baseName || 'charts');
+        bookId = `book:ireal-${slug}`;
+
+        const existingBook = booksToPut.get(bookId) ?? booksById.get(bookId);
+        const mergedProjectIds = Array.from(
+          new Set([...(existingBook?.projectIds ?? []), ...(projectId ? [projectId] : [])]),
+        );
+
+        const bookRecord: Book = {
+          ...(existingBook ?? {}),
+          id: bookId,
+          title: bookTitle,
+          projectIds: mergedProjectIds,
+          updatedAt: now,
+        };
+        booksById.set(bookId, bookRecord);
+        booksToPut.set(bookId, bookRecord);
+
+        if (!bookTitleSet.has(bookTitle)) {
+          bookTitleSet.add(bookTitle);
+          bookTitles.push(bookTitle);
+        }
+      }
+
+      for (const parsedSong of playlist.songs) {
+        const normTitle = normalizeTitle(parsedSong.title);
+        let song = normTitle ? songsByNormTitle.get(normTitle) : undefined;
+
+        if (song) {
+          if (preExistingSongIds.has(song.id) && !countedMatchedSongIds.has(song.id)) {
+            countedMatchedSongIds.add(song.id);
+            matchedExistingSongs++;
+          }
+          if (!song.composer && parsedSong.composer) {
+            song = {
+              ...song,
+              composer: parsedSong.composer,
+              updatedAt: now,
+            };
+            songsByNormTitle.set(normTitle, song);
+            songsToPut.set(song.id, song);
+          }
+        } else {
+          song = {
+            id: crypto.randomUUID(),
+            title: parsedSong.title,
+            normalizedTitle: normTitle,
+            ...(parsedSong.composer ? { composer: parsedSong.composer } : {}),
+            aliases: [],
+            tags: [],
+            updatedAt: now,
+          };
+          if (normTitle) {
+            songsByNormTitle.set(normTitle, song);
+          }
+          songsToPut.set(song.id, song);
+          newSongs++;
+        }
+
+        const existingChart = bookId
+          ? chartsByBookAndSong.get(`${bookId}::${song.id}`)
+          : standaloneIrealChartBySong.get(song.id);
+
+        const mergedChartProjects = Array.from(
+          new Set([...(existingChart?.projectIds ?? []), ...(projectId ? [projectId] : [])]),
+        );
+
+        const parsedKey = parseIrealKey(parsedSong.key);
+        const chart: Chart = {
+          ...(existingChart ?? {}),
+          id: existingChart?.id ?? crypto.randomUUID(),
+          songId: song.id,
+          ...(bookId ? { bookId } : {}),
+          label: bookTitle ?? 'iReal Pro',
+          ...(parsedKey
+            ? { key: parsedKey }
+            : existingChart?.key
+              ? { key: existingChart.key }
+              : {}),
+          pageCount: 1,
+          chordChart: {
+            sourceFormat: 'ireal',
+            rawProgression: parsedSong.rawProgression,
+            ...(parsedSong.style ? { style: parsedSong.style } : {}),
+            ...(parsedSong.tempo !== undefined ? { tempo: parsedSong.tempo } : {}),
+            ...(parsedSong.repeats !== undefined ? { repeats: parsedSong.repeats } : {}),
+          },
+          supersededPdfHashes: existingChart?.supersededPdfHashes ?? [],
+          projectIds: mergedChartProjects,
+          tags: existingChart?.tags ?? [],
+          updatedAt: now,
+        };
+
+        if (bookId) {
+          chartsByBookAndSong.set(`${bookId}::${song.id}`, chart);
+        } else {
+          standaloneIrealChartBySong.set(song.id, chart);
+        }
+        chartsToPut.set(chart.id, chart);
+        songCount++;
+      }
+    }
+
+    if (booksToPut.size > 0) {
+      await db.books.bulkPut(Array.from(booksToPut.values()));
+    }
+    if (songsToPut.size > 0) {
+      await db.songs.bulkPut(Array.from(songsToPut.values()));
+    }
+    if (chartsToPut.size > 0) {
+      await db.charts.bulkPut(Array.from(chartsToPut.values()));
+    }
+  });
+
+  return {
+    playlistCount: playlists.length,
+    songCount,
+    matchedExistingSongs,
+    newSongs,
+    bookTitles,
+  };
 }

@@ -405,7 +405,7 @@ export function LibraryView() {
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
-      if (!chart.bookId) return false;
+      if (chart.chordChart || !chart.bookId) return false;
       const resolvedPdf = activeBookPdfByBookId.get(chart.bookId);
       return isBookPageMissingInPdf(chart.bookPage, resolvedPdf);
     },
@@ -605,6 +605,13 @@ export function LibraryView() {
   }, [pdfFiles]);
 
   const getChartSource = (chart: Chart): string => {
+    if (chart.chordChart) {
+      if (chart.bookId) {
+        const b = bookMap.get(chart.bookId);
+        if (b?.title) return b.title;
+      }
+      return chart.label || 'iReal Pro';
+    }
     if (chart.bookId) {
       const b = bookMap.get(chart.bookId);
       const bookTitle = b?.title ?? 'Book';
@@ -1116,10 +1123,14 @@ export function LibraryView() {
           : chart.pdfStartPage !== undefined
             ? `p. ${chart.pdfStartPage}`
             : '';
-      const source = selectedBook ? bookPageLabel || '—' : getChartSource(chart);
+      const source = selectedBook
+        ? bookPageLabel || (chart.chordChart ? 'iReal' : '—')
+        : getChartSource(chart);
       const isSelected = selectedChartIds.has(chart.id);
       const isMissingInScan = Boolean(
-        selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
+        !chart.chordChart &&
+          selectedBook &&
+          isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
       );
 
       return (
@@ -1163,7 +1174,11 @@ export function LibraryView() {
             )}
           </div>
           <div className={styles.pagesCell}>
-            <span className={styles.pagesText}>{chart.pageCount}p</span>
+            {chart.chordChart ? (
+              <span className={styles.chordBadge}>Chords</span>
+            ) : (
+              <span className={styles.pagesText}>{chart.pageCount}p</span>
+            )}
           </div>
           <div className={styles.sourceCell}>
             <span className={selectedBook ? styles.bookPageText : styles.sourceText} title={source}>
@@ -1333,14 +1348,18 @@ export function LibraryView() {
         : chart.pdfStartPage
           ? `Page ${chart.pdfStartPage}`
           : `Edition ${idx + 1}`);
-    const standaloneWrittenFor = !chart.bookId
-      ? (chart.writtenFor ?? (chart.pdfId ? pdfMap.get(chart.pdfId)?.writtenFor : undefined) ?? 'C')
-      : undefined;
+    const standaloneWrittenFor =
+      !chart.bookId && !chart.chordChart
+        ? (chart.writtenFor ??
+          (chart.pdfId ? pdfMap.get(chart.pdfId)?.writtenFor : undefined) ??
+          'C')
+        : undefined;
     const detailParts: string[] = [];
     if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
     else if (selectedBook && chart.pdfStartPage !== undefined)
       detailParts.push(`p. ${chart.pdfStartPage}`);
     if (standaloneWrittenFor) detailParts.push(standaloneWrittenFor);
+    if (chart.chordChart && detailParts.length === 0) detailParts.push('iReal');
     const subRowSource =
       selectedBook || editionTitle === chartSource
         ? detailParts.join(' · ') || '—'
@@ -1349,7 +1368,9 @@ export function LibraryView() {
           : chartSource;
     const isSelected = selectedChartIds.has(chart.id);
     const isMissingInScan = Boolean(
-      selectedBook && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
+      !chart.chordChart &&
+        selectedBook &&
+        isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
     );
 
     return (
@@ -1390,7 +1411,11 @@ export function LibraryView() {
           )}
         </div>
         <div className={styles.pagesCell}>
-          <span className={styles.pagesText}>{chart.pageCount}p</span>
+          {chart.chordChart ? (
+            <span className={styles.chordBadge}>Chords</span>
+          ) : (
+            <span className={styles.pagesText}>{chart.pageCount}p</span>
+          )}
         </div>
         <div className={styles.sourceCell}>
           <span className={styles.sourceText} title={subRowSource}>

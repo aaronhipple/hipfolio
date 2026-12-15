@@ -5,6 +5,7 @@ import type {
   BookSchema,
   BundleScopeSchema,
   ChartSchema,
+  ChordChartSchema,
   CuratedBookIndexFileSchema,
   CuratedIndexEntrySchema,
   CuratedIndexManifestItemSchema,
@@ -40,6 +41,7 @@ export type PdfKind = z.infer<typeof PdfKindSchema>;
 export type PdfFile = z.infer<typeof PdfFileSchema>;
 export type SongCopyrightStatus = z.infer<typeof SongCopyrightStatusSchema>;
 export type Song = z.infer<typeof SongSchema>;
+export type ChordChart = z.infer<typeof ChordChartSchema>;
 export type Chart = z.infer<typeof ChartSchema>;
 export type Project = z.infer<typeof ProjectSchema>;
 export type SetlistSectionItem = z.infer<typeof SetlistSectionItemSchema>;
