@@ -859,11 +859,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             <div className={styles.settingRow} data-testid="settings-install-status">
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Install Status</span>
-                <span className={styles.settingHelp}>
-                  {pwaEnv.isStandalone
-                    ? pwaEnv.installGuidance.steps
-                    : `${pwaEnv.installGuidance.title} — ${pwaEnv.installGuidance.steps}`}
-                </span>
+                <span className={styles.settingHelp}>{pwaEnv.installGuidance.steps}</span>
                 {pwaEnv.installGuidance.warningNote && (
                   <div className={styles.warningCallout}>{pwaEnv.installGuidance.warningNote}</div>
                 )}
@@ -872,7 +868,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 {pwaEnv.isStandalone ? (
                   <span className={`${styles.statusBadge} ${styles.statusSuccess}`}>
                     <IconCheck size={14} />
-                    Installed (Standalone)
+                    Installed
                   </span>
                 ) : (
                   <>
@@ -937,12 +933,12 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 {isPersisted === true ? (
                   <span className={`${styles.statusBadge} ${styles.statusSuccess}`}>
                     <IconCheck size={14} />
-                    Persisted (Protected against eviction)
+                    Protected
                   </span>
                 ) : isPersisted === false ? (
                   <>
                     <span className={`${styles.statusBadge} ${styles.statusWarning}`}>
-                      Not Persisted (May be evicted)
+                      Not Persisted
                     </span>
                     <button
                       type="button"
@@ -986,7 +982,12 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                   Built {formatBuildTime(buildTimestamp)}
                 </span>
                 {updateFeedback && (
-                  <span className={styles.updateFeedback} data-testid="check-updates-feedback">
+                  <span
+                    className={styles.updateFeedback}
+                    role="status"
+                    aria-live="polite"
+                    data-testid="check-updates-feedback"
+                  >
                     {updateFeedback}
                   </span>
                 )}

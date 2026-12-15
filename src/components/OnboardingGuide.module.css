@@ -205,7 +205,7 @@
   min-height: var(--row-height);
   padding: var(--space-2) var(--space-4);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
   border-bottom: 1px solid var(--border-subtle);
@@ -228,6 +228,10 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background-color: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.32);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
   color: var(--color-success);
@@ -262,6 +266,7 @@
   background-color: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.35);
   color: var(--color-warning);
+  font-weight: var(--font-weight-medium);
   font-size: var(--font-size-xs);
   line-height: 1.4;
 }

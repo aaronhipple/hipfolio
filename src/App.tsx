@@ -119,7 +119,12 @@ export function App(): JSX.Element {
   return (
     <div className={styles.appShell}>
       {showUpdateBanner && (
-        <aside className={styles.updateBanner} aria-label="Update notification">
+        <div
+          className={styles.updateBanner}
+          role="status"
+          aria-live="polite"
+          aria-label="Update notification"
+        >
           <span className={styles.updateText}>Update available</span>
           <div className={styles.updateActions}>
             <button
@@ -139,7 +144,7 @@ export function App(): JSX.Element {
               Later
             </button>
           </div>
-        </aside>
+        </div>
       )}
       <div className={styles.viewContainer}>{renderActiveView(currentView)}</div>
     </div>
