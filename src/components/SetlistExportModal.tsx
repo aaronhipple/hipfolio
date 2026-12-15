@@ -328,7 +328,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                   setResult(null);
                 }}
               >
-                Portable (.zip)
+                Merged PDF + .igbset (.zip)
               </button>
             </div>
           </div>
@@ -521,7 +521,11 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
             <span>
               {format === 'floor-pdf'
                 ? `Bold 1-page wedge-monitor print sheet (${stats.chartCount + stats.placeholderCount} tunes, no sheet music)`
-                : summaryParts.join(' · ')}
+                : format === 'igigbook-zip'
+                  ? `ZIP containing merged PDF + .igbset · ${summaryParts.join(' · ')}`
+                  : format === 'individual-zip'
+                    ? `ZIP containing 1 numbered PDF per tune · ${summaryParts.join(' · ')}`
+                    : summaryParts.join(' · ')}
             </span>
           </div>
 
