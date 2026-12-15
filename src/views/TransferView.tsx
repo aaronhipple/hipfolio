@@ -20,6 +20,7 @@ import {
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
+import { canShareFile, shareFile } from '../utils/fileShare';
 import styles from './TransferView.module.css';
 
 export interface TransferViewProps {
@@ -64,6 +65,9 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const [lastExportedFile, setLastExportedFile] = useState<{ blob: Blob; filename: string } | null>(
+    null,
+  );
 
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -218,6 +222,7 @@ export function TransferView({ onBack }: TransferViewProps) {
       document.body.removeChild(anchor);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
+      setLastExportedFile({ blob, filename: result.filename });
       setExportSuccess(`Downloaded "${result.filename}" successfully.`);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err));
@@ -547,6 +552,23 @@ export function TransferView({ onBack }: TransferViewProps) {
               <div className={`${styles.callout} ${styles.calloutSuccess}`}>
                 <IconCheck size={15} />
                 <span>{exportSuccess}</span>
+                {lastExportedFile &&
+                  canShareFile(lastExportedFile.blob, lastExportedFile.filename) && (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      data-testid="transfer-share-btn"
+                      onClick={() =>
+                        void shareFile(
+                          lastExportedFile.blob,
+                          lastExportedFile.filename,
+                          'HipFolio Backup',
+                        )
+                      }
+                    >
+                      Share…
+                    </button>
+                  )}
               </div>
             )}
             {exportError && (
