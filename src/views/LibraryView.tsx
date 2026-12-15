@@ -47,6 +47,7 @@ import {
   chartBelongsToProject,
   chartsSignal,
   openChartInReader,
+  openQueueInReader,
   openSetlist,
   openSettings,
   openTransfer,
@@ -2358,6 +2359,36 @@ export function LibraryView() {
                 onClick={handleOpenBulkMetadata}
               >
                 Edit Metadata…
+              </button>
+
+              <button
+                type="button"
+                data-testid="bulk-quick-label-btn"
+                className={styles.mergeBtn}
+                onClick={() => {
+                  const orderedIds: string[] = [];
+                  const seen = new Set<string>();
+                  for (const row of visibleRows) {
+                    if (row.kind === 'single' || row.kind === 'subchart') {
+                      if (selectedChartIds.has(row.chart.id) && !seen.has(row.chart.id)) {
+                        seen.add(row.chart.id);
+                        orderedIds.push(row.chart.id);
+                      }
+                    } else if (row.kind === 'group') {
+                      for (const c of row.group.charts) {
+                        if (selectedChartIds.has(c.id) && !seen.has(c.id)) {
+                          seen.add(c.id);
+                          orderedIds.push(c.id);
+                        }
+                      }
+                    }
+                  }
+                  const queueIds =
+                    orderedIds.length > 0 ? orderedIds : Array.from(selectedChartIds);
+                  openQueueInReader(queueIds, { openLabelDock: true });
+                }}
+              >
+                Quick Label
               </button>
 
               {selectedDistinctSongIds.length >= 2 && (

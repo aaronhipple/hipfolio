@@ -14,6 +14,7 @@ import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPr
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { PITCH_CLASS_LABELS } from '../engine/transposition';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { ChartSchema, SongSchema } from '../model/schemas';
 import type { Chart, InstrumentTransposition, MusicalKey, PdfFile, Song } from '../model/types';
 import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import { blitCroppedCanvas, type ContentBounds, detectContentBounds } from '../pdf/marginCrop';
@@ -35,7 +36,7 @@ import {
   updateSettings,
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
-import { putChart, putPdfFile, putSetlist } from '../storage/db';
+import { putChart, putPdfFile, putSetlist, putSong } from '../storage/db';
 import styles from './StageReaderView.module.css';
 
 // Gesture Math Helpers
@@ -104,6 +105,34 @@ const INSTRUMENT_LONG_LABELS: Record<InstrumentTransposition, string> = {
 };
 
 const INSTRUMENT_OPTIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
+
+const QUICK_LABEL_TAGS = [
+  'swing',
+  'ballad',
+  'bossa',
+  'latin',
+  'funk',
+  'blues',
+  'waltz',
+  'bebop',
+  'trad',
+  'holiday',
+] as const;
+
+const PITCH_CLASS_OPTIONS: readonly { pc: MusicalKey['pitchClass']; label: string }[] = [
+  { pc: 0, label: 'C' },
+  { pc: 1, label: 'D♭' },
+  { pc: 2, label: 'D' },
+  { pc: 3, label: 'E♭' },
+  { pc: 4, label: 'E' },
+  { pc: 5, label: 'F' },
+  { pc: 6, label: 'F♯' },
+  { pc: 7, label: 'G' },
+  { pc: 8, label: 'A♭' },
+  { pc: 9, label: 'A' },
+  { pc: 10, label: 'B♭' },
+  { pc: 11, label: 'B' },
+];
 
 const CHORD_KEY_DISPLAY_LABELS: readonly string[] = [
   'C',
@@ -280,7 +309,8 @@ export function StageReaderView(): JSX.Element {
   useWakeLock(true);
 
   // 2. State & Signals
-  const { setlistId, itemIndex, chartId, audibleChartId } = readerState.value;
+  const { setlistId, itemIndex, chartId, audibleChartId, queueChartIds, openLabelDock } =
+    readerState.value;
   const setlists = setlistsSignal.value;
   const charts = chartsSignal.value;
   const pdfFiles = pdfFilesSignal.value;
@@ -293,6 +323,13 @@ export function StageReaderView(): JSX.Element {
   const [isFixPageOpen, setIsFixPageOpen] = useState(false);
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
+  const [isLabelDockOpen, setIsLabelDockOpen] = useState(Boolean(openLabelDock));
+  const [labelKeyQuality, setLabelKeyQuality] = useState<'maj' | 'min'>('maj');
+  const [labelComposer, setLabelComposer] = useState('');
+  const [labelLyricist, setLabelLyricist] = useState('');
+  const [labelNewTag, setLabelNewTag] = useState('');
+  const [labelSkipWithKey, setLabelSkipWithKey] = useState(false);
+  const [labelAutoAdvance, setLabelAutoAdvance] = useState(false);
   const [liveConcertKey, setLiveConcertKey] = useState<MusicalKey | null>(null);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -1199,6 +1236,26 @@ export function StageReaderView(): JSX.Element {
       } else {
         showToast('End of Book');
       }
+      return;
+    }
+
+    if (!currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 1) {
+      const nextIdx = itemIndex + 1;
+      if (nextIdx < queueChartIds.length) {
+        const nextChartId = queueChartIds[nextIdx];
+        const c = charts.find((chart) => chart.id === nextChartId);
+        const s = songs.find((song) => song.id === c?.songId);
+        showToast(s?.title ?? c?.label ?? 'Chart', `${nextIdx + 1} / ${queueChartIds.length}`);
+        setChartPageIndex(0);
+        setSelectedBookPdfId(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: nextIdx,
+          chartId: nextChartId,
+        };
+      } else {
+        showToast('End of Queue');
+      }
     }
   }, [
     isHorizontalMode,
@@ -1210,6 +1267,8 @@ export function StageReaderView(): JSX.Element {
     chartPageIndex,
     isAudible,
     currentSetlist,
+    queueChartIds,
+    itemIndex,
     charts,
     songs,
     showToast,
@@ -1372,10 +1431,31 @@ export function StageReaderView(): JSX.Element {
       } else {
         showToast('End of Book');
       }
+      return;
+    }
+
+    if (!currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 1) {
+      const nextIdx = itemIndex + 1;
+      if (nextIdx < queueChartIds.length) {
+        const nextChartId = queueChartIds[nextIdx];
+        const c = charts.find((chart) => chart.id === nextChartId);
+        const s = songs.find((song) => song.id === c?.songId);
+        showToast(s?.title ?? c?.label ?? 'Chart', `${nextIdx + 1} / ${queueChartIds.length}`);
+        setChartPageIndex(0);
+        setSelectedBookPdfId(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: nextIdx,
+          chartId: nextChartId,
+        };
+      } else {
+        showToast('End of Queue');
+      }
     }
   }, [
     isAudible,
     currentSetlist,
+    queueChartIds,
     itemIndex,
     charts,
     songs,
@@ -1435,10 +1515,31 @@ export function StageReaderView(): JSX.Element {
       } else {
         showToast('Start of Book');
       }
+      return;
+    }
+
+    if (!currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 1) {
+      const prevIdx = itemIndex - 1;
+      if (prevIdx >= 0) {
+        const prevChartId = queueChartIds[prevIdx];
+        const c = charts.find((chart) => chart.id === prevChartId);
+        const s = songs.find((song) => song.id === c?.songId);
+        showToast(s?.title ?? c?.label ?? 'Chart', `${prevIdx + 1} / ${queueChartIds.length}`);
+        setChartPageIndex(0);
+        setSelectedBookPdfId(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: prevIdx,
+          chartId: prevChartId,
+        };
+      } else {
+        showToast('Start of Queue');
+      }
     }
   }, [
     isAudible,
     currentSetlist,
+    queueChartIds,
     itemIndex,
     charts,
     songs,
@@ -1491,10 +1592,14 @@ export function StageReaderView(): JSX.Element {
       } else if (isNext) {
         e.preventDefault();
         goToNextRef.current();
+      } else if ((e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setIsLabelDockOpen((v) => !v);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (isDrawerOpen) setIsDrawerOpen(false);
         else if (isEditionPickerOpen) setIsEditionPickerOpen(false);
+        else if (isLabelDockOpen) setIsLabelDockOpen(false);
         else if (isFixPageOpen) {
           setIsFixPageOpen(false);
           setFixPageDelta(0);
@@ -1507,6 +1612,7 @@ export function StageReaderView(): JSX.Element {
   }, [
     isDrawerOpen,
     isEditionPickerOpen,
+    isLabelDockOpen,
     isFixPageOpen,
     settings.pedalNextKeys,
     settings.pedalPrevKeys,
@@ -2637,6 +2743,7 @@ export function StageReaderView(): JSX.Element {
     activeWrittenFor,
     settings.autoCropMargins,
     settings.readerMode,
+    isLabelDockOpen,
     resolvePdfForChart,
   ]);
 
@@ -3145,18 +3252,262 @@ export function StageReaderView(): JSX.Element {
     }
   };
 
+  // Sync Quick-Label Dock key quality only when switching charts or when the chart's saved key quality changes
+  const prevLabelChartIdRef = useRef<string | null>(currentChart?.id ?? null);
+  useEffect(() => {
+    const nextId = currentChart?.id ?? null;
+    if (prevLabelChartIdRef.current !== nextId) {
+      prevLabelChartIdRef.current = nextId;
+      setLabelKeyQuality(currentChart?.key?.quality ?? 'maj');
+    } else if (currentChart?.key?.quality) {
+      setLabelKeyQuality(currentChart.key.quality);
+    }
+  }, [currentChart?.id, currentChart?.key?.quality]);
+
+  // Sync Quick-Label Dock credit inputs when active song changes
+  useEffect(() => {
+    setLabelComposer(currentSong?.composer ?? '');
+    setLabelLyricist(currentSong?.lyricist ?? '');
+    setLabelNewTag('');
+  }, [currentSong?.id, currentSong?.composer, currentSong?.lyricist]);
+
+  const libraryComposers = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of songs) {
+      const c = s.composer?.trim();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [songs]);
+
+  const libraryLyricists = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of songs) {
+      const l = s.lyricist?.trim();
+      if (l) set.add(l);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [songs]);
+
+  const isQueueMode = Boolean(
+    !currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 0,
+  );
+
+  const labelProgressText = useMemo(() => {
+    if (isQueueMode && queueChartIds) {
+      return `${itemIndex + 1} / ${queueChartIds.length}`;
+    }
+    if (currentSetlist && !isAudible) {
+      return `${itemIndex + 1} / ${currentSetlist.items.length}`;
+    }
+    if (isBookMode && bookCharts.length > 0 && currentBookChartIdx >= 0) {
+      return `${currentBookChartIdx + 1} / ${bookCharts.length}`;
+    }
+    return null;
+  }, [
+    isQueueMode,
+    queueChartIds,
+    itemIndex,
+    currentSetlist,
+    isAudible,
+    isBookMode,
+    bookCharts.length,
+    currentBookChartIdx,
+  ]);
+
+  const stepLabelTune = useCallback(
+    (dir: 1 | -1) => {
+      if (!labelSkipWithKey) {
+        if (dir === 1) goToNextTune();
+        else goToPrevTune();
+        return;
+      }
+
+      if (isQueueMode && queueChartIds && queueChartIds.length > 1) {
+        for (let idx = itemIndex + dir; idx >= 0 && idx < queueChartIds.length; idx += dir) {
+          const c = charts.find((ch) => ch.id === queueChartIds[idx]);
+          if (c && !c.key) {
+            setChartPageIndex(0);
+            setSelectedBookPdfId(null);
+            readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+            return;
+          }
+        }
+        showToast('No more unlabeled charts in queue');
+        return;
+      }
+
+      if (currentSetlist && !isAudible) {
+        for (let idx = itemIndex + dir; idx >= 0 && idx < currentSetlist.items.length; idx += dir) {
+          const it = currentSetlist.items[idx];
+          if (it.kind === 'chart') {
+            const c = charts.find((ch) => ch.id === it.chartId);
+            if (c && !c.key) {
+              setChartPageIndex(0);
+              setSelectedBookPdfId(null);
+              readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+              return;
+            }
+          }
+        }
+        showToast('No more unlabeled charts in setlist');
+        return;
+      }
+
+      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx >= 0) {
+        for (let idx = currentBookChartIdx + dir; idx >= 0 && idx < bookCharts.length; idx += dir) {
+          if (!bookCharts[idx].key) {
+            switchToBookChart(bookCharts[idx], false);
+            return;
+          }
+        }
+        showToast('No more unlabeled charts in book');
+      }
+    },
+    [
+      labelSkipWithKey,
+      goToNextTune,
+      goToPrevTune,
+      isQueueMode,
+      queueChartIds,
+      itemIndex,
+      charts,
+      currentSetlist,
+      isAudible,
+      isBookMode,
+      bookCharts,
+      currentBookChartIdx,
+      switchToBookChart,
+      showToast,
+    ],
+  );
+
+  const handleQuickSetKey = useCallback(
+    async (pc: MusicalKey['pitchClass'], quality: 'maj' | 'min') => {
+      if (!currentChart) return;
+      const rootLabel = PITCH_CLASS_OPTIONS.find((p) => p.pc === pc)?.label ?? 'C';
+      const display = quality === 'min' ? `${rootLabel}m` : rootLabel;
+      const nextKey: MusicalKey = { pitchClass: pc, quality, display };
+      const updated = ChartSchema.parse({
+        ...currentChart,
+        key: nextKey,
+        updatedAt: Date.now(),
+      });
+      await putChart(updated);
+      chartsSignal.value = chartsSignal.value.map((c) => (c.id === updated.id ? updated : c));
+      showToast(`Key set to ${display}`);
+      if (labelAutoAdvance) {
+        stepLabelTune(1);
+      }
+    },
+    [currentChart, showToast, labelAutoAdvance, stepLabelTune],
+  );
+
+  const handleQuickClearKey = useCallback(async () => {
+    if (!currentChart?.key) return;
+    const { key: _removed, ...rest } = currentChart;
+    const updated = ChartSchema.parse({
+      ...rest,
+      updatedAt: Date.now(),
+    });
+    await putChart(updated);
+    chartsSignal.value = chartsSignal.value.map((c) => (c.id === updated.id ? updated : c));
+    showToast('Key cleared');
+  }, [currentChart, showToast]);
+
+  const handleQuickToggleTag = useCallback(
+    async (tag: string) => {
+      if (!currentSong) return;
+      const normalized = tag.trim().toLowerCase();
+      if (!normalized) return;
+      const exists = currentSong.tags.includes(normalized);
+      const nextTags = exists
+        ? currentSong.tags.filter((t) => t !== normalized)
+        : [...currentSong.tags, normalized];
+      const updated = SongSchema.parse({
+        ...currentSong,
+        tags: nextTags,
+        updatedAt: Date.now(),
+      });
+      await putSong(updated);
+      songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
+    },
+    [currentSong],
+  );
+
+  const handleQuickAddTag = useCallback(async () => {
+    const raw = labelNewTag.trim().toLowerCase();
+    if (!raw || !currentSong) return;
+    const additions = raw
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (additions.length === 0) return;
+    const nextTags = Array.from(new Set([...currentSong.tags, ...additions]));
+    const updated = SongSchema.parse({
+      ...currentSong,
+      tags: nextTags,
+      updatedAt: Date.now(),
+    });
+    await putSong(updated);
+    songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
+    setLabelNewTag('');
+  }, [labelNewTag, currentSong]);
+
+  const handleQuickSaveCredits = useCallback(async () => {
+    if (!currentSong) return;
+    const nextComposer = labelComposer.trim();
+    const nextLyricist = labelLyricist.trim();
+    if (
+      nextComposer === (currentSong.composer ?? '') &&
+      nextLyricist === (currentSong.lyricist ?? '')
+    ) {
+      return;
+    }
+    const { composer: _oldC, lyricist: _oldL, ...rest } = currentSong;
+    const updated = SongSchema.parse({
+      ...rest,
+      ...(nextComposer ? { composer: nextComposer } : {}),
+      ...(nextLyricist ? { lyricist: nextLyricist } : {}),
+      updatedAt: Date.now(),
+    });
+    await putSong(updated);
+    songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
+    showToast('Saved credits');
+  }, [currentSong, labelComposer, labelLyricist, showToast]);
+
+  const handleQuickSetWrittenFor = useCallback(
+    async (inst: InstrumentTransposition) => {
+      if (!currentChart || currentChart.chordChart) return;
+      if (currentChart.writtenFor === inst) return;
+      const updated = ChartSchema.parse({
+        ...currentChart,
+        writtenFor: inst,
+        updatedAt: Date.now(),
+      });
+      await putChart(updated);
+      chartsSignal.value = chartsSignal.value.map((c) => (c.id === updated.id ? updated : c));
+      showToast(`Set to ${INSTRUMENT_LONG_LABELS[inst]}`);
+    },
+    [currentChart, showToast],
+  );
+
   const canGoPrevTune =
     currentSetlist && !isAudible
       ? itemIndex > 0
-      : isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0;
+      : isQueueMode && queueChartIds && queueChartIds.length > 1
+        ? itemIndex > 0
+        : isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0;
 
   const canGoNextTune =
     currentSetlist && !isAudible
       ? itemIndex < currentSetlist.items.length - 1
-      : isBookMode &&
-        bookCharts.length > 1 &&
-        currentBookChartIdx >= 0 &&
-        currentBookChartIdx < bookCharts.length - 1;
+      : isQueueMode && queueChartIds && queueChartIds.length > 1
+        ? itemIndex < queueChartIds.length - 1
+        : isBookMode &&
+          bookCharts.length > 1 &&
+          currentBookChartIdx >= 0 &&
+          currentBookChartIdx < bookCharts.length - 1;
 
   // Tune title for top bar HUD
   const topBarTitle = useMemo(() => {
@@ -3175,7 +3526,7 @@ export function StageReaderView(): JSX.Element {
   return (
     <main
       ref={containerRef}
-      className={styles.stageContainer}
+      className={`${styles.stageContainer} ${isLabelDockOpen ? styles.stageContainerWithLabelDock : ''}`}
       onClick={handleContainerClick}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -3597,6 +3948,23 @@ export function StageReaderView(): JSX.Element {
                     Fix Page
                   </button>
                 )}
+
+              {currentChart && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
+                  onClick={() => {
+                    setIsEditionPickerOpen(false);
+                    setIsChordKeyPickerOpen(false);
+                    setIsLabelDockOpen((v) => !v);
+                  }}
+                  data-testid="label-dock-toggle-btn"
+                  aria-pressed={isLabelDockOpen}
+                  title="Quick Label (L)"
+                >
+                  Label
+                </button>
+              )}
 
               {!isChordChart && (
                 <button
@@ -4301,6 +4669,277 @@ export function StageReaderView(): JSX.Element {
             </div>
           </aside>
         </div>
+      )}
+
+      {/* 8. Non-Blocking Quick-Label Dock (Key, Tags, Credits & Speedrun Queue) */}
+      {isLabelDockOpen && currentChart && (
+        <aside
+          className={styles.labelDock}
+          data-testid="quick-label-dock"
+          data-interactive="true"
+          aria-label="Quick Label Dock"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className={styles.labelDockHeader}>
+            <div className={styles.labelDockTitleGroup}>
+              <span className={styles.labelDockTitle}>{topBarTitle}</span>
+              {labelProgressText && (
+                <span className={styles.labelDockProgress} data-testid="label-dock-progress">
+                  {labelProgressText}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className={styles.labelDockCloseBtn}
+              onClick={() => setIsLabelDockOpen(false)}
+              aria-label="Close Quick Label dock"
+            >
+              <IconX size={16} />
+            </button>
+          </div>
+
+          <div className={styles.labelDockBody}>
+            {/* 1. 1-Tap Key Signature Picker */}
+            <div className={styles.labelSection}>
+              <div className={styles.labelSectionHeader}>
+                <span>Key Signature</span>
+                <div className={styles.labelQualityGroup}>
+                  <button
+                    type="button"
+                    data-testid="label-quality-maj"
+                    aria-pressed={labelKeyQuality === 'maj'}
+                    className={`${styles.labelQualityBtn} ${labelKeyQuality === 'maj' ? styles.labelQualityBtnActive : ''}`}
+                    onClick={() => {
+                      setLabelKeyQuality('maj');
+                      if (currentChart.key && currentChart.key.quality !== 'maj') {
+                        void handleQuickSetKey(currentChart.key.pitchClass, 'maj');
+                      }
+                    }}
+                  >
+                    Maj
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="label-quality-min"
+                    aria-pressed={labelKeyQuality === 'min'}
+                    className={`${styles.labelQualityBtn} ${labelKeyQuality === 'min' ? styles.labelQualityBtnActive : ''}`}
+                    onClick={() => {
+                      setLabelKeyQuality('min');
+                      if (currentChart.key && currentChart.key.quality !== 'min') {
+                        void handleQuickSetKey(currentChart.key.pitchClass, 'min');
+                      }
+                    }}
+                  >
+                    Min
+                  </button>
+                  {currentChart.key && (
+                    <button
+                      type="button"
+                      data-testid="label-clear-key-btn"
+                      className={styles.labelClearBtn}
+                      onClick={() => void handleQuickClearKey()}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className={styles.labelKeyGrid}>
+                {PITCH_CLASS_OPTIONS.map(({ pc, label }) => {
+                  const isActive =
+                    currentChart.key?.pitchClass === pc &&
+                    currentChart.key?.quality === labelKeyQuality;
+                  return (
+                    <button
+                      key={pc}
+                      type="button"
+                      data-testid={`label-key-btn-${pc}`}
+                      aria-pressed={isActive}
+                      className={`${styles.labelKeyBtn} ${isActive ? styles.labelKeyBtnActive : ''}`}
+                      onClick={() => void handleQuickSetKey(pc, labelKeyQuality)}
+                    >
+                      {labelKeyQuality === 'min' ? `${label}m` : label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. 1-Tap Style & Custom Tags */}
+            {currentSong && (
+              <div className={styles.labelSection}>
+                <div className={styles.labelSectionHeader}>
+                  <span>Tags</span>
+                </div>
+                <div className={styles.labelTagChips}>
+                  {Array.from(new Set([...QUICK_LABEL_TAGS, ...currentSong.tags])).map((tag) => {
+                    const active = currentSong.tags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        data-testid={`label-tag-chip-${tag}`}
+                        aria-pressed={active}
+                        className={`${styles.labelTagChip} ${active ? styles.labelTagChipActive : ''}`}
+                        onClick={() => void handleQuickToggleTag(tag)}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className={styles.labelTagInputRow}>
+                  <input
+                    type="text"
+                    className={styles.labelInput}
+                    data-testid="label-add-tag-input"
+                    placeholder="+ Add tag (Enter)"
+                    value={labelNewTag}
+                    onInput={(e) => setLabelNewTag(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleQuickAddTag();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={styles.labelSmallBtn}
+                    disabled={!labelNewTag.trim()}
+                    onClick={() => void handleQuickAddTag()}
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Composer, Lyricist & Written For */}
+            {currentSong && (
+              <div className={styles.labelSection}>
+                <div className={styles.labelSectionHeader}>
+                  <span>Credits</span>
+                </div>
+                <input
+                  type="text"
+                  list="label-composer-list"
+                  className={styles.labelInput}
+                  data-testid="label-composer-input"
+                  placeholder="Composer"
+                  value={labelComposer}
+                  onInput={(e) => setLabelComposer(e.currentTarget.value)}
+                  onBlur={() => void handleQuickSaveCredits()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleQuickSaveCredits();
+                    }
+                  }}
+                />
+                <datalist id="label-composer-list">
+                  {libraryComposers.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+
+                <input
+                  type="text"
+                  list="label-lyricist-list"
+                  className={styles.labelInput}
+                  data-testid="label-lyricist-input"
+                  placeholder="Lyricist"
+                  value={labelLyricist}
+                  onInput={(e) => setLabelLyricist(e.currentTarget.value)}
+                  onBlur={() => void handleQuickSaveCredits()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleQuickSaveCredits();
+                    }
+                  }}
+                />
+                <datalist id="label-lyricist-list">
+                  {libraryLyricists.map((l) => (
+                    <option key={l} value={l} />
+                  ))}
+                </datalist>
+              </div>
+            )}
+
+            {!isChordChart && (
+              <div className={styles.labelSection}>
+                <div className={styles.labelSectionHeader}>
+                  <span>Written For</span>
+                </div>
+                <div className={styles.labelInstRow}>
+                  {INSTRUMENT_OPTIONS.map((inst) => {
+                    const active = activeWrittenFor === inst;
+                    return (
+                      <button
+                        key={inst}
+                        type="button"
+                        data-testid={`label-inst-btn-${inst}`}
+                        aria-pressed={active}
+                        className={`${styles.labelInstBtn} ${active ? styles.labelInstBtnActive : ''}`}
+                        onClick={() => void handleQuickSetWrittenFor(inst)}
+                      >
+                        {TRANSPOSITION_LABELS[inst]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. Speedrun Footer */}
+          <div className={styles.labelDockFooter}>
+            <div className={styles.labelSpeedToggles}>
+              <label className={styles.labelToggleCheck}>
+                <input
+                  type="checkbox"
+                  data-testid="label-skip-with-key-toggle"
+                  checked={labelSkipWithKey}
+                  onChange={(e) => setLabelSkipWithKey(e.currentTarget.checked)}
+                />
+                <span>Skip w/ key</span>
+              </label>
+              <label className={styles.labelToggleCheck}>
+                <input
+                  type="checkbox"
+                  data-testid="label-auto-advance-toggle"
+                  checked={labelAutoAdvance}
+                  onChange={(e) => setLabelAutoAdvance(e.currentTarget.checked)}
+                />
+                <span>Auto-next</span>
+              </label>
+            </div>
+            <div className={styles.labelNavRow}>
+              <button
+                type="button"
+                className={styles.labelNavBtn}
+                data-testid="label-prev-btn"
+                disabled={!canGoPrevTune}
+                onClick={() => stepLabelTune(-1)}
+              >
+                <IconChevronLeft size={16} />
+                Prev
+              </button>
+              <button
+                type="button"
+                className={`${styles.labelNavBtn} ${styles.labelNavBtnPrimary}`}
+                data-testid="label-next-btn"
+                disabled={!canGoNextTune}
+                onClick={() => stepLabelTune(1)}
+              >
+                Next
+                <IconChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+        </aside>
       )}
     </main>
   );

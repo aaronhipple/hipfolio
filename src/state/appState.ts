@@ -69,6 +69,8 @@ export interface ReaderState {
   itemIndex: number;
   chartId: string | null;
   audibleChartId: string | null;
+  queueChartIds?: string[];
+  openLabelDock?: boolean;
 }
 
 export const defaultReaderState: ReaderState = {
@@ -220,6 +222,24 @@ export function openChartInReader(chartId: string): void {
     itemIndex: 0,
     chartId,
     audibleChartId: null,
+  };
+  activeView.value = 'reader';
+  pushHistoryState();
+}
+
+export function openQueueInReader(
+  chartIds: string[],
+  options?: { startIndex?: number; openLabelDock?: boolean },
+): void {
+  if (chartIds.length === 0) return;
+  const startIndex = Math.max(0, Math.min(options?.startIndex ?? 0, chartIds.length - 1));
+  readerState.value = {
+    setlistId: null,
+    itemIndex: startIndex,
+    chartId: chartIds[startIndex],
+    audibleChartId: null,
+    queueChartIds: chartIds,
+    openLabelDock: options?.openLabelDock ?? false,
   };
   activeView.value = 'reader';
   pushHistoryState();

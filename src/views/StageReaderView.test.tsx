@@ -2007,4 +2007,125 @@ describe('StageReaderView - iReal Pro Chord Chart & Live 12-Key Transposition', 
     );
     expect(keyBtn.textContent?.trim()).toMatch(/^E♭/);
   });
+
+  it('opens Quick-Label Dock for a queue, auto-saves key & tags, and auto-advances to next chart', async () => {
+    const dbMod = await import('../storage/db');
+    const putChartSpy = vi.spyOn(dbMod, 'putChart').mockResolvedValue('chart-ql-1');
+    const putSongSpy = vi.spyOn(dbMod, 'putSong').mockResolvedValue('song-ql-1');
+
+    const song1: Song = {
+      id: 'song-ql-1',
+      title: 'Quick Label One',
+      normalizedTitle: 'quick label one',
+      aliases: [],
+      tags: ['swing'],
+      updatedAt: 1000,
+    };
+    const song2: Song = {
+      id: 'song-ql-2',
+      title: 'Quick Label Two',
+      normalizedTitle: 'quick label two',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chart1: Chart = {
+      id: 'chart-ql-1',
+      songId: 'song-ql-1',
+      pdfId: 'pdf-ql-1',
+      writtenFor: 'C',
+      pdfStartPage: 1,
+      pageCount: 1,
+      projectIds: [],
+      supersededPdfHashes: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chart2: Chart = {
+      id: 'chart-ql-2',
+      songId: 'song-ql-2',
+      pdfId: 'pdf-ql-1',
+      writtenFor: 'C',
+      pdfStartPage: 2,
+      pageCount: 1,
+      projectIds: [],
+      supersededPdfHashes: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+
+    songsSignal.value = [song1, song2];
+    chartsSignal.value = [chart1, chart2];
+    pdfFilesSignal.value = [
+      {
+        id: 'pdf-ql-1',
+        filename: 'ql.pdf',
+        aliases: [],
+        pageCount: 2,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        byteSize: 100,
+        createdAt: 1000,
+      },
+    ];
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-ql-1',
+      audibleChartId: null,
+      queueChartIds: ['chart-ql-1', 'chart-ql-2'],
+      openLabelDock: true,
+    };
+
+    render(<StageReaderView />, container);
+
+    const dock = container.querySelector('[data-testid="quick-label-dock"]');
+    expect(dock).not.toBeNull();
+    expect(container.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe(
+      '1 / 2',
+    );
+
+    // Toggle 'funk' tag chip -> immediately saves Song.tags
+    const funkChip = container.querySelector(
+      '[data-testid="label-tag-chip-funk"]',
+    ) as HTMLButtonElement;
+    funkChip.click();
+    await vi.waitFor(() => {
+      expect(putSongSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(putSongSpy.mock.calls[0][0].tags).toEqual(['swing', 'funk']);
+
+    // Enable Auto-next, switch to Minor, tap G (pc=7) -> saves Gm and advances to chart-ql-2!
+    const autoNext = container.querySelector(
+      '[data-testid="label-auto-advance-toggle"]',
+    ) as HTMLInputElement;
+    autoNext.click();
+
+    const minBtn = container.querySelector(
+      '[data-testid="label-quality-min"]',
+    ) as HTMLButtonElement;
+    minBtn.click();
+
+    const gKeyBtn = container.querySelector('[data-testid="label-key-btn-7"]') as HTMLButtonElement;
+    await vi.waitFor(() => {
+      expect(gKeyBtn.textContent).toBe('Gm');
+    });
+    gKeyBtn.click();
+
+    await vi.waitFor(() => {
+      expect(putChartSpy).toHaveBeenCalled();
+      expect(readerState.value.chartId).toBe('chart-ql-2');
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+    expect(putChartSpy.mock.calls[0][0].key).toEqual({
+      pitchClass: 7,
+      quality: 'min',
+      display: 'Gm',
+    });
+    expect(container.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe(
+      '2 / 2',
+    );
+  });
 });
