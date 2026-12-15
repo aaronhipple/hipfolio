@@ -1011,6 +1011,9 @@ export async function exportSetlistPacket(
   const outDoc = await PDFDocument.create();
   outDoc.setTitle(sanitizeWinAnsi(setlist.name || 'Setlist'));
   outDoc.setCreator('HipFolio');
+  if (format === 'pdf' || format === 'igigbook-zip') {
+    outDoc.setKeywords(['hipfolio:flattened-setlist']);
+  }
 
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await outDoc.embedFont(StandardFonts.HelveticaBold);

@@ -99,6 +99,7 @@ describe('bundleService compatibility & completeness guardrails', () => {
       byteSize: pdfBytes.byteLength,
       bookId: 'book-rb1',
       kind: 'fakebook',
+      ownerSetlistId: 'set-gig-1',
       writtenFor: 'Bb',
       twelveKeyLayout: {
         order: [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7],

@@ -41,7 +41,11 @@ import type {
   Song,
 } from '../model/types';
 import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
-import { deleteChartsAtomically, deleteProjectAtomically } from '../services/integrityService';
+import {
+  deleteChartsAtomically,
+  deleteFlattenedPacketAtomically,
+  deleteProjectAtomically,
+} from '../services/integrityService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   booksSignal,
@@ -130,7 +134,7 @@ const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = 'hipfolio.sidebar.collapsed';
 
-type SidebarSectionKey = 'projects' | 'books' | 'chordBooks' | 'setlists';
+type SidebarSectionKey = 'projects' | 'books' | 'chordBooks' | 'setlists' | 'packets';
 
 function loadCollapsedSections(): Record<SidebarSectionKey, boolean> {
   try {
@@ -142,12 +146,13 @@ function loadCollapsedSections(): Record<SidebarSectionKey, boolean> {
         books: Boolean(parsed.books),
         chordBooks: Boolean(parsed.chordBooks),
         setlists: Boolean(parsed.setlists),
+        packets: Boolean(parsed.packets),
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { projects: false, books: false, chordBooks: false, setlists: false };
+  return { projects: false, books: false, chordBooks: false, setlists: false, packets: false };
 }
 const CANONICAL_TAG_ORDER = [
   'swing',
@@ -270,6 +275,9 @@ export function LibraryView() {
   const [isClearingBookProjects, setIsClearingBookProjects] = useState(false);
   const [isConfirmingDeleteChordBook, setIsConfirmingDeleteChordBook] = useState(false);
   const [isDeletingChordBook, setIsDeletingChordBook] = useState(false);
+  const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
+  const [confirmDeletePacketId, setConfirmDeletePacketId] = useState<string | null>(null);
+  const [isDeletingPacket, setIsDeletingPacket] = useState(false);
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
@@ -394,6 +402,56 @@ export function LibraryView() {
   const currentProjectId = selectedProjectId.value;
   const currentBookId = selectedBookId.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
+
+  useEffect(() => {
+    if (currentBookId !== null || currentProjectId !== null) {
+      setSelectedPacketPdfId(null);
+    }
+  }, [currentBookId, currentProjectId]);
+
+  const flattenedPackets = useMemo(() => {
+    return pdfFiles
+      .filter((p) => p.kind === 'flattened-setlist' && !p.bookId)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [pdfFiles]);
+
+  const flattenedPacketIdSet = useMemo(
+    () => new Set(flattenedPackets.map((p) => p.id)),
+    [flattenedPackets],
+  );
+
+  const packetChartCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of charts) {
+      if (!c.bookId && c.pdfId && flattenedPacketIdSet.has(c.pdfId)) {
+        counts.set(c.pdfId, (counts.get(c.pdfId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [charts, flattenedPacketIdSet]);
+
+  const hasPermanentCharts = useMemo(
+    () =>
+      charts.some((c) => {
+        if (c.bookId || c.chordChart || c.projectIds.length > 0) return true;
+        return !(c.pdfId && flattenedPacketIdSet.has(c.pdfId));
+      }),
+    [charts, flattenedPacketIdSet],
+  );
+
+  const handleConfirmDeletePacket = async (pdfId: string) => {
+    if (isDeletingPacket) return;
+    setIsDeletingPacket(true);
+    try {
+      await deleteFlattenedPacketAtomically(pdfId);
+      if (selectedPacketPdfId === pdfId) {
+        setSelectedPacketPdfId(null);
+      }
+      setConfirmDeletePacketId(null);
+    } finally {
+      setIsDeletingPacket(false);
+    }
+  };
   const preferredBookIds = settingsSignal.value.preferredBookIds;
   const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
 
@@ -832,7 +890,10 @@ export function LibraryView() {
   // Classification into Main vs Other Projects
   const { mainGroups, otherGroups, totalMainChartCount } = useMemo(() => {
     const isBookScoped = selectedBook !== null;
-    const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
+    const isPacketScoped = !isBookScoped && selectedPacketPdfId !== null;
+    const isProjectScoped =
+      !isBookScoped && !isPacketScoped && currentProjectId !== null && scopeMode === 'project';
+    const isAllProjectsDefault = !isBookScoped && !isPacketScoped && !isProjectScoped;
     const mainList: Chart[] = [];
     const otherList: Chart[] = [];
 
@@ -849,7 +910,28 @@ export function LibraryView() {
         continue;
       }
 
+      if (isPacketScoped) {
+        if (!chart.bookId && chart.pdfId === selectedPacketPdfId) {
+          mainList.push(chart);
+        }
+        continue;
+      }
+
       if (isChartMissingInBookPdf(chart)) continue;
+
+      // Keep un-promoted flattened-setlist charts out of default "All Projects" browse when permanent
+      // charts exist (still findable via search or under the Setlist Packets sidebar section).
+      if (
+        isAllProjectsDefault &&
+        hasPermanentCharts &&
+        q.length === 0 &&
+        !chart.bookId &&
+        chart.projectIds.length === 0 &&
+        chart.pdfId &&
+        flattenedPacketIdSet.has(chart.pdfId)
+      ) {
+        continue;
+      }
 
       if (hasPdfCharts && hasChordCharts) {
         if (chartTypeFilter === 'pdf' && chart.chordChart) continue;
@@ -946,6 +1028,9 @@ export function LibraryView() {
     chartTypeFilter,
     hasPdfCharts,
     hasChordCharts,
+    selectedPacketPdfId,
+    hasPermanentCharts,
+    flattenedPacketIdSet,
   ]);
 
   // Bulk actions handlers
@@ -1913,10 +1998,11 @@ export function LibraryView() {
             <div className={styles.navList}>
               <button
                 type="button"
-                className={`${styles.navItem} ${currentProjectId === null && currentBookId === null ? styles.navItemActive : ''}`}
+                className={`${styles.navItem} ${currentProjectId === null && currentBookId === null && selectedPacketPdfId === null ? styles.navItemActive : ''}`}
                 onClick={() => {
                   selectedProjectId.value = null;
                   selectedBookId.value = null;
+                  setSelectedPacketPdfId(null);
                   setIsDrawerOpen(false);
                 }}
               >
@@ -2155,6 +2241,7 @@ export function LibraryView() {
                         onClick={() => {
                           selectedBookId.value = book.id;
                           selectedProjectId.value = null;
+                          setSelectedPacketPdfId(null);
                           setBookSortMode('alpha');
                           setIsDrawerOpen(false);
                         }}
@@ -2165,6 +2252,96 @@ export function LibraryView() {
                         </div>
                         <span className={styles.itemCountBadge}>{count.toLocaleString()}</span>
                       </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Setlist Packets Section (imported flattened-setlist PDFs — hidden when empty) */}
+          {flattenedPackets.length > 0 && (
+            <div className={styles.sidebarSection} data-testid="sidebar-packets-section">
+              <div className={styles.sectionHeaderRow}>
+                <button
+                  type="button"
+                  className={styles.sectionToggleBtn}
+                  onClick={() => toggleSidebarSection('packets')}
+                  aria-expanded={!collapsedSections.packets}
+                  data-testid="sidebar-toggle-packets"
+                >
+                  <span className={styles.sectionChevron} aria-hidden="true">
+                    {collapsedSections.packets ? (
+                      <IconChevronRight size={14} />
+                    ) : (
+                      <IconChevronDown size={14} />
+                    )}
+                  </span>
+                  <span className={styles.sectionLabel}>Setlist Packets</span>
+                  <span className={styles.sectionCount}>({flattenedPackets.length})</span>
+                </button>
+              </div>
+
+              {!collapsedSections.packets && (
+                <div className={styles.navList}>
+                  {flattenedPackets.map((pdf) => {
+                    const count = packetChartCounts.get(pdf.id) ?? 0;
+                    const isConfirming = confirmDeletePacketId === pdf.id;
+                    return (
+                      <div key={pdf.id} className={styles.navItemRow}>
+                        <button
+                          type="button"
+                          data-testid="sidebar-packet-item"
+                          className={`${styles.navItem} ${selectedPacketPdfId === pdf.id ? styles.navItemActive : ''}`}
+                          onClick={() => {
+                            selectedBookId.value = null;
+                            selectedProjectId.value = null;
+                            setSelectedPacketPdfId(pdf.id);
+                            setIsDrawerOpen(false);
+                          }}
+                          title={`${pdf.filename} (${count} charts)`}
+                        >
+                          <div className={styles.navItemLeft}>
+                            <IconLayers size={15} className={styles.navIcon} />
+                            <span className={styles.navItemText}>{pdf.filename}</span>
+                          </div>
+                          <span className={styles.itemCountBadge}>{count}</span>
+                        </button>
+                        {isConfirming ? (
+                          <div className={styles.packetDeleteConfirm}>
+                            <button
+                              type="button"
+                              className={styles.packetDeleteBtnConfirm}
+                              data-testid="confirm-delete-packet-btn"
+                              disabled={isDeletingPacket}
+                              onClick={() => void handleConfirmDeletePacket(pdf.id)}
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.packetDeleteBtnCancel}
+                              onClick={() => setConfirmDeletePacketId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.navItemActionBtn}
+                            data-testid="delete-packet-btn"
+                            aria-label={`Delete packet ${pdf.filename}`}
+                            title={`Delete ${pdf.filename} and its exclusive charts`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeletePacketId(pdf.id);
+                            }}
+                          >
+                            <IconX size={13} />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

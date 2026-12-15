@@ -55,6 +55,7 @@ export const PdfFileSchema = z.object({
   byteSize: z.number().int().nonnegative(),
   bookId: z.string().optional(),
   kind: PdfKindSchema.default('standalone'),
+  ownerSetlistId: z.string().optional(),
   writtenFor: InstrumentTranspositionSchema.default('C'),
   twelveKeyLayout: TwelveKeyLayoutSchema.optional(),
   projectIds: z.array(z.string()).default([]),

@@ -283,6 +283,11 @@ export function SetlistView() {
         candidatePdfIds.add(chart.pdfId);
       }
     }
+    for (const pdf of pdfFiles) {
+      if (pdf.kind === 'flattened-setlist' && pdf.ownerSetlistId === setlist.id && !pdf.bookId) {
+        candidatePdfIds.add(pdf.id);
+      }
+    }
     if (candidatePdfIds.size === 0) return [];
 
     // Exclude any PDF referenced by another setlist
@@ -1530,24 +1535,36 @@ export function SetlistView() {
         <div className={styles.headerRight}>
           {confirmingDelete ? (
             <div className={styles.deleteConfirmGroup}>
-              <button
-                type="button"
-                className={styles.deleteConfirmBtn}
-                data-testid="confirm-delete-setlist-btn"
-                onClick={() => void handleDeleteSetlist(false)}
-              >
-                {exclusiveStandalonePdfs.length > 0 ? 'Setlist Only' : 'Delete?'}
-              </button>
-              {exclusiveStandalonePdfs.length > 0 && (
+              {exclusiveStandalonePdfs.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.deleteConfirmBtn}
+                    data-testid="confirm-delete-setlist-with-pdfs-btn"
+                    onClick={() => void handleDeleteSetlist(true)}
+                    title={`Delete setlist and remove ${exclusiveStandalonePdfs.map((p) => p.filename).join(', ')}`}
+                  >
+                    Delete + {exclusiveStandalonePdfs.length} PDF
+                    {exclusiveStandalonePdfs.length === 1 ? '' : 's'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.deleteCancelBtn}
+                    data-testid="confirm-delete-setlist-btn"
+                    onClick={() => void handleDeleteSetlist(false)}
+                    title="Delete setlist only and keep its PDF charts in your library"
+                  >
+                    Keep PDF{exclusiveStandalonePdfs.length === 1 ? '' : 's'}
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   className={styles.deleteConfirmBtn}
-                  data-testid="confirm-delete-setlist-with-pdfs-btn"
-                  onClick={() => void handleDeleteSetlist(true)}
-                  title={`Also remove ${exclusiveStandalonePdfs.map((p) => p.filename).join(', ')}`}
+                  data-testid="confirm-delete-setlist-btn"
+                  onClick={() => void handleDeleteSetlist(false)}
                 >
-                  + {exclusiveStandalonePdfs.length} PDF
-                  {exclusiveStandalonePdfs.length === 1 ? '' : 's'}
+                  Delete?
                 </button>
               )}
               <button

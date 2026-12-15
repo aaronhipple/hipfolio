@@ -171,6 +171,7 @@ export async function importIgbsetWithPdfs({
   }
 
   let setlist!: Setlist;
+  const newSetlistId = crypto.randomUUID();
   const touchedPdfFiles = new Map<string, PdfFile>();
 
   // 2. Wrap all Dexie metadata reads and writes inside a single transaction
@@ -212,6 +213,7 @@ export async function importIgbsetWithPdfs({
           pageCount,
           byteSize: file.bytes.byteLength,
           kind: 'flattened-setlist',
+          ownerSetlistId: newSetlistId,
           writtenFor: 'C',
           projectIds: projectId ? [projectId] : [],
           pageAnchors: [],
@@ -344,7 +346,7 @@ export async function importIgbsetWithPdfs({
       (igbsetFilename ? igbsetFilename.replace(/\.igbset$/i, '') : 'Imported Setlist');
 
     setlist = {
-      id: crypto.randomUUID(),
+      id: newSetlistId,
       name: finalSetlistName,
       projectId,
       items: setlistItems,

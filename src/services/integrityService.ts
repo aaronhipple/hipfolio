@@ -618,6 +618,55 @@ export async function deleteSetlistAtomically(
 }
 
 /**
+ * Atomically deletes an imported flattened-setlist PDF packet, its exclusive charts,
+ * its binary blob, and any resulting orphaned songs (cleaning up dangling chart refs in setlists).
+ */
+export async function deleteFlattenedPacketAtomically(
+  pdfId: string,
+  targetDb: HipFolioDb = defaultDb,
+  targetBlobStore: BlobStore = defaultBlobStore,
+): Promise<{ deletedCharts: number; deletedSongs: number; deletedPdf: boolean }> {
+  const pdf = await targetDb.pdfFiles.get(pdfId);
+  if (pdf?.kind !== 'flattened-setlist' || pdf.bookId) {
+    return { deletedCharts: 0, deletedSongs: 0, deletedPdf: false };
+  }
+
+  const packetCharts = await targetDb.charts
+    .filter((c) => !c.bookId && c.pdfId === pdfId)
+    .toArray();
+
+  if (packetCharts.length > 0) {
+    const res = await deleteChartsAtomically(
+      packetCharts.map((c) => c.id),
+      targetDb,
+      targetBlobStore,
+    );
+    const remaining = await targetDb.pdfFiles.get(pdfId);
+    if (remaining) {
+      await targetDb.pdfFiles.delete(pdfId);
+      try {
+        await targetBlobStore.delete(pdfId);
+      } catch {
+        // Best-effort blob cleanup
+      }
+    }
+    return {
+      deletedCharts: res.deletedCharts,
+      deletedSongs: res.deletedSongs,
+      deletedPdf: true,
+    };
+  }
+
+  await targetDb.pdfFiles.delete(pdfId);
+  try {
+    await targetBlobStore.delete(pdfId);
+  } catch {
+    // Best-effort blob cleanup
+  }
+  return { deletedCharts: 0, deletedSongs: 0, deletedPdf: true };
+}
+
+/**
  * Scans the database in a single atomic transaction and repairs dangling references and orphans:
  * - Prunes stale `bookId`s from `AppSettings` (`id: 'app'`) `preferredBookIds`.
  * - Prunes stale `projectId`s from `books`, `charts`, `pdfFiles`, `setlists`, and `audioTracks`.
