@@ -27,8 +27,17 @@ import {
   buildPreferredRankMap,
   sortChartsByPreference,
 } from '../engine/chartPriority';
-import { ChartSchema } from '../model/schemas';
-import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
+import { ChartSchema, SongSchema } from '../model/schemas';
+import type {
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PageAnchor,
+  PdfFile,
+  Project,
+  Setlist,
+  Song,
+} from '../model/types';
 import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
 import { deleteChartsAtomically, deleteProjectAtomically } from '../services/integrityService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
@@ -66,6 +75,18 @@ const PALETTE = [
 ];
 
 const FINE_POINTER_QUERY = '(pointer: fine) and (hover: hover)';
+const QUICK_BULK_TAGS = [
+  'swing',
+  'ballad',
+  'bossa',
+  'latin',
+  'funk',
+  'blues',
+  'waltz',
+  'bebop',
+  'trad',
+  'holiday',
+] as const;
 const ROW_HEIGHT_FINE = 38;
 const ROW_HEIGHT_COARSE = 52;
 const OVERSCAN = 12;
@@ -348,6 +369,15 @@ export function LibraryView() {
   // Inline setlist creator
   const [isCreatingSetlist, setIsCreatingSetlist] = useState(false);
   const [newSetlistName, setNewSetlistName] = useState('');
+
+  // Bulk Edit Metadata modal state
+  const [isBulkMetadataOpen, setIsBulkMetadataOpen] = useState(false);
+  const [bulkComposer, setBulkComposer] = useState('');
+  const [bulkLyricist, setBulkLyricist] = useState('');
+  const [bulkAddTagsText, setBulkAddTagsText] = useState('');
+  const [bulkSelectedTags, setBulkSelectedTags] = useState<Set<string>>(new Set());
+  const [bulkWrittenFor, setBulkWrittenFor] = useState<'' | InstrumentTransposition>('');
+  const [isSavingBulkMetadata, setIsSavingBulkMetadata] = useState(false);
 
   // Signal values
   const projects = projectsSignal.value;
@@ -1125,6 +1155,130 @@ export function LibraryView() {
       }
     });
     setSelectedChartIds(new Set());
+  };
+
+  const existingComposers = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of songs) {
+      const c = s.composer?.trim();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [songs]);
+
+  const existingLyricists = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of songs) {
+      const l = s.lyricist?.trim();
+      if (l) set.add(l);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [songs]);
+
+  const handleOpenBulkMetadata = () => {
+    if (selectedChartIds.size === 0) return;
+    setBulkComposer('');
+    setBulkLyricist('');
+    setBulkAddTagsText('');
+    setBulkSelectedTags(new Set());
+    setBulkWrittenFor('');
+    setIsBulkMetadataOpen(true);
+  };
+
+  const handleToggleBulkTag = (tag: string) => {
+    setBulkSelectedTags((prev) => {
+      const next = new Set(prev);
+      if (next.has(tag)) {
+        next.delete(tag);
+      } else {
+        next.add(tag);
+      }
+      return next;
+    });
+  };
+
+  const handleSaveBulkMetadata = async () => {
+    if (selectedChartIds.size === 0 || isSavingBulkMetadata) return;
+    const composerVal = bulkComposer.trim();
+    const lyricistVal = bulkLyricist.trim();
+    const extraTags = bulkAddTagsText
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const tagsToAdd = Array.from(new Set([...bulkSelectedTags, ...extraTags]));
+    const hasSongEdits = Boolean(composerVal || lyricistVal || tagsToAdd.length > 0);
+    const hasChartEdits = bulkWrittenFor !== '';
+
+    if (!hasSongEdits && !hasChartEdits) {
+      setIsBulkMetadataOpen(false);
+      return;
+    }
+
+    setIsSavingBulkMetadata(true);
+    try {
+      const chartIds = Array.from(selectedChartIds);
+      const songIds = Array.from(new Set(selectedDistinctSongIds));
+      const now = Date.now();
+      const updatedSongs: Song[] = [];
+      const updatedCharts: Chart[] = [];
+
+      await db.transaction('rw', [db.songs, db.charts], async () => {
+        if (hasSongEdits && songIds.length > 0) {
+          const freshSongs = await db.songs.bulkGet(songIds);
+          for (const song of freshSongs) {
+            if (!song) continue;
+            const mergedTags =
+              tagsToAdd.length > 0 ? Array.from(new Set([...song.tags, ...tagsToAdd])) : song.tags;
+            const nextSong = SongSchema.parse({
+              ...song,
+              ...(composerVal ? { composer: composerVal } : {}),
+              ...(lyricistVal ? { lyricist: lyricistVal } : {}),
+              tags: mergedTags,
+              updatedAt: now,
+            });
+            updatedSongs.push(nextSong);
+          }
+          if (updatedSongs.length > 0) {
+            await db.songs.bulkPut(updatedSongs);
+          }
+        }
+
+        if (hasChartEdits) {
+          const freshCharts = await db.charts.bulkGet(chartIds);
+          for (const chart of freshCharts) {
+            if (!chart || chart.chordChart) continue;
+            const nextChart = ChartSchema.parse({
+              ...chart,
+              writtenFor: bulkWrittenFor,
+              updatedAt: now,
+            });
+            updatedCharts.push(nextChart);
+          }
+          if (updatedCharts.length > 0) {
+            await db.charts.bulkPut(updatedCharts);
+          }
+        }
+      });
+
+      if (updatedSongs.length > 0) {
+        const songUpdatesMap = new Map(updatedSongs.map((s) => [s.id, s]));
+        songsSignal.value = songsSignal.value.map((s) => songUpdatesMap.get(s.id) ?? s);
+      }
+      if (updatedCharts.length > 0) {
+        const chartUpdatesMap = new Map(updatedCharts.map((c) => [c.id, c]));
+        chartsSignal.value = chartsSignal.value.map((c) => chartUpdatesMap.get(c.id) ?? c);
+      }
+
+      const summaryCount = updatedSongs.length || updatedCharts.length;
+      const summaryUnit = updatedSongs.length > 0 ? 'song' : 'chart';
+      setToastMessage(
+        `Updated metadata for ${summaryCount} ${summaryUnit}${summaryCount === 1 ? '' : 's'}`,
+      );
+      setIsBulkMetadataOpen(false);
+      setSelectedChartIds(new Set());
+    } finally {
+      setIsSavingBulkMetadata(false);
+    }
   };
 
   const handleDeleteSelected = async () => {
@@ -2197,6 +2351,15 @@ export function LibraryView() {
             </div>
 
             <div className={styles.bulkActions}>
+              <button
+                type="button"
+                data-testid="bulk-edit-metadata-btn"
+                className={styles.mergeBtn}
+                onClick={handleOpenBulkMetadata}
+              >
+                Edit Metadata…
+              </button>
+
               {selectedDistinctSongIds.length >= 2 && (
                 <button
                   type="button"
@@ -2940,6 +3103,154 @@ export function LibraryView() {
                   Save
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Edit Metadata Modal */}
+      {isBulkMetadataOpen && (
+        <div
+          className={styles.modalBackdrop}
+          data-testid="bulk-metadata-modal"
+          onClick={() => setIsBulkMetadataOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setIsBulkMetadataOpen(false);
+          }}
+        >
+          <div
+            className={styles.mergeDialog}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setIsBulkMetadataOpen(false);
+            }}
+          >
+            <div className={styles.mergeHeader}>
+              <h2 className={styles.mergeTitle}>
+                Edit Metadata ({selectedDistinctSongIds.length}{' '}
+                {selectedDistinctSongIds.length === 1 ? 'song' : 'songs'})
+              </h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={() => setIsBulkMetadataOpen(false)}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.mergeBody}>
+              <p className={styles.bulkMetaHint}>
+                Only filled fields are applied. Blank fields leave existing values untouched.
+              </p>
+
+              <label className={styles.modalFieldLabel}>
+                <span>Composer</span>
+                <input
+                  type="text"
+                  list="bulk-composer-suggestions"
+                  className={styles.inlineInput}
+                  data-testid="bulk-composer-input"
+                  placeholder="Leave unchanged"
+                  value={bulkComposer}
+                  onInput={(e) => setBulkComposer(e.currentTarget.value)}
+                />
+                <datalist id="bulk-composer-suggestions">
+                  {existingComposers.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </label>
+
+              <label className={styles.modalFieldLabel}>
+                <span>Lyricist</span>
+                <input
+                  type="text"
+                  list="bulk-lyricist-suggestions"
+                  className={styles.inlineInput}
+                  data-testid="bulk-lyricist-input"
+                  placeholder="Leave unchanged"
+                  value={bulkLyricist}
+                  onInput={(e) => setBulkLyricist(e.currentTarget.value)}
+                />
+                <datalist id="bulk-lyricist-suggestions">
+                  {existingLyricists.map((l) => (
+                    <option key={l} value={l} />
+                  ))}
+                </datalist>
+              </label>
+
+              <div className={styles.modalFieldLabel}>
+                <span>Add Tags (appends to existing)</span>
+                <div className={styles.bulkTagChipRow}>
+                  {QUICK_BULK_TAGS.map((tag) => {
+                    const active = bulkSelectedTags.has(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        data-testid={`bulk-tag-chip-${tag}`}
+                        aria-pressed={active}
+                        className={`${styles.bulkTagChip} ${active ? styles.bulkTagChipActive : ''}`}
+                        onClick={() => handleToggleBulkTag(tag)}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  className={styles.inlineInput}
+                  data-testid="bulk-tags-input"
+                  placeholder="Extra tags (comma-separated, e.g. uptempo, horn-line)"
+                  value={bulkAddTagsText}
+                  onInput={(e) => setBulkAddTagsText(e.currentTarget.value)}
+                />
+              </div>
+
+              <label className={styles.modalFieldLabel}>
+                <span>Written For (PDF charts)</span>
+                <select
+                  className={styles.bulkSelect}
+                  data-testid="bulk-written-for-select"
+                  value={bulkWrittenFor}
+                  onChange={(e) =>
+                    setBulkWrittenFor(e.currentTarget.value as '' | InstrumentTransposition)
+                  }
+                >
+                  <option value="">Leave unchanged</option>
+                  <option value="C">C instruments</option>
+                  <option value="Bb">B♭ instruments</option>
+                  <option value="Eb">E♭ instruments</option>
+                  <option value="Bass">Bass clef</option>
+                </select>
+              </label>
+            </div>
+            <div className={styles.mergeFooter}>
+              <button
+                type="button"
+                className={styles.mergeCancelBtn}
+                onClick={() => setIsBulkMetadataOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.mergeConfirmBtn}
+                data-testid="bulk-metadata-save-btn"
+                disabled={
+                  isSavingBulkMetadata ||
+                  (!bulkComposer.trim() &&
+                    !bulkLyricist.trim() &&
+                    bulkSelectedTags.size === 0 &&
+                    !bulkAddTagsText.trim() &&
+                    bulkWrittenFor === '')
+                }
+                onClick={() => void handleSaveBulkMetadata()}
+              >
+                {isSavingBulkMetadata ? 'Saving…' : 'Apply to Selected'}
+              </button>
             </div>
           </div>
         </div>

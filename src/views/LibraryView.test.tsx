@@ -1329,4 +1329,162 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
       expect(selectedProjectId.value).toBeNull();
     });
   });
+
+  it('bulk-edits composer, lyricist, and appends tags across selected songs without clobbering existing fields', async () => {
+    const song1: Song = {
+      id: 'song-bulk-1',
+      title: 'Tune Alpha',
+      normalizedTitle: 'tune alpha',
+      composer: 'Old Composer',
+      aliases: [],
+      tags: ['swing'],
+      updatedAt: 1000,
+    };
+    const song2: Song = {
+      id: 'song-bulk-2',
+      title: 'Tune Beta',
+      normalizedTitle: 'tune beta',
+      aliases: [],
+      tags: ['latin'],
+      updatedAt: 1000,
+    };
+    const chart1: Chart = {
+      id: 'chart-bulk-1',
+      songId: 'song-bulk-1',
+      pdfId: 'pdf-bulk-1',
+      writtenFor: 'C',
+      pdfStartPage: 1,
+      pageCount: 1,
+      projectIds: [],
+      supersededPdfHashes: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chart2: Chart = {
+      id: 'chart-bulk-2',
+      songId: 'song-bulk-2',
+      pdfId: 'pdf-bulk-2',
+      writtenFor: 'C',
+      pdfStartPage: 1,
+      pageCount: 1,
+      projectIds: [],
+      supersededPdfHashes: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+
+    songsSignal.value = [song1, song2];
+    chartsSignal.value = [chart1, chart2];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [
+      {
+        id: 'pdf-bulk-1',
+        filename: 'a.pdf',
+        aliases: [],
+        pageCount: 1,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        byteSize: 100,
+        createdAt: 1000,
+      },
+      {
+        id: 'pdf-bulk-2',
+        filename: 'b.pdf',
+        aliases: [],
+        pageCount: 1,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        byteSize: 100,
+        createdAt: 1000,
+      },
+    ];
+    selectedBookId.value = null;
+    selectedProjectId.value = null;
+
+    const bulkPutSongsSpy = vi.spyOn(dbModule.db.songs, 'bulkPut').mockResolvedValue('song-bulk-2');
+    const bulkGetSongsSpy = vi
+      .spyOn(dbModule.db.songs, 'bulkGet')
+      .mockResolvedValue([song1, song2]);
+    const bulkPutChartsSpy = vi
+      .spyOn(dbModule.db.charts, 'bulkPut')
+      .mockResolvedValue('chart-bulk-2');
+    const bulkGetChartsSpy = vi
+      .spyOn(dbModule.db.charts, 'bulkGet')
+      .mockResolvedValue([chart1, chart2]);
+    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const fn = args[args.length - 1] as () => Promise<unknown>;
+      return fn();
+    }) as never);
+
+    render(<LibraryView />, container);
+
+    // Select both rows via header select-all checkbox
+    const selectAllCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(selectAllCheckbox).not.toBeNull();
+    selectAllCheckbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Open Bulk Edit Metadata modal
+    const editMetaBtn = container.querySelector(
+      '[data-testid="bulk-edit-metadata-btn"]',
+    ) as HTMLButtonElement;
+    expect(editMetaBtn).not.toBeNull();
+    editMetaBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelector('[data-testid="bulk-metadata-modal"]')).not.toBeNull();
+
+    // Fill Composer + Lyricist + toggle 'funk' chip + select Written For Bb
+    const composerInput = container.querySelector(
+      '[data-testid="bulk-composer-input"]',
+    ) as HTMLInputElement;
+    composerInput.value = 'Duke Ellington';
+    composerInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const lyricistInput = container.querySelector(
+      '[data-testid="bulk-lyricist-input"]',
+    ) as HTMLInputElement;
+    lyricistInput.value = 'Billy Strayhorn';
+    lyricistInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const funkChip = container.querySelector(
+      '[data-testid="bulk-tag-chip-funk"]',
+    ) as HTMLButtonElement;
+    funkChip.click();
+
+    const writtenSelect = container.querySelector(
+      '[data-testid="bulk-written-for-select"]',
+    ) as HTMLSelectElement;
+    writtenSelect.value = 'Bb';
+    writtenSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const saveBtn = container.querySelector(
+      '[data-testid="bulk-metadata-save-btn"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    saveBtn.click();
+
+    await vi.waitFor(() => {
+      expect(bulkGetSongsSpy).toHaveBeenCalled();
+      expect(bulkPutSongsSpy).toHaveBeenCalledTimes(1);
+      expect(bulkGetChartsSpy).toHaveBeenCalled();
+      expect(bulkPutChartsSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const savedSongs = bulkPutSongsSpy.mock.calls[0][0] as Song[];
+    expect(savedSongs).toHaveLength(2);
+    expect(savedSongs[0].composer).toBe('Duke Ellington');
+    expect(savedSongs[0].lyricist).toBe('Billy Strayhorn');
+    // Appended without wiping existing 'swing' tag
+    expect(savedSongs[0].tags).toEqual(['swing', 'funk']);
+    expect(savedSongs[1].tags).toEqual(['latin', 'funk']);
+
+    const savedCharts = bulkPutChartsSpy.mock.calls[0][0] as Chart[];
+    expect(savedCharts.every((c) => c.writtenFor === 'Bb')).toBe(true);
+  });
 });
