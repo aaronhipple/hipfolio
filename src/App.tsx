@@ -7,6 +7,7 @@ import { consumeSharedInbox, extractIrealLink } from './services/shareTargetServ
 import {
   type AppView,
   activeView,
+  cacheThemePreference,
   openLibrary,
   pendingLibraryModalSignal,
   pendingShareImportSignal,
@@ -103,10 +104,11 @@ export function App(): JSX.Element {
     themeSetting === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeSetting;
 
   useEffect(() => {
+    cacheThemePreference(themeSetting);
     if (typeof document !== 'undefined' && document.documentElement) {
       document.documentElement.setAttribute('data-theme', resolvedTheme);
     }
-  }, [resolvedTheme]);
+  }, [themeSetting, resolvedTheme]);
 
   useEffect(() => {
     const themeColor =

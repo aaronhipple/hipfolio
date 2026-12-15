@@ -53,6 +53,7 @@ import {
   buildBookProjectMap,
   chartBelongsToProject,
   chartsSignal,
+  isHydratedSignal,
   openChartInReader,
   openQueueInReader,
   openSetlist,
@@ -400,6 +401,7 @@ export function LibraryView() {
   const charts = chartsSignal.value;
   const books = booksSignal.value;
   const pdfFiles = pdfFilesSignal.value;
+  const isHydrated = isHydratedSignal.value;
   const currentProjectId = selectedProjectId.value;
   const currentBookId = selectedBookId.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
@@ -2152,7 +2154,7 @@ export function LibraryView() {
                     <span className={styles.itemCountBadge}>{setlist.items.length}</span>
                   </button>
                 ))}
-                {setlists.length === 0 && (
+                {isHydrated && setlists.length === 0 && (
                   <div
                     style={{
                       padding: 'var(--space-2) var(--space-3)',
@@ -2225,7 +2227,7 @@ export function LibraryView() {
                     </button>
                   );
                 })}
-                {pdfBooks.length === 0 && (
+                {isHydrated && pdfBooks.length === 0 && (
                   <div className={styles.sidebarEmptyHint}>No books installed</div>
                 )}
               </div>
@@ -2956,11 +2958,11 @@ export function LibraryView() {
           )}
 
           {totalMainChartCount === 0 && otherGroups.length === 0 ? (
-            songs.length === 0 &&
-            books.length === 0 &&
-            !onboardingDismissed &&
-            !selectedBook &&
-            !searchQuery ? (
+            !isHydrated ? null : songs.length === 0 &&
+              books.length === 0 &&
+              !onboardingDismissed &&
+              !selectedBook &&
+              !searchQuery ? (
               <OnboardingGuide
                 variant="inline"
                 onDismiss={() => {

@@ -18,6 +18,22 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <title>HipFolio — Sheet Music PWA</title>
+    <script>
+      (() => {
+        try {
+          const t = localStorage.getItem('hipfolio.theme') || 'dark';
+          const dark =
+            t === 'dark' ||
+            (t === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          const resolved = dark ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', resolved);
+          const m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', resolved === 'light' ? '#f8fafc' : '#0b0d11');
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

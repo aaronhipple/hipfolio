@@ -7,6 +7,7 @@ import {
   activeView,
   booksSignal,
   chartsSignal,
+  isHydratedSignal,
   pdfFilesSignal,
   projectsSignal,
   readerState,
@@ -1486,5 +1487,25 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
 
     const savedCharts = bulkPutChartsSpy.mock.calls[0][0] as Chart[];
     expect(savedCharts.every((c) => c.writtenFor === 'Bb')).toBe(true);
+  });
+
+  it('does not flash OnboardingGuide or empty-state messages before initial IndexedDB hydration completes', async () => {
+    songsSignal.value = [];
+    booksSignal.value = [];
+    chartsSignal.value = [];
+    setlistsSignal.value = [];
+    isHydratedSignal.value = false;
+
+    render(<LibraryView />, container);
+    expect(container.querySelector('[data-testid="onboarding-guide"]')).toBeNull();
+    expect(container.textContent).not.toContain('Your library is empty');
+    expect(container.textContent).not.toContain('No books installed');
+    expect(container.textContent).not.toContain('No setlists yet');
+
+    // Once hydration completes on an empty library, OnboardingGuide appears cleanly
+    isHydratedSignal.value = true;
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="onboarding-guide"]')).not.toBeNull();
+    });
   });
 });

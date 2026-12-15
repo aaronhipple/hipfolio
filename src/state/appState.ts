@@ -19,6 +19,29 @@ import {
   putAppSettings,
 } from '../storage/db';
 
+const THEME_STORAGE_KEY = 'hipfolio.theme';
+
+function readCachedTheme(): AppSettings['theme'] {
+  try {
+    const raw =
+      typeof window !== 'undefined' ? window.localStorage?.getItem(THEME_STORAGE_KEY) : null;
+    if (raw === 'dark' || raw === 'light' || raw === 'system') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_APP_SETTINGS.theme;
+}
+
+export function cacheThemePreference(theme: AppSettings['theme']): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(THEME_STORAGE_KEY, theme);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function normalizeAppSettings(raw: unknown): AppSettings {
   const parsed = AppSettingsSchema.safeParse(raw);
   return parsed.success ? parsed.data : { ...DEFAULT_APP_SETTINGS };
@@ -30,8 +53,13 @@ export const pdfFilesSignal = signal<PdfFile[]>([]);
 export const songsSignal = signal<Song[]>([]);
 export const chartsSignal = signal<Chart[]>([]);
 export const setlistsSignal = signal<Setlist[]>([]);
-export const settingsSignal = signal<AppSettings>({ ...DEFAULT_APP_SETTINGS });
+export const settingsSignal = signal<AppSettings>({
+  ...DEFAULT_APP_SETTINGS,
+  theme: readCachedTheme(),
+});
 export const dbReadySignal = signal<boolean>(false);
+/** True once the initial IndexedDB snapshot has populated signals (prevents empty/onboarding flashes). */
+export const isHydratedSignal = signal<boolean>(false);
 
 const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
 
@@ -484,15 +512,29 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
     ];
   };
 
-  void Promise.all([
-    targetDb.projects.toArray(),
-    targetDb.books.toArray(),
-    targetDb.pdfFiles.toArray(),
-    targetDb.songs.toArray(),
-    targetDb.charts.toArray(),
-    targetDb.setlists.toArray(),
-    targetDb.settings.get('app'),
-  ])
+  void targetDb
+    .transaction(
+      'r',
+      [
+        targetDb.projects,
+        targetDb.books,
+        targetDb.pdfFiles,
+        targetDb.songs,
+        targetDb.charts,
+        targetDb.setlists,
+        targetDb.settings,
+      ],
+      () =>
+        Promise.all([
+          targetDb.projects.toArray(),
+          targetDb.books.toArray(),
+          targetDb.pdfFiles.toArray(),
+          targetDb.songs.toArray(),
+          targetDb.charts.toArray(),
+          targetDb.setlists.toArray(),
+          targetDb.settings.get('app'),
+        ]),
+    )
     .then(([projects, books, pdfFiles, songs, charts, setlists, appSettings]) => {
       if (disposed) return;
       batch(() => {
@@ -503,13 +545,19 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
         chartsSignal.value = charts;
         setlistsSignal.value = setlists;
         if (appSettings) {
-          settingsSignal.value = normalizeAppSettings(appSettings);
+          const normalized = normalizeAppSettings(appSettings);
+          settingsSignal.value = normalized;
+          cacheThemePreference(normalized.theme);
         }
+        isHydratedSignal.value = true;
       });
       attachSubscriptions();
     })
     .catch((err) => {
       console.error('Initial Dexie hydration error:', err);
+      if (!disposed) {
+        isHydratedSignal.value = true;
+      }
       attachSubscriptions();
     });
 
@@ -522,5 +570,6 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
     }
     subscriptions = [];
     dbReadySignal.value = false;
+    isHydratedSignal.value = false;
   };
 }
