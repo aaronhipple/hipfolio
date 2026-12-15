@@ -26,10 +26,15 @@ export async function isOpfsSupported(): Promise<boolean> {
       const root = await navigator.storage.getDirectory();
       const testFile = await root.getFileHandle('__opfs_probe__', { create: true });
       if (typeof testFile.createWritable === 'function') {
-        const writable = await testFile.createWritable();
-        await writable.close();
-        await root.removeEntry('__opfs_probe__').catch(() => {});
-        return true;
+        try {
+          const writable = await testFile.createWritable();
+          await writable.close();
+          await root.removeEntry('__opfs_probe__').catch(() => {});
+          return true;
+        } catch {
+          // Safari / iPadOS WebKit may expose createWritable() on FileSystemFileHandle
+          // but throw when invoked; fall through to Dedicated Worker createSyncAccessHandle().
+        }
       }
       await root.removeEntry('__opfs_probe__').catch(() => {});
       return typeof Worker === 'function';
@@ -150,6 +155,16 @@ export class OpfsBlobStore implements BlobStore {
     try {
       writable = await fileHandle.createWritable();
     } catch (err) {
+      if (typeof Worker === 'function') {
+        this.useWorkerWriter = true;
+        try {
+          await this.writeViaWorker(hash, toTransferableBuffer());
+          return;
+        } catch (workerErr) {
+          await dir.removeEntry(hash).catch(() => {});
+          throw workerErr;
+        }
+      }
       await dir.removeEntry(hash).catch(() => {});
       throw err;
     }
@@ -186,6 +201,17 @@ export class OpfsBlobStore implements BlobStore {
     try {
       writable = await fileHandle.createWritable();
     } catch (err) {
+      if (typeof Worker === 'function') {
+        this.useWorkerWriter = true;
+        try {
+          const buffer = await blob.arrayBuffer();
+          await this.writeViaWorker(hash, buffer);
+          return;
+        } catch (workerErr) {
+          await dir.removeEntry(hash).catch(() => {});
+          throw workerErr;
+        }
+      }
       await dir.removeEntry(hash).catch(() => {});
       throw err;
     }

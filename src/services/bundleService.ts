@@ -248,10 +248,12 @@ async function streamUnzipBundle(
   let writeChain: Promise<void> = Promise.resolve();
 
   // Pre-index existing local blobs so already-installed PDFs skip file.start() completely
-  // (zero RAM buffering, zero CPU, and near-instant recovery on retried large imports).
+  // and ZERO IndexedDB calls happen during the 474-file OPFS unzip stream.
   let existingHashes: Set<string>;
+  let hasPreindexedHashes = false;
   try {
     existingHashes = new Set((await targetBlobStore.listHashes()).map((h) => h.toLowerCase()));
+    hasPreindexedHashes = true;
   } catch {
     existingHashes = new Set();
   }
@@ -322,7 +324,10 @@ async function streamUnzipBundle(
                 : `Importing file ${processedBlobs}...`;
             onProgress?.(progressMsg);
 
-            if (existingHashes.has(hash) || (await targetBlobStore.has(hash))) {
+            if (
+              existingHashes.has(hash) ||
+              (!hasPreindexedHashes && (await targetBlobStore.has(hash)))
+            ) {
               completedChunks.length = 0;
               existingHashes.add(hash);
               skippedBlobs++;
