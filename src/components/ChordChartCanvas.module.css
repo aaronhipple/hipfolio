@@ -116,7 +116,7 @@
   flex-direction: column;
   gap: clamp(6px, 1.1vh, 12px);
   padding-left: clamp(12px, 2vw, 18px);
-  font-family: "Antonio", "Arial Narrow", system-ui, -apple-system, sans-serif;
+  font-family: "Oswald", "Arial Narrow", system-ui, -apple-system, sans-serif;
 }
 
 .gridRow {
