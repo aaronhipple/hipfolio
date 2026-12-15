@@ -3,6 +3,7 @@ import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { parseIgbset } from '../engine/igbsetParser';
 import { normalizeFilenameKey, normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { InstrumentTransposition } from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
@@ -96,6 +97,7 @@ export function ImportModal({
 }: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  useEscapeKey(onClose, open && !isLoading);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -914,7 +916,7 @@ export function ImportModal({
                   type="text"
                   className={styles.input}
                   data-testid="ireal-link-input"
-                  placeholder="irealb://… (from irealpro.com or forums)"
+                  placeholder="irealb://… (paste chord chart link)"
                   value={irealLinkInput}
                   disabled={isLoading}
                   onInput={(e) => setIrealLinkInput(e.currentTarget.value)}

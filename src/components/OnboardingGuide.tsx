@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { AppSettings } from '../model/types';
 import { importBundle } from '../services/bundleService';
 import {
@@ -142,6 +143,8 @@ export function OnboardingGuide({
     dismissOnboarding();
     onDismiss?.();
   };
+
+  useEscapeKey(handleDismiss, variant === 'modal');
 
   const handleRestoreFileChange = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;

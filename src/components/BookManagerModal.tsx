@@ -1,5 +1,6 @@
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type {
   CuratedBookIndexFile,
   CuratedIndexManifest,
@@ -64,6 +65,7 @@ function formatAutoMatchTag(
 }
 
 export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
+  useEscapeKey(onClose, open);
   const [activeTab, setActiveTab] = useState<'my-books' | 'shared-indexes'>('my-books');
 
   // Shared Indexes state

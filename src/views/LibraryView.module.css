@@ -763,6 +763,14 @@
     background-color: var(--accent-subtle);
     border-color: rgba(56, 189, 248, 0.3);
   }
+
+  @media (max-width: 640px) {
+    margin-left: auto;
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-surface-elevated);
+    border-color: var(--border-subtle);
+  }
 }
 
 .headerKey {

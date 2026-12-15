@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import { parseMusicalKey } from '../engine/transposition';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Song } from '../model/types';
 import {
   splitChartToNewSong,
@@ -24,6 +25,7 @@ interface MetadataDialogProps {
 }
 
 function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
+  useEscapeKey(onClose, true);
   const songs = songsSignal.value;
   const charts = chartsSignal.value;
 

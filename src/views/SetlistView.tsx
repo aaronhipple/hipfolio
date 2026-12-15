@@ -26,6 +26,7 @@ import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type {
   Chart,
   InstrumentTransposition,
@@ -106,6 +107,7 @@ export function SetlistView() {
   const [expandedPickerSongIds, setExpandedPickerSongIds] = useState<Set<string>>(() => new Set());
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -655,6 +657,17 @@ export function SetlistView() {
     setLinkingItemIndex(null);
     setLinkModalSearch('');
   };
+
+  useEscapeKey(() => setShowPasteModal(false), showPasteModal);
+  useEscapeKey(() => setHeaderMenuOpen(false), headerMenuOpen);
+  useEscapeKey(handleCancelLinking, linkingItemIndex !== null);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const handleDocClick = () => setHeaderMenuOpen(false);
+    document.addEventListener('click', handleDocClick);
+    return () => document.removeEventListener('click', handleDocClick);
+  }, [headerMenuOpen]);
 
   const handleAutoMatchPlaceholders = async () => {
     const totalPlaceholders = setlist.items.filter((it) => it.kind === 'placeholder').length;
@@ -1439,7 +1452,7 @@ export function SetlistView() {
           ) : (
             <button
               type="button"
-              className={styles.deleteSetlistBtn}
+              className={`${styles.deleteSetlistBtn} ${styles.headerDesktopOnly}`}
               data-testid="delete-setlist-btn"
               onClick={() => setConfirmingDelete(true)}
               title="Delete this setlist"
@@ -1450,7 +1463,7 @@ export function SetlistView() {
           {!confirmingDelete && (
             <button
               type="button"
-              className={styles.exportSetlistBtn}
+              className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
               data-testid="duplicate-setlist-btn"
               onClick={() => void handleDuplicateSetlist()}
               title="Duplicate this setlist as a starting point for another gig"
@@ -1461,7 +1474,7 @@ export function SetlistView() {
           {!confirmingDelete && (
             <button
               type="button"
-              className={styles.exportSetlistBtn}
+              className={`${styles.exportSetlistBtn} ${styles.headerDesktopOnly}`}
               data-testid="export-setlist-btn"
               disabled={setlist.items.length === 0}
               onClick={() => setShowExportModal(true)}
@@ -1470,6 +1483,63 @@ export function SetlistView() {
               <IconDownload size={14} />
               <span>Export</span>
             </button>
+          )}
+          {!confirmingDelete && (
+            <div className={styles.headerOverflowContainer}>
+              <button
+                type="button"
+                className={styles.itemMenuBtn}
+                data-testid="setlist-header-overflow-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHeaderMenuOpen((prev) => !prev);
+                }}
+                aria-label="Setlist actions"
+                aria-haspopup="true"
+                aria-expanded={headerMenuOpen}
+                title="Setlist actions"
+              >
+                <IconMoreVertical size={18} />
+              </button>
+              {headerMenuOpen && (
+                <div className={styles.itemMenuPopover} role="menu">
+                  <button
+                    type="button"
+                    className={styles.itemMenuItem}
+                    role="menuitem"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      void handleDuplicateSetlist();
+                    }}
+                  >
+                    <span>Duplicate Setlist</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.itemMenuItem}
+                    role="menuitem"
+                    disabled={setlist.items.length === 0}
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setShowExportModal(true);
+                    }}
+                  >
+                    <span>Export Setlist…</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
+                    role="menuitem"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setConfirmingDelete(true);
+                    }}
+                  >
+                    <span>Delete Setlist</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
           {!confirmingDelete && (
             <button
@@ -2152,11 +2222,7 @@ export function SetlistView() {
             if (e.key === 'Escape') setShowPasteModal(false);
           }}
         >
-          <div
-            className={styles.modalDialog}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
+          <div className={styles.modalDialog} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>Paste Setlist</h2>
               <button
@@ -2238,7 +2304,6 @@ export function SetlistView() {
           <div
             className={`${styles.modalDialog} ${styles.chooseChartModal}`}
             onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
           >
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>

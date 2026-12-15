@@ -40,24 +40,30 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-4);
   padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
   min-height: var(--control-height);
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
+
+  @media (max-width: 640px) {
+    flex-wrap: nowrap;
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
 }
 
 .headerLeft {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   flex: 1;
   min-width: 220px;
 
   @media (max-width: 640px) {
-    width: 100%;
     min-width: 0;
+    overflow: hidden;
   }
 }
 
@@ -65,6 +71,8 @@
   min-width: var(--control-height);
   min-height: var(--control-height);
   padding: 0 var(--space-3);
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -87,6 +95,7 @@
 
 .nameInput {
   flex: 1;
+  min-width: 0;
   max-width: 360px;
   min-height: var(--control-height);
   font-size: var(--font-size-xl);
@@ -96,9 +105,16 @@
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition:
     border-color var(--transition-fast),
     background-color var(--transition-fast);
+
+  @media (max-width: 640px) {
+    font-size: var(--font-size-md);
+    padding: var(--space-1);
+  }
 
   &:hover {
     border-color: var(--border-subtle);
@@ -115,11 +131,21 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-shrink: 0;
+}
 
-  @media (max-width: 640px) {
-    width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+.headerOverflowContainer {
+  display: none;
+  position: relative;
+}
+
+@media (max-width: 640px) {
+  .headerDesktopOnly {
+    display: none !important;
+  }
+
+  .headerOverflowContainer {
+    display: inline-flex;
   }
 }
 
@@ -1344,8 +1370,12 @@
     display: none !important;
   }
 
-  .inlineActionBtn {
+  .inlineActionBtn:not(.readerBtn) {
     display: none !important;
+  }
+
+  .readerBtn {
+    display: inline-flex !important;
   }
 
   .itemMenuContainer {
@@ -1434,6 +1464,8 @@
   position: fixed;
   inset: 0;
   background-color: var(--bg-overlay);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   z-index: var(--z-modal);
   display: flex;
   align-items: center;
@@ -1447,7 +1479,7 @@
   margin: auto;
   width: 100%;
   max-width: 600px;
-  max-height: 90vh;
+  max-height: 90dvh;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-lg);
