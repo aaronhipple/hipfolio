@@ -586,4 +586,159 @@ describe('setlistExportService', () => {
       }),
     ).rejects.toThrowError('No exportable pages found in this setlist.');
   });
+
+  it('exports a mixed setlist (PDF chart + iReal Pro chord chart + placeholder) cleanly in both pdf and igigbook-zip formats', async () => {
+    const standaloneBytes = await createSyntheticPdf(2, 'PdfChart');
+    const store = createMemoryBlobStore({ 'pdf-standalone': standaloneBytes });
+
+    const books: Book[] = [{ id: 'book-ireal', title: 'Jazz 1460', projectIds: [], updatedAt: 1 }];
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-standalone',
+        filename: 'lead-sheet.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: standaloneBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 'song-pdf',
+        title: 'Take The A Train',
+        normalizedTitle: 'take the a train',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-ireal',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        composer: 'Dorham Kenny',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'chart-pdf',
+        songId: 'song-pdf',
+        pdfId: 'pdf-standalone',
+        pdfStartPage: 1,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-ireal',
+        songId: 'song-ireal',
+        bookId: 'book-ireal',
+        pageCount: 1,
+        key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+        chordChart: {
+          sourceFormat: 'ireal',
+          style: 'Bossa Nova',
+          rawProgression:
+            '*A[T44C-7   |x   |F-7   |x   |Dh7   |G7alt   |C-7   |x   Y' +
+            '*B[Eb-7   |Ab7   |Db^7   |x   |Dh7   |G7b9   |C-7   |Dh7 G7alt Z',
+        },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const setlist: Setlist = {
+      id: 'set-mixed',
+      name: 'Mixed Gig',
+      updatedAt: 1,
+      items: [
+        { id: 'item-1', kind: 'chart', chartId: 'chart-pdf' },
+        {
+          id: 'item-2',
+          kind: 'chart',
+          chartId: 'chart-ireal',
+          targetKey: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+        },
+        {
+          id: 'item-3',
+          kind: 'placeholder',
+          title: 'Encore Blues',
+          key: { pitchClass: 5, display: 'F', quality: 'maj' },
+        },
+      ],
+    };
+
+    // 1. Merged PDF format (without TOC)
+    const pdfResult = await exportSetlistPacket({
+      setlist,
+      format: 'pdf',
+      instrument: 'Bb',
+      includePlaceholders: true,
+      includeCoverToc: false,
+      charts,
+      songs,
+      books,
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(pdfResult.warnings).toEqual([]);
+    expect(pdfResult.totalPages).toBe(4); // 2 (PDF) + 1 (iReal) + 1 (placeholder)
+    expect(pdfResult.exportedItemCount).toBe(3);
+
+    const mergedPdf = await PDFDocument.load(new Uint8Array(await pdfResult.blob.arrayBuffer()));
+    expect(mergedPdf.getPageCount()).toBe(4);
+
+    // 2. iGigBook ZIP format (with TOC)
+    const zipResult = await exportSetlistPacket({
+      setlist,
+      format: 'igigbook-zip',
+      instrument: 'Bb',
+      includePlaceholders: true,
+      includeCoverToc: true,
+      charts,
+      songs,
+      books,
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(zipResult.warnings).toEqual([]);
+    expect(zipResult.totalPages).toBe(5); // 1 (TOC) + 2 (PDF) + 1 (iReal) + 1 (placeholder)
+    expect(zipResult.exportedItemCount).toBe(3);
+    expect(zipResult.igbsetFilename).toBe('mixed-gig-bb_flat.igbset');
+
+    const unzipped = unzipSync(new Uint8Array(await zipResult.blob.arrayBuffer()));
+    const embeddedPdf = await PDFDocument.load(unzipped['mixed-gig-bb.pdf']);
+    expect(embeddedPdf.getPageCount()).toBe(5);
+
+    const parsedIgbset = parseIgbset(strFromU8(unzipped['mixed-gig-bb_flat.igbset']));
+    expect(parsedIgbset).toHaveLength(3);
+    expect(parsedIgbset[0]).toMatchObject({
+      startPage: 2,
+      pageCount: 2,
+      title: 'Take The A Train',
+    });
+    expect(parsedIgbset[1]).toMatchObject({
+      startPage: 4,
+      pageCount: 1,
+      title: 'Blue Bossa',
+      subtitle: 'Key: Fm (Bb)',
+    });
+    expect(parsedIgbset[2]).toMatchObject({
+      startPage: 5,
+      pageCount: 1,
+      title: 'Encore Blues',
+      subtitle: 'Key: F',
+    });
+  });
 });

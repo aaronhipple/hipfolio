@@ -57,8 +57,11 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         chartCount++;
         if (item.instrumentOverride) slotOverrideCount++;
         const chart = chartMap.get(item.chartId);
-        const pages =
-          chart?.pdfPages && chart.pdfPages.length > 0
+        const isIrealChordChart =
+          chart?.chordChart?.sourceFormat === 'ireal' && Boolean(chart.chordChart.rawProgression);
+        const pages = isIrealChordChart
+          ? 1
+          : chart?.pdfPages && chart.pdfPages.length > 0
             ? chart.pdfPages.length
             : Math.max(1, chart?.pageCount ?? 1);
         estimatedPages += pages;

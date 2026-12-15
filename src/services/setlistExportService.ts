@@ -1,4 +1,4 @@
-import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
+import type { PDFDocument, PDFFont, PDFPage } from 'pdf-lib';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { type IgbsetExportEntry, serializeIgbset } from '../engine/igbsetSerializer';
 import { resolveChartPdfPages } from '../engine/pageResolver';
@@ -13,6 +13,7 @@ import type {
 } from '../model/types';
 import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state/appState';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import { type DrawColors, renderIrealChordChartPage } from './chordPdfRenderer';
 
 export type SetlistExportFormat = 'pdf' | 'igigbook-zip';
 
@@ -191,15 +192,6 @@ type TocEntry =
       pageCount: number;
       isPlaceholder?: boolean;
     };
-
-interface DrawColors {
-  ink: RGB;
-  secondary: RGB;
-  muted: RGB;
-  rule: RGB;
-  surface: RGB;
-  accent: RGB;
-}
 
 function renderSectionDividerPage(
   page: PDFPage,
@@ -653,6 +645,48 @@ export async function exportSetlistPacket(
 
     const effectiveInstrument: InstrumentTransposition =
       respectSlotOverrides && item.instrumentOverride ? item.instrumentOverride : instrument;
+
+    if (chart.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression) {
+      const startPage = outDoc.getPageCount() + 1;
+      const chordPage = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+      const { effectiveKey } = renderIrealChordChartPage({
+        page: chordPage,
+        title: displayTitle,
+        composer: song?.composer,
+        style: chart.chordChart.style,
+        bookTitle: book?.title,
+        setlistName: setlist.name,
+        rawProgression: chart.chordChart.rawProgression,
+        originalKey: chart.key?.display,
+        targetKey: item.targetKey?.display,
+        instrument: effectiveInstrument,
+        fontRegular,
+        fontBold,
+        colors,
+      });
+
+      igbsetEntries.push({
+        startPage,
+        pageCount: 1,
+        pdfFilename,
+        title: displayTitle,
+        subtitle: effectiveKey ? `Key: ${effectiveKey}` : 'Chord Chart',
+      });
+
+      tocOrderNumber++;
+      tocEntries.push({
+        kind: 'item',
+        orderNumber: tocOrderNumber,
+        title: displayTitle,
+        subtitle: book?.title ?? 'Chord Chart',
+        key: effectiveKey ?? item.targetKey?.display ?? chart.key?.display,
+        startPage,
+        pageCount: 1,
+      });
+
+      exportedItemCount++;
+      continue;
+    }
 
     const pdfFile = chart.bookId
       ? resolveActiveBookPdf(chart.bookId, pdfFiles, effectiveInstrument)
