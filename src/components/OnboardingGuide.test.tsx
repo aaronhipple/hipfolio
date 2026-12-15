@@ -88,11 +88,16 @@ describe('OnboardingGuide', () => {
   it('checks storage persistence and enables it when Enable is clicked', async () => {
     const persistedMock = vi.fn().mockResolvedValue(false);
     const persistMock = vi.fn().mockResolvedValue(true);
+    const estimateMock = vi.fn().mockResolvedValue({
+      usage: 12 * 1024 * 1024,
+      quota: 48 * 1024 * 1024 * 1024,
+    });
 
     Object.defineProperty(navigator, 'storage', {
       value: {
         persisted: persistedMock,
         persist: persistMock,
+        estimate: estimateMock,
       },
       configurable: true,
     });
@@ -101,6 +106,9 @@ describe('OnboardingGuide', () => {
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="onboarding-persist-btn"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="onboarding-storage-usage"]')?.textContent).toBe(
+        '12 MB used of 48 GB',
+      );
     });
 
     const enableBtn = container.querySelector(

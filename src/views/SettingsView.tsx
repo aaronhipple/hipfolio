@@ -7,7 +7,7 @@ import {
   IconX,
 } from '../components/Icons';
 import { OnboardingGuide } from '../components/OnboardingGuide';
-import { usePwaUpdate } from '../hooks/usePwaUpdate';
+import { type PwaUpdateCheckResult, usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
 import {
   booksSignal,
@@ -20,10 +20,16 @@ import {
   songsSignal,
   updateSettings,
 } from '../state/appState';
+import { detectPwaEnvironment } from '../utils/pwaEnvironment';
 import styles from './SettingsView.module.css';
 
 export interface SettingsViewProps {
   onBack?: () => void;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
 const INSTRUMENT_OPTIONS: { id: InstrumentTransposition; label: string }[] = [
@@ -61,6 +67,34 @@ function formatBytes(bytes?: number): string {
   return `${gb.toFixed(2)} GB`;
 }
 
+function formatBuildTime(iso: string): string {
+  if (!iso) return 'Development build';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatUpdateCheckStatus(status: PwaUpdateCheckResult | null): string | null {
+  switch (status) {
+    case 'up-to-date':
+      return 'Up to date';
+    case 'update-found':
+      return 'Update available — tap Reload above';
+    case 'unsupported':
+      return 'Updates unavailable in this browser';
+    case 'error':
+      return 'Could not check for updates (offline?)';
+    default:
+      return null;
+  }
+}
+
 export function SettingsView({ onBack }: SettingsViewProps) {
   const settings = settingsSignal.value;
   const projects = projectsSignal.value;
@@ -70,7 +104,15 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   const charts = chartsSignal.value;
   const setlists = setlistsSignal.value;
 
-  const { needRefresh, offlineReady, applyUpdate, dismissUpdate } = usePwaUpdate();
+  const {
+    needRefresh,
+    offlineReady,
+    checkingUpdate,
+    lastCheckStatus,
+    applyUpdate,
+    dismissUpdate,
+    checkForUpdates,
+  } = usePwaUpdate();
 
   // Gig-Safety & Storage state
   const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
@@ -78,6 +120,13 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
     null,
   );
+  const [isStandalone, setIsStandalone] = useState<boolean>(
+    () => detectPwaEnvironment().isStandalone,
+  );
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const pwaEnv = detectPwaEnvironment({ standalone: isStandalone });
+  const buildTimestamp = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : '';
+  const updateFeedback = formatUpdateCheckStatus(lastCheckStatus);
 
   // Pedal Learn Mode state
   const [learningTarget, setLearningTarget] = useState<'next' | 'prev' | null>(null);
@@ -165,6 +214,34 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   useEffect(() => {
     void refreshStorageInfo();
   }, [refreshStorageInfo]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+    }
+  };
 
   const handleBack = () => {
     if (onBack) {
@@ -770,18 +847,63 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             </div>
           </section>
 
-          {/* Section 2 — Gig-Safety & Offline Status */}
+          {/* Section 2 — App & Offline Status */}
           <section className={styles.section} aria-labelledby="section-gig-safety">
             <div className={styles.sectionHeader}>
               <h2 id="section-gig-safety" className={styles.sectionTitle}>
-                Gig-Safety &amp; Offline Status
+                App &amp; Offline Status
               </h2>
             </div>
 
-            {/* Offline Ready Status */}
+            {/* Install Status */}
+            <div className={styles.settingRow} data-testid="settings-install-status">
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Install Status</span>
+                <span className={styles.settingHelp}>
+                  {pwaEnv.isStandalone
+                    ? pwaEnv.installGuidance.steps
+                    : `${pwaEnv.installGuidance.title} — ${pwaEnv.installGuidance.steps}`}
+                </span>
+                {pwaEnv.installGuidance.warningNote && (
+                  <div className={styles.warningCallout}>{pwaEnv.installGuidance.warningNote}</div>
+                )}
+              </div>
+              <div className={styles.rowControlStack}>
+                {pwaEnv.isStandalone ? (
+                  <span className={`${styles.statusBadge} ${styles.statusSuccess}`}>
+                    <IconCheck size={14} />
+                    Installed (Standalone)
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      className={`${styles.statusBadge} ${
+                        pwaEnv.installGuidance.urgency === 'warning'
+                          ? styles.statusWarning
+                          : styles.statusInfo
+                      }`}
+                    >
+                      Not Installed
+                    </span>
+                    {deferredPrompt && (
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        data-testid="settings-install-btn"
+                        onClick={handleInstallApp}
+                      >
+                        Install App
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Offline Cache Status */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Stage Offline Readiness</span>
+                <span className={styles.settingLabel}>Offline Cache</span>
               </div>
               <div className={styles.rowControl}>
                 {isOfflineReady ? (
@@ -790,9 +912,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                     Offline Ready
                   </span>
                 ) : hasServiceWorker ? (
-                  <span className={`${styles.statusBadge} ${styles.statusWarning}`}>
-                    Caching App Shell...
-                  </span>
+                  <span className={`${styles.statusBadge} ${styles.statusWarning}`}>Caching…</span>
                 ) : (
                   <span className={`${styles.statusBadge} ${styles.statusWarning}`}>
                     Service Worker Unavailable
@@ -804,9 +924,13 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             {/* Persistent Storage */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Persistent Storage Status</span>
+                <span className={styles.settingLabel}>Persistent Storage</span>
                 <span className={styles.settingHelp}>
                   Protects OPFS PDFs and IndexedDB from browser eviction.
+                </span>
+                <span className={styles.subtleNote}>
+                  On iPad/iPhone, deleting the Home Screen icon wipes its local storage — keep a
+                  backup.
                 </span>
               </div>
               <div className={styles.rowControlStack}>
@@ -826,7 +950,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                       onClick={handleRequestPersist}
                       disabled={isRequestingPersist}
                     >
-                      {isRequestingPersist ? 'Requesting...' : 'Request Persistent Storage'}
+                      {isRequestingPersist ? 'Enabling...' : 'Enable'}
                     </button>
                   </>
                 ) : (
@@ -851,6 +975,32 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 ) : (
                   <span className={styles.settingHelp}>Storage estimate unavailable</span>
                 )}
+              </div>
+            </div>
+
+            {/* App Version / Build & Check for Updates */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>App Version / Build</span>
+                <span className={styles.settingHelp} data-testid="app-build-time">
+                  Built {formatBuildTime(buildTimestamp)}
+                </span>
+                {updateFeedback && (
+                  <span className={styles.updateFeedback} data-testid="check-updates-feedback">
+                    {updateFeedback}
+                  </span>
+                )}
+              </div>
+              <div className={styles.rowControl}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  data-testid="check-updates-btn"
+                  disabled={checkingUpdate}
+                  onClick={() => void checkForUpdates()}
+                >
+                  {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+                </button>
               </div>
             </div>
 

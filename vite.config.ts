@@ -6,13 +6,25 @@ const base = process.env.VITE_BASE ?? '/';
 
 export default defineConfig({
   base,
+  define: {
+    __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+  },
   plugins: [
     preact(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'prompt',
-      includeAssets: ['favicon.svg'],
-      workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,json}'],
+      includeAssets: [
+        'favicon.svg',
+        'apple-touch-icon.png',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
+        'pwa-maskable-512x512.png',
+      ],
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,json,woff2}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {
@@ -28,14 +40,32 @@ export default defineConfig({
         theme_color: '#0b0d11',
         icons: [
           {
+            src: 'pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
             src: 'favicon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
-            purpose: 'any maskable',
+            purpose: 'any',
           },
         ],
         share_target: {
-          action: base,
+          action: `${base}share-target`,
           method: 'POST',
           enctype: 'multipart/form-data',
           params: {
@@ -51,6 +81,10 @@ export default defineConfig({
                   'application/json',
                   '.json',
                   '.igbset',
+                  '.gigbundle',
+                  'text/html',
+                  '.html',
+                  '.ireal',
                   'application/octet-stream',
                 ],
               },

@@ -51,6 +51,7 @@ import {
   openTransfer,
   pdfFilesSignal,
   pendingLibraryModalSignal,
+  pendingShareImportSignal,
   projectsSignal,
   selectedBookId,
   selectedProjectId,
@@ -264,12 +265,25 @@ export function LibraryView() {
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [sharedImportPayload, setSharedImportPayload] = useState<{
+    files: File[];
+    irealLink?: string;
+  } | null>(null);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
   const [isDuplicateTriageOpen, setIsDuplicateTriageOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     isOnboardingDismissed(),
   );
   const pendingLibraryModal = pendingLibraryModalSignal.value;
+  const pendingShareImport = pendingShareImportSignal.value;
+
+  useEffect(() => {
+    if (pendingShareImport) {
+      setSharedImportPayload(pendingShareImport);
+      pendingShareImportSignal.value = null;
+      setIsImportOpen(true);
+    }
+  }, [pendingShareImport]);
 
   useEffect(() => {
     if (pendingLibraryModal === 'import') {
@@ -2610,8 +2624,14 @@ export function LibraryView() {
       {/* Import Modal */}
       <ImportModal
         open={isImportOpen}
-        onClose={() => setIsImportOpen(false)}
+        onClose={() => {
+          setIsImportOpen(false);
+          setSharedImportPayload(null);
+        }}
         defaultProjectId={currentProjectId}
+        initialFiles={sharedImportPayload?.files}
+        initialIrealLink={sharedImportPayload?.irealLink}
+        onInitialConsumed={() => setSharedImportPayload(null)}
       />
 
       {/* Metadata Modal */}

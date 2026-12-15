@@ -3,10 +3,13 @@ import { useEffect, useState } from 'preact/hooks';
 import styles from './App.module.css';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
 import { syncInstalledCuratedIndexes } from './services/bookIndexService';
+import { consumeSharedInbox, extractIrealLink } from './services/shareTargetService';
 import {
   type AppView,
   activeView,
   openLibrary,
+  pendingLibraryModalSignal,
+  pendingShareImportSignal,
   settingsSignal,
   startAppStateSync,
 } from './state/appState';
@@ -61,6 +64,20 @@ export function App(): JSX.Element {
     initPwaUpdateListener();
     const cleanup = startAppStateSync();
     void syncInstalledCuratedIndexes();
+    void consumeSharedInbox().then((shared) => {
+      if (!shared) return;
+      const irealLink = extractIrealLink(shared);
+      if (shared.files.length > 0 || irealLink) {
+        pendingShareImportSignal.value = {
+          files: shared.files,
+          ...(irealLink ? { irealLink } : {}),
+        };
+        pendingLibraryModalSignal.value = 'import';
+        if (activeView.value !== 'library') {
+          openLibrary();
+        }
+      }
+    });
     return cleanup;
   }, []);
 

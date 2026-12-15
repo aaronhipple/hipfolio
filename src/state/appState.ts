@@ -58,6 +58,12 @@ export const selectedSetlistId = signal<string | null>(null);
 export type PendingLibraryModal = 'import' | 'bookManager' | null;
 export const pendingLibraryModalSignal = signal<PendingLibraryModal>(null);
 
+export interface PendingShareImport {
+  files: File[];
+  irealLink?: string;
+}
+export const pendingShareImportSignal = signal<PendingShareImport | null>(null);
+
 export interface ReaderState {
   setlistId: string | null;
   itemIndex: number;

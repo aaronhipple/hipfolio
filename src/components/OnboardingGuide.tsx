@@ -7,6 +7,7 @@ import {
   settingsSignal,
   updateSettings,
 } from '../state/appState';
+import { detectPwaEnvironment } from '../utils/pwaEnvironment';
 import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
 import styles from './OnboardingGuide.module.css';
 
@@ -51,20 +52,14 @@ const THEME_OPTIONS: { id: AppSettings['theme']; label: string }[] = [
   { id: 'light', label: 'Daylight' },
 ];
 
-function detectStandalone(): boolean {
-  if (typeof window === 'undefined') return false;
-  const nav = navigator as Navigator & { standalone?: boolean };
-  return (
-    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) || nav.standalone === true
-  );
-}
-
-function detectIosSafari(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return (
-    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  );
+function formatStorageBytes(bytes: number): string {
+  if (bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1024) {
+    return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
+  }
+  const gb = mb / 1024;
+  return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB`;
 }
 
 type RestoreState =
@@ -85,21 +80,40 @@ export function OnboardingGuide({
   const [restoreState, setRestoreState] = useState<RestoreState>({ status: 'idle' });
   const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
   const [isRequestingPersist, setIsRequestingPersist] = useState(false);
-  const [isStandalone, setIsStandalone] = useState<boolean>(() => detectStandalone());
+  const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
+    null,
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(
+    () => detectPwaEnvironment().isStandalone,
+  );
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const isIos = detectIosSafari();
+  const pwaEnv = detectPwaEnvironment({ standalone: isStandalone });
 
   useEffect(() => {
     let active = true;
-    if (typeof navigator !== 'undefined' && navigator.storage?.persisted) {
-      navigator.storage
-        .persisted()
-        .then((persisted) => {
-          if (active) setIsPersisted(persisted);
-        })
-        .catch(() => {
-          if (active) setIsPersisted(null);
-        });
+    if (typeof navigator !== 'undefined' && navigator.storage) {
+      if (navigator.storage.persisted) {
+        navigator.storage
+          .persisted()
+          .then((persisted) => {
+            if (active) setIsPersisted(persisted);
+          })
+          .catch(() => {
+            if (active) setIsPersisted(null);
+          });
+      }
+      if (navigator.storage.estimate) {
+        navigator.storage
+          .estimate()
+          .then((estimate) => {
+            if (active && estimate.usage !== undefined && estimate.quota !== undefined) {
+              setStorageEstimate({ usage: estimate.usage, quota: estimate.quota });
+            }
+          })
+          .catch(() => {
+            if (active) setStorageEstimate(null);
+          });
+      }
     }
     return () => {
       active = false;
@@ -200,8 +214,6 @@ export function OnboardingGuide({
       setIsStandalone(true);
     }
   };
-
-  const showInstallRow = !isStandalone && (deferredPrompt !== null || isIos);
 
   const panelContent = (
     <div
@@ -326,9 +338,55 @@ export function OnboardingGuide({
         <section className={styles.section} aria-label="Device Readiness">
           <div className={styles.sectionLabel}>Device Readiness</div>
 
+          <div className={styles.statusRow} data-testid="onboarding-install-row">
+            <div className={styles.statusMeta}>
+              <span className={styles.rowTitle}>{pwaEnv.installGuidance.title}</span>
+              <span className={styles.rowSub}>{pwaEnv.installGuidance.steps}</span>
+              {pwaEnv.installGuidance.warningNote && (
+                <div className={styles.warningBanner} data-testid="onboarding-ios-eviction-warning">
+                  {pwaEnv.installGuidance.warningNote}
+                </div>
+              )}
+            </div>
+            <div className={styles.statusActions}>
+              {pwaEnv.isStandalone ? (
+                <span className={styles.statusBadgeOk} data-testid="onboarding-install-status">
+                  <IconCheck size={14} />
+                  Installed
+                </span>
+              ) : deferredPrompt ? (
+                <button
+                  type="button"
+                  className={styles.compactBtn}
+                  data-testid="onboarding-install-btn"
+                  onClick={handleInstallApp}
+                >
+                  Install
+                </button>
+              ) : (
+                <span
+                  className={
+                    pwaEnv.installGuidance.urgency === 'warning'
+                      ? styles.statusBadgeWarn
+                      : styles.statusMuted
+                  }
+                  data-testid="onboarding-install-status"
+                >
+                  Not Installed
+                </span>
+              )}
+            </div>
+          </div>
+
           <div className={styles.statusRow}>
             <div className={styles.statusMeta}>
               <span className={styles.rowTitle}>Offline Storage Persistence</span>
+              {storageEstimate && (
+                <span className={styles.rowSub} data-testid="onboarding-storage-usage">
+                  {formatStorageBytes(storageEstimate.usage)} used of{' '}
+                  {formatStorageBytes(storageEstimate.quota)}
+                </span>
+              )}
             </div>
             {isPersisted === true ? (
               <span className={styles.statusBadgeOk} data-testid="onboarding-storage-protected">
@@ -349,29 +407,6 @@ export function OnboardingGuide({
               <span className={styles.statusMuted}>Unavailable</span>
             )}
           </div>
-
-          {showInstallRow && (
-            <div className={styles.statusRow} data-testid="onboarding-install-row">
-              <div className={styles.statusMeta}>
-                <span className={styles.rowTitle}>Install as App</span>
-                {!deferredPrompt && isIos && (
-                  <span className={styles.iosHint}>
-                    Tap Share, then “Add to Home Screen” for full-screen stage mode.
-                  </span>
-                )}
-              </div>
-              {deferredPrompt && (
-                <button
-                  type="button"
-                  className={styles.compactBtn}
-                  data-testid="onboarding-install-btn"
-                  onClick={handleInstallApp}
-                >
-                  Install
-                </button>
-              )}
-            </div>
-          )}
         </section>
 
         {/* Section 3 — Appearance */}

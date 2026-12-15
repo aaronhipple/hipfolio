@@ -35,6 +35,9 @@ export interface ImportModalProps {
   open: boolean;
   onClose: () => void;
   defaultProjectId: string | null;
+  initialFiles?: File[];
+  initialIrealLink?: string;
+  onInitialConsumed?: () => void;
 }
 
 interface LoadedFile {
@@ -82,7 +85,14 @@ function formatDetectedBy(detectedBy?: string): string {
   }
 }
 
-export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProps) {
+export function ImportModal({
+  open,
+  onClose,
+  defaultProjectId,
+  initialFiles,
+  initialIrealLink,
+  onInitialConsumed,
+}: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
@@ -594,6 +604,17 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     }
     e.currentTarget.value = '';
   };
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialFiles && initialFiles.length > 0) {
+      void processFileList(initialFiles);
+      onInitialConsumed?.();
+    } else if (initialIrealLink) {
+      setIrealLinkInput(initialIrealLink);
+      onInitialConsumed?.();
+    }
+  }, [open, initialFiles, initialIrealLink, onInitialConsumed, processFileList]);
 
   const existingPdfFiles = pdfFilesSignal.value;
 

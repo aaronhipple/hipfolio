@@ -5,19 +5,26 @@ import { activeView, dbReadySignal, selectedSetlistId } from './state/appState';
 
 const mockApplyUpdate = vi.fn();
 const mockDismissUpdate = vi.fn();
+const mockCheckForUpdates = vi.fn().mockResolvedValue('up-to-date');
 
 let mockPwaState = {
   needRefresh: false,
   offlineReady: false,
+  checkingUpdate: false,
+  lastCheckStatus: null,
   applyUpdate: mockApplyUpdate,
   dismissUpdate: mockDismissUpdate,
+  checkForUpdates: mockCheckForUpdates,
 };
 
 vi.mock('./hooks/usePwaUpdate', () => ({
   usePwaUpdate: () => mockPwaState,
   initPwaUpdateListener: vi.fn(),
+  checkForPwaUpdates: (...args: unknown[]) => mockCheckForUpdates(...args),
   pwaNeedRefreshSignal: { value: false },
   pwaOfflineReadySignal: { value: false },
+  pwaCheckingUpdateSignal: { value: false },
+  pwaLastCheckStatusSignal: { value: null },
 }));
 
 describe('App', () => {
@@ -31,8 +38,11 @@ describe('App', () => {
     mockPwaState = {
       needRefresh: false,
       offlineReady: false,
+      checkingUpdate: false,
+      lastCheckStatus: null,
       applyUpdate: mockApplyUpdate,
       dismissUpdate: mockDismissUpdate,
+      checkForUpdates: mockCheckForUpdates,
     };
     mockApplyUpdate.mockClear();
     mockDismissUpdate.mockClear();

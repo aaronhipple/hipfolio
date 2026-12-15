@@ -5,9 +5,9 @@ interface SyncAccessHandle {
   close(): void;
 }
 
-interface FileHandleWithSync extends FileSystemFileHandle {
-  createSyncAccessHandle(): Promise<SyncAccessHandle>;
-}
+type FileHandleWithSync = FileSystemFileHandle & {
+  createSyncAccessHandle?: () => Promise<SyncAccessHandle>;
+};
 
 export interface OpfsWorkerWriteRequest {
   id: number;
