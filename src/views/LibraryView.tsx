@@ -280,6 +280,7 @@ export function LibraryView() {
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
   const [confirmDeletePacketId, setConfirmDeletePacketId] = useState<string | null>(null);
   const [isDeletingPacket, setIsDeletingPacket] = useState(false);
+  const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
@@ -459,6 +460,13 @@ export function LibraryView() {
   );
 
   useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
+  useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
+
+  useEffect(() => {
+    if (selectedChartIds.size === 0) {
+      setBulkMoreOpen(false);
+    }
+  }, [selectedChartIds.size]);
 
   const handleConfirmDeletePacket = async (pdfId: string) => {
     if (isDeletingPacket) return;
@@ -1279,6 +1287,28 @@ export function LibraryView() {
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [songs]);
+
+  const handleOpenQuickLabel = () => {
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    for (const row of visibleRows) {
+      if (row.kind === 'single' || row.kind === 'subchart') {
+        if (selectedChartIds.has(row.chart.id) && !seen.has(row.chart.id)) {
+          seen.add(row.chart.id);
+          orderedIds.push(row.chart.id);
+        }
+      } else if (row.kind === 'group') {
+        for (const c of row.group.charts) {
+          if (selectedChartIds.has(c.id) && !seen.has(c.id)) {
+            seen.add(c.id);
+            orderedIds.push(c.id);
+          }
+        }
+      }
+    }
+    const queueIds = orderedIds.length > 0 ? orderedIds : Array.from(selectedChartIds);
+    openQueueInReader(queueIds, { openLabelDock: true });
+  };
 
   const handleOpenBulkMetadata = () => {
     if (selectedChartIds.size === 0) return;
@@ -2538,7 +2568,8 @@ export function LibraryView() {
               </button>
             </div>
 
-            <div className={styles.bulkActions}>
+            {/* Desktop inline bulk actions (> 960px) */}
+            <div className={`${styles.bulkActions} ${styles.bulkActionsDesktop}`}>
               <button
                 type="button"
                 data-testid="bulk-edit-metadata-btn"
@@ -2552,28 +2583,7 @@ export function LibraryView() {
                 type="button"
                 data-testid="bulk-quick-label-btn"
                 className={styles.mergeBtn}
-                onClick={() => {
-                  const orderedIds: string[] = [];
-                  const seen = new Set<string>();
-                  for (const row of visibleRows) {
-                    if (row.kind === 'single' || row.kind === 'subchart') {
-                      if (selectedChartIds.has(row.chart.id) && !seen.has(row.chart.id)) {
-                        seen.add(row.chart.id);
-                        orderedIds.push(row.chart.id);
-                      }
-                    } else if (row.kind === 'group') {
-                      for (const c of row.group.charts) {
-                        if (selectedChartIds.has(c.id) && !seen.has(c.id)) {
-                          seen.add(c.id);
-                          orderedIds.push(c.id);
-                        }
-                      }
-                    }
-                  }
-                  const queueIds =
-                    orderedIds.length > 0 ? orderedIds : Array.from(selectedChartIds);
-                  openQueueInReader(queueIds, { openLabelDock: true });
-                }}
+                onClick={handleOpenQuickLabel}
               >
                 Quick Label
               </button>
@@ -2626,6 +2636,121 @@ export function LibraryView() {
               <button type="button" className={styles.deleteBtn} onClick={handleDeleteSelected}>
                 Delete Selected
               </button>
+            </div>
+
+            {/* Mobile/tablet 4-slot + More menu (<= 960px, zero horizontal scroll!) */}
+            <div className={styles.bulkActionsMobile}>
+              <select
+                className={styles.bulkMobileSelect}
+                aria-label="Add selected to Setlist"
+                value=""
+                onChange={(e) => {
+                  setBulkMoreOpen(false);
+                  handleAddToSetlist(e.currentTarget.value);
+                }}
+              >
+                <option value="" disabled>
+                  Setlist ▾
+                </option>
+                {setlists.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className={styles.bulkMobileSelect}
+                aria-label="Assign selected to Project"
+                value=""
+                onChange={(e) => {
+                  setBulkMoreOpen(false);
+                  handleAssignToProject(e.currentTarget.value);
+                }}
+              >
+                <option value="" disabled>
+                  Project ▾
+                </option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                className={styles.bulkMobileBtn}
+                onClick={() => {
+                  setBulkMoreOpen(false);
+                  handleOpenBulkMetadata();
+                }}
+              >
+                Edit
+              </button>
+
+              <div className={styles.bulkMoreWrap}>
+                <button
+                  type="button"
+                  className={`${styles.bulkMobileBtn} ${bulkMoreOpen ? styles.bulkMobileBtnActive : ''}`}
+                  data-testid="bulk-more-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={bulkMoreOpen}
+                  onClick={() => setBulkMoreOpen((prev) => !prev)}
+                >
+                  More ⋯
+                </button>
+                {bulkMoreOpen && (
+                  <>
+                    <div
+                      className={styles.bulkMoreBackdrop}
+                      onClick={() => setBulkMoreOpen(false)}
+                    />
+                    <div
+                      className={styles.bulkMorePopover}
+                      role="menu"
+                      data-testid="bulk-more-menu"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.bulkMoreItem}
+                        onClick={() => {
+                          setBulkMoreOpen(false);
+                          handleOpenQuickLabel();
+                        }}
+                      >
+                        Quick Label in Stage
+                      </button>
+                      {selectedDistinctSongIds.length >= 2 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.bulkMoreItem}
+                          onClick={() => {
+                            setBulkMoreOpen(false);
+                            handleOpenMergeModal();
+                          }}
+                        >
+                          Merge into 1 Song
+                        </button>
+                      )}
+                      <div className={styles.bulkMoreDivider} />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`${styles.bulkMoreItem} ${styles.bulkMoreItemDanger}`}
+                        onClick={() => {
+                          setBulkMoreOpen(false);
+                          void handleDeleteSelected();
+                        }}
+                      >
+                        Delete Selected ({selectedChartIds.size})
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         )}
