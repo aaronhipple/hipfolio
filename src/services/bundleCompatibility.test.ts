@@ -15,7 +15,13 @@ import {
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
-import { exportBundle, importBundle, migrateBundle } from './bundleService';
+import {
+  exportBundle,
+  exportCompactSetlistPacket,
+  importBundle,
+  inspectBundle,
+  migrateBundle,
+} from './bundleService';
 import { resetLocalAppData } from './resetService';
 
 describe('bundleService compatibility & completeness guardrails', () => {
@@ -708,5 +714,237 @@ describe('bundleService compatibility & completeness guardrails', () => {
     ]);
     expect(afterStale?.missingBookPages).toEqual([99, 198]);
     expect(afterStale?.updatedAt).toBe(5000);
+  });
+
+  it('stamps explicit bundleKind metadata and inspects bundles without mutating storage', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+    const recipientDb = makeDb();
+    const recipientStore = new IdbBlobStore(recipientDb);
+
+    const pdfBytes = new TextEncoder().encode('%PDF-1.4\n%fake-realbook\n');
+    const pdfHash = await sha256Hex(pdfBytes);
+    await blobStore.put(pdfHash, pdfBytes);
+
+    await db.books.put(
+      BookSchema.parse({
+        id: 'book-rb1',
+        title: 'Real Book Vol. 1',
+        updatedAt: 1000,
+      }),
+    );
+    await db.pdfFiles.put(
+      PdfFileSchema.parse({
+        id: pdfHash,
+        bookId: 'book-rb1',
+        filename: 'realbk1.pdf',
+        pageCount: 10,
+        byteSize: pdfBytes.byteLength,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        createdAt: 1000,
+      }),
+    );
+    await db.songs.put(
+      SongSchema.parse({
+        id: 'song-attya',
+        title: 'All The Things You Are',
+        normalizedTitle: 'all the things you are',
+        updatedAt: 1000,
+      }),
+    );
+    await db.charts.put(
+      ChartSchema.parse({
+        id: 'chart-rb1-attya',
+        songId: 'song-attya',
+        bookId: 'book-rb1',
+        bookPage: 2,
+        pageCount: 1,
+        writtenFor: 'C',
+        updatedAt: 1000,
+      }),
+    );
+    await db.setlists.put(
+      SetlistSchema.parse({
+        id: 'set-friday',
+        name: 'Friday Quartet',
+        items: [{ id: 'it-1', kind: 'chart', chartId: 'chart-rb1-attya' }],
+        updatedAt: 1000,
+      }),
+    );
+
+    // 1. Metadata-only Setlist Sync (.gigbundle ZIP)
+    const syncBundle = await exportBundle({
+      scope: 'setlist',
+      targetId: 'set-friday',
+      includeBlobs: false,
+      asGigbundleZip: true,
+      db,
+      blobStore,
+    });
+    expect(syncBundle.filename).toBe('friday-quartet-sync.gigbundle');
+
+    // Inspect on recipient WITHOUT the PDF -> reports missing local PDF + explicit setlist-sync kind
+    const missingInspection = await inspectBundle(syncBundle.data, { blobStore: recipientStore });
+    expect(missingInspection.bundleKind).toBe('setlist-sync');
+    expect(missingInspection.isLegacyInferred).toBe(false);
+    expect(missingInspection.bundleLabel).toBe('Friday Quartet');
+    expect(missingInspection.includesPdfBlobs).toBe(false);
+    expect(missingInspection.embeddedBlobCount).toBe(0);
+    expect(missingInspection.matchedLocalPdfCount).toBe(0);
+    expect(missingInspection.missingLocalPdfFilenames).toEqual(['realbk1.pdf']);
+    expect(missingInspection.primarySetlistId).toBe('set-friday');
+
+    // Inspect on recipient WITH the PDF already stored -> reports matchedLocalPdfCount === 1
+    await recipientStore.put(pdfHash, pdfBytes);
+    const matchedInspection = await inspectBundle(syncBundle.data, { blobStore: recipientStore });
+    expect(matchedInspection.matchedLocalPdfCount).toBe(1);
+    expect(matchedInspection.missingLocalPdfFilenames).toEqual([]);
+
+    // 2. Full backup explicit classification
+    const fullBackup = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db,
+      blobStore,
+    });
+    const fullInspection = await inspectBundle(fullBackup.data, { blobStore: recipientStore });
+    expect(fullInspection.bundleKind).toBe('full-backup');
+    expect(fullInspection.isLegacyInferred).toBe(false);
+    expect(fullInspection.embeddedBlobCount).toBe(1);
+  });
+
+  it('exports and round-trips a Compact Gig Packet (.gigbundle) with extracted gig pages + live chord charts', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const sourceDb = makeDb();
+    const sourceStore = new IdbBlobStore(sourceDb);
+    const targetDb = makeDb();
+    const targetStore = new IdbBlobStore(targetDb);
+
+    // Build a real 5-page Bb fakebook PDF (we will only include 2 pages in the setlist!)
+    const bookPdf = await PDFDocument.create();
+    for (let i = 0; i < 5; i++) {
+      bookPdf.addPage([612, 792]);
+    }
+    const bookPdfBytes = await bookPdf.save();
+    const bookPdfHash = await sha256Hex(bookPdfBytes);
+    await sourceStore.put(bookPdfHash, bookPdfBytes);
+
+    await sourceDb.books.put(
+      BookSchema.parse({
+        id: 'book-bb',
+        title: 'Big Fakebook',
+        updatedAt: 1000,
+      }),
+    );
+    await sourceDb.pdfFiles.put(
+      PdfFileSchema.parse({
+        id: bookPdfHash,
+        bookId: 'book-bb',
+        filename: 'big-fakebook-bb.pdf',
+        pageCount: 5,
+        byteSize: bookPdfBytes.byteLength,
+        kind: 'fakebook',
+        writtenFor: 'Bb',
+        pageOffset: 0,
+        createdAt: 1000,
+      }),
+    );
+    await sourceDb.songs.bulkPut([
+      SongSchema.parse({
+        id: 'song-pdf-1',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        updatedAt: 1000,
+      }),
+      SongSchema.parse({
+        id: 'song-chord-1',
+        title: 'Autumn Leaves',
+        normalizedTitle: 'autumn leaves',
+        updatedAt: 1000,
+      }),
+    ]);
+    await sourceDb.charts.bulkPut([
+      ChartSchema.parse({
+        id: 'chart-pdf-1',
+        songId: 'song-pdf-1',
+        bookId: 'book-bb',
+        bookPage: 3,
+        pageCount: 2,
+        writtenFor: 'Bb',
+        updatedAt: 1000,
+      }),
+      ChartSchema.parse({
+        id: 'chart-chord-1',
+        songId: 'song-chord-1',
+        pageCount: 1,
+        writtenFor: 'C',
+        chordChart: {
+          sourceFormat: 'ireal',
+          title: 'Autumn Leaves',
+          composer: 'Joseph Kosma',
+          style: 'Medium Swing',
+          key: { pitchClass: 7, display: 'G-', quality: 'min' },
+          rawProgression: '{Cm7|F7|Bb^7|Eb^7}',
+        },
+        updatedAt: 1000,
+      }),
+    ]);
+    await sourceDb.setlists.put(
+      SetlistSchema.parse({
+        id: 'set-gig',
+        name: 'Jazz Club Gig',
+        items: [
+          { id: 'sec-1', kind: 'section', title: 'Set 1' },
+          { id: 'it-pdf', kind: 'chart', chartId: 'chart-pdf-1', note: 'Latin groove' },
+          { id: 'it-chord', kind: 'chart', chartId: 'chart-chord-1' },
+          { id: 'it-ph', kind: 'placeholder', title: 'Encore Blues' },
+        ],
+        updatedAt: 1000,
+      }),
+    );
+
+    // Export Compact Gig Packet for Bb horn
+    const packet = await exportCompactSetlistPacket({
+      setlistId: 'set-gig',
+      instrument: 'Bb',
+      db: sourceDb,
+      blobStore: sourceStore,
+    });
+    expect(packet.filename).toBe('jazz-club-gig-bb-packet.gigbundle');
+
+    // Inspect before import
+    const inspection = await inspectBundle(packet.data, { blobStore: targetStore });
+    expect(inspection.bundleKind).toBe('setlist-packet');
+    expect(inspection.isLegacyInferred).toBe(false);
+    expect(inspection.bundleLabel).toBe('Jazz Club Gig');
+    expect(inspection.instrument).toBe('Bb');
+    expect(inspection.includesPdfBlobs).toBe(true);
+    expect(inspection.embeddedBlobCount).toBe(1);
+    expect(inspection.counts.chordCharts).toBe(1);
+    expect(inspection.counts.books).toBe(0); // Full 5-page fakebook was NOT leaked!
+
+    // Import onto fresh recipient device
+    const importRes = await importBundle(packet.data, { db: targetDb, blobStore: targetStore });
+    expect(importRes.bundleKind).toBe('setlist-packet');
+    expect(importRes.primarySetlistId).toBe('set-gig');
+    expect(importRes.importedBlobs).toBe(1);
+    expect(importRes.missingPdfCount).toBe(0);
+
+    // Verify extracted PDF is ONLY 2 pages (not 5!) and tagged as flattened-setlist owned by set-gig
+    const importedPdfs = await targetDb.pdfFiles.toArray();
+    expect(importedPdfs).toHaveLength(1);
+    expect(importedPdfs[0].kind).toBe('flattened-setlist');
+    expect(importedPdfs[0].ownerSetlistId).toBe('set-gig');
+    expect(importedPdfs[0].writtenFor).toBe('Bb');
+    expect(importedPdfs[0].pageCount).toBe(2);
+
+    // Verify live chord chart survived intact alongside section + placeholder
+    const importedCharts = await targetDb.charts.toArray();
+    expect(importedCharts.some((c) => Boolean(c.chordChart))).toBe(true);
+    const importedSetlist = await targetDb.setlists.get('set-gig');
+    expect(importedSetlist?.items).toHaveLength(4);
+    expect(importedSetlist?.items[0].kind).toBe('section');
+    expect(importedSetlist?.items[3].kind).toBe('placeholder');
   });
 });
