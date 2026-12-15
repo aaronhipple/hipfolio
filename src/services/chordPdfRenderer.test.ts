@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import type { InstrumentTransposition } from '../model/types';
@@ -150,5 +153,49 @@ describe('chordPdfRenderer', () => {
     expect(reloaded.getPageCount()).toBe(1);
     expect(result.rowCount).toBe(0);
     expect(result.effectiveKey).toBeUndefined();
+  });
+
+  it('embeds real Oswald 400 and Oswald 500 WOFF fonts via @pdf-lib/fontkit cleanly', async () => {
+    const [oswaldRegularBytes, oswaldMediumBytes] = await Promise.all([
+      readFile(resolve(process.cwd(), 'public/fonts/oswald-latin-400.ttf')),
+      readFile(resolve(process.cwd(), 'public/fonts/oswald-latin-500.ttf')),
+    ]);
+
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const fontRegular = await doc.embedFont(oswaldRegularBytes);
+    const fontBold = await doc.embedFont(oswaldMediumBytes);
+    const page = doc.addPage([612, 792]);
+    const colors: DrawColors = {
+      ink: rgb(0.08, 0.1, 0.14),
+      secondary: rgb(0.28, 0.34, 0.42),
+      muted: rgb(0.45, 0.5, 0.58),
+      rule: rgb(0.82, 0.85, 0.9),
+      surface: rgb(0.96, 0.97, 0.98),
+      accent: rgb(0.01, 0.52, 0.78),
+    };
+
+    const result = renderIrealChordChartPage({
+      page,
+      title: '9.20 Special',
+      composer: 'Warren Earle',
+      style: 'Medium Up Swing',
+      bookTitle: 'Jazz 1460',
+      setlistName: 'Dec 2026 Gig',
+      rawProgression: AUTUMN_LEAVES_PROGRESSION,
+      originalKey: 'C',
+      instrument: 'Bb',
+      fontRegular,
+      fontBold,
+      colors,
+    });
+
+    const bytes = await doc.save();
+    const reloaded = await PDFDocument.load(bytes);
+
+    expect(bytes.byteLength).toBeGreaterThan(5000);
+    expect(reloaded.getPageCount()).toBe(1);
+    expect(result.rowCount).toBeGreaterThan(0);
+    expect(result.effectiveKey).toBe('D (Bb)');
   });
 });

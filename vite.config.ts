@@ -24,7 +24,7 @@ export default defineConfig({
         'pwa-maskable-512x512.png',
       ],
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,json,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,json,ttf,woff2}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

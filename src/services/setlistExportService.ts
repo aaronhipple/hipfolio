@@ -533,6 +533,38 @@ export async function exportSetlistPacket(
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await outDoc.embedFont(StandardFonts.HelveticaBold);
 
+  const hasIrealCharts = setlist.items.some((item) => {
+    if (item.kind !== 'chart') return false;
+    const chart = chartsMap.get(item.chartId);
+    return Boolean(chart?.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression);
+  });
+
+  let chordFontRegular = fontRegular;
+  let chordFontBold = fontBold;
+
+  if (hasIrealCharts) {
+    try {
+      const baseUrl = import.meta.env.BASE_URL ?? '/';
+      const oswaldRegularUrl = `${baseUrl}fonts/oswald-latin-400.ttf`;
+      const oswaldMediumUrl = `${baseUrl}fonts/oswald-latin-500.ttf`;
+      const { default: fontkit } = await import('@pdf-lib/fontkit');
+      outDoc.registerFontkit(fontkit);
+      const [regRes, medRes] = await Promise.all([fetch(oswaldRegularUrl), fetch(oswaldMediumUrl)]);
+      if (regRes.ok && medRes.ok) {
+        const [regBytes, medBytes] = await Promise.all([
+          regRes.arrayBuffer(),
+          medRes.arrayBuffer(),
+        ]);
+        chordFontRegular = await outDoc.embedFont(regBytes);
+        chordFontBold = await outDoc.embedFont(medBytes);
+      }
+    } catch {
+      // Safe fallback to StandardFonts (e.g. unit test environments without a fetch server)
+      chordFontRegular = fontRegular;
+      chordFontBold = fontBold;
+    }
+  }
+
   const colors: DrawColors = {
     ink: rgb(0.08, 0.1, 0.14),
     secondary: rgb(0.28, 0.34, 0.42),
@@ -660,8 +692,8 @@ export async function exportSetlistPacket(
         originalKey: chart.key?.display,
         targetKey: item.targetKey?.display,
         instrument: effectiveInstrument,
-        fontRegular,
-        fontBold,
+        fontRegular: chordFontRegular,
+        fontBold: chordFontBold,
         colors,
       });
 

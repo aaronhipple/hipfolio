@@ -48,11 +48,15 @@ export interface RenderIrealChordChartResult {
 
 const DEFAULT_PAGE_WIDTH = 612;
 const DEFAULT_PAGE_HEIGHT = 792;
-const MARGIN_X = 48;
-const TIME_SIG_GUTTER = 22;
+const MARGIN_X = 34;
+const TIME_SIG_GUTTER = 26;
 const GRID_COLUMNS = 16;
-const MIN_ROW_HEIGHT = 26;
-const MAX_ROW_HEIGHT = 44;
+const MIN_ROW_HEIGHT = 34;
+const MAX_ROW_HEIGHT = 84;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
 
 const INSTRUMENT_SHORT_LABEL: Record<InstrumentTransposition, string> = {
   C: 'Concert (C)',
@@ -207,38 +211,40 @@ function drawOpenBarline(
   barTop: number,
   colors: DrawColors,
 ): void {
+  const barHeight = barTop - barBottom;
   const midY = (barBottom + barTop) / 2;
-  const dotOffset = Math.min(3.5, (barTop - barBottom) * 0.16);
+  const dotOffset = clamp(barHeight * 0.16, 3.2, 6.5);
+  const dotRadius = clamp(barHeight * 0.042, 1.35, 2.1);
 
   if (barline === '{') {
     page.drawLine({
-      start: { x: x + 1, y: barBottom },
-      end: { x: x + 1, y: barTop },
-      thickness: 2.3,
+      start: { x: x + 1.4, y: barBottom },
+      end: { x: x + 1.4, y: barTop },
+      thickness: 2.8,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x + 3.6, y: barBottom },
-      end: { x: x + 3.6, y: barTop },
-      thickness: 0.9,
+      start: { x: x + 4.8, y: barBottom },
+      end: { x: x + 4.8, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
-    page.drawCircle({ x: x + 6.6, y: midY + dotOffset, size: 1.25, color: colors.ink });
-    page.drawCircle({ x: x + 6.6, y: midY - dotOffset, size: 1.25, color: colors.ink });
+    page.drawCircle({ x: x + 8.4, y: midY + dotOffset, size: dotRadius, color: colors.ink });
+    page.drawCircle({ x: x + 8.4, y: midY - dotOffset, size: dotRadius, color: colors.ink });
     return;
   }
 
   if (barline === '[') {
     page.drawLine({
-      start: { x: x + 0.5, y: barBottom },
-      end: { x: x + 0.5, y: barTop },
-      thickness: 0.9,
+      start: { x: x + 0.6, y: barBottom },
+      end: { x: x + 0.6, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x + 3, y: barBottom },
-      end: { x: x + 3, y: barTop },
-      thickness: 0.9,
+      start: { x: x + 3.4, y: barBottom },
+      end: { x: x + 3.4, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     return;
@@ -247,7 +253,7 @@ function drawOpenBarline(
   page.drawLine({
     start: { x, y: barBottom },
     end: { x, y: barTop },
-    thickness: 0.9,
+    thickness: 1,
     color: colors.ink,
   });
 }
@@ -260,22 +266,24 @@ function drawCloseBarline(
   barTop: number,
   colors: DrawColors,
 ): void {
+  const barHeight = barTop - barBottom;
   const midY = (barBottom + barTop) / 2;
-  const dotOffset = Math.min(3.5, (barTop - barBottom) * 0.16);
+  const dotOffset = clamp(barHeight * 0.16, 3.2, 6.5);
+  const dotRadius = clamp(barHeight * 0.042, 1.35, 2.1);
 
   if (barline === '}') {
-    page.drawCircle({ x: x - 6.6, y: midY + dotOffset, size: 1.25, color: colors.ink });
-    page.drawCircle({ x: x - 6.6, y: midY - dotOffset, size: 1.25, color: colors.ink });
+    page.drawCircle({ x: x - 8.4, y: midY + dotOffset, size: dotRadius, color: colors.ink });
+    page.drawCircle({ x: x - 8.4, y: midY - dotOffset, size: dotRadius, color: colors.ink });
     page.drawLine({
-      start: { x: x - 3.6, y: barBottom },
-      end: { x: x - 3.6, y: barTop },
-      thickness: 0.9,
+      start: { x: x - 4.8, y: barBottom },
+      end: { x: x - 4.8, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x - 1, y: barBottom },
-      end: { x: x - 1, y: barTop },
-      thickness: 2.3,
+      start: { x: x - 1.4, y: barBottom },
+      end: { x: x - 1.4, y: barTop },
+      thickness: 2.8,
       color: colors.ink,
     });
     return;
@@ -283,15 +291,15 @@ function drawCloseBarline(
 
   if (barline === 'Z') {
     page.drawLine({
-      start: { x: x - 3.4, y: barBottom },
-      end: { x: x - 3.4, y: barTop },
-      thickness: 0.9,
+      start: { x: x - 4.4, y: barBottom },
+      end: { x: x - 4.4, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x - 0.9, y: barBottom },
-      end: { x: x - 0.9, y: barTop },
-      thickness: 2.3,
+      start: { x: x - 1.2, y: barBottom },
+      end: { x: x - 1.2, y: barTop },
+      thickness: 2.8,
       color: colors.ink,
     });
     return;
@@ -299,15 +307,15 @@ function drawCloseBarline(
 
   if (barline === ']') {
     page.drawLine({
-      start: { x: x - 3, y: barBottom },
-      end: { x: x - 3, y: barTop },
-      thickness: 0.9,
+      start: { x: x - 3.4, y: barBottom },
+      end: { x: x - 3.4, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x - 0.5, y: barBottom },
-      end: { x: x - 0.5, y: barTop },
-      thickness: 0.9,
+      start: { x: x - 0.6, y: barBottom },
+      end: { x: x - 0.6, y: barTop },
+      thickness: 1,
       color: colors.ink,
     });
     return;
@@ -316,7 +324,7 @@ function drawCloseBarline(
   page.drawLine({
     start: { x, y: barBottom },
     end: { x, y: barTop },
-    thickness: 0.9,
+    thickness: 1,
     color: colors.ink,
   });
 }
@@ -326,32 +334,34 @@ function drawTimeSignature(
   timeSignature: string,
   centerX: number,
   barMidY: number,
+  fontSize: number,
   fontBold: PDFFont,
   colors: DrawColors,
-): void {
+): number {
   const parts = timeSignature.split('/');
-  if (parts.length !== 2) return;
+  if (parts.length !== 2) return 0;
   const num = sanitizePdfText(parts[0]);
   const den = sanitizePdfText(parts[1]);
-  const fontSize = 8.5;
 
   const numW = fontBold.widthOfTextAtSize(num, fontSize);
   const denW = fontBold.widthOfTextAtSize(den, fontSize);
 
   page.drawText(num, {
     x: centerX - numW / 2,
-    y: barMidY + 1.2,
+    y: barMidY + 1.5,
     size: fontSize,
     font: fontBold,
     color: colors.ink,
   });
   page.drawText(den, {
     x: centerX - denW / 2,
-    y: barMidY - fontSize + 0.4,
+    y: barMidY - fontSize * 0.84,
     size: fontSize,
     font: fontBold,
     color: colors.ink,
   });
+
+  return Math.max(numW, denW);
 }
 
 /**
@@ -421,17 +431,21 @@ export function renderIrealChordChartPage(
   const rows = transposeIrealGrid(parsedRows, totalSemitones, preferFlats);
 
   // 3. Header block
+  const titleFontSize = 26;
+  const composerFontSize = 13;
+  const metaFontSize = 11;
+
   const formattedComposer = composer ? sanitizePdfText(formatIrealComposer(composer)) : '';
   const composerWidth = formattedComposer
-    ? fontRegular.widthOfTextAtSize(formattedComposer, 10)
+    ? fontRegular.widthOfTextAtSize(formattedComposer, composerFontSize)
     : 0;
-  const titleMaxWidth = formattedComposer ? contentWidth - composerWidth - 16 : contentWidth;
+  const titleMaxWidth = formattedComposer ? contentWidth - composerWidth - 18 : contentWidth;
 
-  const safeTitle = truncateToWidth(title || 'Untitled', fontBold, 18, titleMaxWidth);
+  const safeTitle = truncateToWidth(title || 'Untitled', fontBold, titleFontSize, titleMaxWidth);
   page.drawText(safeTitle, {
     x: MARGIN_X,
-    y: pageHeight - 52,
-    size: 18,
+    y: pageHeight - 54,
+    size: titleFontSize,
     font: fontBold,
     color: colors.ink,
   });
@@ -439,40 +453,40 @@ export function renderIrealChordChartPage(
   if (formattedComposer) {
     page.drawText(formattedComposer, {
       x: pageWidth - MARGIN_X - composerWidth,
-      y: pageHeight - 50,
-      size: 10,
+      y: pageHeight - 52,
+      size: composerFontSize,
       font: fontRegular,
       color: colors.secondary,
     });
   }
 
   // Second header line: Key badge + Instrument + Style (left) and Book Title (right)
-  const metaY = pageHeight - 72;
+  const metaY = pageHeight - 82;
   let cursorX = MARGIN_X;
 
   if (effectiveKeyLabel) {
     const keyBadgeText = `Key: ${effectiveKeyLabel}`;
-    const keyTextW = fontBold.widthOfTextAtSize(keyBadgeText, 9.5);
-    const badgePadX = 6;
+    const keyTextW = fontBold.widthOfTextAtSize(keyBadgeText, metaFontSize);
+    const badgePadX = 8;
     const badgeW = keyTextW + badgePadX * 2;
 
     page.drawRectangle({
       x: cursorX,
-      y: metaY - 3,
+      y: metaY - 4.5,
       width: badgeW,
-      height: 15,
+      height: 19,
       color: colors.surface,
       borderColor: colors.rule,
-      borderWidth: 0.8,
+      borderWidth: 0.9,
     });
     page.drawText(keyBadgeText, {
       x: cursorX + badgePadX,
       y: metaY + 1,
-      size: 9.5,
+      size: metaFontSize,
       font: fontBold,
       color: colors.accent,
     });
-    cursorX += badgeW + 8;
+    cursorX += badgeW + 12;
   }
 
   const metaParts: string[] = [];
@@ -484,18 +498,23 @@ export function renderIrealChordChartPage(
   }
 
   const safeBookTitle = bookTitle?.trim()
-    ? truncateToWidth(bookTitle.trim(), fontRegular, 9.5, contentWidth * 0.38)
+    ? truncateToWidth(bookTitle.trim(), fontRegular, metaFontSize, contentWidth * 0.38)
     : '';
-  const bookTitleW = safeBookTitle ? fontRegular.widthOfTextAtSize(safeBookTitle, 9.5) : 0;
+  const bookTitleW = safeBookTitle ? fontRegular.widthOfTextAtSize(safeBookTitle, metaFontSize) : 0;
 
   if (metaParts.length > 0) {
-    const metaAvailableW = pageWidth - MARGIN_X - bookTitleW - (bookTitleW > 0 ? 12 : 0) - cursorX;
-    const metaText = truncateToWidth(metaParts.join('  -  '), fontRegular, 10, metaAvailableW);
+    const metaAvailableW = pageWidth - MARGIN_X - bookTitleW - (bookTitleW > 0 ? 14 : 0) - cursorX;
+    const metaText = truncateToWidth(
+      metaParts.join('  -  '),
+      fontRegular,
+      metaFontSize,
+      metaAvailableW,
+    );
     if (metaText) {
       page.drawText(metaText, {
         x: cursorX,
         y: metaY + 1,
-        size: 10,
+        size: metaFontSize,
         font: fontRegular,
         color: colors.secondary,
       });
@@ -506,7 +525,7 @@ export function renderIrealChordChartPage(
     page.drawText(safeBookTitle, {
       x: pageWidth - MARGIN_X - bookTitleW,
       y: metaY + 1,
-      size: 9.5,
+      size: metaFontSize,
       font: fontRegular,
       color: colors.muted,
     });
@@ -514,15 +533,15 @@ export function renderIrealChordChartPage(
 
   // Header hairline rule
   page.drawLine({
-    start: { x: MARGIN_X, y: pageHeight - 84 },
-    end: { x: pageWidth - MARGIN_X, y: pageHeight - 84 },
+    start: { x: MARGIN_X, y: pageHeight - 98 },
+    end: { x: pageWidth - MARGIN_X, y: pageHeight - 98 },
     thickness: 1,
     color: colors.rule,
   });
 
   // 4. 16-column chord grid
-  const gridTop = pageHeight - 100;
-  const gridBottom = 50;
+  const gridTop = pageHeight - 116;
+  const gridBottom = 54;
   const availableHeight = gridTop - gridBottom;
   const gridLeft = MARGIN_X + TIME_SIG_GUTTER;
   const gridRight = pageWidth - MARGIN_X;
@@ -533,7 +552,7 @@ export function renderIrealChordChartPage(
     page.drawText('No chord measures found in this chart.', {
       x: MARGIN_X,
       y: gridTop - 24,
-      size: 11,
+      size: 12,
       font: fontRegular,
       color: colors.muted,
     });
@@ -542,10 +561,21 @@ export function renderIrealChordChartPage(
       (acc, row, idx) => acc + (idx > 0 && row.verticalGapBefore ? 1 : 0),
       0,
     );
-    const gapRatio = 0.35;
+    const gapRatio = 0.28;
     const idealRowHeight = availableHeight / (rows.length + gapCount * gapRatio);
-    const rowHeight = Math.max(MIN_ROW_HEIGHT, Math.min(MAX_ROW_HEIGHT, idealRowHeight));
-    const verticalGap = Math.max(8, Math.min(14, rowHeight * gapRatio));
+    const rowHeight = clamp(idealRowHeight, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
+    const verticalGap = clamp(rowHeight * gapRatio, 8, 20);
+
+    // Proportional typography sizes for this chart's density
+    const baseNormalChordSize = clamp(Math.round(rowHeight * 0.44), 16, 28);
+    const baseSmallChordSize = Math.round(baseNormalChordSize * 0.78);
+    const repeatSignSize = clamp(Math.round(rowHeight * 0.34), 14, 21);
+    const timeSigFontSize = clamp(Math.round(rowHeight * 0.28), 12, 17);
+    const sectionFontSize = clamp(Math.round(rowHeight * 0.2), 12, 14);
+    const endingFontSize = clamp(Math.round(rowHeight * 0.17), 11, 12);
+    const altChordBaseSize = Math.round(baseNormalChordSize * 0.56);
+    const annotationFontSize = clamp(Math.round(rowHeight * 0.15), 10, 11);
+    const navFontSize = clamp(Math.round(rowHeight * 0.16), 10, 12);
 
     let rowTop = gridTop;
 
@@ -560,11 +590,13 @@ export function renderIrealChordChartPage(
         break;
       }
 
-      const barTop = rowTop - Math.max(10, rowHeight * 0.3);
-      const barBottom = rowBottom + Math.max(4, rowHeight * 0.14);
+      const barHeight = rowHeight * 0.68;
+      const topReserve = rowHeight * 0.24;
+      const barTop = rowTop - topReserve;
+      const barBottom = barTop - barHeight;
       const barMidY = (barTop + barBottom) / 2;
-      const chordBaselineY = barBottom + (barTop - barBottom) * 0.25;
-      const topTrackY = barTop + 2.5;
+      const chordBaselineY = barMidY - baseNormalChordSize * 0.36;
+      const topTrackY = barTop + 3.5;
       const bottomTrackY = rowBottom + 0.5;
 
       for (let colIdx = 0; colIdx < Math.min(row.cells.length, GRID_COLUMNS); colIdx++) {
@@ -593,15 +625,24 @@ export function renderIrealChordChartPage(
             drawTimeSignature(
               page,
               cell.timeSignature,
-              MARGIN_X + TIME_SIG_GUTTER / 2 - 1,
+              MARGIN_X + TIME_SIG_GUTTER / 2 - 2,
               barMidY,
+              timeSigFontSize,
               fontBold,
               colors,
             );
           } else {
-            const tsCenterX = cellLeft + (effectiveOpenBarline === '{' ? 12 : 7);
-            drawTimeSignature(page, cell.timeSignature, tsCenterX, barMidY, fontBold, colors);
-            midRowTimeSigPad = 11;
+            const tsStartPad = effectiveOpenBarline === '{' ? 14 : 7;
+            const tsWidth = drawTimeSignature(
+              page,
+              cell.timeSignature,
+              cellLeft + tsStartPad + timeSigFontSize * 0.32,
+              barMidY,
+              timeSigFontSize,
+              fontBold,
+              colors,
+            );
+            midRowTimeSigPad = tsWidth + 6;
           }
         }
 
@@ -610,10 +651,9 @@ export function renderIrealChordChartPage(
 
         if (cell.section) {
           const secLabel = formatSectionLabel(cell.section);
-          const secFontSize = 8;
-          const secTextW = fontBold.widthOfTextAtSize(secLabel, secFontSize);
-          const boxW = Math.max(11.5, secTextW + 5);
-          const boxH = 10.5;
+          const secTextW = fontBold.widthOfTextAtSize(secLabel, sectionFontSize);
+          const boxW = Math.max(sectionFontSize + 5, secTextW + 7);
+          const boxH = sectionFontSize + 3.5;
 
           page.drawRectangle({
             x: topCursorX,
@@ -622,113 +662,113 @@ export function renderIrealChordChartPage(
             height: boxH,
             color: colors.surface,
             borderColor: colors.ink,
-            borderWidth: 0.8,
+            borderWidth: 0.9,
           });
           page.drawText(secLabel, {
             x: topCursorX + (boxW - secTextW) / 2,
-            y: topTrackY + 0.8,
-            size: secFontSize,
+            y: topTrackY + 1.2,
+            size: sectionFontSize,
             font: fontBold,
             color: colors.ink,
           });
-          topCursorX += boxW + 3;
+          topCursorX += boxW + 4;
         }
 
         if (cell.ending) {
           const endingSpan = computeEndingSpan(row, colIdx);
           const bracketStartX = Math.max(cellLeft + 1, topCursorX);
           const bracketEndX = Math.min(gridRight, cellLeft + endingSpan * colWidth - 2);
-          const bracketY = rowTop - 1.5;
+          const bracketY = barTop + endingFontSize + 3.5;
 
           page.drawLine({
-            start: { x: bracketStartX, y: bracketY - 5.5 },
+            start: { x: bracketStartX, y: bracketY - 6 },
             end: { x: bracketStartX, y: bracketY },
-            thickness: 0.75,
+            thickness: 0.9,
             color: colors.ink,
           });
           if (bracketEndX > bracketStartX) {
             page.drawLine({
               start: { x: bracketStartX, y: bracketY },
               end: { x: bracketEndX, y: bracketY },
-              thickness: 0.75,
+              thickness: 0.9,
               color: colors.ink,
             });
           }
 
           const endLabel = `${sanitizePdfText(cell.ending)}.`;
           page.drawText(endLabel, {
-            x: bracketStartX + 2.5,
-            y: bracketY - 7.5,
-            size: 7.5,
+            x: bracketStartX + 3.5,
+            y: bracketY - endingFontSize + 1,
+            size: endingFontSize,
             font: fontBold,
             color: colors.ink,
           });
-          topCursorX = bracketStartX + fontBold.widthOfTextAtSize(endLabel, 7.5) + 5;
+          topCursorX = bracketStartX + fontBold.widthOfTextAtSize(endLabel, endingFontSize) + 6;
         }
 
         if (cell.segno) {
           const label = 'S';
           page.drawText(label, {
             x: topCursorX,
-            y: topTrackY,
-            size: 8,
+            y: topTrackY + 0.5,
+            size: navFontSize,
             font: fontBold,
             color: colors.accent,
           });
-          topCursorX += fontBold.widthOfTextAtSize(label, 8) + 3;
+          topCursorX += fontBold.widthOfTextAtSize(label, navFontSize) + 4;
         }
 
         if (cell.coda) {
           const label = 'Coda';
           page.drawText(label, {
             x: topCursorX,
-            y: topTrackY,
-            size: 7.5,
+            y: topTrackY + 0.5,
+            size: navFontSize,
             font: fontBold,
             color: colors.accent,
           });
-          topCursorX += fontBold.widthOfTextAtSize(label, 7.5) + 3;
+          topCursorX += fontBold.widthOfTextAtSize(label, navFontSize) + 4;
         }
 
         if (cell.fermata) {
           const label = 'Ferm.';
           page.drawText(label, {
             x: topCursorX,
-            y: topTrackY,
-            size: 7,
+            y: topTrackY + 0.5,
+            size: Math.max(9.5, navFontSize - 1),
             font: fontBold,
             color: colors.accent,
           });
-          topCursorX += fontBold.widthOfTextAtSize(label, 7) + 3;
+          topCursorX += fontBold.widthOfTextAtSize(label, Math.max(9.5, navFontSize - 1)) + 4;
         }
 
         // Alternate chord above cell
         if (cell.alternateChord) {
           const altText = `(${formatChordForPdf(cell.alternateChord)})`;
           const altSpan = computeCellChordSpan(row, colIdx);
-          const altMaxW = Math.max(18, altSpan * colWidth - (topCursorX - cellLeft) - 2);
-          const altSize = fitFontSize(altText, fontRegular, 7.5, 5.5, altMaxW);
+          const altMaxW = Math.max(20, altSpan * colWidth - (topCursorX - cellLeft) - 2);
+          const altSize = fitFontSize(altText, fontRegular, altChordBaseSize, 9, altMaxW);
           page.drawText(altText, {
             x: topCursorX,
-            y: topTrackY,
+            y: topTrackY + 0.5,
             size: altSize,
             font: fontRegular,
-            color: colors.muted,
+            color: colors.secondary,
           });
-          topCursorX += fontRegular.widthOfTextAtSize(altText, altSize) + 3;
+          topCursorX += fontRegular.widthOfTextAtSize(altText, altSize) + 4;
         }
 
         // Above texts (`<*NN...>` with NN >= 50)
         const aboveTexts = cell.texts.filter((t) => t.position === 'above');
         if (aboveTexts.length > 0) {
           const joined = aboveTexts.map((t) => t.text).join(' ');
-          const maxW = Math.max(16, gridRight - topCursorX);
-          const safeAbove = truncateToWidth(joined, fontRegular, 7.5, maxW);
+          const maxW = Math.max(18, gridRight - topCursorX);
+          const safeAbove = truncateToWidth(joined, fontRegular, annotationFontSize, maxW);
           if (safeAbove) {
             page.drawText(safeAbove, {
               x: topCursorX,
-              y: topTrackY,
-              size: 7.5,
+              y: topTrackY + 0.5,
+              size: annotationFontSize,
               font: fontRegular,
               color: colors.secondary,
             });
@@ -739,38 +779,57 @@ export function renderIrealChordChartPage(
         if (cell.chord) {
           const chordText = formatChordForPdf(cell.chord);
           const spanCols = computeCellChordSpan(row, colIdx);
-          const leftPad =
-            (effectiveOpenBarline === '{' ? 9.5 : effectiveOpenBarline === '[' ? 5 : 3) +
-            midRowTimeSigPad;
-          const rightPad = cell.closeBarline === '}' ? 9 : cell.closeBarline ? 4.5 : 2;
+          const openPad =
+            effectiveOpenBarline === '{'
+              ? 14.5
+              : effectiveOpenBarline === '['
+                ? 6.5
+                : effectiveOpenBarline === '|'
+                  ? 4
+                  : 3;
+          const leftPad = openPad + midRowTimeSigPad;
+          const rightPad =
+            cell.closeBarline === '}'
+              ? 12
+              : cell.closeBarline === 'Z' || cell.closeBarline === ']'
+                ? 6
+                : cell.closeBarline
+                  ? 4
+                  : 2;
           const maxChordWidth = Math.max(14, spanCols * colWidth - leftPad - rightPad);
 
-          const baseChordSize = cell.chord.small
-            ? Math.min(10, rowHeight * 0.28)
-            : Math.min(13.5, rowHeight * 0.37);
-          const chordFontSize = fitFontSize(chordText, fontBold, baseChordSize, 6.5, maxChordWidth);
+          const isRepeatSign = cell.chord.kind === 'repeat-one' || cell.chord.kind === 'repeat-two';
+          const targetChordSize = isRepeatSign
+            ? repeatSignSize
+            : cell.chord.small
+              ? baseSmallChordSize
+              : baseNormalChordSize;
+          const chordFontSize = fitFontSize(
+            chordText,
+            fontBold,
+            targetChordSize,
+            11,
+            maxChordWidth,
+          );
 
           const chordColor =
-            cell.chord.kind === 'no-chord' ||
-            cell.chord.kind === 'repeat-one' ||
-            cell.chord.kind === 'repeat-two'
+            cell.chord.kind === 'no-chord' || isRepeatSign
               ? colors.secondary
               : cell.chord.kind === 'slash'
                 ? colors.muted
                 : colors.ink;
 
           let chordX = cellLeft + leftPad;
-          if (
-            (cell.chord.kind === 'repeat-one' || cell.chord.kind === 'repeat-two') &&
-            spanCols >= 2
-          ) {
+          if (isRepeatSign && spanCols >= 2) {
             const w = fontBold.widthOfTextAtSize(chordText, chordFontSize);
             chordX = cellLeft + (spanCols * colWidth - w) / 2;
           }
 
+          const baselineY = isRepeatSign ? barMidY - chordFontSize * 0.36 : chordBaselineY;
+
           page.drawText(chordText, {
             x: chordX,
-            y: chordBaselineY,
+            y: baselineY,
             size: chordFontSize,
             font: fontBold,
             color: chordColor,
@@ -782,13 +841,13 @@ export function renderIrealChordChartPage(
         if (belowTexts.length > 0) {
           const joined = belowTexts.map((t) => t.text).join(' ');
           const textX = cellLeft + 2;
-          const maxW = Math.max(16, gridRight - textX);
-          const safeBelow = truncateToWidth(joined, fontRegular, 7.2, maxW);
+          const maxW = Math.max(18, gridRight - textX);
+          const safeBelow = truncateToWidth(joined, fontRegular, annotationFontSize, maxW);
           if (safeBelow) {
             page.drawText(safeBelow, {
               x: textX,
               y: bottomTrackY,
-              size: 7.2,
+              size: annotationFontSize,
               font: fontRegular,
               color: colors.secondary,
             });
