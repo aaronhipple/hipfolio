@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   IconArrowLeftRight,
   IconChevronDown,
@@ -139,6 +139,22 @@ export function SetlistView() {
 
   // Manual 1-tap placeholder linking / chart swap modal & auto-match status
   const [linkingItemIndex, setLinkingItemIndex] = useState<number | null>(null);
+  const [recentlyAddedChartIds, setRecentlyAddedChartIds] = useState<Set<string>>(() => new Set());
+  const flashChartAdded = useCallback((chartId: string) => {
+    setRecentlyAddedChartIds((prev) => {
+      const next = new Set(prev);
+      next.add(chartId);
+      return next;
+    });
+    window.setTimeout(() => {
+      setRecentlyAddedChartIds((prev) => {
+        if (!prev.has(chartId)) return prev;
+        const next = new Set(prev);
+        next.delete(chartId);
+        return next;
+      });
+    }, 950);
+  }, []);
   const [linkModalSearch, setLinkModalSearch] = useState('');
   const debouncedLinkModalSearch = useDebouncedValue(linkModalSearch, 90);
   const linkSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -632,6 +648,7 @@ export function SetlistView() {
       setLinkingItemIndex(null);
     }
     await handleAddChartToSetlist(chartId);
+    flashChartAdded(chartId);
   };
 
   const handleUnlinkChartToPlaceholder = async (idx: number, fallbackTitle: string) => {
@@ -1381,7 +1398,7 @@ export function SetlistView() {
           </div>
           <button
             type="button"
-            className={styles.addChartBtn}
+            className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(preferredChart.id) ? styles.addChartBtnAdded : ''}`}
             onClick={(e) => {
               e.stopPropagation();
               void handleSelectLibraryChart(preferredChart.id);
@@ -1389,7 +1406,7 @@ export function SetlistView() {
             aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
             title={isLinking ? 'Link chart' : 'Add to setlist'}
           >
-            +
+            {recentlyAddedChartIds.has(preferredChart.id) ? '✓' : '+'}
           </button>
         </div>
       );
@@ -1435,7 +1452,7 @@ export function SetlistView() {
           </div>
           <button
             type="button"
-            className={styles.addChartBtn}
+            className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(preferredChart.id) ? styles.addChartBtnAdded : ''}`}
             onClick={(e) => {
               e.stopPropagation();
               void handleSelectLibraryChart(preferredChart.id);
@@ -1447,7 +1464,7 @@ export function SetlistView() {
                 : `Add preferred edition (${preferredSourceTitle})`
             }
           >
-            +
+            {recentlyAddedChartIds.has(preferredChart.id) ? '✓' : '+'}
           </button>
         </div>
         {isExpanded &&
@@ -1482,7 +1499,7 @@ export function SetlistView() {
                 </div>
                 <button
                   type="button"
-                  className={styles.addChartBtn}
+                  className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(chart.id) ? styles.addChartBtnAdded : ''}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     void handleSelectLibraryChart(chart.id);
@@ -1494,7 +1511,7 @@ export function SetlistView() {
                   }
                   title={isLinking ? `Link ${editionSource}` : `Add ${editionSource}`}
                 >
-                  +
+                  {recentlyAddedChartIds.has(chart.id) ? '✓' : '+'}
                 </button>
               </div>
             );
