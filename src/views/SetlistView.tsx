@@ -1983,6 +1983,27 @@ export function SetlistView() {
             <p className={styles.modalDesc}>
               Paste setlist text. Titles, keys (e.g. Eb), sections, and notes parse automatically.
             </p>
+            {projectsSignal.value.length > 0 && (
+              <div className={styles.pasteProjectRow}>
+                <label className={styles.pasteProjectLabel} htmlFor="paste-prioritize-project">
+                  Prioritize project
+                </label>
+                <select
+                  id="paste-prioritize-project"
+                  className={styles.prioritizeSelect}
+                  value={prioritizedProjectId}
+                  onChange={(e) => setPrioritizedProjectId(e.currentTarget.value)}
+                  data-testid="paste-prioritize-project"
+                >
+                  <option value="">All Projects</option>
+                  {projectsSignal.value.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <textarea
               className={styles.modalTextarea}
               placeholder={
