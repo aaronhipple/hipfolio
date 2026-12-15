@@ -37,9 +37,13 @@ import type {
   Setlist,
   Song,
 } from '../model/types';
-import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import {
+  type BlobStore,
+  type BlobStreamWriter,
+  blobStore as defaultBlobStore,
+} from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
-import { sha256Hex } from '../storage/hash';
+import { StreamingSha256, sha256Hex } from '../storage/hash';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import {
@@ -285,22 +289,21 @@ async function streamUnzipBundle(
       }
     }
 
-    let fileChunks: Uint8Array[] = [];
     const entryName = file.name;
 
-    file.ondata = (err, chunk, final) => {
-      if (err) {
-        streamError = streamError ?? err;
-        return;
-      }
-      if (chunk && chunk.byteLength > 0) {
-        fileChunks.push(chunk);
-      }
-      if (final) {
-        const completedChunks = fileChunks;
-        fileChunks = [];
-
-        if (isManifest) {
+    if (isManifest) {
+      let manifestChunks: Uint8Array[] = [];
+      file.ondata = (err, chunk, final) => {
+        if (err) {
+          streamError = streamError ?? err;
+          return;
+        }
+        if (chunk && chunk.byteLength > 0) {
+          manifestChunks.push(chunk);
+        }
+        if (final) {
+          const completedChunks = manifestChunks;
+          manifestChunks = [];
           manifestBytes = concatChunks(completedChunks);
           completedChunks.length = 0;
           try {
@@ -314,9 +317,39 @@ async function streamUnzipBundle(
           } catch {
             // Defer validation error until after unzip finishes
           }
-        } else if (blobMatch) {
-          const hash = blobMatch[1].toLowerCase();
+        }
+      };
+      file.start();
+      return;
+    }
+
+    if (blobMatch) {
+      const hash = blobMatch[1].toLowerCase();
+      let streamInitialized = false;
+      let streamSkipped = false;
+      let streamWriter: BlobStreamWriter | null = null;
+      let hasher: StreamingSha256 | null = null;
+      let fallbackChunks: Uint8Array[] | null = null;
+
+      file.ondata = (err, chunk, final) => {
+        if (err) {
+          streamError = streamError ?? err;
           writeChain = writeChain.then(async () => {
+            if (streamWriter) {
+              const w = streamWriter;
+              streamWriter = null;
+              await w.abort();
+            }
+          });
+          return;
+        }
+
+        // Snapshot only this single small slice (<= 2 MB) so fflate can reuse its internal buffer
+        const chunkCopy = chunk && chunk.byteLength > 0 ? chunk.slice() : null;
+
+        writeChain = writeChain.then(async () => {
+          if (!streamInitialized) {
+            streamInitialized = true;
             processedBlobs++;
             const progressMsg =
               totalBlobs >= processedBlobs
@@ -328,32 +361,80 @@ async function streamUnzipBundle(
               existingHashes.has(hash) ||
               (!hasPreindexedHashes && (await targetBlobStore.has(hash)))
             ) {
-              completedChunks.length = 0;
+              streamSkipped = true;
               existingHashes.add(hash);
               skippedBlobs++;
               return;
             }
 
-            let bytes: Uint8Array | null = concatChunks(completedChunks);
-            completedChunks.length = 0;
-            const actualHash = await sha256Hex(bytes);
-            if (actualHash !== hash) {
-              bytes = null;
-              throw new Error(
-                `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
-              );
+            if (typeof targetBlobStore.openWriteStream === 'function') {
+              streamWriter = await targetBlobStore.openWriteStream(hash);
             }
-            // Transfer buffer ownership directly to the OPFS worker (zero extra copy on iPadOS)
-            await targetBlobStore.put(hash, bytes, { transfer: true });
-            existingHashes.add(hash);
-            importedBlobs++;
-            bytes = null;
-          });
-        }
-      }
-    };
+            if (streamWriter) {
+              hasher = new StreamingSha256();
+            } else {
+              fallbackChunks = [];
+            }
+          }
 
-    file.start();
+          if (streamSkipped) {
+            return;
+          }
+
+          if (chunkCopy) {
+            if (streamWriter && hasher) {
+              try {
+                hasher.update(chunkCopy);
+                await streamWriter.write(chunkCopy);
+              } catch (writeErr) {
+                const w = streamWriter;
+                streamWriter = null;
+                await w.abort();
+                throw writeErr;
+              }
+            } else if (fallbackChunks) {
+              fallbackChunks.push(chunkCopy);
+            }
+          }
+
+          if (final) {
+            if (streamWriter && hasher) {
+              const w = streamWriter;
+              streamWriter = null;
+              const actualHash = hasher.digestHex();
+              hasher = null;
+              if (actualHash !== hash) {
+                await w.abort();
+                throw new Error(
+                  `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
+                );
+              }
+              await w.close();
+              existingHashes.add(hash);
+              importedBlobs++;
+            } else if (fallbackChunks) {
+              const completed = fallbackChunks;
+              fallbackChunks = null;
+              let bytes: Uint8Array | null = concatChunks(completed);
+              completed.length = 0;
+              const actualHash = await sha256Hex(bytes);
+              if (actualHash !== hash) {
+                bytes = null;
+                throw new Error(
+                  `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
+                );
+              }
+              await targetBlobStore.put(hash, bytes, { transfer: true });
+              existingHashes.add(hash);
+              importedBlobs++;
+              bytes = null;
+            }
+          }
+        });
+      };
+
+      file.start();
+    }
   };
 
   if (source instanceof Blob) {

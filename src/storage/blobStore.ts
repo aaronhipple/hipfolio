@@ -1,9 +1,16 @@
 import { db as defaultDb, type HipFolioDb } from './db';
-import type { OpfsWorkerResponse, OpfsWorkerWriteRequest } from './opfsWorker';
+import type { OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
+
+export interface BlobStreamWriter {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort(): Promise<void>;
+}
 
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void>;
   putBlob(hash: string, blob: Blob): Promise<void>;
+  openWriteStream?(hash: string): Promise<BlobStreamWriter | null>;
   get(hash: string): Promise<Uint8Array | null>;
   getBlob(hash: string): Promise<Blob | null>;
   has(hash: string): Promise<boolean>;
@@ -50,6 +57,7 @@ export class OpfsBlobStore implements BlobStore {
   private useWorkerWriter = false;
   private worker: Worker | null = null;
   private nextRequestId = 1;
+  private nextStreamId = 1;
   private pendingRequests = new Map<
     number,
     { resolve: () => void; reject: (err: Error) => void }
@@ -105,19 +113,112 @@ export class OpfsBlobStore implements BlobStore {
     return this.worker;
   }
 
-  private writeViaWorker(hash: string, buffer: ArrayBuffer): Promise<void> {
+  private postWorkerRequest(request: OpfsWorkerRequest, transfer?: Transferable[]): Promise<void> {
     const worker = this.getWorker();
-    const id = this.nextRequestId++;
     return new Promise<void>((resolve, reject) => {
-      this.pendingRequests.set(id, { resolve, reject });
-      const request: OpfsWorkerWriteRequest = { id, hash, buffer };
+      this.pendingRequests.set(request.id, { resolve, reject });
       try {
-        worker.postMessage(request, [buffer]);
+        if (transfer && transfer.length > 0) {
+          worker.postMessage(request, transfer);
+        } else {
+          worker.postMessage(request);
+        }
       } catch (err) {
-        this.pendingRequests.delete(id);
+        this.pendingRequests.delete(request.id);
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+  }
+
+  private writeViaWorker(hash: string, buffer: ArrayBuffer): Promise<void> {
+    const id = this.nextRequestId++;
+    return this.postWorkerRequest({ id, op: 'write', hash, buffer }, [buffer]);
+  }
+
+  private async openWorkerStream(hash: string): Promise<BlobStreamWriter> {
+    const streamId = this.nextStreamId++;
+    await this.postWorkerRequest({
+      id: this.nextRequestId++,
+      op: 'openStream',
+      streamId,
+      hash,
+    });
+    let closed = false;
+    return {
+      write: async (chunk: Uint8Array) => {
+        if (closed || chunk.byteLength === 0) return;
+        const copy = new Uint8Array(chunk.byteLength);
+        copy.set(chunk);
+        await this.postWorkerRequest(
+          {
+            id: this.nextRequestId++,
+            op: 'writeStream',
+            streamId,
+            buffer: copy.buffer,
+          },
+          [copy.buffer],
+        );
+      },
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        await this.postWorkerRequest({
+          id: this.nextRequestId++,
+          op: 'closeStream',
+          streamId,
+        });
+      },
+      abort: async () => {
+        if (closed) return;
+        closed = true;
+        await this.postWorkerRequest({
+          id: this.nextRequestId++,
+          op: 'abortStream',
+          streamId,
+        }).catch(() => {});
+      },
+    };
+  }
+
+  async openWriteStream(hash: string): Promise<BlobStreamWriter> {
+    if (this.useWorkerWriter) {
+      return this.openWorkerStream(hash);
+    }
+    const dir = await this.getBlobsDir();
+    const fileHandle = await dir.getFileHandle(hash, { create: true });
+    if (typeof fileHandle.createWritable !== 'function') {
+      this.useWorkerWriter = true;
+      return this.openWorkerStream(hash);
+    }
+    let writable: FileSystemWritableFileStream;
+    try {
+      writable = await fileHandle.createWritable();
+    } catch (err) {
+      if (typeof Worker === 'function') {
+        this.useWorkerWriter = true;
+        return this.openWorkerStream(hash);
+      }
+      await dir.removeEntry(hash).catch(() => {});
+      throw err;
+    }
+    let closed = false;
+    return {
+      write: async (chunk: Uint8Array) => {
+        if (closed || chunk.byteLength === 0) return;
+        await writable.write(chunk as Uint8Array<ArrayBuffer>);
+      },
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        await writable.close();
+      },
+      abort: async () => {
+        if (closed) return;
+        closed = true;
+        await writable.abort().catch(() => {});
+        await dir.removeEntry(hash).catch(() => {});
+      },
+    };
   }
 
   async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
@@ -386,6 +487,13 @@ export class AutoBlobStore implements BlobStore {
       return this.getOpfs().putBlob(hash, blob);
     }
     return this.idbStore.putBlob(hash, blob);
+  }
+
+  async openWriteStream(hash: string): Promise<BlobStreamWriter | null> {
+    if (await this.isOpfs()) {
+      return this.getOpfs().openWriteStream(hash);
+    }
+    return null;
   }
 
   async get(hash: string): Promise<Uint8Array | null> {

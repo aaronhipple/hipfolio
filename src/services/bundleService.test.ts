@@ -1006,4 +1006,96 @@ describe('bundleService', () => {
     expect(result.importedBlobs).toBe(0);
     expect(result.skippedBlobs).toBe(1);
   });
+
+  it('streams new blobs chunk-by-chunk via openWriteStream() without calling put()', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array(64 * 1024);
+    for (let i = 0; i < pdfBytes.length; i++) {
+      pdfBytes[i] = (i * 29 + 7) & 0xff;
+    }
+    const pdfHash = await sha256Hex(pdfBytes);
+    await blobStore.put(pdfHash, pdfBytes);
+
+    await testDb.pdfFiles.put({
+      id: pdfHash,
+      filename: 'streamed-book.pdf',
+      aliases: [],
+      pageCount: 10,
+      byteSize: pdfBytes.byteLength,
+      kind: 'fakebook',
+      writtenFor: 'C',
+      pageAnchors: [],
+      projectIds: [],
+      createdAt: now,
+    });
+
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+
+    const targetDb = createDb(`test-stream-write-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetIdbStore = new IdbBlobStore(targetDb);
+      let putCalls = 0;
+      let streamOpened = 0;
+      let streamClosed = 0;
+      let totalStreamBytes = 0;
+
+      const streamingBlobStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putCalls++;
+          return targetIdbStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob) => targetIdbStore.putBlob(hash, blob),
+        openWriteStream: async (hash) => {
+          streamOpened++;
+          const chunks: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              totalStreamBytes += chunk.byteLength;
+              chunks.push(chunk.slice());
+            },
+            close: async () => {
+              streamClosed++;
+              const merged = new Uint8Array(chunks.reduce((acc, c) => acc + c.byteLength, 0));
+              let offset = 0;
+              for (const c of chunks) {
+                merged.set(c, offset);
+                offset += c.byteLength;
+              }
+              await targetIdbStore.put(hash, merged);
+            },
+            abort: async () => {
+              chunks.length = 0;
+            },
+          };
+        },
+        get: (hash) => targetIdbStore.get(hash),
+        getBlob: (hash) => targetIdbStore.getBlob(hash),
+        has: (hash) => targetIdbStore.has(hash),
+        delete: (hash) => targetIdbStore.delete(hash),
+        listHashes: () => targetIdbStore.listHashes(),
+        clear: () => targetIdbStore.clear(),
+      };
+
+      const result = await importBundle(exported.data, {
+        db: targetDb,
+        blobStore: streamingBlobStore,
+      });
+
+      expect(putCalls).toBe(0);
+      expect(streamOpened).toBe(1);
+      expect(streamClosed).toBe(1);
+      expect(totalStreamBytes).toBe(pdfBytes.byteLength);
+      expect(result.importedBlobs).toBe(1);
+      const stored = await targetIdbStore.get(pdfHash);
+      expect(stored?.byteLength).toBe(pdfBytes.byteLength);
+    } finally {
+      await targetDb.delete();
+    }
+  });
 });
