@@ -138,7 +138,21 @@ export class PageCache {
 }
 
 /**
- * Shared iPad-safe LRU page cache holding up to 6 rendered offscreen canvases.
+ * Choose an iPad-safe LRU capacity:
+ * - Coarse-pointer / touch devices (iPadOS Safari, Android): 6 pages (prev + current + next 2-page spread),
+ *   staying well under iPadOS Safari's GPU canvas backing store ceiling.
+ * - Fine-pointer desktop browsers: 12 pages to eliminate re-render thrash while scrubbing.
+ */
+function resolveSharedPageCacheCapacity(): number {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const isDesktopFinePointer = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
+    return isDesktopFinePointer ? 12 : 6;
+  }
+  return 6;
+}
+
+/**
+ * Shared iPad-safe LRU page cache.
  * Explicitly zeroes canvas.width = 0 and canvas.height = 0 on eviction.
  */
-export const sharedPageCache = new PageCache(6);
+export const sharedPageCache = new PageCache(resolveSharedPageCacheCapacity());

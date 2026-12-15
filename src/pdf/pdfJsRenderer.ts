@@ -36,6 +36,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
   private doc: PDFDocumentProxy | null;
   private isDisposed = false;
   private readonly activeRenderTasks = new Set<{ cancel(): void }>();
+  private readonly pageDimensionsCache = new Map<number, PdfPageDimensions>();
 
   constructor(doc: PDFDocumentProxy) {
     this.doc = doc;
@@ -49,13 +50,20 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
     const doc = this.getActiveDoc();
     this.assertValidPageNumber(pageNumber);
 
+    const cached = this.pageDimensionsCache.get(pageNumber);
+    if (cached) {
+      return cached;
+    }
+
     const page = await doc.getPage(pageNumber);
     try {
       const viewport = page.getViewport({ scale: 1.0 });
-      return {
+      const dims: PdfPageDimensions = {
         width: viewport.width,
         height: viewport.height,
       };
+      this.pageDimensionsCache.set(pageNumber, dims);
+      return dims;
     } finally {
       page.cleanup();
     }
@@ -156,6 +164,7 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
       }
     }
     this.activeRenderTasks.clear();
+    this.pageDimensionsCache.clear();
     if (this.doc) {
       const docToDestroy = this.doc;
       this.doc = null;

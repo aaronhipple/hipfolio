@@ -119,6 +119,16 @@ interface ChartVariantOption {
   isActive: boolean;
 }
 
+/**
+ * Quantize viewport target dimensions to 32px steps so tiny 1–2px Safari toolbar
+ * animations or window-resize jitters do not invalidate the entire PageCache.
+ */
+function makeQuantizedBucket(width: number, height: number, dpr: number): string {
+  const qW = Math.ceil(Math.max(100, width) / 32) * 32;
+  const qH = Math.ceil(Math.max(100, height) / 32) * 32;
+  return `${qW}x${qH}@${dpr}`;
+}
+
 function applyCanvasSizing(canvas: HTMLCanvasElement): void {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const effectiveDpr = Math.min(dpr, 2);
@@ -1927,7 +1937,7 @@ export function StageReaderView(): JSX.Element {
             typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
             2,
           );
-          const bucket = `${Math.round(targetPageW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
+          const bucket = makeQuantizedBucket(targetPageW, targetPageH, effectiveDpr);
 
           // Prioritize currently visible pages first, then neighbors
           const prioritizedIndices = [...horizontalRenderIndices].sort((a, b) => {
@@ -1976,11 +1986,20 @@ export function StageReaderView(): JSX.Element {
             );
             if (!isEffectActive || signal.aborted) return;
 
-            for (const idx of missingIndices) {
-              if (signal.aborted) break;
+            // Render visible page(s) first (concurrently for 2-page spread), then neighbor pages
+            const visibleCount = isLandscapeSpread ? 2 : 1;
+            const visibleMissing = missingIndices.filter(
+              (idx) => idx >= chartPageIndex && idx < chartPageIndex + visibleCount,
+            );
+            const neighborMissing = missingIndices.filter(
+              (idx) => !(idx >= chartPageIndex && idx < chartPageIndex + visibleCount),
+            );
+
+            const renderHorizontalIndex = async (idx: number) => {
+              if (signal.aborted) return;
               const pNum = displayPages[idx];
               const canvas = horizontalCanvasRefs.current[idx];
-              if (!canvas || pNum === undefined) continue;
+              if (!canvas || pNum === undefined) return;
 
               const cKey = PageCache.createKey(currentPdfFile.id, pNum, bucket);
               const cached = sharedPageCache.get(cKey);
@@ -1999,11 +2018,11 @@ export function StageReaderView(): JSX.Element {
                   next[idx] = true;
                   return next;
                 });
-                continue;
+                return;
               }
 
               const dims = await handle.getPageDimensions(pNum);
-              if (signal.aborted) break;
+              if (signal.aborted) return;
 
               const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
               const offscreen = await renderPageToOffscreenAndCache(
@@ -2013,7 +2032,7 @@ export function StageReaderView(): JSX.Element {
                 signal,
                 cKey,
               );
-              if (!offscreen || signal.aborted) break;
+              if (!offscreen || signal.aborted) return;
 
               const bounds = getOrDetectContentBounds(
                 currentPdfFile.id,
@@ -2029,9 +2048,17 @@ export function StageReaderView(): JSX.Element {
                 next[idx] = true;
                 return next;
               });
+            };
+
+            if (visibleMissing.length > 0) {
+              await Promise.all(visibleMissing.map((idx) => renderHorizontalIndex(idx)));
+            }
+            for (const idx of neighborMissing) {
+              if (signal.aborted) break;
+              await renderHorizontalIndex(idx);
             }
 
-            // Pre-render page 1 of next chart if in a setlist
+            // Cross-PDF full-spread prefetch of the next chart in the setlist
             if (currentSetlist && itemIndex < currentSetlist.items.length - 1) {
               for (let idx = itemIndex + 1; idx < currentSetlist.items.length; idx++) {
                 const it = currentSetlist.items[idx];
@@ -2039,26 +2066,62 @@ export function StageReaderView(): JSX.Element {
                   const nextChart = charts.find((c) => c.id === it.chartId);
                   if (nextChart) {
                     const nextPdf = resolvePdfForChart(nextChart, null, it.instrumentOverride);
-                    if (nextPdf && nextPdf.id === currentPdfFile.id) {
+                    if (nextPdf) {
                       const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
                         targetKey: it.targetKey,
                         activeInstrument:
                           nextPdf.writtenFor ?? it.instrumentOverride ?? settings.activeInstrument,
                       });
                       if (nextPagesList.length > 0) {
-                        const p1 = nextPagesList[0];
-                        const p1Key = PageCache.createKey(currentPdfFile.id, p1, bucket);
-                        if (!sharedPageCache.has(p1Key)) {
+                        const nextIsSpread = isLandscape && nextPagesList.length >= 2;
+                        const nextSlotW = nextIsSpread
+                          ? Math.max(100, effW / 2)
+                          : Math.max(100, effW);
+                        const nextTargetW = Math.max(100, nextSlotW - 16);
+                        const nextBucket = makeQuantizedBucket(
+                          nextTargetW,
+                          targetPageH,
+                          effectiveDpr,
+                        );
+                        const pagesToPreRender =
+                          nextIsSpread && nextPagesList.length >= 2
+                            ? [nextPagesList[0], nextPagesList[1]]
+                            : [nextPagesList[0]];
+                        const missingNextPages = pagesToPreRender.filter(
+                          (p) =>
+                            !sharedPageCache.has(PageCache.createKey(nextPdf.id, p, nextBucket)),
+                        );
+                        if (missingNextPages.length > 0 && !signal.aborted) {
                           try {
-                            const dims = await handle.getPageDimensions(p1);
-                            if (signal.aborted) break;
-                            const scale = Math.min(
-                              targetPageW / dims.width,
-                              targetPageH / dims.height,
-                            );
-                            await renderPageToOffscreenAndCache(handle, p1, scale, signal, p1Key);
+                            const nextHandle =
+                              nextPdf.id === currentPdfFile.id
+                                ? handle
+                                : await sharedDocCache.getOrOpenBlob(
+                                    nextPdf.id,
+                                    () => blobStore.getBlob(nextPdf.id),
+                                    () => blobStore.get(nextPdf.id),
+                                  );
+                            for (const p of missingNextPages) {
+                              if (signal.aborted) break;
+                              const pKey = PageCache.createKey(nextPdf.id, p, nextBucket);
+                              if (!sharedPageCache.has(pKey)) {
+                                const dims = await nextHandle.getPageDimensions(p);
+                                if (signal.aborted) break;
+                                const scale = Math.min(
+                                  nextTargetW / dims.width,
+                                  targetPageH / dims.height,
+                                );
+                                await renderPageToOffscreenAndCache(
+                                  nextHandle,
+                                  p,
+                                  scale,
+                                  signal,
+                                  pKey,
+                                );
+                              }
+                            }
                           } catch {
-                            // Ignore
+                            // Non-fatal prefetch error
                           }
                         }
                       }
@@ -2088,7 +2151,7 @@ export function StageReaderView(): JSX.Element {
           typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
           2,
         );
-        const bucket = `${Math.round(targetPageW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
+        const bucket = makeQuantizedBucket(targetPageW, targetPageH, effectiveDpr);
 
         if (isLandscapeSpread && page2Num !== undefined && canvas2Ref.current) {
           const cacheKey1 =
@@ -2308,7 +2371,7 @@ export function StageReaderView(): JSX.Element {
                 const nextChart = charts.find((c) => c.id === it.chartId);
                 if (nextChart) {
                   const nextPdf = resolvePdfForChart(nextChart, null, it.instrumentOverride);
-                  if (nextPdf && nextPdf.id === currentPdfFile.id) {
+                  if (nextPdf) {
                     const nextPagesList = resolveChartPdfPages(nextChart, nextPdf, {
                       targetKey: it.targetKey,
                       activeInstrument:
@@ -2317,27 +2380,49 @@ export function StageReaderView(): JSX.Element {
                     if (nextPagesList.length > 0) {
                       const nextIsSpread = isLandscape && nextPagesList.length >= 2;
                       const nextTargetW = nextIsSpread ? Math.max(100, (availW - 16) / 2) : availW;
-                      const nextBucket = `${Math.round(nextTargetW)}x${Math.round(targetPageH)}@${effectiveDpr}`;
+                      const nextBucket = makeQuantizedBucket(
+                        nextTargetW,
+                        targetPageH,
+                        effectiveDpr,
+                      );
                       const pagesToPreRender =
                         nextIsSpread && nextPagesList.length >= 2
                           ? [nextPagesList[0], nextPagesList[1]]
                           : [nextPagesList[0]];
-
-                      for (const p of pagesToPreRender) {
-                        if (signal.aborted) break;
-                        const pKey = PageCache.createKey(currentPdfFile.id, p, nextBucket);
-                        if (!sharedPageCache.has(pKey)) {
-                          try {
-                            const dims = await handle.getPageDimensions(p);
+                      const missingNextPages = pagesToPreRender.filter(
+                        (p) => !sharedPageCache.has(PageCache.createKey(nextPdf.id, p, nextBucket)),
+                      );
+                      if (missingNextPages.length > 0 && !signal.aborted) {
+                        try {
+                          const nextHandle =
+                            nextPdf.id === currentPdfFile.id
+                              ? handle
+                              : await sharedDocCache.getOrOpenBlob(
+                                  nextPdf.id,
+                                  () => blobStore.getBlob(nextPdf.id),
+                                  () => blobStore.get(nextPdf.id),
+                                );
+                          for (const p of missingNextPages) {
                             if (signal.aborted) break;
-                            const scale = Math.min(
-                              nextTargetW / dims.width,
-                              targetPageH / dims.height,
-                            );
-                            await renderPageToOffscreenAndCache(handle, p, scale, signal, pKey);
-                          } catch {
-                            // Non-fatal pre-render error
+                            const pKey = PageCache.createKey(nextPdf.id, p, nextBucket);
+                            if (!sharedPageCache.has(pKey)) {
+                              const dims = await nextHandle.getPageDimensions(p);
+                              if (signal.aborted) break;
+                              const scale = Math.min(
+                                nextTargetW / dims.width,
+                                targetPageH / dims.height,
+                              );
+                              await renderPageToOffscreenAndCache(
+                                nextHandle,
+                                p,
+                                scale,
+                                signal,
+                                pKey,
+                              );
+                            }
                           }
+                        } catch {
+                          // Non-fatal pre-render error
                         }
                       }
                     }
