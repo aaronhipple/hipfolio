@@ -339,8 +339,8 @@ describe('setlistExportService', () => {
 
     const zipBytes = new Uint8Array(await result.blob.arrayBuffer());
     const unzipped = unzipSync(zipBytes);
-    expect(result.igbsetFilename).toBe('stage-card-test-c_flat.igbset');
-    const igbsetXml = strFromU8(unzipped['stage-card-test-c_flat.igbset']);
+    expect(result.igbsetFilename).toBe('Set_stage-card-test-c.igbset');
+    const igbsetXml = strFromU8(unzipped['Set_stage-card-test-c.igbset']);
     const parsed = parseIgbset(igbsetXml);
 
     expect(parsed).toHaveLength(2);
@@ -444,12 +444,12 @@ describe('setlistExportService', () => {
     expect(result.totalPages).toBe(4); // 1 TOC page + 2 pages + 1 page
 
     const unzipped = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
-    expect(Object.keys(unzipped).sort()).toEqual(['toc-set-eb.pdf', 'toc-set-eb_flat.igbset']);
+    expect(Object.keys(unzipped).sort()).toEqual(['Set_toc-set-eb.igbset', 'toc-set-eb.pdf']);
 
     const embeddedPdf = await PDFDocument.load(unzipped['toc-set-eb.pdf']);
     expect(embeddedPdf.getPageCount()).toBe(4);
 
-    const parsed = parseIgbset(strFromU8(unzipped['toc-set-eb_flat.igbset']));
+    const parsed = parseIgbset(strFromU8(unzipped['Set_toc-set-eb.igbset']));
     expect(parsed).toHaveLength(2);
     expect(parsed[0]).toMatchObject({
       startPage: 2, // shifted by +1 for TOC
@@ -747,13 +747,13 @@ describe('setlistExportService', () => {
     ]);
     expect(zipResult.totalPages).toBe(5); // 1 (TOC) + 2 (PDF) + 1 (iReal) + 1 (placeholder)
     expect(zipResult.exportedItemCount).toBe(3);
-    expect(zipResult.igbsetFilename).toBe('mixed-gig-bb_flat.igbset');
+    expect(zipResult.igbsetFilename).toBe('Set_mixed-gig-bb.igbset');
 
     const unzipped = unzipSync(new Uint8Array(await zipResult.blob.arrayBuffer()));
     const embeddedPdf = await PDFDocument.load(unzipped['mixed-gig-bb.pdf']);
     expect(embeddedPdf.getPageCount()).toBe(5);
 
-    const parsedIgbset = parseIgbset(strFromU8(unzipped['mixed-gig-bb_flat.igbset']));
+    const parsedIgbset = parseIgbset(strFromU8(unzipped['Set_mixed-gig-bb.igbset']));
     expect(parsedIgbset).toHaveLength(3);
     expect(parsedIgbset[0]).toMatchObject({
       startPage: 2,

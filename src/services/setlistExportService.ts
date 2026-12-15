@@ -685,7 +685,7 @@ function renderTocPages(
 
 /**
  * Exports a setlist to either a merged PDF or an iGigBook packet ZIP
- * containing the merged PDF and matching `_flat.igbset` index.
+ * containing the merged PDF and matching `Set_<name>.igbset` index.
  */
 export async function exportSetlistPacket(
   options: SetlistExportOptions,
@@ -716,7 +716,7 @@ export async function exportSetlistPacket(
   const instSlug = instrument.toLowerCase();
   const baseName = format === 'floor-pdf' ? `${slug}-floor` : `${slug}-${instSlug}`;
   const pdfFilename = `${baseName}.pdf`;
-  const igbsetFilename = format === 'igigbook-zip' ? `${baseName}_flat.igbset` : undefined;
+  const igbsetFilename = format === 'igigbook-zip' ? `Set_${baseName}.igbset` : undefined;
   const filename =
     format === 'igigbook-zip'
       ? `${baseName}-igigbook.zip`
