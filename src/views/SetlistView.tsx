@@ -471,9 +471,9 @@ export function SetlistView() {
         if (dialectNorm.length >= 4 && dialectNorm === songDialectNorm) {
           return preferredChart;
         }
-        // Prefix match when song title adds a parenthetical subtitle (e.g. "Don't Fit In" -> "Don't Fit In (No Matter How I Try)")
-        const prefixMatch =
-          norm.length >= 6 && (songNorm.startsWith(`${norm} `) || norm.startsWith(`${songNorm} `));
+        // Prefix match only when the library song adds a parenthetical subtitle
+        // (e.g. pasted "Don't Fit In" -> library "Don't Fit In (No Matter How I Try)")
+        const prefixMatch = norm.length >= 6 && songNorm.startsWith(`${norm} `);
         const sim = prefixMatch ? 0.88 : titleSimilarity(tuneTitle, song.title);
         if (sim >= 0.72 && sim > bestSim) {
           bestSim = sim;
