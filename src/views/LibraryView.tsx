@@ -2619,7 +2619,7 @@ export function LibraryView() {
 
           {hasPdfCharts && hasChordCharts && selectedBook === null && (
             <div
-              className={styles.chartTypeFilter}
+              className={`${styles.chartTypeFilter} ${styles.chartTypeFilterDesktop}`}
               data-testid="chart-type-filter"
               role="group"
               aria-label="Filter by chart type"
@@ -2653,30 +2653,75 @@ export function LibraryView() {
             data-testid="import-open-btn"
             className={styles.importBtn}
             onClick={() => setIsImportOpen(true)}
+            aria-label="Import"
+            title="Import PDFs, Chord Charts, or Bundles"
           >
-            + Import
+            <span aria-hidden="true">+</span>
+            <span className={styles.importBtnLabel}> Import</span>
           </button>
         </div>
 
-        {availableTags.length > 0 && (
-          <div className={styles.tagFilterBar} data-testid="library-tag-filter-bar">
-            <button
-              type="button"
-              className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
-              onClick={() => setSelectedTag(null)}
-            >
-              All
-            </button>
-            {availableTags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
-                onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-              >
-                {tag}
-              </button>
-            ))}
+        {(availableTags.length > 0 ||
+          (hasPdfCharts && hasChordCharts && selectedBook === null)) && (
+          <div
+            className={`${styles.tagFilterBar} ${availableTags.length === 0 ? styles.tagFilterBarMobileOnly : ''}`}
+            data-testid="library-tag-filter-bar"
+          >
+            {hasPdfCharts && hasChordCharts && selectedBook === null && (
+              <>
+                <div
+                  className={`${styles.chartTypeFilter} ${styles.chartTypeFilterMobile}`}
+                  data-testid="chart-type-filter-mobile"
+                  role="group"
+                  aria-label="Filter by chart type"
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'pdf', label: 'PDFs' },
+                      { id: 'chords', label: 'Chords' },
+                    ] as const
+                  ).map(({ id, label }) => {
+                    const isActive = chartTypeFilter === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`${styles.chartTypeBtn} ${isActive ? styles.chartTypeBtnActive : ''}`}
+                        aria-pressed={isActive}
+                        onClick={() => setChartTypeFilter(id)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {availableTags.length > 0 && (
+                  <span className={styles.filterStripDivider} aria-hidden="true" />
+                )}
+              </>
+            )}
+            {availableTags.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
+                  onClick={() => setSelectedTag(null)}
+                >
+                  All
+                </button>
+                {availableTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
+                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
 

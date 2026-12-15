@@ -547,20 +547,31 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-medium);
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--bg-app);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  overflow: hidden;
   min-height: var(--control-height);
   flex-shrink: 0;
 }
 
+.chartTypeFilterMobile,
+.filterStripDivider {
+  display: none;
+}
+
+.tagFilterBarMobileOnly {
+  display: none;
+}
+
 .chartTypeBtn {
-  min-height: var(--control-height);
+  min-height: calc(var(--control-height) - 6px);
   padding: 0 var(--space-3);
   background: transparent;
-  border: none;
-  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - 2px);
+  color: var(--text-muted);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
@@ -571,25 +582,22 @@
   transition:
     background-color var(--transition-fast),
     color var(--transition-fast),
-    transform var(--transition-fast);
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 
-  &:hover {
-    color: var(--text-primary);
-  }
-
-  &:active {
-    transform: scale(0.98);
+  @media (hover: hover) {
+    &:hover:not(.chartTypeBtnActive) {
+      color: var(--text-primary);
+    }
   }
 
   &.chartTypeBtnActive {
-    background-color: var(--accent-primary);
-    color: var(--text-on-accent);
+    background-color: var(--bg-surface-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
     font-weight: var(--font-weight-semibold);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   }
-}
-
-.chartTypeBtn + .chartTypeBtn {
-  border-left: 1px solid var(--border-medium);
 }
 
 .importBtn {
@@ -2651,6 +2659,61 @@
 }
 
 @media (max-width: 640px) {
+  .topBar {
+    flex-wrap: nowrap;
+    padding: var(--space-2) var(--space-3);
+    padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
+    gap: var(--space-2);
+  }
+
+  .chartTypeFilterDesktop {
+    display: none;
+  }
+
+  .importBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    font-size: var(--font-size-xl);
+    line-height: 1;
+  }
+
+  .importBtnLabel {
+    display: none;
+  }
+
+  .tagFilterBarMobileOnly {
+    display: flex;
+  }
+
+  .tagFilterBar {
+    padding: 6px var(--space-3);
+    gap: 6px;
+  }
+
+  .chartTypeFilterMobile {
+    display: inline-flex;
+    min-height: 32px;
+  }
+
+  .chartTypeFilterMobile .chartTypeBtn {
+    min-height: 26px;
+    padding: 0 9px;
+    font-size: var(--font-size-xs);
+  }
+
+  .filterStripDivider {
+    display: inline-block;
+    width: 1px;
+    height: 18px;
+    background-color: var(--border-medium);
+    flex-shrink: 0;
+    margin: 0 2px;
+  }
+
   .tableHeader {
     height: 44px;
     min-height: 44px;
