@@ -1995,7 +1995,7 @@ export function SetlistView() {
                           </div>
                         )}
 
-                        {/* Chart Item — Single Line */}
+                        {/* Chart Item — Single Line (wraps to 2 lines on <= 640px mobile) */}
                         {isChart && (
                           <div className={styles.singleLineContent}>
                             <span className={styles.rowTitle}>{chartTitle}</span>
@@ -2010,11 +2010,7 @@ export function SetlistView() {
                             {inlineSummary && (
                               <span className={styles.rowMetaSummary}>{inlineSummary}</span>
                             )}
-                          </div>
-                        )}
-                        {isChart && chartObj && (
-                          <>
-                            {missingPdfItemIds.has(item.id) && (
+                            {chartObj && missingPdfItemIds.has(item.id) && (
                               <span
                                 className={styles.missingPdfPill}
                                 data-testid="row-missing-pdf-pill"
@@ -2023,16 +2019,18 @@ export function SetlistView() {
                                 PDF missing
                               </span>
                             )}
-                            <button
-                              type="button"
-                              className={styles.rowSourceBtn}
-                              data-testid="row-source-btn"
-                              title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
-                              onClick={() => handleStartLinking(idx, chartTitle)}
-                            >
-                              {getChartSourceTitle(chartObj)}
-                            </button>
-                          </>
+                          </div>
+                        )}
+                        {isChart && chartObj && (
+                          <button
+                            type="button"
+                            className={styles.rowSourceBtn}
+                            data-testid="row-source-btn"
+                            title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
+                            onClick={() => handleStartLinking(idx, chartTitle)}
+                          >
+                            {getChartSourceTitle(chartObj)}
+                          </button>
                         )}
 
                         {/* Placeholder Item — Single Line */}

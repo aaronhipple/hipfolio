@@ -358,28 +358,35 @@
 
 .mobileTabBar {
   display: flex;
-  background-color: var(--bg-surface);
+  gap: 6px;
+  padding: 6px var(--space-3);
+  background-color: var(--bg-app);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .mobileTabBtn {
   flex: 1;
-  min-height: var(--touch-min);
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background-color: transparent;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-  border-bottom: 3px solid transparent;
+  color: var(--text-muted);
   transition:
     color var(--transition-fast),
+    background-color var(--transition-fast),
     border-color var(--transition-fast),
     transform var(--transition-fast);
 
-  &:hover {
-    color: var(--text-primary);
+  @media (hover: hover) {
+    &:hover {
+      color: var(--text-primary);
+    }
   }
 
   &:active {
@@ -388,9 +395,12 @@
 }
 
 .mobileTabActive {
-  color: var(--accent-primary);
-  border-bottom-color: var(--accent-primary);
-  background-color: var(--accent-subtle);
+  color: var(--text-primary);
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--accent-primary);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    inset 0 -2px 0 var(--accent-primary);
 }
 
 @media (min-width: 900px) {
@@ -415,6 +425,12 @@
 }
 
 @media (max-width: 899px) {
+  .libraryPane {
+    flex: 1;
+    width: 100%;
+    max-width: none;
+    border-right: none;
+  }
   .libraryPaneMobileHidden {
     display: none !important;
   }
@@ -1417,21 +1433,69 @@
   }
 }
 
-@media (max-width: 540px) {
+@media (max-width: 640px) {
+  .itemsList {
+    padding: var(--space-2);
+    gap: 6px;
+  }
+
+  .itemRow {
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-1);
+    gap: 6px;
+  }
+
+  .dragHandle {
+    min-width: 28px;
+    width: 28px;
+    min-height: 44px;
+  }
+
+  .itemNumber {
+    min-width: 1.1rem;
+  }
+
+  .singleLineContent {
+    flex-wrap: wrap;
+    row-gap: 3px;
+    column-gap: 6px;
+    align-items: center;
+  }
+
+  .singleLineContent .rowTitle {
+    order: -1;
+    flex: 1 1 100%;
+    font-size: var(--font-size-base);
+    line-height: 1.25;
+  }
+
+  .chartlessBadgeBtn {
+    min-height: 24px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  .missingPdfPill {
+    font-size: 11px;
+    padding: 1px 6px;
+  }
+
   .moveBtn {
     display: none !important;
   }
 
-  .inlineActionBtn:not(.readerBtn) {
-    display: none !important;
-  }
-
+  /* Move "Play from here" into the [⋮] menu on phones to reclaim +60px for song titles */
+  .inlineActionBtn,
   .readerBtn {
-    display: inline-flex !important;
+    display: none !important;
   }
 
   .itemMenuContainer {
     display: inline-flex;
+  }
+
+  .itemMenuBtn {
+    min-width: 40px;
+    min-height: 44px;
   }
 }
 
