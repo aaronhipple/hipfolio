@@ -28,6 +28,7 @@ import {
 } from '../services/importService';
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
+import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
 
@@ -578,9 +579,13 @@ export function ImportModal({
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
-      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-        processFileList(Array.from<File>(e.dataTransfer.files));
-      }
+      // Extract entries synchronously before the drop event completes
+      const filesPromise = extractFilesFromDataTransfer(e.dataTransfer);
+      void filesPromise.then((droppedFiles) => {
+        if (droppedFiles.length > 0) {
+          void processFileList(droppedFiles);
+        }
+      });
     },
     [processFileList],
   );
@@ -849,10 +854,16 @@ export function ImportModal({
                 onChange={handleFileInputChange}
               />
               <input
-                ref={folderInputRef}
+                ref={(el) => {
+                  folderInputRef.current = el;
+                  if (el) {
+                    el.webkitdirectory = true;
+                    el.setAttribute('webkitdirectory', '');
+                    el.setAttribute('directory', '');
+                  }
+                }}
                 type="file"
                 multiple
-                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
                 data-testid="import-folder-input"
                 className={styles.fileInput}
                 onChange={handleFileInputChange}
