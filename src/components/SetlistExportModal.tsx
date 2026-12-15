@@ -15,7 +15,6 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
-import { canShareFile, shareFile } from '../utils/fileShare';
 import { IconCheck, IconDownload, IconX } from './Icons';
 import styles from './SetlistExportModal.module.css';
 
@@ -52,7 +51,6 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SetlistExportResult | null>(null);
   const [bundleExportFilename, setBundleExportFilename] = useState<string | null>(null);
-  const [exportedFile, setExportedFile] = useState<{ blob: Blob; filename: string } | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [showSourceList, setShowSourceList] = useState(false);
 
@@ -214,7 +212,6 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
     setError(null);
     setResult(null);
     setBundleExportFilename(null);
-    setExportedFile(null);
     setIsExporting(true);
     setProgress({ current: 0, total: Math.max(1, setlist.items.length), label: 'Preparing...' });
 
@@ -227,7 +224,6 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
         triggerBlobDownload(dlBlob, res.filename);
-        setExportedFile({ blob: dlBlob, filename: res.filename });
         setBundleExportFilename(res.filename);
         return;
       }
@@ -242,7 +238,6 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
         triggerBlobDownload(dlBlob, res.filename);
-        setExportedFile({ blob: dlBlob, filename: res.filename });
         setBundleExportFilename(res.filename);
         return;
       }
@@ -259,7 +254,6 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
       });
 
       triggerBlobDownload(exportResult.blob, exportResult.filename);
-      setExportedFile({ blob: exportResult.blob, filename: exportResult.filename });
       setResult(exportResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to export setlist.');
@@ -680,28 +674,14 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
 
         <div className={styles.footer}>
           {result || bundleExportFilename ? (
-            <>
-              {exportedFile && canShareFile(exportedFile.blob, exportedFile.filename) && (
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  data-testid="export-share-btn"
-                  onClick={() =>
-                    void shareFile(exportedFile.blob, exportedFile.filename, setlist.name)
-                  }
-                >
-                  Share…
-                </button>
-              )}
-              <button
-                type="button"
-                className={styles.primaryBtn}
-                data-testid="export-done-btn"
-                onClick={onClose}
-              >
-                Done
-              </button>
-            </>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              data-testid="export-done-btn"
+              onClick={onClose}
+            >
+              Done
+            </button>
           ) : (
             <>
               <button
