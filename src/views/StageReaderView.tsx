@@ -514,7 +514,9 @@ export function StageReaderView(): JSX.Element {
   const lastPaintedChartKeyRef = useRef<string | null>(null);
   const isZoomUpgradedRef = useRef<boolean>(false);
   const toastTimerRef = useRef<number | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number; scrollLeft?: number } | null>(
+    null,
+  );
   const didSwipeRef = useRef<boolean>(false);
 
   // Stage Zoom & Pan State (1.0 to 3.0)
@@ -1674,7 +1676,13 @@ export function StageReaderView(): JSX.Element {
       }
       if (e.touches.length === 1) {
         const touch = e.touches[0];
-        touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+        const scrollEl = horizontalContainerRef.current;
+        touchStartRef.current = {
+          x: touch.clientX,
+          y: touch.clientY,
+          time: Date.now(),
+          scrollLeft: scrollEl ? scrollEl.scrollLeft : 0,
+        };
       } else {
         touchStartRef.current = null;
       }
@@ -1811,11 +1819,28 @@ export function StageReaderView(): JSX.Element {
   const handleTouchEnd = (e: TouchEvent) => {
     if (isHorizontalModeRef.current) {
       if (touchStartRef.current && e.changedTouches[0]) {
+        const start = touchStartRef.current;
         const touch = e.changedTouches[0];
-        const dx = touch.clientX - touchStartRef.current.x;
-        const dy = touch.clientY - touchStartRef.current.y;
+        const dx = touch.clientX - start.x;
+        const dy = touch.clientY - start.y;
+        const dt = Date.now() - start.time;
         if (Math.hypot(dx, dy) > 10) {
           didPanRef.current = true;
+        }
+        // On a 1-page PDF or when already at the left/right boundary of a multi-page PDF,
+        // let a clear horizontal swipe step to the previous/next tune in the setlist!
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) && dt < 800) {
+          const scrollEl = horizontalContainerRef.current;
+          const maxScroll = scrollEl ? Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth) : 0;
+          const startScrollLeft = start.scrollLeft ?? 0;
+          const isSingleView = maxScroll <= 4;
+          if (dx < 0 && (isSingleView || startScrollLeft >= maxScroll - 4)) {
+            didSwipeRef.current = true;
+            goToNextRef.current();
+          } else if (dx > 0 && (isSingleView || startScrollLeft <= 4)) {
+            didSwipeRef.current = true;
+            goToPrevRef.current();
+          }
         }
       }
       touchStartRef.current = null;
