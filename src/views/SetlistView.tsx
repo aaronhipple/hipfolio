@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  IconArrowLeftRight,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
@@ -567,9 +568,48 @@ export function SetlistView() {
         setMobileTab('setlist');
         return;
       }
+      if (existing && existing.kind === 'chart') {
+        const newItems = [...setlist.items];
+        const swapped: SetlistChartItem = {
+          ...existing,
+          chartId,
+        };
+        newItems[linkingItemIndex] = swapped;
+        await saveSetlist({
+          ...setlist,
+          items: newItems,
+          updatedAt: Date.now(),
+        });
+        setLinkingItemIndex(null);
+        setSearchQuery('');
+        setMobileTab('setlist');
+        return;
+      }
       setLinkingItemIndex(null);
     }
     await handleAddChartToSetlist(chartId);
+  };
+
+  const handleUnlinkChartToPlaceholder = async (idx: number, fallbackTitle: string) => {
+    const existing = setlist.items[idx];
+    if (existing?.kind !== 'chart') return;
+    const newItems = [...setlist.items];
+    const downgraded: SetlistPlaceholderItem = {
+      id: existing.id,
+      kind: 'placeholder',
+      title: fallbackTitle,
+      ...(existing.targetKey ? { key: existing.targetKey } : {}),
+      ...(existing.tempo ? { tempo: existing.tempo } : {}),
+      ...(existing.note ? { note: existing.note } : {}),
+    };
+    newItems[idx] = downgraded;
+    await saveSetlist({
+      ...setlist,
+      items: newItems,
+      updatedAt: Date.now(),
+    });
+    setEditingItemIndex(null);
+    setLinkingItemIndex(null);
   };
 
   const handleStartLinking = (idx: number, _title: string) => {
@@ -965,10 +1005,17 @@ export function SetlistView() {
 
   const placeholderCount = setlist.items.filter((it) => it.kind === 'placeholder').length;
 
-  const linkingItem =
-    linkingItemIndex !== null && setlist.items[linkingItemIndex]?.kind === 'placeholder'
-      ? (setlist.items[linkingItemIndex] as SetlistPlaceholderItem)
-      : null;
+  const linkingItem = useMemo<{ kind: 'placeholder' | 'chart'; title: string } | null>(() => {
+    if (linkingItemIndex === null) return null;
+    const raw = setlist.items[linkingItemIndex];
+    if (!raw || raw.kind === 'section') return null;
+    if (raw.kind === 'placeholder') {
+      return { kind: 'placeholder', title: raw.title };
+    }
+    const c = chartsMap.get(raw.chartId);
+    const title = songsMap.get(c?.songId ?? '')?.title ?? c?.label ?? 'Chart';
+    return { kind: 'chart', title };
+  }, [linkingItemIndex, setlist.items, chartsMap, songsMap]);
 
   const linkingTuneNumber = useMemo(() => {
     if (linkingItemIndex === null || !linkingItem) return null;
@@ -1465,7 +1512,8 @@ export function SetlistView() {
           {linkingItem && linkingTuneNumber !== null && (
             <div className={styles.linkingBanner} data-testid="linking-banner">
               <span className={styles.linkingBannerText}>
-                Linking #{linkingTuneNumber} · {linkingItem.title} — pick a chart
+                {linkingItem.kind === 'chart' ? 'Swapping' : 'Linking'} #{linkingTuneNumber} ·{' '}
+                {linkingItem.title} — pick a chart
               </span>
               <button
                 type="button"
@@ -1579,7 +1627,7 @@ export function SetlistView() {
                   const isChart = item.kind === 'chart';
                   const itemNumber = isSection ? null : ++tuneCounter;
                   const isEditing = editingItemIndex === idx && !isSection;
-                  const isLinkingThisRow = linkingItemIndex === idx && isPlaceholder;
+                  const isLinkingThisRow = linkingItemIndex === idx && !isSection;
 
                   const chartObj = isChart ? chartsMap.get(item.chartId) : undefined;
                   const chartTitle = isChart
@@ -1797,6 +1845,24 @@ export function SetlistView() {
                                     <span>Edit details</span>
                                   </button>
                                 )}
+                                {isChart && (
+                                  <button
+                                    type="button"
+                                    className={styles.itemMenuItem}
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuIndex(null);
+                                      handleStartLinking(idx, chartTitle);
+                                    }}
+                                    aria-label="Swap chart"
+                                    title="Swap linked chart"
+                                  >
+                                    <span className={styles.itemMenuIcon} aria-hidden="true">
+                                      <IconArrowLeftRight size={14} />
+                                    </span>
+                                    <span>Swap chart</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className={styles.itemMenuItem}
@@ -1936,6 +2002,28 @@ export function SetlistView() {
                             </label>
                           </div>
                           <div className={styles.detailsDrawerActions}>
+                            {isChart && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={styles.detailsSecondaryBtn}
+                                  data-testid="swap-chart-btn"
+                                  onClick={() => handleStartLinking(idx, chartTitle)}
+                                >
+                                  Swap Chart
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.detailsSecondaryBtn}
+                                  data-testid="unlink-chart-btn"
+                                  onClick={() =>
+                                    void handleUnlinkChartToPlaceholder(idx, chartTitle)
+                                  }
+                                >
+                                  Make Chartless
+                                </button>
+                              </>
+                            )}
                             <button
                               type="submit"
                               className={styles.detailsDoneBtn}
