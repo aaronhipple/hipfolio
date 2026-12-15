@@ -162,6 +162,77 @@ async function streamZipBundle(
   return { blob, chunks: zipChunks };
 }
 
+const IDB_BULK_PUT_CHUNK_SIZE = 500;
+
+function isLostIdbConnectionError(err: unknown): boolean {
+  if (!err) return false;
+  const name = err instanceof Error ? err.name : '';
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    /connection to indexed database server lost/i.test(message) ||
+    /indexed database/i.test(message) ||
+    /database.*closed/i.test(message) ||
+    name === 'DatabaseClosedError' ||
+    name === 'UnknownError' ||
+    name === 'InvalidStateError'
+  );
+}
+
+async function runWithIdbReconnect<T>(
+  targetDb: HipFolioDb,
+  operation: () => Promise<T>,
+  onProgress?: (message: string) => void,
+  maxRetries = 2,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await operation();
+    } catch (err) {
+      if (attempt >= maxRetries || !isLostIdbConnectionError(err)) {
+        throw err;
+      }
+      attempt++;
+      onProgress?.('Reconnecting to local database...');
+      try {
+        targetDb.close();
+      } catch {
+        // ignore close errors on an already-terminated IDB handle
+      }
+      await new Promise((r) => setTimeout(r, 150 * attempt));
+      await targetDb.open();
+    }
+  }
+}
+
+async function chunkedBulkPut<T>(
+  table: { bulkPut(items: T[]): Promise<unknown> },
+  items: T[],
+  chunkSize = IDB_BULK_PUT_CHUNK_SIZE,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += chunkSize) {
+    await table.bulkPut(items.slice(i, i + chunkSize));
+  }
+}
+
+async function acquireImportWakeLock(): Promise<(() => Promise<void>) | null> {
+  try {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock) {
+      return null;
+    }
+    const sentinel = await navigator.wakeLock.request('screen');
+    return async () => {
+      try {
+        await sentinel.release();
+      } catch {
+        // ignore release errors
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function streamUnzipBundle(
   source: Blob | Uint8Array,
   targetBlobStore: BlobStore,
@@ -176,6 +247,15 @@ async function streamUnzipBundle(
   let streamError: Error | null = null;
   let writeChain: Promise<void> = Promise.resolve();
 
+  // Pre-index existing local blobs so already-installed PDFs skip file.start() completely
+  // (zero RAM buffering, zero CPU, and near-instant recovery on retried large imports).
+  let existingHashes: Set<string>;
+  try {
+    existingHashes = new Set((await targetBlobStore.listHashes()).map((h) => h.toLowerCase()));
+  } catch {
+    existingHashes = new Set();
+  }
+
   const unzipper = new Unzip();
   unzipper.register(UnzipInflate);
   unzipper.register(UnzipPassThrough);
@@ -186,6 +266,21 @@ async function streamUnzipBundle(
 
     if (!isManifest && !blobMatch) {
       return;
+    }
+
+    if (blobMatch) {
+      const hash = blobMatch[1].toLowerCase();
+      if (existingHashes.has(hash)) {
+        // Skip buffering this blob into RAM altogether!
+        processedBlobs++;
+        skippedBlobs++;
+        const progressMsg =
+          totalBlobs >= processedBlobs
+            ? `Skipping existing file ${processedBlobs} of ${totalBlobs}...`
+            : `Skipping existing file ${processedBlobs}...`;
+        onProgress?.(progressMsg);
+        return;
+      }
     }
 
     let fileChunks: Uint8Array[] = [];
@@ -227,9 +322,9 @@ async function streamUnzipBundle(
                 : `Importing file ${processedBlobs}...`;
             onProgress?.(progressMsg);
 
-            const has = await targetBlobStore.has(hash);
-            if (has) {
+            if (existingHashes.has(hash) || (await targetBlobStore.has(hash))) {
               completedChunks.length = 0;
+              existingHashes.add(hash);
               skippedBlobs++;
               return;
             }
@@ -243,7 +338,9 @@ async function streamUnzipBundle(
                 `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
               );
             }
-            await targetBlobStore.put(hash, bytes);
+            // Transfer buffer ownership directly to the OPFS worker (zero extra copy on iPadOS)
+            await targetBlobStore.put(hash, bytes, { transfer: true });
+            existingHashes.add(hash);
             importedBlobs++;
             bytes = null;
           });
@@ -1261,6 +1358,18 @@ export async function importBundle(
   input: string | Uint8Array | Blob,
   params: ImportBundleParams = {},
 ): Promise<ImportBundleResult> {
+  const releaseWakeLock = await acquireImportWakeLock();
+  try {
+    return await importBundleInner(input, params);
+  } finally {
+    await releaseWakeLock?.();
+  }
+}
+
+async function importBundleInner(
+  input: string | Uint8Array | Blob,
+  params: ImportBundleParams = {},
+): Promise<ImportBundleResult> {
   const targetDb = params.db ?? defaultDb;
   const targetBlobStore = params.blobStore ?? defaultBlobStore;
   const { onProgress } = params;
@@ -1317,21 +1426,13 @@ export async function importBundle(
       : `Merging ${totalRecords.toLocaleString()} records...`,
   );
 
-  // Idempotently merge entities inside a single Dexie transaction using batch reads + bulkPut
-  await targetDb.transaction(
-    'rw',
-    [
-      targetDb.projects,
-      targetDb.books,
-      targetDb.pdfFiles,
-      targetDb.songs,
-      targetDb.charts,
-      targetDb.setlists,
-      targetDb.audioTracks,
-      targetDb.annotations,
-      targetDb.settings,
-    ],
+  // Read existing metadata and compute/Zod-validate merge batches OUTSIDE the write transaction
+  // so WebKit's IDBServer isn't held open across 15,000+ synchronous Zod parses, and automatically
+  // recover (close + reopen + retry) if iPadOS Safari restarted IDBServer during a large OPFS unzip.
+  await runWithIdbReconnect(
+    targetDb,
     async () => {
+      mergedEntities = 0;
       const [
         existingProjects,
         existingBooks,
@@ -1341,6 +1442,7 @@ export async function importBundle(
         existingSetlists,
         existingAudioTracks,
         existingAnnotations,
+        existingSettings,
       ] = await Promise.all([
         bundle.projects.length > 0 ? targetDb.projects.toArray() : Promise.resolve([]),
         bundle.books.length > 0 ? targetDb.books.toArray() : Promise.resolve([]),
@@ -1350,6 +1452,7 @@ export async function importBundle(
         bundle.setlists.length > 0 ? targetDb.setlists.toArray() : Promise.resolve([]),
         bundle.audioTracks.length > 0 ? targetDb.audioTracks.toArray() : Promise.resolve([]),
         bundle.annotations.length > 0 ? targetDb.annotations.toArray() : Promise.resolve([]),
+        bundle.settings ? targetDb.settings.get('app') : Promise.resolve(undefined),
       ]);
 
       const projectMap = new Map(existingProjects.map((p) => [p.id, p]));
@@ -1362,9 +1465,6 @@ export async function importBundle(
           projectsToPut.push(validated);
           mergedEntities++;
         }
-      }
-      if (projectsToPut.length > 0) {
-        await targetDb.projects.bulkPut(projectsToPut);
       }
 
       const bookMap = new Map(existingBooks.map((b) => [b.id, b]));
@@ -1397,9 +1497,6 @@ export async function importBundle(
             booksToPut.push(validated);
           }
         }
-      }
-      if (booksToPut.length > 0) {
-        await targetDb.books.bulkPut(booksToPut);
       }
 
       const pdfMap = new Map(existingPdfFiles.map((p) => [p.id, p]));
@@ -1442,9 +1539,6 @@ export async function importBundle(
           pdfFilesToPut.push(updated);
           mergedEntities++;
         }
-      }
-      if (pdfFilesToPut.length > 0) {
-        await targetDb.pdfFiles.bulkPut(pdfFilesToPut);
       }
 
       // Cross-device Song dedup: match by id first, then fall back to normalizedTitle
@@ -1533,9 +1627,6 @@ export async function importBundle(
             }
           }
         }
-      }
-      if (songsToPutMap.size > 0) {
-        await targetDb.songs.bulkPut(Array.from(songsToPutMap.values()));
       }
 
       // Cross-device Book/iReal & Standalone PDF Chart dedup + projectIds union
@@ -1702,9 +1793,6 @@ export async function importBundle(
           }
         }
       }
-      if (chartsToPutMap.size > 0) {
-        await targetDb.charts.bulkPut(Array.from(chartsToPutMap.values()));
-      }
 
       const setlistMap = new Map(existingSetlists.map((s) => [s.id, s]));
       const setlistsToPut: Setlist[] = [];
@@ -1733,9 +1821,6 @@ export async function importBundle(
           mergedEntities++;
         }
       }
-      if (setlistsToPut.length > 0) {
-        await targetDb.setlists.bulkPut(setlistsToPut);
-      }
 
       const audioTrackMap = new Map(existingAudioTracks.map((t) => [t.id, t]));
       const audioTracksToPut: AudioTrack[] = [];
@@ -1758,9 +1843,6 @@ export async function importBundle(
           mergedEntities++;
         }
       }
-      if (audioTracksToPut.length > 0) {
-        await targetDb.audioTracks.bulkPut(audioTracksToPut);
-      }
 
       const annotationMap = new Map(existingAnnotations.map((a) => [a.id, a]));
       const annotationsToPut: PageAnnotation[] = [];
@@ -1777,31 +1859,73 @@ export async function importBundle(
           mergedEntities++;
         }
       }
-      if (annotationsToPut.length > 0) {
-        await targetDb.annotations.bulkPut(annotationsToPut);
-      }
 
-      if (bundle.settings) {
-        const existingSettings = await targetDb.settings.get('app');
-        if (!existingSettings || params?.overwriteSettings) {
-          await targetDb.settings.put(
-            AppSettingsSchema.parse({
+      const settingsToPut =
+        bundle.settings && (!existingSettings || params?.overwriteSettings)
+          ? AppSettingsSchema.parse({
               ...bundle.settings,
               id: 'app',
-            }),
-          );
-          mergedEntities++;
-        }
+            })
+          : null;
+      if (settingsToPut) {
+        mergedEntities++;
       }
+
+      // Commit in 500-record chunks inside a short, clean Dexie transaction
+      await targetDb.transaction(
+        'rw',
+        [
+          targetDb.projects,
+          targetDb.books,
+          targetDb.pdfFiles,
+          targetDb.songs,
+          targetDb.charts,
+          targetDb.setlists,
+          targetDb.audioTracks,
+          targetDb.annotations,
+          targetDb.settings,
+        ],
+        async () => {
+          if (projectsToPut.length > 0) await chunkedBulkPut(targetDb.projects, projectsToPut);
+          if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut);
+          if (pdfFilesToPut.length > 0) await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut);
+          if (songsToPutMap.size > 0) {
+            await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()));
+          }
+          if (chartsToPutMap.size > 0) {
+            await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()));
+          }
+          if (setlistsToPut.length > 0) await chunkedBulkPut(targetDb.setlists, setlistsToPut);
+          if (audioTracksToPut.length > 0) {
+            await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut);
+          }
+          if (annotationsToPut.length > 0) {
+            await chunkedBulkPut(targetDb.annotations, annotationsToPut);
+          }
+          if (settingsToPut) {
+            await targetDb.settings.put(settingsToPut);
+          }
+        },
+      );
     },
+    onProgress,
   );
 
   // Check whether any imported PdfFile references are missing binary blobs locally
   let missingPdfCount = 0;
-  for (const pdf of bundle.pdfFiles) {
-    const present = await targetBlobStore.has(pdf.id);
-    if (!present) {
-      missingPdfCount++;
+  try {
+    const presentHashes = new Set((await targetBlobStore.listHashes()).map((h) => h.toLowerCase()));
+    for (const pdf of bundle.pdfFiles) {
+      if (!presentHashes.has(pdf.id.toLowerCase())) {
+        missingPdfCount++;
+      }
+    }
+  } catch {
+    for (const pdf of bundle.pdfFiles) {
+      const present = await targetBlobStore.has(pdf.id);
+      if (!present) {
+        missingPdfCount++;
+      }
     }
   }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_APP_SETTINGS } from '../model/schemas';
-import { IdbBlobStore } from '../storage/blobStore';
+import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import { exportBundle, importBundle, migrateBundle } from './bundleService';
@@ -903,5 +903,107 @@ describe('bundleService', () => {
     const booksBundle = JSON.parse(booksExport.data as string);
     expect(booksBundle.books[0].projectIds).toEqual([]);
     expect(booksBundle.charts[0].projectIds).toEqual([]);
+  });
+
+  it('recovers automatically when WebKit throws "Connection to Indexed Database server lost" during merge', async () => {
+    const now = Date.now();
+    await testDb.songs.put({
+      id: 'song-idb-recover',
+      title: 'Blue in Green',
+      normalizedTitle: 'blue in green',
+      composer: 'Miles Davis',
+      aliases: [],
+      tags: [],
+      updatedAt: now,
+    });
+
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: false,
+      db: testDb,
+      blobStore,
+    });
+
+    const targetDb = createDb(`test-idb-recover-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      // Simulate iPadOS Safari killing WebKit's IDBServer on the first write transaction
+      const origTransaction = targetDb.transaction.bind(targetDb);
+      let failedOnce = false;
+      targetDb.transaction = ((...args: Parameters<typeof origTransaction>) => {
+        if (!failedOnce) {
+          failedOnce = true;
+          return Promise.reject(new Error('Connection to Indexed Database server lost'));
+        }
+        return origTransaction(...args);
+      }) as typeof targetDb.transaction;
+
+      const progressMessages: string[] = [];
+      const result = await importBundle(exported.data, {
+        db: targetDb,
+        blobStore,
+        onProgress: (m) => progressMessages.push(m),
+      });
+
+      expect(failedOnce).toBe(true);
+      expect(progressMessages).toContain('Reconnecting to local database...');
+      expect(result.mergedEntities).toBeGreaterThanOrEqual(1);
+      const importedSong = await targetDb.songs.get('song-idb-recover');
+      expect(importedSong?.title).toBe('Blue in Green');
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('skips already-installed blobs before buffering via listHashes() on re-import', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    await blobStore.put(pdfHash, pdfBytes);
+
+    await testDb.pdfFiles.put({
+      id: pdfHash,
+      filename: 'already-here.pdf',
+      aliases: [],
+      pageCount: 1,
+      byteSize: pdfBytes.byteLength,
+      kind: 'standalone',
+      writtenFor: 'C',
+      pageAnchors: [],
+      projectIds: [],
+      createdAt: now,
+    });
+
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+
+    let putCalls = 0;
+    const trackingBlobStore: BlobStore = {
+      ...blobStore,
+      put: async (hash, bytes, options) => {
+        putCalls++;
+        return blobStore.put(hash, bytes, options);
+      },
+      putBlob: (hash, blob) => blobStore.putBlob(hash, blob),
+      get: (hash) => blobStore.get(hash),
+      getBlob: (hash) => blobStore.getBlob(hash),
+      has: (hash) => blobStore.has(hash),
+      delete: (hash) => blobStore.delete(hash),
+      listHashes: () => blobStore.listHashes(),
+      clear: () => blobStore.clear(),
+    };
+
+    const result = await importBundle(exported.data, {
+      db: testDb,
+      blobStore: trackingBlobStore,
+    });
+
+    expect(putCalls).toBe(0);
+    expect(result.importedBlobs).toBe(0);
+    expect(result.skippedBlobs).toBe(1);
   });
 });

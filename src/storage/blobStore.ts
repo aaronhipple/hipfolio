@@ -2,7 +2,7 @@ import { db as defaultDb, type HipFolioDb } from './db';
 import type { OpfsWorkerResponse, OpfsWorkerWriteRequest } from './opfsWorker';
 
 export interface BlobStore {
-  put(hash: string, bytes: Uint8Array): Promise<void>;
+  put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void>;
   putBlob(hash: string, blob: Blob): Promise<void>;
   get(hash: string): Promise<Uint8Array | null>;
   getBlob(hash: string): Promise<Blob | null>;
@@ -115,11 +115,23 @@ export class OpfsBlobStore implements BlobStore {
     });
   }
 
-  async put(hash: string, bytes: Uint8Array): Promise<void> {
-    if (this.useWorkerWriter) {
+  async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
+    const toTransferableBuffer = (): ArrayBuffer => {
+      if (
+        options?.transfer &&
+        bytes.buffer instanceof ArrayBuffer &&
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength
+      ) {
+        return bytes.buffer;
+      }
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      await this.writeViaWorker(hash, copy.buffer);
+      return copy.buffer;
+    };
+
+    if (this.useWorkerWriter) {
+      await this.writeViaWorker(hash, toTransferableBuffer());
       return;
     }
     const dir = await this.getBlobsDir();
@@ -127,9 +139,7 @@ export class OpfsBlobStore implements BlobStore {
     if (typeof fileHandle.createWritable !== 'function') {
       this.useWorkerWriter = true;
       try {
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        await this.writeViaWorker(hash, copy.buffer);
+        await this.writeViaWorker(hash, toTransferableBuffer());
         return;
       } catch (err) {
         await dir.removeEntry(hash).catch(() => {});
@@ -269,7 +279,7 @@ export class IdbBlobStore implements BlobStore {
     this.db = dbInstance ?? defaultDb;
   }
 
-  async put(hash: string, bytes: Uint8Array): Promise<void> {
+  async put(hash: string, bytes: Uint8Array, _options?: { transfer?: boolean }): Promise<void> {
     await this.db.blobs.put({ hash, bytes });
   }
 
@@ -338,11 +348,11 @@ export class AutoBlobStore implements BlobStore {
     return this.opfsStore;
   }
 
-  async put(hash: string, bytes: Uint8Array): Promise<void> {
+  async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
     if (await this.isOpfs()) {
-      return this.getOpfs().put(hash, bytes);
+      return this.getOpfs().put(hash, bytes, options);
     }
-    return this.idbStore.put(hash, bytes);
+    return this.idbStore.put(hash, bytes, options);
   }
 
   async putBlob(hash: string, blob: Blob): Promise<void> {
