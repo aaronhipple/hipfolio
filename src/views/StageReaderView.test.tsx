@@ -839,6 +839,7 @@ describe('StageReaderView - Search UX & iPadOS First-Rotate Blurry-Page-2 Fix', 
       expect(container.textContent).toContain('Full Library');
       expect(container.textContent).toContain('No matches in current setlist');
       expect(container.textContent).toContain('Library');
+      expect(container.querySelector('button[class*="drawerItemLibrary"]')).not.toBeNull();
     });
 
     const libMatch = container.querySelector(

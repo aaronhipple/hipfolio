@@ -27,6 +27,8 @@ import {
   buildPreferredRankMap,
   sortChartsByPreference,
 } from '../engine/chartPriority';
+import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { ChartSchema, SongSchema } from '../model/schemas';
 import type {
   Book,
@@ -55,6 +57,7 @@ import {
   pendingLibraryModalSignal,
   pendingShareImportSignal,
   projectsSignal,
+  searchIndexSignal,
   selectedBookId,
   selectedProjectId,
   setlistsSignal,
@@ -257,6 +260,7 @@ function formatPageOffset(offset: number): string {
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
   const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
   const [chartTypeFilter, setChartTypeFilter] = useState<'all' | 'pdf' | 'chords'>('all');
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
@@ -394,22 +398,11 @@ export function LibraryView() {
   const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
 
   // Lookup maps
+  const searchIndex = searchIndexSignal.value;
+
   const songMap = useMemo(() => {
     const map = new Map<string, Song>();
     for (const s of songs) map.set(s.id, s);
-    return map;
-  }, [songs]);
-
-  const songSearchMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const s of songs) {
-      const parts: string[] = [s.title, s.normalizedTitle];
-      if (s.composer) parts.push(s.composer);
-      if (s.lyricist) parts.push(s.lyricist);
-      if (s.aliases.length > 0) parts.push(s.aliases.join(' '));
-      if (s.tags.length > 0) parts.push(s.tags.join(' '));
-      map.set(s.id, parts.join('\0').toLowerCase());
-    }
     return map;
   }, [songs]);
 
@@ -808,8 +801,13 @@ export function LibraryView() {
     return sortTagsCanonical(tagSet);
   }, [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap]);
 
-  // Query & tag matcher
-  const q = searchQuery.trim().toLowerCase();
+  // Query & tag matcher (uses shared pre-normalized search index + debounced query)
+  const q = debouncedSearchQuery.trim().toLowerCase();
+  const queryTokens = useMemo(() => {
+    const norm = normalizeSearchText(debouncedSearchQuery);
+    return norm ? norm.split(' ').filter(Boolean) : [];
+  }, [debouncedSearchQuery]);
+
   const matchesQuery = useCallback(
     (chart: Chart): boolean => {
       if (selectedTag) {
@@ -818,25 +816,15 @@ export function LibraryView() {
         const hasChartTag = chart.tags.some((t) => t.trim().toLowerCase() === selectedTag);
         if (!hasSongTag && !hasChartTag) return false;
       }
-      if (!q) return true;
-      const haystack = songSearchMap.get(chart.songId);
-      if (haystack?.includes(q)) return true;
-      if (chart.label?.toLowerCase().includes(q)) return true;
-      if (chart.tags.some((t) => t.toLowerCase().includes(q))) return true;
-      if (chart.key?.display.toLowerCase().includes(q)) return true;
-      if (chart.bookId) {
-        const b = bookMap.get(chart.bookId);
-        if (b?.title.toLowerCase().includes(q)) return true;
-        if (b?.projectIds?.some((pid) => projectNameMap.get(pid)?.toLowerCase().includes(q))) {
-          return true;
-        }
+      if (queryTokens.length === 0) return true;
+      const chartHaystack = searchIndex.chartHaystackById.get(chart.id);
+      if (chartHaystack) {
+        return matchesQueryTokens(chartHaystack, queryTokens);
       }
-      if (chart.projectIds.some((pid) => projectNameMap.get(pid)?.toLowerCase().includes(q))) {
-        return true;
-      }
-      return false;
+      const songEntry = searchIndex.bySongId.get(chart.songId);
+      return songEntry ? matchesQueryTokens(songEntry.fullHaystack, queryTokens) : false;
     },
-    [q, selectedTag, songMap, songSearchMap, bookMap, projectNameMap],
+    [queryTokens, selectedTag, songMap, searchIndex],
   );
 
   // Classification into Main vs Other Projects

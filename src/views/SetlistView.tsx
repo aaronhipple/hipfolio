@@ -21,9 +21,11 @@ import {
   pickPreferredChart,
   sortChartsByPreference,
 } from '../engine/chartPriority';
+import { matchesQueryTokens, normalizeSearchText, searchIndexedSongs } from '../engine/searchIndex';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type {
   Chart,
   InstrumentTransposition,
@@ -45,6 +47,7 @@ import {
   openSetlistInReader,
   pdfFilesSignal,
   projectsSignal,
+  searchIndexSignal,
   selectedSetlistId,
   setlistsSignal,
   settingsSignal,
@@ -97,6 +100,7 @@ export function SetlistView() {
 
   const [mobileTab, setMobileTab] = useState<'setlist' | 'add-charts'>('setlist');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
   const [expandedPickerSongIds, setExpandedPickerSongIds] = useState<Set<string>>(() => new Set());
@@ -130,6 +134,7 @@ export function SetlistView() {
   // Manual 1-tap placeholder linking / chart swap modal & auto-match status
   const [linkingItemIndex, setLinkingItemIndex] = useState<number | null>(null);
   const [linkModalSearch, setLinkModalSearch] = useState('');
+  const debouncedLinkModalSearch = useDebouncedValue(linkModalSearch, 90);
   const linkSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [matchStatus, setMatchStatus] = useState<string | null>(null);
   const matchStatusTimerRef = useRef<number | null>(null);
@@ -963,12 +968,22 @@ export function SetlistView() {
     return map;
   }, [projectsSignal.value]);
 
-  // Filter pre-sorted song groups in O(N) with zero per-keystroke sorting
-  const filteredSongGroups = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!selectedTag && !q) return sortedSongGroups;
+  const searchIndex = searchIndexSignal.value;
 
-    return sortedSongGroups.filter((group) => {
+  // Filter pre-sorted song groups using the shared pre-normalized search index + debounced query
+  const filteredSongGroups = useMemo(() => {
+    const normQuery = normalizeSearchText(debouncedSearchQuery);
+    if (!selectedTag && !normQuery) return sortedSongGroups;
+
+    const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
+    const matchedSongOrder =
+      queryTokens.length > 0
+        ? new Map(
+            searchIndexedSongs(searchIndex, debouncedSearchQuery).map((m, idx) => [m.songId, idx]),
+          )
+        : null;
+
+    const filtered = sortedSongGroups.filter((group) => {
       const { song, charts: groupCharts } = group;
       if (selectedTag) {
         const hasTag =
@@ -976,41 +991,20 @@ export function SetlistView() {
           groupCharts.some((c) => c.tags?.some((t) => t.trim().toLowerCase() === selectedTag));
         if (!hasTag) return false;
       }
-      if (!q) return true;
-      if (song.title.toLowerCase().includes(q)) return true;
-      if (song.composer?.toLowerCase().includes(q)) return true;
-      if (song.aliases?.some((a) => a.toLowerCase().includes(q))) return true;
-      if (song.tags?.some((t) => t.toLowerCase().includes(q))) return true;
-      return groupCharts.some((chart) => {
-        if (chart.tags?.some((t) => t.toLowerCase().includes(q))) return true;
-        if (chart.label?.toLowerCase().includes(q)) return true;
-        if (chart.bookId) {
-          const bookTitle = bookTitlesById.get(chart.bookId);
-          if (bookTitle?.toLowerCase().includes(q)) return true;
-          const bookProjIds = bookProjectMap.get(chart.bookId);
-          if (
-            bookProjIds &&
-            Array.from(bookProjIds).some((pid) =>
-              projectNamesById.get(pid)?.toLowerCase().includes(q),
-            )
-          ) {
-            return true;
-          }
-        }
-        if (chart.projectIds.some((pid) => projectNamesById.get(pid)?.toLowerCase().includes(q))) {
-          return true;
-        }
-        return false;
-      });
+      if (!matchedSongOrder) return true;
+      return matchedSongOrder.has(song.id);
     });
-  }, [
-    sortedSongGroups,
-    searchQuery,
-    selectedTag,
-    bookTitlesById,
-    bookProjectMap,
-    projectNamesById,
-  ]);
+
+    if (matchedSongOrder) {
+      filtered.sort(
+        (a, b) =>
+          (matchedSongOrder.get(a.song.id) ?? Number.MAX_SAFE_INTEGER) -
+          (matchedSongOrder.get(b.song.id) ?? Number.MAX_SAFE_INTEGER),
+      );
+    }
+
+    return filtered;
+  }, [sortedSongGroups, debouncedSearchQuery, selectedTag, searchIndex]);
 
   // Partition song groups if a project is prioritized
   const { visiblePrioritizedGroups, visibleOtherGroups, hasTruncatedPicker } = useMemo(() => {
@@ -1101,50 +1095,37 @@ export function SetlistView() {
     Array<{ chart: Chart; song: Song; sourceTitle: string }>
   >(() => {
     if (!linkingItem) return [];
-    const q = linkModalSearch.trim().toLowerCase();
     const activeProjId = prioritizedProjectId || setlist.projectId;
+    const normLinkQuery = normalizeSearchText(debouncedLinkModalSearch);
 
-    if (q) {
-      const matches: Array<{ chart: Chart; song: Song; sourceTitle: string; boost: number }> = [];
-      for (const group of sortedSongGroups) {
-        const { song, charts: groupCharts } = group;
-        const songHit =
-          song.title.toLowerCase().includes(q) ||
-          Boolean(song.composer?.toLowerCase().includes(q)) ||
-          Boolean(song.aliases?.some((a) => a.toLowerCase().includes(q))) ||
-          Boolean(song.tags?.some((t) => t.toLowerCase().includes(q)));
+    if (normLinkQuery) {
+      const tokens = normLinkQuery.split(' ').filter(Boolean);
+      const boostSet = activeProjId ? new Set([activeProjId]) : undefined;
+      const rankedSongs = searchIndexedSongs(searchIndex, debouncedLinkModalSearch, {
+        boostProjectIds: boostSet,
+        limit: 40,
+      });
+      const groupBySongId = new Map(sortedSongGroups.map((g) => [g.song.id, g]));
+      const results: Array<{ chart: Chart; song: Song; sourceTitle: string }> = [];
 
-        for (const chart of groupCharts) {
-          const sourceTitle = getChartSourceTitle(chart);
-          const bookProjIds = chart.bookId ? bookProjectMap.get(chart.bookId) : undefined;
-          const projectHit =
-            chart.projectIds.some((pid) => projectNamesById.get(pid)?.toLowerCase().includes(q)) ||
-            (bookProjIds
-              ? Array.from(bookProjIds).some((pid) =>
-                  projectNamesById.get(pid)?.toLowerCase().includes(q),
-                )
-              : false);
-          const chartHit =
-            songHit ||
-            projectHit ||
-            sourceTitle.toLowerCase().includes(q) ||
-            Boolean(chart.label?.toLowerCase().includes(q)) ||
-            Boolean(chart.tags?.some((t) => t.toLowerCase().includes(q)));
-          if (!chartHit) continue;
-
-          const inActiveProj =
-            activeProjId !== undefined &&
-            activeProjId.length > 0 &&
-            chartBelongsToProject(chart, activeProjId, bookProjectMap);
-          matches.push({ chart, song, sourceTitle, boost: inActiveProj ? 1 : 0 });
+      for (const match of rankedSongs) {
+        const group = groupBySongId.get(match.songId);
+        if (!group) continue;
+        const matchingCharts = group.charts.filter((c) => {
+          const h = searchIndex.chartHaystackById.get(c.id);
+          return h ? matchesQueryTokens(h, tokens) : true;
+        });
+        const chartsToShow = matchingCharts.length > 0 ? matchingCharts : group.charts;
+        for (const chart of chartsToShow) {
+          results.push({
+            chart,
+            song: group.song,
+            sourceTitle: getChartSourceTitle(chart),
+          });
+          if (results.length >= 60) return results;
         }
       }
-      matches.sort((a, b) => b.boost - a.boost);
-      return matches.slice(0, 60).map(({ chart, song, sourceTitle }) => ({
-        chart,
-        song,
-        sourceTitle,
-      }));
+      return results;
     }
 
     // Empty search -> surface fuzzy Best Matches (including ALL sibling editions of matching songs)
@@ -1203,7 +1184,8 @@ export function SetlistView() {
     }));
   }, [
     linkingItem,
-    linkModalSearch,
+    debouncedLinkModalSearch,
+    searchIndex,
     sortedSongGroups,
     prioritizedProjectId,
     setlist.projectId,

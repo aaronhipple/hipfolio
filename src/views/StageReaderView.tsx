@@ -12,7 +12,9 @@ import {
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPriority';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
+import { matchesQueryTokens, normalizeSearchText, searchIndexedSongs } from '../engine/searchIndex';
 import { PITCH_CLASS_LABELS } from '../engine/transposition';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { ChartSchema, SongSchema } from '../model/schemas';
 import type { Chart, InstrumentTransposition, MusicalKey, PdfFile, Song } from '../model/types';
@@ -29,6 +31,7 @@ import {
   projectsSignal,
   readerState,
   returnToSetlist,
+  searchIndexSignal,
   setlistsSignal,
   settingsSignal,
   songsSignal,
@@ -340,6 +343,7 @@ export function StageReaderView(): JSX.Element {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [showAllLibraryMatches, setShowAllLibraryMatches] = useState(false);
   const [chartPageIndex, setChartPageIndex] = useState(0);
   const [selectedBookPdfId, setSelectedBookPdfId] = useState<string | null>(null);
@@ -2967,12 +2971,23 @@ export function StageReaderView(): JSX.Element {
     };
   }, []);
 
-  // Setlist and Library search results
+  const searchIndex = searchIndexSignal.value;
+
+  // Setlist and Library search results (uses shared pre-normalized index + debounced query + O(1) maps)
   const { setlistMatches, libraryMatches } = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
+    const normQuery = normalizeSearchText(debouncedSearchQuery);
+    if (!normQuery) {
       return { setlistMatches: [], libraryMatches: [] };
     }
+    const queryTokens = normQuery.split(' ').filter(Boolean);
+    if (queryTokens.length === 0) {
+      return { setlistMatches: [], libraryMatches: [] };
+    }
+
+    const chartsById = new Map<string, Chart>(charts.map((c) => [c.id, c]));
+    const songsById = new Map<string, Song>(songs.map((s) => [s.id, s]));
+    const booksById = new Map(books.map((b) => [b.id, b]));
+    const projectsById = new Map(projectsSignal.value.map((p) => [p.id, p.name]));
 
     const setlistResults: Array<{
       itemIndex: number;
@@ -2988,9 +3003,8 @@ export function StageReaderView(): JSX.Element {
     if (currentSetlist) {
       currentSetlist.items.forEach((item, idx) => {
         if (item.kind === 'placeholder') {
-          const titleMatch = item.title.toLowerCase().includes(q);
-          const noteMatch = item.note?.toLowerCase().includes(q);
-          if (titleMatch || noteMatch) {
+          const itemHaystack = normalizeSearchText(`${item.title} ${item.note ?? ''}`);
+          if (matchesQueryTokens(itemHaystack, queryTokens)) {
             const sub = [item.key ? `Key: ${item.key.display}` : '', item.tempo]
               .filter(Boolean)
               .join(' · ');
@@ -3001,20 +3015,14 @@ export function StageReaderView(): JSX.Element {
             });
           }
         } else if (item.kind === 'chart') {
-          const chart = charts.find((c) => c.id === item.chartId);
-          const song = songs.find((s) => s.id === chart?.songId);
-          const book = books.find((b) => b.id === chart?.bookId);
+          const chart = chartsById.get(item.chartId);
+          const song = chart ? songsById.get(chart.songId) : undefined;
+          const book = chart?.bookId ? booksById.get(chart.bookId) : undefined;
+          const baseHaystack = searchIndex.chartHaystackById.get(item.chartId) ?? '';
+          const noteNorm = item.note ? normalizeSearchText(item.note) : '';
+          const fullHaystack = noteNorm ? `${baseHaystack} ${noteNorm}` : baseHaystack;
 
-          const titleMatch =
-            song?.title.toLowerCase().includes(q) ||
-            song?.normalizedTitle.toLowerCase().includes(q);
-          const composerMatch = song?.composer?.toLowerCase().includes(q);
-          const labelMatch = chart?.label?.toLowerCase().includes(q);
-          const tagMatch = chart?.tags?.some((t) => t.toLowerCase().includes(q));
-          const bookMatch = book?.title.toLowerCase().includes(q);
-          const noteMatch = item.note?.toLowerCase().includes(q);
-
-          if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch || noteMatch) {
+          if (matchesQueryTokens(fullHaystack, queryTokens)) {
             matchedChartIds.add(item.chartId);
             const chartKey = item.targetKey ?? chart?.key;
             const sub = [
@@ -3037,97 +3045,90 @@ export function StageReaderView(): JSX.Element {
       });
     }
 
-    const projectsById = new Map(projectsSignal.value.map((p) => [p.id, p.name]));
     const activeProjectId = currentSetlist?.projectId;
-    const groupedBySong = new Map<
-      string,
-      {
-        chart: Chart;
-        song?: Song;
-        bookTitle?: string;
-        title: string;
-        subtitle: string;
-        inProject: boolean;
-        editionCount: number;
+    const boostProjectIds = activeProjectId ? new Set([activeProjectId]) : undefined;
+    const rankedSongs = searchIndexedSongs(searchIndex, debouncedSearchQuery, {
+      boostProjectIds,
+      limit: 40,
+    });
+
+    const libResults: Array<{
+      chart: Chart;
+      song?: Song;
+      bookTitle?: string;
+      title: string;
+      subtitle: string;
+    }> = [];
+
+    for (const match of rankedSongs) {
+      const entry = searchIndex.bySongId.get(match.songId);
+      if (!entry) continue;
+      const song = songsById.get(match.songId);
+
+      const eligibleCharts: Chart[] = [];
+      for (const cid of entry.chartIds) {
+        if (matchedChartIds.has(cid)) continue;
+        const c = chartsById.get(cid);
+        if (!c || isChartMissingInBookPdf(c)) continue;
+        eligibleCharts.push(c);
       }
-    >();
+      if (eligibleCharts.length === 0) continue;
 
-    for (const chart of charts) {
-      if (matchedChartIds.has(chart.id)) continue;
-      if (isChartMissingInBookPdf(chart)) continue;
-
-      const song = songs.find((s) => s.id === chart.songId);
-      const book = books.find((b) => b.id === chart.bookId);
-      const projectNames = chart.projectIds
-        .map((pid) => projectsById.get(pid))
-        .filter((n): n is string => Boolean(n));
-
-      const titleMatch =
-        song?.title.toLowerCase().includes(q) || song?.normalizedTitle.toLowerCase().includes(q);
-      const composerMatch = song?.composer?.toLowerCase().includes(q);
-      const labelMatch = chart.label?.toLowerCase().includes(q);
-      const tagMatch = chart.tags?.some((t) => t.toLowerCase().includes(q));
-      const bookMatch = book?.title.toLowerCase().includes(q);
-      const projectMatch =
-        projectNames.some((name) => name.toLowerCase().includes(q)) ||
-        (book?.projectIds?.some((pid) => projectsById.get(pid)?.toLowerCase().includes(q)) ??
-          false);
-
-      if (titleMatch || composerMatch || labelMatch || tagMatch || bookMatch || projectMatch) {
-        const groupKey = song?.id ?? chart.id;
-        const inProject = Boolean(
+      let bestChart = eligibleCharts[0];
+      let bestInProj = Boolean(
+        activeProjectId &&
+          (bestChart.projectIds.includes(activeProjectId) ||
+            (bestChart.bookId
+              ? (booksById.get(bestChart.bookId)?.projectIds.includes(activeProjectId) ?? false)
+              : false)),
+      );
+      for (let i = 1; i < eligibleCharts.length; i++) {
+        const candidate = eligibleCharts[i];
+        const candInProj = Boolean(
           activeProjectId &&
-            (chart.projectIds.includes(activeProjectId) ||
-              (book?.projectIds?.includes(activeProjectId) ?? false)),
+            (candidate.projectIds.includes(activeProjectId) ||
+              (candidate.bookId
+                ? (booksById.get(candidate.bookId)?.projectIds.includes(activeProjectId) ?? false)
+                : false)),
         );
-        const existing = groupedBySong.get(groupKey);
-        const sourceLabel =
-          book?.title ?? (projectNames.length > 0 ? projectNames.join(', ') : (chart.label ?? ''));
-        const sub = [chart.key ? `Key: ${chart.key.display}` : '', sourceLabel]
-          .filter(Boolean)
-          .join(' · ');
-
-        if (!existing) {
-          groupedBySong.set(groupKey, {
-            chart,
-            song,
-            bookTitle: book?.title,
-            title: song?.title ?? chart.label ?? 'Chart',
-            subtitle: sub,
-            inProject,
-            editionCount: 1,
-          });
-        } else {
-          existing.editionCount += 1;
-          const prefersNew =
-            (inProject && !existing.inProject) ||
-            (inProject === existing.inProject &&
-              chart.writtenFor === settings.activeInstrument &&
-              existing.chart.writtenFor !== settings.activeInstrument);
-          if (prefersNew) {
-            existing.chart = chart;
-            existing.bookTitle = book?.title;
-            existing.subtitle = sub;
-            existing.inProject = inProject;
-          }
+        const prefersCandidate =
+          (candInProj && !bestInProj) ||
+          (candInProj === bestInProj &&
+            candidate.writtenFor === settings.activeInstrument &&
+            bestChart.writtenFor !== settings.activeInstrument);
+        if (prefersCandidate) {
+          bestChart = candidate;
+          bestInProj = candInProj;
         }
       }
-    }
 
-    const libResults = Array.from(groupedBySong.values())
-      .sort((a, b) => Number(b.inProject) - Number(a.inProject))
-      .slice(0, 25)
-      .map(({ chart, song, bookTitle, title, subtitle, editionCount }) => ({
-        chart,
+      const book = bestChart.bookId ? booksById.get(bestChart.bookId) : undefined;
+      const projectNames = bestChart.projectIds
+        .map((pid) => projectsById.get(pid))
+        .filter((n): n is string => Boolean(n));
+      const sourceLabel =
+        book?.title ??
+        (projectNames.length > 0 ? projectNames.join(', ') : (bestChart.label ?? ''));
+      const baseSub = [bestChart.key ? `Key: ${bestChart.key.display}` : '', sourceLabel]
+        .filter(Boolean)
+        .join(' · ');
+
+      libResults.push({
+        chart: bestChart,
         song,
-        bookTitle,
-        title,
-        subtitle: editionCount > 1 ? `${subtitle} · ${editionCount} editions` : subtitle,
-      }));
+        bookTitle: book?.title,
+        title: song?.title ?? bestChart.label ?? 'Chart',
+        subtitle:
+          eligibleCharts.length > 1 ? `${baseSub} · ${eligibleCharts.length} editions` : baseSub,
+      });
+
+      if (libResults.length >= 25) break;
+    }
 
     return { setlistMatches: setlistResults, libraryMatches: libResults };
   }, [
-    searchQuery,
+    debouncedSearchQuery,
+    searchIndex,
     currentSetlist,
     charts,
     songs,
