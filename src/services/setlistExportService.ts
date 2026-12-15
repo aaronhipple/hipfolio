@@ -15,7 +15,7 @@ import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import { type DrawColors, renderIrealChordChartPage } from './chordPdfRenderer';
 
-export type SetlistExportFormat = 'pdf' | 'floor-pdf' | 'igigbook-zip';
+export type SetlistExportFormat = 'pdf' | 'individual-zip' | 'floor-pdf' | 'igigbook-zip';
 
 export interface SetlistExportOptions {
   setlist: Setlist;
@@ -240,6 +240,15 @@ export function previewSetlistExportPlan(options: {
   }
 
   return { rows, nativeCount, chordCount, fallbackCount, missingCount };
+}
+
+function sanitizeTrackFilename(rawTitle: string): string {
+  const cleaned = rawTitle
+    .replace(/[/\\:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return cleaned || 'Untitled';
 }
 
 /**
@@ -708,9 +717,296 @@ export async function exportSetlistPacket(
   const baseName = format === 'floor-pdf' ? `${slug}-floor` : `${slug}-${instSlug}`;
   const pdfFilename = `${baseName}.pdf`;
   const igbsetFilename = format === 'igigbook-zip' ? `${baseName}_flat.igbset` : undefined;
-  const filename = format === 'igigbook-zip' ? `${baseName}-igigbook.zip` : pdfFilename;
+  const filename =
+    format === 'igigbook-zip'
+      ? `${baseName}-igigbook.zip`
+      : format === 'individual-zip'
+        ? `${baseName}-charts.zip`
+        : pdfFilename;
 
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
+
+  // Individual PDFs (.zip): one numbered PDF per tune in exact setlist order
+  if (format === 'individual-zip') {
+    const { Zip, ZipPassThrough } = await import('fflate');
+    const zipChunks: Uint8Array[] = [];
+    let resolveZip!: () => void;
+    let rejectZip!: (err: unknown) => void;
+    const zipDone = new Promise<void>((resolve, reject) => {
+      resolveZip = resolve;
+      rejectZip = reject;
+    });
+    const zipper = new Zip((err, chunk, final) => {
+      if (err) {
+        rejectZip(err);
+        return;
+      }
+      if (chunk && chunk.byteLength > 0) zipChunks.push(chunk);
+      if (final) resolveZip();
+    });
+
+    const addFileToZip = (entryName: string, bytes: Uint8Array) => {
+      const entry = new ZipPassThrough(entryName);
+      zipper.add(entry);
+      entry.push(bytes, true);
+    };
+
+    const colors: DrawColors = {
+      ink: rgb(0.08, 0.1, 0.14),
+      secondary: rgb(0.28, 0.34, 0.42),
+      muted: rgb(0.45, 0.5, 0.58),
+      rule: rgb(0.82, 0.85, 0.9),
+      surface: rgb(0.96, 0.97, 0.98),
+      accent: rgb(0.01, 0.52, 0.78),
+    };
+
+    // Optional Oswald TrueType fonts for vector chord charts
+    let oswaldRegBytes: ArrayBuffer | null = null;
+    let oswaldMedBytes: ArrayBuffer | null = null;
+    const hasIreal = setlist.items.some((it) => {
+      if (it.kind !== 'chart') return false;
+      const c = chartsMap.get(it.chartId);
+      return Boolean(c?.chordChart?.sourceFormat === 'ireal' && c.chordChart.rawProgression);
+    });
+    if (hasIreal) {
+      try {
+        const baseUrl = import.meta.env.BASE_URL ?? '/';
+        const [regRes, medRes] = await Promise.all([
+          fetch(`${baseUrl}fonts/oswald-latin-400.ttf`),
+          fetch(`${baseUrl}fonts/oswald-latin-500.ttf`),
+        ]);
+        if (regRes.ok && medRes.ok) {
+          [oswaldRegBytes, oswaldMedBytes] = await Promise.all([
+            regRes.arrayBuffer(),
+            medRes.arrayBuffer(),
+          ]);
+        }
+      } catch {
+        oswaldRegBytes = null;
+        oswaldMedBytes = null;
+      }
+    }
+
+    const fontkitMod = oswaldRegBytes && oswaldMedBytes ? await import('@pdf-lib/fontkit') : null;
+    const sourceDocCache = new Map<string, PDFDocument | null>();
+    async function loadSourcePdf(pdfFile: PdfFile): Promise<PDFDocument | null> {
+      if (sourceDocCache.has(pdfFile.id)) return sourceDocCache.get(pdfFile.id) ?? null;
+      try {
+        const bytes = await store.get(pdfFile.id);
+        if (!bytes || bytes.byteLength === 0) {
+          sourceDocCache.set(pdfFile.id, null);
+          return null;
+        }
+        const loaded = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        sourceDocCache.set(pdfFile.id, loaded);
+        return loaded;
+      } catch {
+        sourceDocCache.set(pdfFile.id, null);
+        return null;
+      }
+    }
+
+    const warnings: string[] = [];
+    let exportedItemCount = 0;
+    let totalPages = 0;
+    const tuneTotal = setlist.items.filter((it) => it.kind !== 'section').length;
+    const padWidth = tuneTotal >= 100 ? 3 : 2;
+    const usedNames = new Set<string>();
+    const makeUniqueZipName = (orderNum: number, rawTitle: string) => {
+      const prefix = String(orderNum).padStart(padWidth, '0');
+      const clean = sanitizeTrackFilename(rawTitle);
+      let candidate = `${prefix} - ${clean}.pdf`;
+      let suffix = 2;
+      while (usedNames.has(candidate.toLowerCase())) {
+        candidate = `${prefix} - ${clean} (${suffix}).pdf`;
+        suffix += 1;
+      }
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    };
+
+    if (includeCoverToc) {
+      const floorRes = await exportSetlistPacket({
+        ...options,
+        format: 'floor-pdf',
+        onProgress: undefined,
+      });
+      const floorBytes = new Uint8Array(await floorRes.blob.arrayBuffer());
+      const floorName = `${'0'.repeat(padWidth)} - Setlist.pdf`;
+      usedNames.add(floorName.toLowerCase());
+      addFileToZip(floorName, floorBytes);
+      totalPages += floorRes.totalPages;
+    }
+
+    let orderNum = 0;
+    const totalItems = setlist.items.length;
+
+    for (let i = 0; i < totalItems; i++) {
+      const item = setlist.items[i];
+      if (item.kind === 'section') continue;
+
+      if (item.kind === 'placeholder') {
+        onProgress?.({ current: i + 1, total: totalItems, label: item.title });
+        if (!includePlaceholders) continue;
+        orderNum += 1;
+        const itemDoc = await PDFDocument.create();
+        itemDoc.setTitle(sanitizeWinAnsi(item.title));
+        itemDoc.setCreator('HipFolio');
+        const fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
+        const fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
+        const cardPage = itemDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        renderPlaceholderStageCardPage(cardPage, setlist.name, item, fReg, fBold, colors);
+        addFileToZip(makeUniqueZipName(orderNum, item.title), await itemDoc.save());
+        totalPages += 1;
+        exportedItemCount += 1;
+        continue;
+      }
+
+      const chart = chartsMap.get(item.chartId);
+      const song = chart ? songsMap.get(chart.songId) : undefined;
+      const displayTitle = song?.title ?? chart?.label ?? 'Untitled Chart';
+      onProgress?.({ current: i + 1, total: totalItems, label: displayTitle });
+
+      if (!chart) {
+        warnings.push(`Skipped missing chart "${item.chartId}".`);
+        continue;
+      }
+
+      const effectiveInstrument =
+        respectSlotOverrides && item.instrumentOverride ? item.instrumentOverride : instrument;
+      const book = chart.bookId ? booksMap.get(chart.bookId) : undefined;
+
+      if (chart.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression) {
+        orderNum += 1;
+        const itemDoc = await PDFDocument.create();
+        itemDoc.setTitle(sanitizeWinAnsi(displayTitle));
+        itemDoc.setCreator('HipFolio');
+        const fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
+        const fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
+        let cReg = fReg;
+        let cBold = fBold;
+        if (fontkitMod && oswaldRegBytes && oswaldMedBytes) {
+          itemDoc.registerFontkit(fontkitMod.default);
+          cReg = await itemDoc.embedFont(oswaldRegBytes);
+          cBold = await itemDoc.embedFont(oswaldMedBytes);
+        }
+        const chordPage = itemDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        renderIrealChordChartPage({
+          page: chordPage,
+          title: displayTitle,
+          composer: song?.composer,
+          style: chart.chordChart.style,
+          bookTitle: book?.title,
+          setlistName: setlist.name,
+          rawProgression: chart.chordChart.rawProgression,
+          originalKey: chart.key?.display,
+          targetKey: item.targetKey?.display,
+          instrument: effectiveInstrument,
+          fontRegular: cReg,
+          fontBold: cBold,
+          colors,
+        });
+        addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
+        totalPages += itemDoc.getPageCount();
+        exportedItemCount += 1;
+        continue;
+      }
+
+      const effectiveChart = resolveStandaloneSiblingForExport(
+        chart,
+        effectiveInstrument,
+        setlist.projectId,
+        charts,
+        pdfFilesMap,
+      );
+      const pdfFile = effectiveChart.bookId
+        ? resolveActiveBookPdf(effectiveChart.bookId, pdfFiles, effectiveInstrument)
+        : effectiveChart.pdfId
+          ? pdfFilesMap.get(effectiveChart.pdfId)
+          : undefined;
+
+      if (!pdfFile) {
+        warnings.push(
+          `Skipped "${displayTitle}": no PDF file linked${book ? ` for "${book.title}"` : ''}.`,
+        );
+        continue;
+      }
+      if (isBookPageMissingInPdf(effectiveChart.bookPage, pdfFile)) {
+        warnings.push(
+          `Skipped "${displayTitle}": book page ${effectiveChart.bookPage} is marked missing in "${pdfFile.filename}".`,
+        );
+        continue;
+      }
+
+      const sourceDoc = await loadSourcePdf(pdfFile);
+      if (!sourceDoc) {
+        warnings.push(
+          `Skipped "${displayTitle}": PDF blob "${pdfFile.filename}" could not be loaded.`,
+        );
+        continue;
+      }
+
+      const resolvedPages = resolveChartPdfPages(effectiveChart, pdfFile, {
+        targetKey: item.targetKey,
+        activeInstrument: effectiveInstrument,
+        twelveKeyLayout: pdfFile.twelveKeyLayout ?? book?.twelveKeyLayout,
+      });
+      const sourcePageCount = sourceDoc.getPageCount();
+      const validPages = resolvedPages.filter((p) => p >= 1 && p <= sourcePageCount);
+      if (validPages.length === 0) {
+        warnings.push(
+          `Skipped "${displayTitle}": resolved page(s) [${resolvedPages.join(', ')}] out of range for "${pdfFile.filename}" (${sourcePageCount} pages).`,
+        );
+        continue;
+      }
+
+      const isTwelveKey = Boolean(pdfFile.twelveKeyLayout ?? book?.twelveKeyLayout);
+      const resolvedHorn = effectiveChart.bookId
+        ? pdfFile.writtenFor
+        : (effectiveChart.writtenFor ?? pdfFile.writtenFor);
+      if (!isTwelveKey && resolvedHorn && resolvedHorn !== effectiveInstrument) {
+        warnings.push(
+          `"${displayTitle}": no ${effectiveInstrument} part found — exported ${resolvedHorn} fallback.`,
+        );
+      }
+
+      orderNum += 1;
+      const itemDoc = await PDFDocument.create();
+      itemDoc.setTitle(sanitizeWinAnsi(displayTitle));
+      itemDoc.setCreator('HipFolio');
+      const copiedPages = await itemDoc.copyPages(
+        sourceDoc,
+        validPages.map((p) => p - 1),
+      );
+      for (const p of copiedPages) {
+        itemDoc.addPage(p);
+      }
+      addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
+      totalPages += copiedPages.length;
+      exportedItemCount += 1;
+    }
+
+    if (exportedItemCount === 0 && !includeCoverToc) {
+      throw new Error(
+        warnings.length > 0
+          ? `No pages could be exported. ${warnings[0]}`
+          : 'No exportable items found in this setlist.',
+      );
+    }
+
+    zipper.end();
+    await zipDone;
+
+    const blob = new Blob(zipChunks as BlobPart[], { type: 'application/zip' });
+    return {
+      blob,
+      filename,
+      pdfFilename,
+      totalPages,
+      exportedItemCount,
+      warnings,
+    };
+  }
 
   const outDoc = await PDFDocument.create();
   outDoc.setTitle(sanitizeWinAnsi(setlist.name || 'Setlist'));

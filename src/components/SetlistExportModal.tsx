@@ -291,6 +291,20 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
               <button
                 type="button"
                 role="radio"
+                aria-checked={format === 'individual-zip'}
+                className={`${styles.segmentBtn} ${format === 'individual-zip' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-individual-zip"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('individual-zip');
+                  setResult(null);
+                }}
+              >
+                Individual PDFs (.zip)
+              </button>
+              <button
+                type="button"
+                role="radio"
                 aria-checked={format === 'floor-pdf'}
                 className={`${styles.segmentBtn} ${format === 'floor-pdf' ? styles.segmentBtnActive : ''}`}
                 data-testid="export-format-floor"
@@ -440,7 +454,11 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                         setResult(null);
                       }}
                     />
-                    <span>Include Table of Contents (Page 1)</span>
+                    <span>
+                      {format === 'individual-zip'
+                        ? 'Include Setlist sheet (00 - Setlist.pdf)'
+                        : 'Include Table of Contents (Page 1)'}
+                    </span>
                   </label>
 
                   {stats.placeholderCount > 0 && (
@@ -460,7 +478,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                     </label>
                   )}
 
-                  {stats.sectionCount > 0 && (
+                  {format !== 'individual-zip' && stats.sectionCount > 0 && (
                     <label className={styles.checkboxRow}>
                       <input
                         type="checkbox"
@@ -598,7 +616,9 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                     ? 'Exporting…'
                     : format === 'igigbook-zip'
                       ? 'Export Packet'
-                      : 'Export PDF'}
+                      : format === 'individual-zip'
+                        ? 'Export ZIP'
+                        : 'Export PDF'}
                 </span>
               </button>
             </>

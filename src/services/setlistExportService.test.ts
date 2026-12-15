@@ -1042,4 +1042,117 @@ describe('setlistExportService', () => {
       ['Tune Missing', 'missing', 'No PDF linked', undefined],
     ]);
   });
+
+  it('exports Individual PDFs (.zip) with numbered files per tune, chord chart PDF, placeholder card, and optional 00 - Setlist.pdf', async () => {
+    const bookBytes = await createSyntheticPdf(10, 'Fakebook');
+    const store = createMemoryBlobStore({ 'pdf-fb': bookBytes });
+
+    const books: Book[] = [
+      { id: 'b-fb', title: 'Fakebook', projectIds: [], updatedAt: 1 },
+      { id: 'b-ir', title: 'Chord Book', projectIds: [], updatedAt: 1 },
+    ];
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-fb',
+        filename: 'fakebook.pdf',
+        aliases: [],
+        pageCount: 10,
+        byteSize: bookBytes.byteLength,
+        bookId: 'b-fb',
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 's1',
+        title: 'Take The A Train',
+        normalizedTitle: 'take the a train',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'c1',
+        songId: 's1',
+        bookId: 'b-fb',
+        bookPage: 3,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c2',
+        songId: 's2',
+        bookId: 'b-ir',
+        key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[T44*A|C-7 |F-7 |D-7b5 |G7 ]' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const setlist: Setlist = {
+      id: 'sl-ind',
+      name: 'Friday Gig',
+      items: [
+        { id: 'sec1', kind: 'section', title: 'Set 1' },
+        { id: 'i1', kind: 'chart', chartId: 'c1' },
+        { id: 'i2', kind: 'chart', chartId: 'c2' },
+        {
+          id: 'i3',
+          kind: 'placeholder',
+          title: 'Encore / Blues',
+          key: { pitchClass: 5, display: 'F', quality: 'maj' },
+        },
+      ],
+      updatedAt: 1,
+    };
+
+    const res = await exportSetlistPacket({
+      setlist,
+      format: 'individual-zip',
+      instrument: 'C',
+      includeCoverToc: true,
+      includePlaceholders: true,
+      charts,
+      songs,
+      books,
+      pdfFiles,
+      blobStore: store,
+    });
+
+    expect(res.filename).toBe('friday-gig-c-charts.zip');
+    expect(res.exportedItemCount).toBe(3);
+
+    const unzipped = unzipSync(new Uint8Array(await res.blob.arrayBuffer()));
+    expect(Object.keys(unzipped).sort()).toEqual([
+      '00 - Setlist.pdf',
+      '01 - Take The A Train.pdf',
+      '02 - Blue Bossa.pdf',
+      '03 - Encore Blues.pdf',
+    ]);
+
+    expect((await PDFDocument.load(unzipped['00 - Setlist.pdf'])).getPageCount()).toBe(1);
+    expect((await PDFDocument.load(unzipped['01 - Take The A Train.pdf'])).getPageCount()).toBe(2);
+    expect((await PDFDocument.load(unzipped['02 - Blue Bossa.pdf'])).getPageCount()).toBe(1);
+    expect((await PDFDocument.load(unzipped['03 - Encore Blues.pdf'])).getPageCount()).toBe(1);
+  });
 });
