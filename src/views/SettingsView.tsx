@@ -465,7 +465,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             </div>
 
             {/* Cue to rotate iPad toggle */}
-            <div className={styles.settingRow}>
+            <div className={`${styles.settingRow} ${styles.settingRowInline}`}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Cue to rotate iPad for 2+ page charts</span>
                 <span className={styles.settingHelp}>
@@ -483,9 +483,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 aria-pressed={settings.cueRotateForMultiPage}
                 aria-label="Cue to rotate iPad for 2+ page charts"
               >
-                <span className={styles.settingHelp}>
-                  {settings.cueRotateForMultiPage ? 'Enabled' : 'Disabled'}
-                </span>
                 <div
                   className={`${styles.toggleSwitch} ${
                     settings.cueRotateForMultiPage ? styles.toggleSwitchChecked : ''
@@ -501,7 +498,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             </div>
 
             {/* White-Margin Auto-Crop toggle */}
-            <div className={styles.settingRow}>
+            <div className={`${styles.settingRow} ${styles.settingRowInline}`}>
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>White-Margin Auto-Crop</span>
                 <span className={styles.settingHelp}>
@@ -520,9 +517,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 aria-label="White-Margin Auto-Crop"
                 data-testid="toggle-auto-crop"
               >
-                <span className={styles.settingHelp}>
-                  {settings.autoCropMargins ? 'Enabled' : 'Disabled'}
-                </span>
                 <div
                   className={`${styles.toggleSwitch} ${
                     settings.autoCropMargins ? styles.toggleSwitchChecked : ''
