@@ -4,6 +4,31 @@
   "indexVersion": 2,
   "description": "155 holiday songs, carols, and jazz arrangements from The Real Christmas Book",
   "igbBookCode": "realxmasbk",
+  "knownScans": [
+    {
+      "writtenFor": "C",
+      "pageCount": 216,
+      "pageOffset": 0
+    },
+    {
+      "writtenFor": "Bb",
+      "pageCount": 231,
+      "pageAnchors": [
+        { "bookPage": 6, "pdfPage": 11 },
+        { "bookPage": 11, "pdfPage": 17 },
+        { "bookPage": 12, "pdfPage": 19 },
+        { "bookPage": 42, "pdfPage": 50 },
+        { "bookPage": 48, "pdfPage": 57 },
+        { "bookPage": 52, "pdfPage": 62 },
+        { "bookPage": 53, "pdfPage": 64 },
+        { "bookPage": 70, "pdfPage": 82 },
+        { "bookPage": 85, "pdfPage": 98 },
+        { "bookPage": 198, "pdfPage": 212 },
+        { "bookPage": 210, "pdfPage": 225 }
+      ],
+      "missingBookPages": [86]
+    }
+  ],
   "entries": [
     {
       "title": "Cover",
