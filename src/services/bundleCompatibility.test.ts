@@ -947,4 +947,44 @@ describe('bundleService compatibility & completeness guardrails', () => {
     expect(importedSetlist?.items[0].kind).toBe('section');
     expect(importedSetlist?.items[3].kind).toBe('placeholder');
   });
+
+  it('infers legacy v1 bundle kinds deterministically and rejects non-HipFolio ZIP archives', async () => {
+    const db = makeDb();
+    const store = new IdbBlobStore(db);
+
+    // 1. Legacy v1 bundles without explicit `bundleKind` -> isLegacyInferred === true
+    const legacyScopes: Array<{
+      scope: 'full' | 'books' | 'project' | 'setlist';
+      expectedKind: 'full-backup' | 'books' | 'project' | 'setlist-sync';
+    }> = [
+      { scope: 'full', expectedKind: 'full-backup' },
+      { scope: 'books', expectedKind: 'books' },
+      { scope: 'project', expectedKind: 'project' },
+      { scope: 'setlist', expectedKind: 'setlist-sync' },
+    ];
+
+    for (const { scope, expectedKind } of legacyScopes) {
+      const legacyJson = JSON.stringify({
+        schemaVersion: 1,
+        exportedAt: 1700000000000,
+        scope,
+        books: [],
+        pdfFiles: [],
+        songs: [],
+        charts: [],
+        projects: [],
+        setlists: [],
+      });
+      const res = await inspectBundle(legacyJson, { blobStore: store });
+      expect(res.bundleKind).toBe(expectedKind);
+      expect(res.isLegacyInferred).toBe(true);
+    }
+
+    // 2. Non-HipFolio ZIP archive (missing manifest.json) -> rejects with descriptive error
+    const { zipSync, strToU8 } = await import('fflate');
+    const badZip = zipSync({ 'random.txt': strToU8('not a gigbundle') });
+    await expect(inspectBundle(badZip, { blobStore: store })).rejects.toThrow(
+      /missing or invalid manifest\.json/i,
+    );
+  });
 });

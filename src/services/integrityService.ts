@@ -443,23 +443,26 @@ export async function deleteSetlistAtomically(
           setlistChartIds.add(item.chartId);
         }
       }
-      if (setlistChartIds.size === 0) {
-        return;
-      }
 
-      const [otherSetlists, allCharts] = await Promise.all([
+      const [otherSetlists, allCharts, allPdfFiles] = await Promise.all([
         targetDb.setlists.toArray(),
         targetDb.charts.toArray(),
+        targetDb.pdfFiles.toArray(),
       ]);
 
       const chartById = new Map<string, Chart>(allCharts.map((c) => [c.id, c]));
 
-      // Candidate PDFs referenced by standalone/flattened charts in this setlist
+      // Candidate PDFs: referenced by standalone/flattened charts in this setlist OR explicitly owned by it
       const candidatePdfIds = new Set<string>();
       for (const chartId of setlistChartIds) {
         const chart = chartById.get(chartId);
         if (chart && !chart.bookId && chart.pdfId) {
           candidatePdfIds.add(chart.pdfId);
+        }
+      }
+      for (const pdf of allPdfFiles) {
+        if (pdf.kind === 'flattened-setlist' && pdf.ownerSetlistId === setlistId && !pdf.bookId) {
+          candidatePdfIds.add(pdf.id);
         }
       }
       if (candidatePdfIds.size === 0) {

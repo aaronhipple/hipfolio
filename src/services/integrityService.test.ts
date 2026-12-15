@@ -6,6 +6,7 @@ import { sha256Hex } from '../storage/hash';
 import { deleteChordBook } from './importService';
 import {
   deleteChartsAtomically,
+  deleteFlattenedPacketAtomically,
   deleteSetlistAtomically,
   repairDatabaseIntegrity,
 } from './integrityService';
@@ -676,6 +677,154 @@ describe('integrityService', () => {
       const repairedPdf = await testDb.pdfFiles.get('pdf-1');
       expect(repairedPdf?.bookId).toBeUndefined();
       expect(repairedPdf?.projectIds).toEqual([]);
+    });
+  });
+
+  describe('ownerSetlistId & deleteFlattenedPacketAtomically', () => {
+    it('cleans up an owned flattened-setlist PDF even if the setlist was later emptied', async () => {
+      const now = Date.now();
+      const ownedPdfId = 'e'.repeat(64);
+      await blobStore.put(ownedPdfId, new Uint8Array([1, 2, 3]));
+
+      await testDb.pdfFiles.put({
+        id: ownedPdfId,
+        filename: 'emptied-gig.pdf',
+        aliases: [],
+        pageCount: 10,
+        byteSize: 3,
+        kind: 'flattened-setlist',
+        ownerSetlistId: 'sl-emptied',
+        writtenFor: 'C',
+        pageAnchors: [],
+        missingBookPages: [],
+        projectIds: [],
+        createdAt: now,
+      });
+      await testDb.songs.put({
+        id: 'song-orphan',
+        title: 'Only In Packet',
+        normalizedTitle: 'only in packet',
+        aliases: [],
+        tags: [],
+        updatedAt: now,
+      });
+      await testDb.charts.put({
+        id: 'chart-orphan',
+        songId: 'song-orphan',
+        pdfId: ownedPdfId,
+        pdfStartPage: 1,
+        pageCount: 1,
+        writtenFor: 'C',
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: now,
+      });
+      await testDb.setlists.put({
+        id: 'sl-emptied',
+        name: 'Emptied Setlist',
+        items: [], // User removed all items before deleting the setlist
+        updatedAt: now,
+      });
+
+      const res = await deleteSetlistAtomically(
+        'sl-emptied',
+        { deleteExclusiveFlattenedPdfs: true },
+        testDb,
+        blobStore,
+      );
+      expect(res.deletedSetlist).toBe(true);
+      expect(res.deletedPdfs).toBe(1);
+      expect(res.deletedCharts).toBe(1);
+      expect(res.deletedSongs).toBe(1);
+      expect(await testDb.pdfFiles.get(ownedPdfId)).toBeUndefined();
+      expect(await blobStore.has(ownedPdfId)).toBe(false);
+    });
+
+    it('deleteFlattenedPacketAtomically removes packet PDF, exclusive charts & orphan songs while preserving shared songs', async () => {
+      const now = Date.now();
+      const packetPdfId = 'f'.repeat(64);
+      await blobStore.put(packetPdfId, new Uint8Array([9, 8, 7]));
+
+      await testDb.pdfFiles.put({
+        id: packetPdfId,
+        filename: 'old-packet.pdf',
+        aliases: [],
+        pageCount: 4,
+        byteSize: 3,
+        kind: 'flattened-setlist',
+        writtenFor: 'C',
+        pageAnchors: [],
+        missingBookPages: [],
+        projectIds: [],
+        createdAt: now,
+      });
+      await testDb.songs.bulkPut([
+        {
+          id: 'song-only-packet',
+          title: 'Packet Tune',
+          normalizedTitle: 'packet tune',
+          aliases: [],
+          tags: [],
+          updatedAt: now,
+        },
+        {
+          id: 'song-shared-book',
+          title: 'Shared Tune',
+          normalizedTitle: 'shared tune',
+          aliases: [],
+          tags: [],
+          updatedAt: now,
+        },
+      ]);
+      await testDb.charts.bulkPut([
+        {
+          id: 'c-packet-1',
+          songId: 'song-only-packet',
+          pdfId: packetPdfId,
+          pdfStartPage: 1,
+          pageCount: 2,
+          writtenFor: 'C',
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: now,
+        },
+        {
+          id: 'c-packet-2',
+          songId: 'song-shared-book',
+          pdfId: packetPdfId,
+          pdfStartPage: 3,
+          pageCount: 2,
+          writtenFor: 'C',
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: now,
+        },
+        {
+          id: 'c-book-permanent',
+          songId: 'song-shared-book',
+          bookId: 'book-rb1',
+          bookPage: 42,
+          pageCount: 1,
+          writtenFor: 'C',
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: now,
+        },
+      ]);
+
+      const res = await deleteFlattenedPacketAtomically(packetPdfId, testDb, blobStore);
+      expect(res.deletedPdf).toBe(true);
+      expect(res.deletedCharts).toBe(2);
+      expect(res.deletedSongs).toBe(1);
+      expect(await testDb.pdfFiles.get(packetPdfId)).toBeUndefined();
+      expect(await blobStore.has(packetPdfId)).toBe(false);
+      expect(await testDb.songs.get('song-only-packet')).toBeUndefined();
+      expect(await testDb.songs.get('song-shared-book')).toBeDefined();
+      expect(await testDb.charts.get('c-book-permanent')).toBeDefined();
     });
   });
 });

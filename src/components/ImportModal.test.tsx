@@ -362,4 +362,78 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     expect(bbChart?.writtenFor).toBe('Bb');
     expect(bbChart?.projectIds).toEqual(['proj-1']);
   });
+
+  it('shows BundleImportPreview before writing to DB and offers Open Setlist after confirming a setlist bundle', async () => {
+    const syncPayload = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      scope: 'setlist',
+      bundleKind: 'setlist-sync',
+      bundleLabel: 'Saturday Quartet',
+      includesPdfBlobs: false,
+      books: [],
+      pdfFiles: [],
+      songs: [
+        {
+          id: 'song-sync-1',
+          title: 'Take The A Train',
+          normalizedTitle: 'take the a train',
+          aliases: [],
+          tags: [],
+          updatedAt: Date.now(),
+        },
+      ],
+      charts: [],
+      projects: [],
+      setlists: [
+        {
+          id: 'set-sync-1',
+          name: 'Saturday Quartet',
+          items: [{ id: 'it-1', kind: 'placeholder', title: 'Take The A Train' }],
+          updatedAt: Date.now(),
+        },
+      ],
+    });
+    const bundleFile = new File([syncPayload], 'saturday-quartet-sync.json', {
+      type: 'application/json',
+    });
+
+    const onClose = vi.fn();
+    render(<ImportModal open={true} onClose={onClose} defaultProjectId={null} />, container);
+
+    const fileInput = container.querySelector(
+      '[data-testid="import-file-input"]',
+    ) as HTMLInputElement;
+    Object.defineProperty(fileInput, 'files', {
+      value: [bundleFile],
+      configurable: true,
+    });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Preview card must appear with explicit badge & label
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bundle-import-preview"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-testid="bundle-kind-badge"]')?.textContent).toBe(
+      'Setlist Sync',
+    );
+    expect(container.querySelector('[data-testid="bundle-preview-label"]')?.textContent).toBe(
+      'Saturday Quartet',
+    );
+
+    // Nothing should be written to IndexedDB before explicit confirmation!
+    expect(await db.setlists.get('set-sync-1')).toBeUndefined();
+
+    // Confirm import
+    const confirmBtn = container.querySelector(
+      '[data-testid="bundle-preview-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bundle-import-summary"]')).not.toBeNull();
+    });
+    expect(await db.setlists.get('set-sync-1')).toBeDefined();
+    expect(container.querySelector('[data-testid="bundle-open-setlist-btn"]')).not.toBeNull();
+  });
 });
