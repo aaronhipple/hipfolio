@@ -566,10 +566,14 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     const searchInput = container.querySelector(
       'input[aria-label="Search charts"]',
     ) as HTMLInputElement;
-    expect(searchInput.value).toBe('Blue Bossa');
+    // Search stays empty while Best Matches surfaces fuzzy candidates for 1-tap linking
+    expect(searchInput.value).toBe('');
+    const suggested = container.querySelector('[data-testid="suggested-matches-section"]');
+    expect(suggested).not.toBeNull();
+    expect(suggested?.textContent).toContain('Blue Bossa');
 
     // Click the chart's + button to bind in-place
-    const bindChartBtn = container.querySelector(
+    const bindChartBtn = suggested?.querySelector(
       'button[aria-label="Link Blue Bossa to placeholder"]',
     ) as HTMLButtonElement | null;
     expect(bindChartBtn).not.toBeNull();

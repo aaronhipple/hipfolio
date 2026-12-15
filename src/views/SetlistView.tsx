@@ -460,10 +460,21 @@ export function SetlistView() {
         return pickPreferredChart(exactMatches, chartPriorityOptions) ?? exactMatches[0];
       }
 
+      // Normalize common dialect/g-dropping variants (e.g. "lookin" <-> "looking")
+      const dialectNorm = norm.replace(/\bin\b/g, 'ing');
+
       let bestChart: Chart | null = null;
       let bestSim = 0;
       for (const { song, preferredChart } of matcher.uniqueSongs) {
-        const sim = titleSimilarity(tuneTitle, song.title);
+        const songNorm = normalizeTitle(song.title);
+        const songDialectNorm = songNorm.replace(/\bin\b/g, 'ing');
+        if (dialectNorm.length >= 4 && dialectNorm === songDialectNorm) {
+          return preferredChart;
+        }
+        // Prefix match when song title adds a parenthetical subtitle (e.g. "Don't Fit In" -> "Don't Fit In (No Matter How I Try)")
+        const prefixMatch =
+          norm.length >= 6 && (songNorm.startsWith(`${norm} `) || norm.startsWith(`${songNorm} `));
+        const sim = prefixMatch ? 0.88 : titleSimilarity(tuneTitle, song.title);
         if (sim >= 0.72 && sim > bestSim) {
           bestSim = sim;
           bestChart = preferredChart;
@@ -561,10 +572,10 @@ export function SetlistView() {
     await handleAddChartToSetlist(chartId);
   };
 
-  const handleStartLinking = (idx: number, title: string) => {
+  const handleStartLinking = (idx: number, _title: string) => {
     setEditingItemIndex(null);
     setLinkingItemIndex(idx);
-    setSearchQuery(title);
+    setSearchQuery('');
     setMobileTab('add-charts');
   };
 
@@ -967,6 +978,79 @@ export function SetlistView() {
     }
     return count;
   }, [linkingItemIndex, linkingItem, setlist.items]);
+
+  // Fuzzy "Best Matches" when linking a placeholder and search box is empty
+  const suggestedSongGroups = useMemo<PickerSongGroup[]>(() => {
+    if (!linkingItem || searchQuery.trim()) return [];
+    const targetTitle = linkingItem.title;
+    const targetNorm = normalizeTitle(targetTitle);
+    if (!targetNorm) return [];
+    const targetTokens = new Set(targetNorm.split(' ').filter((t) => t.length >= 2));
+    const targetDialect = targetNorm.replace(/\bin\b/g, 'ing');
+    const activeProjId = prioritizedProjectId || setlist.projectId;
+
+    const scored: Array<{ group: PickerSongGroup; score: number }> = [];
+    for (const group of sortedSongGroups) {
+      const songNorm = normalizeTitle(group.song.title);
+      if (!songNorm) continue;
+      let score = titleSimilarity(targetTitle, group.song.title);
+
+      if (songNorm === targetNorm || songNorm.replace(/\bin\b/g, 'ing') === targetDialect) {
+        score = Math.max(score, 1.0);
+      } else if (
+        targetNorm.length >= 4 &&
+        (songNorm.includes(targetNorm) || targetNorm.includes(songNorm))
+      ) {
+        score = Math.max(score, 0.85);
+      } else if (targetTokens.size > 0) {
+        const songTokens = songNorm.split(' ').filter((t) => t.length >= 2);
+        let shared = 0;
+        for (const tok of songTokens) {
+          if (targetTokens.has(tok)) shared += 1;
+        }
+        if (shared > 0) {
+          const overlap = shared / Math.max(targetTokens.size, songTokens.length);
+          score = Math.max(score, overlap * 0.8);
+        }
+      }
+
+      if (score >= 0.35) {
+        const inActiveProj =
+          activeProjId !== undefined &&
+          activeProjId.length > 0 &&
+          group.charts.some((c) => chartBelongsToProject(c, activeProjId, bookProjectMap));
+        scored.push({ group, score: score + (inActiveProj ? 0.08 : 0) });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 5).map((s) => s.group);
+  }, [
+    linkingItem,
+    searchQuery,
+    sortedSongGroups,
+    prioritizedProjectId,
+    setlist.projectId,
+    bookProjectMap,
+  ]);
+
+  // Live lightweight summary for the Paste Setlist modal
+  const pastePreviewSummary = useMemo(() => {
+    if (!showPasteModal || !pasteText.trim()) return null;
+    const lines = parseTextSetlist(pasteText);
+    if (lines.length === 0) return null;
+    let sections = 0;
+    let tunes = 0;
+    let keyed = 0;
+    for (const l of lines) {
+      if (l.type === 'section') sections += 1;
+      else {
+        tunes += 1;
+        if (l.key) keyed += 1;
+      }
+    }
+    return { tunes, sections, keyed };
+  }, [showPasteModal, pasteText]);
 
   const renderSongGroup = (group: PickerSongGroup) => {
     const { song, charts: groupCharts } = group;
@@ -1441,6 +1525,13 @@ export function SetlistView() {
             )}
           </div>
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
+            {linkingItem && !searchQuery.trim() && suggestedSongGroups.length > 0 && (
+              <div className={styles.suggestedSection} data-testid="suggested-matches-section">
+                <div className={styles.otherProjectsDivider}>Best Matches</div>
+                {suggestedSongGroups.map((group) => renderSongGroup(group))}
+                <div className={styles.otherProjectsDivider}>All Charts</div>
+              </div>
+            )}
             {filteredSongGroups.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
             ) : prioritizedProjectId ? (
@@ -1901,6 +1992,16 @@ export function SetlistView() {
               onInput={(e) => setPasteText(e.currentTarget.value)}
               aria-label="Plain-text setlist content"
             />
+            {pastePreviewSummary && (
+              <div className={styles.pasteSummary} data-testid="paste-preview-summary">
+                Detected {pastePreviewSummary.tunes} tune
+                {pastePreviewSummary.tunes === 1 ? '' : 's'}
+                {pastePreviewSummary.keyed > 0 ? ` (${pastePreviewSummary.keyed} with keys)` : ''}
+                {pastePreviewSummary.sections > 0
+                  ? ` · ${pastePreviewSummary.sections} section${pastePreviewSummary.sections === 1 ? '' : 's'}`
+                  : ''}
+              </div>
+            )}
             <div className={styles.modalFooter}>
               <button
                 type="button"
