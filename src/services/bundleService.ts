@@ -1871,42 +1871,27 @@ async function importBundleInner(
         mergedEntities++;
       }
 
-      // Commit in 500-record chunks inside a short, clean Dexie transaction
-      await targetDb.transaction(
-        'rw',
-        [
-          targetDb.projects,
-          targetDb.books,
-          targetDb.pdfFiles,
-          targetDb.songs,
-          targetDb.charts,
-          targetDb.setlists,
-          targetDb.audioTracks,
-          targetDb.annotations,
-          targetDb.settings,
-        ],
-        async () => {
-          if (projectsToPut.length > 0) await chunkedBulkPut(targetDb.projects, projectsToPut);
-          if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut);
-          if (pdfFilesToPut.length > 0) await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut);
-          if (songsToPutMap.size > 0) {
-            await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()));
-          }
-          if (chartsToPutMap.size > 0) {
-            await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()));
-          }
-          if (setlistsToPut.length > 0) await chunkedBulkPut(targetDb.setlists, setlistsToPut);
-          if (audioTracksToPut.length > 0) {
-            await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut);
-          }
-          if (annotationsToPut.length > 0) {
-            await chunkedBulkPut(targetDb.annotations, annotationsToPut);
-          }
-          if (settingsToPut) {
-            await targetDb.settings.put(settingsToPut);
-          }
-        },
-      );
+      // Commit in independent 500-record chunks (each chunk is its own tiny IDB transaction)
+      // so WebKit's IDBServer never buffers 15,000+ records in one uncommitted IPC transaction.
+      if (projectsToPut.length > 0) await chunkedBulkPut(targetDb.projects, projectsToPut);
+      if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut);
+      if (pdfFilesToPut.length > 0) await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut);
+      if (songsToPutMap.size > 0) {
+        await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()));
+      }
+      if (chartsToPutMap.size > 0) {
+        await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()));
+      }
+      if (setlistsToPut.length > 0) await chunkedBulkPut(targetDb.setlists, setlistsToPut);
+      if (audioTracksToPut.length > 0) {
+        await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut);
+      }
+      if (annotationsToPut.length > 0) {
+        await chunkedBulkPut(targetDb.annotations, annotationsToPut);
+      }
+      if (settingsToPut) {
+        await targetDb.settings.put(settingsToPut);
+      }
     },
     onProgress,
   );

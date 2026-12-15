@@ -927,16 +927,16 @@ describe('bundleService', () => {
     const targetDb = createDb(`test-idb-recover-${crypto.randomUUID()}`);
     await targetDb.open();
     try {
-      // Simulate iPadOS Safari killing WebKit's IDBServer on the first write transaction
-      const origTransaction = targetDb.transaction.bind(targetDb);
+      // Simulate iPadOS Safari killing WebKit's IDBServer on the first write batch
+      const origBulkPut = targetDb.songs.bulkPut.bind(targetDb.songs);
       let failedOnce = false;
-      targetDb.transaction = ((...args: Parameters<typeof origTransaction>) => {
+      targetDb.songs.bulkPut = ((...args: Parameters<typeof origBulkPut>) => {
         if (!failedOnce) {
           failedOnce = true;
           return Promise.reject(new Error('Connection to Indexed Database server lost'));
         }
-        return origTransaction(...args);
-      }) as typeof targetDb.transaction;
+        return origBulkPut(...args);
+      }) as typeof targetDb.songs.bulkPut;
 
       const progressMessages: string[] = [];
       const result = await importBundle(exported.data, {
