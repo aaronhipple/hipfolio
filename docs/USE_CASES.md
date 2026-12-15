@@ -106,3 +106,4 @@ To keep HipFolio fast, focused, and rock-solid offline, the following are delibe
 2. **Audio Reference Tracks UI:** Attach and play local reference recordings from `db.audioTracks` (schema & `.gigbundle` support already wired).
 3. **Persistent Chart-Level Road-Map Notes & Reference URLs:** Permanent arrangement cues shown alongside one-off gig slot notes in Stage Reader.
 4. **In-Place Chart Versioning (`v2` replaces `v1`)** + **Mid-Set "Played" State & Live Reorder** in Stage Reader drawer + **Filename `(Composer)` Parsing**.
+5. **Optional Pure-Client Incremental Cloud Backup & Sync (`RemoteSyncStore`):** Sync immutable `blobs/<sha256>.bin` incrementally + compact `manifest.json` to user-owned Dropbox, Google Drive (`drive.file`), OneDrive, S3/R2, or WebDAV—protecting against browser storage clears with zero backend server.

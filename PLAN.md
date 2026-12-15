@@ -224,7 +224,11 @@ interface PageAnnotation {
 ## 5. Phased Roadmap
 - **Phase 1 — Gig MVP:** Vite + Preact + Native CSS Modules PWA shell, OPFS/Dexie storage with SHA-256 dedupe, `.igbset` + PDF importer (tested against `set-dec-2026.pdf` + `set-dec-2026_flat.igbset`), Project Book batch re-import with diff summary, Library/Projects/Setlists (with Sections, Placeholders, & Paste-to-Setlist), Stage Chart Reader (portrait 1p, landscape 2p spread, >2p smooth scroll, optional rotate cue, placeholder stage cards, preloading, & Wake Lock), granular JSON/bundle export & idempotent import, and Dexie versioned migrations + prompt-to-update PWA flow.
 - **Phase 2 — Stage Polish:** Normalized SVG annotations (finger stamps, highlights, text, `perfect-freehand` ink, annotation zoom mode), Audio Reference Track playback (`AudioTrack`), Bluetooth HID pedal "Learn" mode, CSV & PDF-outline fakebook index importers + curated `public/indexes/` catalog with non-destructive index updates, piecewise `PageAnchor` calibration UI, margin auto-crop, full `.gigbundle` (ZIP + PDFs) transfer.
-- **Phase 3 — Ecosystem & Sync:** Export to iGigBook (`pdf-lib` flattened PDF + `_flat.igbset`), optional cloud sync adapter (Google Drive / Cloudflare R2 + KV / PocketBase).
+- **Phase 3 — Ecosystem & Sync:** Export to portable `.igbset` / merged PDFs *(done)*; optional pure-client incremental cloud backup & sync behind a pluggable **`RemoteSyncStore`** adapter (`listRemoteBlobs`, `getBlob`, `putBlob`, `getManifest`, `putManifest`). Because every PDF/audio blob is immutable and SHA-256 content-addressed (`blobs/<sha256>.bin`), sync only transfers new blobs plus the compact `manifest.json` (~250 KB gzipped) and reuses `bundleService.ts`'s non-destructive merge engine. Candidate adapters (zero backend server, user owns their storage):
+  - **Dropbox / OneDrive / Google Drive (`drive.file` scope)** via pure browser PKCE/GIS OAuth (works on Desktop, Android, and iPadOS Safari).
+  - **Bring-Your-Own S3-Compatible (Cloudflare R2 / Backblaze B2) or WebDAV** (Nextcloud / Synology NAS) for power users with zero OAuth review.
+  - **Local Sync Folder (`showDirectoryPicker`)** as a Desktop Chromium companion for existing iCloud/Dropbox/Syncthing folders.
+  - **Optional Delta `.gigbundle` export** (`sinceTimestamp`) for offline incremental transfers, plus optional tombstones (`deletedIds`) if cross-device delete propagation is desired.
 
 ---
 
