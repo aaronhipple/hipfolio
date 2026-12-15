@@ -596,7 +596,7 @@
   }
 }
 
-/* Bulk Action Bar */
+/* Bulk Action Bar — inline on wide desktop; fixed frosted-glass bottom dock on mobile/tablet (zero layout shift!) */
 .bulkActionBar {
   min-height: var(--control-height);
   padding: var(--space-2) var(--space-4);
@@ -608,11 +608,41 @@
   gap: var(--space-3);
   flex-wrap: wrap;
   animation: slideDown var(--transition-fast) ease-out;
+
+  @media (max-width: 960px) {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: calc(var(--z-drawer) - 2);
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+    background-color: color-mix(in srgb, var(--bg-surface-elevated) 92%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-top: 2px solid var(--accent-primary);
+    border-bottom: none;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35);
+    animation: slideUpBulk var(--transition-fast) ease-out;
+  }
 }
 
 @keyframes slideDown {
   from {
     transform: translateY(-8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slideUpBulk {
+  from {
+    transform: translateY(100%);
     opacity: 0;
   }
   to {
@@ -652,6 +682,28 @@
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
+
+  @media (max-width: 960px) {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    & > * {
+      flex-shrink: 0;
+    }
+  }
+}
+
+.listContainerWithBulk {
+  @media (max-width: 960px) {
+    padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .mergeBtn {

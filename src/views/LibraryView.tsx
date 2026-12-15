@@ -2631,7 +2631,9 @@ export function LibraryView() {
         )}
 
         {/* Song-Grouped List Area */}
-        <div className={styles.listContainer}>
+        <div
+          className={`${styles.listContainer} ${selectedChartIds.size > 0 ? styles.listContainerWithBulk : ''}`}
+        >
           {selectedPacketPdf && !selectedBook && (
             <section className={styles.bookBanner} data-testid="packet-view-banner">
               <div className={styles.bookBannerTop}>
