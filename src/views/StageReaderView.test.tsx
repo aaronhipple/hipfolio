@@ -1832,7 +1832,7 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
     const pill = container.querySelector(
       '[data-testid="transposition-edition-btn"]',
     ) as HTMLButtonElement;
-    expect(pill.textContent).toContain('Eb');
+    expect(pill.textContent).toContain('E♭');
 
     // Open Chart & Variants popover
     pill.click();
@@ -1853,7 +1853,7 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
     await vi.waitFor(() => {
       expect(
         container.querySelector('[data-testid="transposition-edition-btn"]')?.textContent,
-      ).toContain('Bb');
+      ).toContain('B♭');
     });
 
     // Switching edition on stage never mutates global settings.activeInstrument

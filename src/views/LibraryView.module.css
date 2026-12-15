@@ -516,57 +516,6 @@
   }
 }
 
-.instrumentSwitcher {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-medium);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  min-height: var(--control-height);
-  flex-shrink: 0;
-}
-
-.instrumentBtn {
-  min-height: var(--control-height);
-  min-width: var(--touch-sm);
-  padding: 0 var(--space-2);
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast),
-    transform var(--transition-fast);
-
-  &:hover {
-    color: var(--text-primary);
-  }
-
-  &:active {
-    transform: scale(0.98);
-  }
-
-  &.instrumentBtnActive {
-    background-color: var(--accent-primary);
-    color: var(--text-on-accent);
-    font-weight: var(--font-weight-semibold);
-  }
-}
-
-.instrumentBtn + .instrumentBtn {
-  border-left: 1px solid var(--border-medium);
-}
-
 .chartTypeFilter {
   display: inline-flex;
   align-items: center;
@@ -614,19 +563,6 @@
 
 .chartTypeBtn + .chartTypeBtn {
   border-left: 1px solid var(--border-medium);
-}
-
-@media (pointer: fine) and (hover: hover) {
-  .instrumentBtn {
-    min-width: 32px;
-    padding: 0 var(--space-3);
-  }
-}
-
-@media (max-width: 640px) {
-  .instrumentSwitcher {
-    max-width: 100%;
-  }
 }
 
 .importBtn {
@@ -1045,8 +981,8 @@
 .expandBtn {
   min-width: 44px;
   min-height: 44px;
-  margin-left: -10px;
-  margin-right: -4px;
+  margin-left: -13px;
+  margin-right: -13px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -1070,7 +1006,7 @@
     min-width: 32px;
     min-height: 32px;
     margin-left: -7px;
-    margin-right: -4px;
+    margin-right: -7px;
   }
 }
 

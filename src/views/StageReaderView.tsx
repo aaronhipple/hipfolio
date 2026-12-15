@@ -3161,8 +3161,8 @@ export function StageReaderView(): JSX.Element {
                     {isChordChart
                       ? 'Editions'
                       : activeKey?.display
-                        ? `Key: ${activeKey.display}`
-                        : `${activeWrittenFor} Edition`}
+                        ? `${TRANSPOSITION_LABELS[activeWrittenFor] ?? activeWrittenFor} · ${activeKey.display}`
+                        : `${TRANSPOSITION_LABELS[activeWrittenFor] ?? activeWrittenFor} Edition`}
                   </span>
                   {chartVariants.length > 1 && (
                     <span className={styles.transpositionSubtleIndicator}> ▾</span>
