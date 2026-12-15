@@ -768,4 +768,115 @@ describe('setlistExportService', () => {
       subtitle: 'Key: F',
     });
   });
+
+  it('exports a bold 1-page Floor Setlist PDF (floor-pdf) without requiring any PDF blobs, and overflows gracefully on marathon sets', async () => {
+    const emptyStore = createMemoryBlobStore({});
+    const songs: Song[] = [
+      {
+        id: 's1',
+        title: 'Autumn Leaves',
+        normalizedTitle: 'autumn leaves',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'c1',
+        songId: 's1',
+        key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c2',
+        songId: 's2',
+        key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+
+    const gigSetlist: Setlist = {
+      id: 'set-floor',
+      name: 'Friday Quartet',
+      items: [
+        { id: 'sec1', kind: 'section', title: 'Set 1' },
+        { id: 'i1', kind: 'chart', chartId: 'c1', tempo: '140 bpm', note: 'Bass intro' },
+        {
+          id: 'i2',
+          kind: 'chart',
+          chartId: 'c2',
+          targetKey: { pitchClass: 5, display: 'Fm', quality: 'min' },
+        },
+        {
+          id: 'i3',
+          kind: 'placeholder',
+          title: 'Encore Jam',
+          key: { pitchClass: 10, display: 'Bb', quality: 'maj' },
+        },
+      ],
+      updatedAt: 1,
+    };
+
+    const res = await exportSetlistPacket({
+      setlist: gigSetlist,
+      format: 'floor-pdf',
+      instrument: 'C',
+      charts,
+      songs,
+      books: [],
+      pdfFiles: [],
+      blobStore: emptyStore,
+    });
+
+    expect(res.filename).toBe('friday-quartet-floor.pdf');
+    expect(res.totalPages).toBe(1);
+    expect(res.exportedItemCount).toBe(3);
+    expect(res.warnings).toEqual([]);
+
+    const loaded = await PDFDocument.load(await res.blob.arrayBuffer());
+    expect(loaded.getPageCount()).toBe(1);
+
+    // Marathon 45-tune setlist overflows cleanly to page 2 without throwing
+    const marathonSetlist: Setlist = {
+      id: 'set-marathon',
+      name: '4-Hour Wedding',
+      items: Array.from({ length: 45 }, (_, idx) => ({
+        id: `m-${idx}`,
+        kind: 'placeholder' as const,
+        title: `Wedding Tune #${idx + 1}`,
+        key: { pitchClass: 0 as const, display: 'C', quality: 'maj' as const },
+      })),
+      updatedAt: 1,
+    };
+
+    const marathonRes = await exportSetlistPacket({
+      setlist: marathonSetlist,
+      format: 'floor-pdf',
+      instrument: 'C',
+      charts: [],
+      songs: [],
+      books: [],
+      pdfFiles: [],
+      blobStore: emptyStore,
+    });
+    expect(marathonRes.totalPages).toBe(2);
+    expect(marathonRes.exportedItemCount).toBe(45);
+  });
 });

@@ -15,7 +15,7 @@ import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import { type DrawColors, renderIrealChordChartPage } from './chordPdfRenderer';
 
-export type SetlistExportFormat = 'pdf' | 'igigbook-zip';
+export type SetlistExportFormat = 'pdf' | 'floor-pdf' | 'igigbook-zip';
 
 export interface SetlistExportOptions {
   setlist: Setlist;
@@ -519,7 +519,7 @@ export async function exportSetlistPacket(
 
   const slug = sanitizeExportSlug(setlist.name);
   const instSlug = instrument.toLowerCase();
-  const baseName = `${slug}-${instSlug}`;
+  const baseName = format === 'floor-pdf' ? `${slug}-floor` : `${slug}-${instSlug}`;
   const pdfFilename = `${baseName}.pdf`;
   const igbsetFilename = format === 'igigbook-zip' ? `${baseName}_flat.igbset` : undefined;
   const filename = format === 'igigbook-zip' ? `${baseName}-igigbook.zip` : pdfFilename;
@@ -532,6 +532,196 @@ export async function exportSetlistPacket(
 
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await outDoc.embedFont(StandardFonts.HelveticaBold);
+
+  // Fast path: 1-page bold high-contrast Floor Setlist PDF (wedge-monitor sheet, no charts)
+  if (format === 'floor-pdf') {
+    const black = rgb(0, 0, 0);
+    const darkGray = rgb(0.25, 0.25, 0.25);
+    const ruleGray = rgb(0.78, 0.78, 0.78);
+    const headerBg = rgb(0.1, 0.1, 0.1);
+    const white = rgb(1, 1, 1);
+
+    const floorMarginX = 42;
+    const floorTopY = PAGE_HEIGHT - 44;
+    const floorBottomY = 42;
+    const usableWidth = PAGE_WIDTH - floorMarginX * 2;
+
+    const totalRows = setlist.items.length;
+    const tuneTotal = setlist.items.filter((it) => it.kind !== 'section').length;
+
+    // Auto-scale typography for stage-floor readability while fitting 1 page up to ~30 rows
+    const titleSize = totalRows <= 14 ? 22 : totalRows <= 22 ? 17 : totalRows <= 30 ? 14 : 12.5;
+    const metaSize = Math.max(9.5, titleSize * 0.58);
+    const sectionSize = Math.max(11, titleSize * 0.72);
+    const rowHeight = totalRows <= 14 ? 38 : totalRows <= 22 ? 28 : totalRows <= 30 ? 22 : 19;
+    const sectionHeight = Math.round(rowHeight * 0.92);
+
+    const drawPageHeader = (page: PDFPage, pageNum: number) => {
+      const heading = sanitizeWinAnsi(
+        pageNum === 1 ? setlist.name || 'Setlist' : `${setlist.name || 'Setlist'} (cont.)`,
+      );
+      page.drawText(heading, {
+        x: floorMarginX,
+        y: floorTopY - 22,
+        size: 24,
+        font: fontBold,
+        color: black,
+      });
+      const countLabel = sanitizeWinAnsi(`${tuneTotal} ${tuneTotal === 1 ? 'tune' : 'tunes'}`);
+      const countW = fontRegular.widthOfTextAtSize(countLabel, 11);
+      page.drawText(countLabel, {
+        x: PAGE_WIDTH - floorMarginX - countW,
+        y: floorTopY - 18,
+        size: 11,
+        font: fontRegular,
+        color: darkGray,
+      });
+      page.drawLine({
+        start: { x: floorMarginX, y: floorTopY - 32 },
+        end: { x: PAGE_WIDTH - floorMarginX, y: floorTopY - 32 },
+        thickness: 2,
+        color: black,
+      });
+      return floorTopY - 46;
+    };
+
+    let pageNum = 1;
+    let page = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+    let cursorY = drawPageHeader(page, pageNum);
+    let tuneIdx = 0;
+
+    for (let i = 0; i < setlist.items.length; i++) {
+      const item = setlist.items[i];
+      const neededHeight = item.kind === 'section' ? sectionHeight + 6 : rowHeight;
+
+      if (cursorY - neededHeight < floorBottomY) {
+        pageNum += 1;
+        page = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        cursorY = drawPageHeader(page, pageNum);
+      }
+
+      if (item.kind === 'section') {
+        if (i > 0) cursorY -= 4;
+        const barH = sectionSize + 8;
+        page.drawRectangle({
+          x: floorMarginX,
+          y: cursorY - barH + 3,
+          width: usableWidth,
+          height: barH,
+          color: headerBg,
+        });
+        page.drawText(sanitizeWinAnsi(item.title.toUpperCase()), {
+          x: floorMarginX + 8,
+          y: cursorY - barH + 7,
+          size: sectionSize,
+          font: fontBold,
+          color: white,
+        });
+        cursorY -= barH + 6;
+        continue;
+      }
+
+      tuneIdx += 1;
+      let rawTitle = '';
+      let rawKey = '';
+      let rawCue = '';
+
+      if (item.kind === 'placeholder') {
+        rawTitle = item.title;
+        rawKey = item.key?.display ?? '';
+        rawCue = [item.tempo, item.note].filter(Boolean).join(' · ');
+      } else {
+        const chart = chartsMap.get(item.chartId);
+        const song = chart ? songsMap.get(chart.songId) : undefined;
+        rawTitle = song?.title ?? chart?.label ?? 'Untitled';
+        rawKey = item.targetKey?.display ?? chart?.key?.display ?? '';
+        rawCue = [item.tempo, item.note].filter(Boolean).join(' · ');
+      }
+
+      const keyText = sanitizeWinAnsi(rawKey);
+      const keyW = keyText ? fontBold.widthOfTextAtSize(keyText, titleSize) : 0;
+      const cueText = sanitizeWinAnsi(rawCue);
+      const numText = `${tuneIdx}.`;
+      const numColW = fontBold.widthOfTextAtSize('99.', titleSize) + 8;
+
+      const maxMainWidth = usableWidth - numColW - (keyW > 0 ? keyW + 14 : 0);
+      let titleText = sanitizeWinAnsi(rawTitle);
+      while (
+        titleText.length > 3 &&
+        fontBold.widthOfTextAtSize(titleText, titleSize) > maxMainWidth
+      ) {
+        titleText = `${titleText.slice(0, -2)}…`;
+      }
+
+      const textBaselineY = cursorY - titleSize;
+      page.drawText(numText, {
+        x: floorMarginX,
+        y: textBaselineY,
+        size: titleSize,
+        font: fontBold,
+        color: darkGray,
+      });
+      page.drawText(titleText, {
+        x: floorMarginX + numColW,
+        y: textBaselineY,
+        size: titleSize,
+        font: fontBold,
+        color: black,
+      });
+
+      if (cueText) {
+        const titleW = fontBold.widthOfTextAtSize(titleText, titleSize);
+        const remainingForCue = maxMainWidth - titleW - 10;
+        if (remainingForCue > 40) {
+          let fittedCue = cueText;
+          while (
+            fittedCue.length > 3 &&
+            fontRegular.widthOfTextAtSize(fittedCue, metaSize) > remainingForCue
+          ) {
+            fittedCue = `${fittedCue.slice(0, -2)}…`;
+          }
+          page.drawText(fittedCue, {
+            x: floorMarginX + numColW + titleW + 10,
+            y: textBaselineY + 1,
+            size: metaSize,
+            font: fontRegular,
+            color: darkGray,
+          });
+        }
+      }
+
+      if (keyText) {
+        page.drawText(keyText, {
+          x: PAGE_WIDTH - floorMarginX - keyW,
+          y: textBaselineY,
+          size: titleSize,
+          font: fontBold,
+          color: black,
+        });
+      }
+
+      // Subtle hairline divider between tunes
+      const lineY = cursorY - rowHeight + 4;
+      page.drawLine({
+        start: { x: floorMarginX, y: lineY },
+        end: { x: PAGE_WIDTH - floorMarginX, y: lineY },
+        thickness: 0.5,
+        color: ruleGray,
+      });
+
+      cursorY -= rowHeight;
+    }
+
+    const pdfBytes = await outDoc.save();
+    return {
+      blob: new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }),
+      filename,
+      pdfFilename,
+      totalPages: outDoc.getPageCount(),
+      exportedItemCount: tuneIdx,
+      warnings: [],
+    };
+  }
 
   const hasIrealCharts = setlist.items.some((item) => {
     if (item.kind !== 'chart') return false;

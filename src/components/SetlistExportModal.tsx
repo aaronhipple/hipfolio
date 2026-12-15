@@ -237,7 +237,21 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                   setResult(null);
                 }}
               >
-                Merged PDF (.pdf)
+                Merged PDF
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={format === 'floor-pdf'}
+                className={`${styles.segmentBtn} ${format === 'floor-pdf' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-floor"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('floor-pdf');
+                  setResult(null);
+                }}
+              >
+                Floor Setlist
               </button>
               <button
                 type="button"
@@ -251,110 +265,122 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                   setResult(null);
                 }}
               >
-                Portable Packet (.zip)
+                Portable (.zip)
               </button>
             </div>
           </div>
 
-          {/* Instrument */}
-          <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>Instrument</span>
-            <div className={styles.instrumentRow} role="radiogroup" aria-label="Export instrument">
-              {INSTRUMENTS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={instrument === opt.value}
-                  className={`${styles.instrumentBtn} ${instrument === opt.value ? styles.segmentBtnActive : ''}`}
-                  data-testid={`export-instrument-${opt.value}`}
-                  disabled={isExporting}
-                  onClick={() => {
-                    setInstrument(opt.value);
-                    setResult(null);
-                  }}
+          {/* Instrument & Options (only for sheet-music exports, not 1-page Floor Setlist) */}
+          {format !== 'floor-pdf' ? (
+            <>
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>Instrument</span>
+                <div
+                  className={styles.instrumentRow}
+                  role="radiogroup"
+                  aria-label="Export instrument"
                 >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+                  {INSTRUMENTS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={instrument === opt.value}
+                      className={`${styles.instrumentBtn} ${instrument === opt.value ? styles.segmentBtnActive : ''}`}
+                      data-testid={`export-instrument-${opt.value}`}
+                      disabled={isExporting}
+                      onClick={() => {
+                        setInstrument(opt.value);
+                        setResult(null);
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          {/* Options */}
-          <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>Options</span>
-            <div className={styles.checkboxList}>
-              <label className={styles.checkboxRow}>
-                <input
-                  type="checkbox"
-                  className={styles.checkboxInput}
-                  checked={includeCoverToc}
-                  disabled={isExporting}
-                  data-testid="export-opt-toc"
-                  onChange={(e) => {
-                    setIncludeCoverToc(e.currentTarget.checked);
-                    setResult(null);
-                  }}
-                />
-                <span>Include Table of Contents (Page 1)</span>
-              </label>
+              {/* Options */}
+              <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>Options</span>
+                <div className={styles.checkboxList}>
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      className={styles.checkboxInput}
+                      checked={includeCoverToc}
+                      disabled={isExporting}
+                      data-testid="export-opt-toc"
+                      onChange={(e) => {
+                        setIncludeCoverToc(e.currentTarget.checked);
+                        setResult(null);
+                      }}
+                    />
+                    <span>Include Table of Contents (Page 1)</span>
+                  </label>
 
-              {stats.placeholderCount > 0 && (
-                <label className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    className={styles.checkboxInput}
-                    checked={includePlaceholders}
-                    disabled={isExporting}
-                    data-testid="export-opt-placeholders"
-                    onChange={(e) => {
-                      setIncludePlaceholders(e.currentTarget.checked);
-                      setResult(null);
-                    }}
-                  />
-                  <span>Include chartless tunes as stage cards</span>
-                </label>
-              )}
+                  {stats.placeholderCount > 0 && (
+                    <label className={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkboxInput}
+                        checked={includePlaceholders}
+                        disabled={isExporting}
+                        data-testid="export-opt-placeholders"
+                        onChange={(e) => {
+                          setIncludePlaceholders(e.currentTarget.checked);
+                          setResult(null);
+                        }}
+                      />
+                      <span>Include chartless tunes as stage cards</span>
+                    </label>
+                  )}
 
-              {stats.sectionCount > 0 && (
-                <label className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    className={styles.checkboxInput}
-                    checked={includeSectionDividers}
-                    disabled={isExporting}
-                    data-testid="export-opt-dividers"
-                    onChange={(e) => {
-                      setIncludeSectionDividers(e.currentTarget.checked);
-                      setResult(null);
-                    }}
-                  />
-                  <span>Include section divider pages</span>
-                </label>
-              )}
+                  {stats.sectionCount > 0 && (
+                    <label className={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkboxInput}
+                        checked={includeSectionDividers}
+                        disabled={isExporting}
+                        data-testid="export-opt-dividers"
+                        onChange={(e) => {
+                          setIncludeSectionDividers(e.currentTarget.checked);
+                          setResult(null);
+                        }}
+                      />
+                      <span>Include section divider pages</span>
+                    </label>
+                  )}
 
-              {stats.slotOverrideCount > 0 && (
-                <label className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    className={styles.checkboxInput}
-                    checked={respectSlotOverrides}
-                    disabled={isExporting}
-                    data-testid="export-opt-slot-overrides"
-                    onChange={(e) => {
-                      setRespectSlotOverrides(e.currentTarget.checked);
-                      setResult(null);
-                    }}
-                  />
-                  <span>Keep per-slot horn overrides</span>
-                </label>
-              )}
-            </div>
-          </div>
+                  {stats.slotOverrideCount > 0 && (
+                    <label className={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkboxInput}
+                        checked={respectSlotOverrides}
+                        disabled={isExporting}
+                        data-testid="export-opt-slot-overrides"
+                        onChange={(e) => {
+                          setRespectSlotOverrides(e.currentTarget.checked);
+                          setResult(null);
+                        }}
+                      />
+                      <span>Keep per-slot horn overrides</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null}
 
           {/* Summary Readout */}
           <div className={styles.summaryBar} data-testid="export-summary">
-            <span>{summaryParts.join(' · ')}</span>
+            <span>
+              {format === 'floor-pdf'
+                ? `Bold 1-page wedge-monitor print sheet (${stats.chartCount + stats.placeholderCount} tunes, no sheet music)`
+                : summaryParts.join(' · ')}
+            </span>
           </div>
 
           {/* Live Progress */}

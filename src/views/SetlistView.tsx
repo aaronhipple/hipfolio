@@ -54,6 +54,7 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
+import { blobStore } from '../storage/blobStore';
 import { putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
 
@@ -108,6 +109,7 @@ export function SetlistView() {
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [missingPdfItemIds, setMissingPdfItemIds] = useState<Set<string>>(() => new Set());
   const [showExportModal, setShowExportModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -668,6 +670,72 @@ export function SetlistView() {
     document.addEventListener('click', handleDocClick);
     return () => document.removeEventListener('click', handleDocClick);
   }, [headerMenuOpen]);
+
+  // Passive missing-PDF check: runs quietly in the background and only surfaces UI if a chart's PDF is absent locally
+  useEffect(() => {
+    let cancelled = false;
+    const verifyBlobs = async () => {
+      const pdfsByBookId = new Map<string, string[]>();
+      for (const pdf of pdfFilesSignal.value) {
+        if (pdf.bookId) {
+          const list = pdfsByBookId.get(pdf.bookId);
+          if (list) list.push(pdf.id);
+          else pdfsByBookId.set(pdf.bookId, [pdf.id]);
+        }
+      }
+
+      const hasCache = new Map<string, boolean>();
+      const checkBlob = async (pdfId: string): Promise<boolean> => {
+        const cached = hasCache.get(pdfId);
+        if (cached !== undefined) return cached;
+        try {
+          const present = await blobStore.has(pdfId);
+          hasCache.set(pdfId, present);
+          return present;
+        } catch {
+          hasCache.set(pdfId, false);
+          return false;
+        }
+      };
+
+      const missing = new Set<string>();
+      for (const item of setlist.items) {
+        if (item.kind !== 'chart') continue;
+        const chart = chartsMap.get(item.chartId);
+        if (!chart || chart.chordChart) continue;
+
+        if (chart.bookId) {
+          const linkedPdfIds = pdfsByBookId.get(chart.bookId) ?? [];
+          if (linkedPdfIds.length === 0) {
+            missing.add(item.id);
+          } else {
+            let anyPresent = false;
+            for (const pid of linkedPdfIds) {
+              if (await checkBlob(pid)) {
+                anyPresent = true;
+                break;
+              }
+            }
+            if (!anyPresent) missing.add(item.id);
+          }
+        } else if (chart.pdfId) {
+          const present = await checkBlob(chart.pdfId);
+          if (!present) missing.add(item.id);
+        } else {
+          missing.add(item.id);
+        }
+      }
+
+      if (!cancelled) {
+        setMissingPdfItemIds(missing);
+      }
+    };
+
+    void verifyBlobs();
+    return () => {
+      cancelled = true;
+    };
+  }, [setlist.items, chartsMap, pdfFilesSignal.value]);
 
   const handleAutoMatchPlaceholders = async () => {
     const totalPlaceholders = setlist.items.filter((it) => it.kind === 'placeholder').length;
@@ -1759,6 +1827,19 @@ export function SetlistView() {
           aria-label="Ordered Setlist Items"
         >
           <div className={styles.itemsList}>
+            {missingPdfItemIds.size > 0 && (
+              <div
+                className={styles.missingPdfBanner}
+                role="status"
+                data-testid="setlist-missing-pdf-warning"
+              >
+                <span>
+                  {missingPdfItemIds.size === 1
+                    ? '1 chart in this setlist is missing its local PDF — link the book PDF or re-import with files before the gig.'
+                    : `${missingPdfItemIds.size} charts in this setlist are missing local PDFs — link the book PDFs or re-import with files before the gig.`}
+                </span>
+              </div>
+            )}
             {setlist.items.length === 0 ? (
               <div className={styles.emptyList}>
                 <p>Setlist is empty. Tap + or paste text to add charts.</p>
@@ -1881,15 +1962,26 @@ export function SetlistView() {
                           </div>
                         )}
                         {isChart && chartObj && (
-                          <button
-                            type="button"
-                            className={styles.rowSourceBtn}
-                            data-testid="row-source-btn"
-                            title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
-                            onClick={() => handleStartLinking(idx, chartTitle)}
-                          >
-                            {getChartSourceTitle(chartObj)}
-                          </button>
+                          <>
+                            {missingPdfItemIds.has(item.id) && (
+                              <span
+                                className={styles.missingPdfPill}
+                                data-testid="row-missing-pdf-pill"
+                                title="PDF file is not stored on this device"
+                              >
+                                PDF missing
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className={styles.rowSourceBtn}
+                              data-testid="row-source-btn"
+                              title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
+                              onClick={() => handleStartLinking(idx, chartTitle)}
+                            >
+                              {getChartSourceTitle(chartObj)}
+                            </button>
+                          </>
                         )}
 
                         {/* Placeholder Item — Single Line */}
