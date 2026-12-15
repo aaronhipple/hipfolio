@@ -795,6 +795,19 @@
   }
 }
 
+.inSetBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--color-success, #22c55e) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-success, #22c55e) 35%, transparent);
+  color: var(--color-success, #22c55e);
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
 .setlistPane {
   display: flex;
   flex-direction: column;
