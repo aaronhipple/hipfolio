@@ -131,6 +131,7 @@ describe('OnboardingGuide', () => {
       importedBlobs: 2,
       skippedBlobs: 0,
       mergedEntities: 10,
+      missingPdfCount: 0,
     });
 
     render(

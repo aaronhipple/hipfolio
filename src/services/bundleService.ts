@@ -481,8 +481,30 @@ export async function exportBundle({
       annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
     }
 
+    const standaloneSongIds = new Set<string>();
     for (const c of charts) {
       songIds.add(c.songId);
+      if (!c.bookId && !c.chordChart && c.pdfId) {
+        standaloneSongIds.add(c.songId);
+      }
+    }
+
+    // Include sibling standalone horn charts for standalone tunes in the setlist
+    // (book charts already bring all C/Bb/Eb/Bass scans for that book via bookId below,
+    // without pulling unrelated fakebooks into the bundle).
+    if (standaloneSongIds.size > 0) {
+      const siblingCharts = await db.charts
+        .where('songId')
+        .anyOf(Array.from(standaloneSongIds))
+        .filter((sib) => !sib.bookId && !sib.chordChart && sib.pdfId != null)
+        .toArray();
+      const chartById = new Map(charts.map((c) => [c.id, c]));
+      for (const sib of siblingCharts) {
+        if (!chartById.has(sib.id)) {
+          chartById.set(sib.id, sib);
+        }
+      }
+      charts = Array.from(chartById.values());
     }
 
     if (songIds.size > 0) {
@@ -497,8 +519,10 @@ export async function exportBundle({
       if (c.bookId) bookIds.add(c.bookId);
     }
 
-    if (pdfIds.size > 0) {
-      pdfFiles = await db.pdfFiles.where('id').anyOf(Array.from(pdfIds)).toArray();
+    if (pdfIds.size > 0 || bookIds.size > 0) {
+      pdfFiles = await db.pdfFiles
+        .filter((p) => pdfIds.has(p.id) || (p.bookId != null && bookIds.has(p.bookId)))
+        .toArray();
     }
     if (bookIds.size > 0) {
       books = await db.books.where('id').anyOf(Array.from(bookIds)).toArray();
@@ -519,7 +543,7 @@ export async function exportBundle({
     books = books.map((b) => ({ ...b, projectIds: [] }));
     charts = await db.charts.filter((c) => c.bookId != null && bookIds.has(c.bookId)).toArray();
 
-    // Books scope contains book indexes only: strip pdfId and projectIds
+    // Books scope strips projectIds; keep pdfId only if not a book chart (book charts resolve via bookId)
     charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
 
     const songIds = new Set(charts.map((c) => c.songId));
@@ -527,8 +551,14 @@ export async function exportBundle({
       songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
     }
 
-    // Books scope contains book indexes only, never copyrighted PDF bytes
-    pdfFiles = [];
+    if (includeBlobs && bookIds.size > 0) {
+      pdfFiles = await db.pdfFiles
+        .filter((p) => p.bookId != null && bookIds.has(p.bookId))
+        .toArray();
+      pdfFiles = pdfFiles.map((p) => ({ ...p, projectIds: [] }));
+    } else {
+      pdfFiles = [];
+    }
   }
 
   const rawBundle: PortableBundleV1 = {
@@ -583,12 +613,16 @@ export interface ImportBundleParams {
   db?: HipFolioDb;
   blobStore?: BlobStore;
   onProgress?: (message: string) => void;
+  /** If true, overwrite existing local AppSettings with bundle.settings. Defaults to false (preserve recipient horn/theme). */
+  overwriteSettings?: boolean;
 }
 
 export interface ImportBundleResult {
   importedBlobs: number;
   skippedBlobs: number;
   mergedEntities: number;
+  /** Count of PdfFiles referenced by the bundle whose binary blobs are not currently stored on this device. */
+  missingPdfCount: number;
 }
 
 /**
@@ -756,14 +790,22 @@ export async function importBundle(
         } else {
           const aliases = Array.from(new Set([...existing.aliases, ...pdf.aliases]));
           const projectIds = Array.from(new Set([...existing.projectIds, ...pdf.projectIds]));
+          // Preserve recipient's existing calibration (pageAnchors & missingBookPages) rather than clobbering
           const pageAnchors =
-            pdf.pageAnchors && pdf.pageAnchors.length > 0 ? pdf.pageAnchors : existing.pageAnchors;
+            existing.pageAnchors && existing.pageAnchors.length > 0
+              ? existing.pageAnchors
+              : pdf.pageAnchors;
+          const missingBookPages =
+            existing.missingBookPages && existing.missingBookPages.length > 0
+              ? existing.missingBookPages
+              : pdf.missingBookPages;
           const updated: PdfFile = PdfFileSchema.parse({
-            ...existing,
             ...pdf,
+            ...existing,
             aliases,
             projectIds,
             pageAnchors,
+            ...(missingBookPages ? { missingBookPages } : {}),
           });
           pdfMap.set(updated.id, updated);
           pdfFilesToPut.push(updated);
@@ -865,15 +907,22 @@ export async function importBundle(
         await targetDb.songs.bulkPut(Array.from(songsToPutMap.values()));
       }
 
-      // Cross-device Book/iReal Chart dedup + projectIds union
+      // Cross-device Book/iReal & Standalone PDF Chart dedup + projectIds union
       const chartMap = new Map(existingCharts.map((c) => [c.id, c]));
       const bookChartKeyMap = new Map<string, Chart>();
+      const standaloneChartKeyMap = new Map<string, Chart>();
       const makeBookChartKey = (c: {
         bookId: string;
         songId: string;
         bookPage?: number;
         chordChart?: { sourceFormat: string };
       }) => `${c.bookId}::${c.songId}::${c.bookPage ?? 0}::${c.chordChart?.sourceFormat ?? 'pdf'}`;
+      const makeStandaloneChartKey = (c: {
+        songId: string;
+        pdfId: string;
+        writtenFor?: string;
+        pdfStartPage?: number;
+      }) => `${c.songId}::${c.pdfId}::${c.writtenFor ?? ''}::${c.pdfStartPage ?? 0}`;
 
       for (const c of existingCharts) {
         if (c.bookId) {
@@ -883,6 +932,16 @@ export async function importBundle(
               songId: c.songId,
               bookPage: c.bookPage,
               chordChart: c.chordChart,
+            }),
+            c,
+          );
+        } else if (c.pdfId) {
+          standaloneChartKeyMap.set(
+            makeStandaloneChartKey({
+              songId: c.songId,
+              pdfId: c.pdfId,
+              writtenFor: c.writtenFor,
+              pdfStartPage: c.pdfStartPage,
             }),
             c,
           );
@@ -908,6 +967,18 @@ export async function importBundle(
             existing = byBookKey;
             chartIdRemap.set(chart.id, byBookKey.id);
           }
+        } else if (!existing && !chart.bookId && chart.pdfId) {
+          const key = makeStandaloneChartKey({
+            songId: remappedSongId,
+            pdfId: chart.pdfId,
+            writtenFor: chart.writtenFor,
+            pdfStartPage: chart.pdfStartPage,
+          });
+          const byStandaloneKey = standaloneChartKeyMap.get(key);
+          if (byStandaloneKey) {
+            existing = byStandaloneKey;
+            chartIdRemap.set(chart.id, byStandaloneKey.id);
+          }
         }
 
         if (!existing) {
@@ -923,6 +994,16 @@ export async function importBundle(
                 songId: validated.songId,
                 bookPage: validated.bookPage,
                 chordChart: validated.chordChart,
+              }),
+              validated,
+            );
+          } else if (validated.pdfId) {
+            standaloneChartKeyMap.set(
+              makeStandaloneChartKey({
+                songId: validated.songId,
+                pdfId: validated.pdfId,
+                writtenFor: validated.writtenFor,
+                pdfStartPage: validated.pdfStartPage,
               }),
               validated,
             );
@@ -1055,18 +1136,30 @@ export async function importBundle(
       }
 
       if (bundle.settings) {
-        await targetDb.settings.put(
-          AppSettingsSchema.parse({
-            ...bundle.settings,
-            id: 'app',
-          }),
-        );
-        mergedEntities++;
+        const existingSettings = await targetDb.settings.get('app');
+        if (!existingSettings || params?.overwriteSettings) {
+          await targetDb.settings.put(
+            AppSettingsSchema.parse({
+              ...bundle.settings,
+              id: 'app',
+            }),
+          );
+          mergedEntities++;
+        }
       }
     },
   );
 
+  // Check whether any imported PdfFile references are missing binary blobs locally
+  let missingPdfCount = 0;
+  for (const pdf of bundle.pdfFiles) {
+    const present = await targetBlobStore.has(pdf.id);
+    if (!present) {
+      missingPdfCount++;
+    }
+  }
+
   onProgress?.('Import complete!');
 
-  return { importedBlobs, skippedBlobs, mergedEntities };
+  return { importedBlobs, skippedBlobs, mergedEntities, missingPdfCount };
 }

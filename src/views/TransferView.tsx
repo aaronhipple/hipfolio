@@ -48,6 +48,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [exportScope, setExportScope] = useState<BundleScope>('full');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [selectedSetlistId, setSelectedSetlistId] = useState<string>('');
+  const [selectedBookId, setSelectedBookId] = useState<string>('');
   const [includeBlobs, setIncludeBlobs] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -55,6 +56,7 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
@@ -123,7 +125,9 @@ export function TransferView({ onBack }: TransferViewProps) {
           ? selectedProjectId
           : exportScope === 'setlist'
             ? selectedSetlistId
-            : undefined;
+            : exportScope === 'books'
+              ? selectedBookId || undefined
+              : undefined;
 
       if (exportScope === 'project' && !targetId) {
         throw new Error('Please select a project to export.');
@@ -135,7 +139,7 @@ export function TransferView({ onBack }: TransferViewProps) {
       const result = await exportBundle({
         scope: exportScope,
         targetId,
-        includeBlobs: exportScope === 'books' ? false : includeBlobs,
+        includeBlobs,
       });
 
       const blob = result.blob ?? new Blob([result.data as BlobPart], { type: result.mimeType });
@@ -156,7 +160,16 @@ export function TransferView({ onBack }: TransferViewProps) {
     }
   };
 
-  const processImportFile = async (file: File) => {
+  const stageImportFile = (file: File) => {
+    setImportError(null);
+    setImportSummary(null);
+    setPendingImportFile(file);
+  };
+
+  const confirmImportPendingFile = async () => {
+    if (!pendingImportFile) return;
+    const file = pendingImportFile;
+    setPendingImportFile(null);
     setIsImporting(true);
     setImportProgress('Reading backup file...');
     setImportError(null);
@@ -191,20 +204,20 @@ export function TransferView({ onBack }: TransferViewProps) {
     }
   };
 
-  const handleFileChange = async (event: Event) => {
+  const handleFileChange = (event: Event) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (file) {
-      await processImportFile(file);
+      stageImportFile(file);
     }
   };
 
-  const handleDrop = async (event: DragEvent) => {
+  const handleDrop = (event: DragEvent) => {
     event.preventDefault();
     setIsDragOver(false);
     const file = event.dataTransfer?.files?.[0];
     if (file) {
-      await processImportFile(file);
+      stageImportFile(file);
     }
   };
 
@@ -258,7 +271,12 @@ export function TransferView({ onBack }: TransferViewProps) {
                     className={`${styles.segmentedBtn} ${
                       exportScope === opt.id ? styles.segmentedBtnActive : ''
                     }`}
-                    onClick={() => setExportScope(opt.id)}
+                    onClick={() => {
+                      setExportScope(opt.id);
+                      if (opt.id === 'books') {
+                        setIncludeBlobs(false);
+                      }
+                    }}
                     aria-pressed={exportScope === opt.id}
                   >
                     {opt.label}
@@ -321,6 +339,34 @@ export function TransferView({ onBack }: TransferViewProps) {
               </div>
             )}
 
+            {/* Contextual Book Selector */}
+            {exportScope === 'books' && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingMeta}>
+                  <label htmlFor="export-book-select" className={styles.settingLabel}>
+                    Target Book
+                  </label>
+                </div>
+                {books.length > 0 ? (
+                  <select
+                    id="export-book-select"
+                    className={styles.selectInput}
+                    value={selectedBookId}
+                    onChange={(e) => setSelectedBookId((e.target as HTMLSelectElement).value)}
+                  >
+                    <option value="">All Books ({books.length})</option>
+                    {books.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className={styles.settingHelp}>No books found in library.</span>
+                )}
+              </div>
+            )}
+
             {/* Include Blobs Toggle */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
@@ -329,33 +375,26 @@ export function TransferView({ onBack }: TransferViewProps) {
                 </span>
                 <span className={styles.settingHelp}>
                   {exportScope === 'books'
-                    ? 'Book index exports contain page coordinates only, never PDF bytes.'
+                    ? 'Enable to bundle linked PDF scans (.gigbundle), or disable for lightweight index JSON only.'
                     : 'Packs PDF scans and audio into a .gigbundle ZIP; disable for JSON metadata only.'}
                 </span>
               </div>
               <button
                 type="button"
                 className={styles.toggleRow}
-                disabled={exportScope === 'books'}
                 onClick={() => setIncludeBlobs((prev) => !prev)}
-                aria-pressed={exportScope !== 'books' && includeBlobs}
+                aria-pressed={includeBlobs}
                 aria-label="Include PDF & Audio files (.gigbundle ZIP)"
               >
-                <span className={styles.settingHelp}>
-                  {exportScope === 'books'
-                    ? 'Off (Indexes only)'
-                    : includeBlobs
-                      ? 'Included'
-                      : 'Excluded'}
-                </span>
+                <span className={styles.settingHelp}>{includeBlobs ? 'Included' : 'Excluded'}</span>
                 <div
                   className={`${styles.toggleSwitch} ${
-                    exportScope !== 'books' && includeBlobs ? styles.toggleSwitchChecked : ''
+                    includeBlobs ? styles.toggleSwitchChecked : ''
                   }`}
                 >
                   <div
                     className={`${styles.toggleThumb} ${
-                      exportScope !== 'books' && includeBlobs ? styles.toggleThumbChecked : ''
+                      includeBlobs ? styles.toggleThumbChecked : ''
                     }`}
                   />
                 </div>
@@ -445,6 +484,43 @@ export function TransferView({ onBack }: TransferViewProps) {
               </p>
             </div>
 
+            {/* Pending Import Confirmation */}
+            {pendingImportFile && !isImporting && (
+              <div
+                className={`${styles.callout} ${styles.calloutInfo} ${styles.importConfirmBox}`}
+                data-testid="import-confirm-box"
+              >
+                <div>
+                  <strong>Ready to import: {pendingImportFile.name}</strong> (
+                  {formatBytes(pendingImportFile.size)})
+                  <p className={styles.settingHelp}>
+                    Records will merge into your library. Your local horn, theme, and scan
+                    calibrations are preserved.
+                  </p>
+                </div>
+                <div className={styles.importConfirmActions}>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    data-testid="confirm-import-bundle-btn"
+                    onClick={() => void confirmImportPendingFile()}
+                  >
+                    Confirm Import
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => {
+                      setPendingImportFile(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Import Feedback */}
             {importError && (
               <div className={`${styles.callout} ${styles.calloutError}`}>{importError}</div>
@@ -471,6 +547,14 @@ export function TransferView({ onBack }: TransferViewProps) {
                     <div className={styles.summaryLabel}>Records Merged</div>
                   </div>
                 </div>
+                {importSummary.missingPdfCount > 0 && (
+                  <p className={styles.settingHelp} data-testid="missing-pdf-warning">
+                    Note: {importSummary.missingPdfCount} referenced PDF
+                    {importSummary.missingPdfCount === 1 ? ' is' : 's are'} not stored on this
+                    device yet. Import a full .gigbundle with PDFs or link the scans locally to view
+                    them.
+                  </p>
+                )}
               </div>
             )}
           </section>

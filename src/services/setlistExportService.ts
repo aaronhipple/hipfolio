@@ -720,10 +720,28 @@ export async function exportSetlistPacket(
       continue;
     }
 
-    const pdfFile = chart.bookId
-      ? resolveActiveBookPdf(chart.bookId, pdfFiles, effectiveInstrument)
-      : chart.pdfId
-        ? pdfFilesMap.get(chart.pdfId)
+    // For standalone PDFs, prefer a sibling standalone chart matching effectiveInstrument if available
+    let effectiveChart = chart;
+    if (!chart.bookId) {
+      const basePdf = chart.pdfId ? pdfFilesMap.get(chart.pdfId) : undefined;
+      const baseHorn = chart.writtenFor ?? basePdf?.writtenFor;
+      if (baseHorn !== effectiveInstrument) {
+        const siblingMatch = charts.find((c) => {
+          if (c.songId !== chart.songId || c.bookId || c.chordChart || !c.pdfId) return false;
+          const sibPdf = pdfFilesMap.get(c.pdfId);
+          if (!sibPdf) return false;
+          return (c.writtenFor ?? sibPdf.writtenFor) === effectiveInstrument;
+        });
+        if (siblingMatch) {
+          effectiveChart = siblingMatch;
+        }
+      }
+    }
+
+    const pdfFile = effectiveChart.bookId
+      ? resolveActiveBookPdf(effectiveChart.bookId, pdfFiles, effectiveInstrument)
+      : effectiveChart.pdfId
+        ? pdfFilesMap.get(effectiveChart.pdfId)
         : undefined;
 
     if (!pdfFile) {
@@ -733,9 +751,9 @@ export async function exportSetlistPacket(
       continue;
     }
 
-    if (isBookPageMissingInPdf(chart.bookPage, pdfFile)) {
+    if (isBookPageMissingInPdf(effectiveChart.bookPage, pdfFile)) {
       warnings.push(
-        `Skipped "${displayTitle}": book page ${chart.bookPage} is marked missing in "${pdfFile.filename}".`,
+        `Skipped "${displayTitle}": book page ${effectiveChart.bookPage} is marked missing in "${pdfFile.filename}".`,
       );
       continue;
     }
@@ -748,7 +766,7 @@ export async function exportSetlistPacket(
       continue;
     }
 
-    const resolvedPages = resolveChartPdfPages(chart, pdfFile, {
+    const resolvedPages = resolveChartPdfPages(effectiveChart, pdfFile, {
       targetKey: item.targetKey,
       activeInstrument: effectiveInstrument,
       twelveKeyLayout: pdfFile.twelveKeyLayout ?? book?.twelveKeyLayout,
@@ -762,6 +780,16 @@ export async function exportSetlistPacket(
         `Skipped "${displayTitle}": resolved page(s) [${resolvedPages.join(', ')}] out of range for "${pdfFile.filename}" (${sourcePageCount} pages).`,
       );
       continue;
+    }
+
+    const isTwelveKey = Boolean(pdfFile.twelveKeyLayout ?? book?.twelveKeyLayout);
+    const resolvedHorn = effectiveChart.bookId
+      ? pdfFile.writtenFor
+      : (effectiveChart.writtenFor ?? pdfFile.writtenFor);
+    if (!isTwelveKey && resolvedHorn && resolvedHorn !== effectiveInstrument) {
+      warnings.push(
+        `"${displayTitle}": no ${effectiveInstrument} part found — exported ${resolvedHorn} fallback.`,
+      );
     }
 
     if (validPages.length < resolvedPages.length) {
@@ -779,7 +807,7 @@ export async function exportSetlistPacket(
       outDoc.addPage(page);
     }
 
-    const subtitle = book?.title ?? chart.label;
+    const subtitle = book?.title ?? effectiveChart.label;
     igbsetEntries.push({
       startPage,
       pageCount: copiedPages.length,
@@ -794,7 +822,7 @@ export async function exportSetlistPacket(
       orderNumber: tocOrderNumber,
       title: displayTitle,
       ...(subtitle ? { subtitle } : {}),
-      key: item.targetKey?.display ?? chart.key?.display,
+      key: item.targetKey?.display ?? effectiveChart.key?.display,
       startPage,
       pageCount: copiedPages.length,
     });
@@ -881,5 +909,5 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.removeChild(anchor);
   setTimeout(() => {
     URL.revokeObjectURL(url);
-  }, 1000);
+  }, 60_000);
 }

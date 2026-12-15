@@ -242,7 +242,7 @@ describe('setlistExportService', () => {
     expect(result.igbsetFilename).toBeUndefined();
     expect(result.totalPages).toBe(6); // 1 + 2 + 1 + 2
     expect(result.exportedItemCount).toBe(4);
-    expect(result.warnings).toEqual([]);
+    expect(result.warnings).toEqual(['"Autumn Leaves": no Bb part found — exported C fallback.']);
     expect(progressSpy).toHaveBeenCalledTimes(4);
 
     // Verify source PDF caching: pdf-rb-bb was used twice but fetched once
@@ -714,7 +714,9 @@ describe('setlistExportService', () => {
       blobStore: store,
     });
 
-    expect(pdfResult.warnings).toEqual([]);
+    expect(pdfResult.warnings).toEqual([
+      '"Take The A Train": no Bb part found — exported C fallback.',
+    ]);
     expect(pdfResult.totalPages).toBe(4); // 2 (PDF) + 1 (iReal) + 1 (placeholder)
     expect(pdfResult.exportedItemCount).toBe(3);
 
@@ -735,7 +737,9 @@ describe('setlistExportService', () => {
       blobStore: store,
     });
 
-    expect(zipResult.warnings).toEqual([]);
+    expect(zipResult.warnings).toEqual([
+      '"Take The A Train": no Bb part found — exported C fallback.',
+    ]);
     expect(zipResult.totalPages).toBe(5); // 1 (TOC) + 2 (PDF) + 1 (iReal) + 1 (placeholder)
     expect(zipResult.exportedItemCount).toBe(3);
     expect(zipResult.igbsetFilename).toBe('mixed-gig-bb_flat.igbset');

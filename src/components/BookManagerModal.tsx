@@ -17,7 +17,7 @@ import {
   matchFilenameToCuratedBook,
 } from '../services/bookIndexService';
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
-import { db } from '../storage/db';
+import { db, putPdfFile } from '../storage/db';
 import styles from './BookManagerModal.module.css';
 import { IconBookOpen, IconCheck, IconFileText, IconX } from './Icons';
 
@@ -406,7 +406,27 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
     }
   };
 
+  const handleUnlinkPdf = async (pdf: PdfFile, inst: InstrumentTransposition) => {
+    if (!window.confirm(`Unlink ${inst} scan "${pdf.filename}" from this book?`)) {
+      return;
+    }
+    try {
+      const updated: PdfFile = { ...pdf, bookId: undefined };
+      await putPdfFile(updated);
+      pdfFilesSignal.value = pdfFilesSignal.value.map((p) => (p.id === updated.id ? updated : p));
+    } catch (err) {
+      if (pdf.bookId) {
+        const bookId = pdf.bookId;
+        setBookLinkErrors((prev) => ({
+          ...prev,
+          [bookId]: err instanceof Error ? err.message : 'Failed to unlink scan',
+        }));
+      }
+    }
+  };
+
   const handleTriggerFileInput = (bookId: string, writtenFor: InstrumentTransposition) => {
+    // Open native file picker directly inside the user gesture (iPadOS Safari blocks picker after window.confirm)
     setTargetSlotForFile({ bookId, writtenFor });
     fileInputRef.current?.click();
   };
@@ -416,6 +436,18 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
     const target = targetSlotForFile;
     if (file && target && file.name.toLowerCase().endsWith('.pdf')) {
       const { bookId, writtenFor } = target;
+      const existingLinked = pdfFilesSignal.value.find(
+        (p) => p.bookId === bookId && p.writtenFor === writtenFor,
+      );
+      if (
+        existingLinked &&
+        !window.confirm(
+          `Replace linked ${writtenFor} scan "${existingLinked.filename}" with "${file.name}"?`,
+        )
+      ) {
+        e.currentTarget.value = '';
+        return;
+      }
       const slotKey = `${bookId}:${writtenFor}`;
       setLinkingSlotKey(slotKey);
       setBookLinkErrors((prev) => {
@@ -871,32 +903,46 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                             const slotKey = `${book.id}:${inst}`;
                             const isBusy = linkingSlotKey === slotKey;
                             return (
-                              <button
-                                key={inst}
-                                type="button"
-                                className={`${styles.slotBtn} ${linked ? styles.slotBtnLinked : ''}`}
-                                onClick={() => handleTriggerFileInput(book.id, inst)}
-                                disabled={linkingSlotKey !== null}
-                                title={
-                                  linked
-                                    ? `${linked.filename} (${linked.pageCount} pgs) — click to replace`
-                                    : `Link ${TRANSPOSITION_LABELS[inst]} PDF scan`
-                                }
-                              >
-                                {isBusy ? (
-                                  <span className={styles.spinnerSmall} />
-                                ) : (
-                                  <span className={styles.slotIcon} aria-hidden="true">
-                                    {linked ? <IconCheck size={12} /> : '+'}
-                                  </span>
-                                )}
-                                <span className={styles.slotKey}>{inst}</span>
+                              <div key={inst} className={styles.slotGroup}>
+                                <button
+                                  type="button"
+                                  className={`${styles.slotBtn} ${linked ? styles.slotBtnLinked : ''} ${linked ? styles.slotBtnGrouped : ''}`}
+                                  onClick={() => handleTriggerFileInput(book.id, inst)}
+                                  disabled={linkingSlotKey !== null}
+                                  title={
+                                    linked
+                                      ? `${linked.filename} (${linked.pageCount} pgs) — click to replace`
+                                      : `Link ${TRANSPOSITION_LABELS[inst]} PDF scan`
+                                  }
+                                >
+                                  {isBusy ? (
+                                    <span className={styles.spinnerSmall} />
+                                  ) : (
+                                    <span className={styles.slotIcon} aria-hidden="true">
+                                      {linked ? <IconCheck size={12} /> : '+'}
+                                    </span>
+                                  )}
+                                  <span className={styles.slotKey}>{inst}</span>
+                                  {linked && (
+                                    <span className={styles.slotFile}>
+                                      {linked.filename} ({linked.pageCount}p)
+                                    </span>
+                                  )}
+                                </button>
                                 {linked && (
-                                  <span className={styles.slotFile}>
-                                    {linked.filename} ({linked.pageCount}p)
-                                  </span>
+                                  <button
+                                    type="button"
+                                    className={styles.slotUnlinkBtn}
+                                    data-testid="unlink-book-pdf-btn"
+                                    onClick={() => void handleUnlinkPdf(linked, inst)}
+                                    disabled={linkingSlotKey !== null}
+                                    aria-label={`Unlink ${inst} scan ${linked.filename}`}
+                                    title={`Unlink ${linked.filename}`}
+                                  >
+                                    <IconX size={12} />
+                                  </button>
                                 )}
-                              </button>
+                              </div>
                             );
                           })}
                         </div>

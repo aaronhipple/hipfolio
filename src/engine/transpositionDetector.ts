@@ -233,27 +233,41 @@ export function detectTranspositionFromPdfText(text: string): InstrumentTranspos
   if (/^\s*(?:e[b♭]|e-flat|eflat)\s*$/im.test(text)) return 'Eb';
   if (/^\s*(?:bass\s+clef|bass\s+instruments?)\s*$/im.test(text)) return 'Bass';
 
+  // Strip performance/recording credit lines so Concert lead sheets like
+  // "As played by Miles Davis (Trumpet)" or "Tenor Sax intro" don't false-positive.
+  const sanitized = text
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        !/\b(?:as\s+played\s+by|recorded\s+by|performed\s+by|feat\.?|featuring|transcribed\s+from|solo|intro|outro)\b/i.test(
+          line,
+        ),
+    )
+    .join('\n');
+
   // Bb instrument phrases
   if (
-    /\bb[b♭]\s*(?:instruments?|parts?|treble|edition|book|sax|trumpet|clarinet)\b/i.test(text) ||
-    /\b(?:trumpet|tenor\s+sax|clarinet)\b/i.test(text)
+    /\bb[b♭]\s*(?:instruments?|parts?|treble|edition|book|sax|trumpet|clarinet)\b/i.test(
+      sanitized,
+    ) ||
+    /\b(?:trumpet|tenor\s+sax|clarinet)\b/i.test(sanitized)
   ) {
     return 'Bb';
   }
 
   // Eb instrument phrases
   if (
-    /\be[b♭]\s*(?:instruments?|parts?|treble|edition|book|sax)\b/i.test(text) ||
-    /\b(?:alto\s+sax|bari(?:tone)?\s+sax)\b/i.test(text)
+    /\be[b♭]\s*(?:instruments?|parts?|treble|edition|book|sax)\b/i.test(sanitized) ||
+    /\b(?:alto\s+sax|bari(?:tone)?\s+sax)\b/i.test(sanitized)
   ) {
     return 'Eb';
   }
 
   // Bass clef phrases
   if (
-    /\bbass\s+clef\b/i.test(text) ||
-    /\b(?:trombone|cello|baritone\s+b\.?c\.?)\b/i.test(text) ||
-    /\bbass\s+instruments?\b/i.test(text)
+    /\bbass\s+clef\b/i.test(sanitized) ||
+    /\b(?:trombone|cello|baritone\s+b\.?c\.?)\b/i.test(sanitized) ||
+    /\bbass\s+instruments?\b/i.test(sanitized)
   ) {
     return 'Bass';
   }

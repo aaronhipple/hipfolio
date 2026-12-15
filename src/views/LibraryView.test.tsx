@@ -722,22 +722,22 @@ describe('LibraryView - Virtualized Row Windowing', () => {
     expect(container.textContent).toContain('Tune 001');
     expect(container.textContent).not.toContain('Tune 200');
 
-    // Wait for Preact useEffect to attach scroll listener & ResizeObserver
-    await new Promise((r) => setTimeout(r, 20));
-
     // Scroll down to row ~100 using the pointer-adaptive row height (38px fine / 52px coarse)
     const rowHeight = window.matchMedia?.('(pointer: fine) and (hover: hover)').matches ? 38 : 52;
     const tableBody = container.querySelector(
       '[data-testid="library-table-body"]',
     ) as HTMLDivElement;
     expect(tableBody).not.toBeNull();
-    tableBody.scrollTop = 100 * rowHeight;
-    tableBody.dispatchEvent(new Event('scroll'));
 
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Tune 105');
-      expect(container.textContent).not.toContain('Tune 001');
-    });
+    await vi.waitFor(
+      () => {
+        tableBody.scrollTop = 100 * rowHeight;
+        tableBody.dispatchEvent(new Event('scroll'));
+        expect(container.textContent).toContain('Tune 105');
+        expect(container.textContent).not.toContain('Tune 001');
+      },
+      { timeout: 3000 },
+    );
 
     const scrolledRows = container.querySelectorAll('[data-testid="song-row"]');
     expect(scrolledRows.length).toBeGreaterThan(0);

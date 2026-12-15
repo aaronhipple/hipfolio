@@ -834,7 +834,7 @@ export async function applyProjectBookImport({
         continue;
       }
 
-      const pageCount = pageCounts.get(entry.hash) ?? entry.file.bytes.byteLength;
+      const pageCount = pageCounts.get(entry.hash) ?? 1;
       const candidateChartId = entry.candidate?.existingChartId ?? entry.existingChartId;
 
       const fileTransposition =
