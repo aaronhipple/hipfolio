@@ -1,13 +1,27 @@
+import { execSync } from 'node:child_process';
 import preact from '@preact/preset-vite';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const base = process.env.VITE_BASE ?? '/';
 
+function resolveGitSha(): string {
+  const fromEnv = process.env.GITHUB_SHA?.trim();
+  if (fromEnv) return fromEnv.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
   base,
   define: {
     __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __APP_GIT_SHA__: JSON.stringify(resolveGitSha()),
   },
   plugins: [
     preact(),

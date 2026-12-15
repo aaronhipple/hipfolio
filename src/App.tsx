@@ -115,6 +115,8 @@ export function App(): JSX.Element {
   }, [currentView, resolvedTheme]);
 
   const showUpdateBanner = needRefresh && currentView !== 'reader';
+  const showBuildShaOverlay = Boolean(settingsSignal.value.showBuildShaOverlay);
+  const buildGitSha = typeof __APP_GIT_SHA__ !== 'undefined' ? __APP_GIT_SHA__ : 'dev';
 
   return (
     <div className={styles.appShell}>
@@ -147,6 +149,11 @@ export function App(): JSX.Element {
         </div>
       )}
       <div className={styles.viewContainer}>{renderActiveView(currentView)}</div>
+      {showBuildShaOverlay && (
+        <div className={styles.buildShaOverlay} data-testid="build-sha-overlay" aria-hidden="true">
+          {buildGitSha}
+        </div>
+      )}
     </div>
   );
 }

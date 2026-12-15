@@ -198,6 +198,7 @@ export const AppSettingsSchema = z.object({
   pedalPrevKeys: z.array(z.string()).default(['ArrowLeft', 'ArrowUp', 'PageUp']),
   preferredBookIds: z.array(z.string()).default([]),
   multiEditionClickAction: z.enum(['expand', 'open-preferred']).default('expand'),
+  showBuildShaOverlay: z.boolean().default(false),
 });
 
 export const DEFAULT_APP_SETTINGS: z.infer<typeof AppSettingsSchema> = AppSettingsSchema.parse({});

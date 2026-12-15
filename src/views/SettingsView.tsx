@@ -128,6 +128,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const pwaEnv = detectPwaEnvironment({ standalone: isStandalone });
   const buildTimestamp = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : '';
+  const buildGitSha = typeof __APP_GIT_SHA__ !== 'undefined' ? __APP_GIT_SHA__ : 'dev';
   const updateFeedback = formatUpdateCheckStatus(lastCheckStatus);
 
   // Pedal Learn Mode state
@@ -1035,7 +1036,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>App Version / Build</span>
                 <span className={styles.settingHelp} data-testid="app-build-time">
-                  Built {formatBuildTime(buildTimestamp)}
+                  {buildGitSha} · Built {formatBuildTime(buildTimestamp)}
                 </span>
                 {updateFeedback && (
                   <span
@@ -1059,6 +1060,41 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                   {checkingUpdate ? 'Checking…' : 'Check for Updates'}
                 </button>
               </div>
+            </div>
+
+            {/* Developer: Floating Build SHA Badge */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Show Build SHA Overlay</span>
+                <span className={styles.settingHelp}>
+                  Display a tiny non-interactive commit badge ({buildGitSha}) in the corner to
+                  verify deployed updates at a glance.
+                </span>
+              </div>
+              <button
+                type="button"
+                className={styles.toggleRowButton}
+                onClick={() =>
+                  void updateSettings({
+                    showBuildShaOverlay: !settings.showBuildShaOverlay,
+                  })
+                }
+                aria-pressed={Boolean(settings.showBuildShaOverlay)}
+                aria-label="Show Build SHA Overlay"
+                data-testid="toggle-build-sha-overlay"
+              >
+                <div
+                  className={`${styles.toggleSwitch} ${
+                    settings.showBuildShaOverlay ? styles.toggleSwitchChecked : ''
+                  }`}
+                >
+                  <div
+                    className={`${styles.toggleThumb} ${
+                      settings.showBuildShaOverlay ? styles.toggleThumbChecked : ''
+                    }`}
+                  />
+                </div>
+              </button>
             </div>
 
             {/* Setup Guide */}
