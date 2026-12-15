@@ -358,49 +358,46 @@
 
 .mobileTabBar {
   display: flex;
-  gap: 6px;
-  padding: 6px var(--space-3);
-  background-color: var(--bg-app);
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 3px;
+  padding: 3px;
+  margin: 6px var(--space-3);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
 }
 
 .mobileTabBtn {
   flex: 1;
-  min-height: 40px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-md) - 3px);
   border: 1px solid transparent;
   background-color: transparent;
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   transition:
     color var(--transition-fast),
     background-color var(--transition-fast),
     border-color var(--transition-fast),
-    transform var(--transition-fast);
+    box-shadow var(--transition-fast);
 
   @media (hover: hover) {
     &:hover {
       color: var(--text-primary);
     }
   }
-
-  &:active {
-    transform: scale(0.98);
-  }
 }
 
 .mobileTabActive {
   color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
   background-color: var(--bg-surface-elevated);
-  border-color: var(--accent-primary);
-  box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.35),
-    inset 0 -2px 0 var(--accent-primary);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 @media (min-width: 900px) {
@@ -1433,7 +1430,32 @@
   }
 }
 
+.headerMobileOnly {
+  display: none;
+}
+
 @media (max-width: 640px) {
+  .toolbarDesktopOnly {
+    display: none !important;
+  }
+
+  .headerMobileOnly {
+    display: flex;
+  }
+
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 6px var(--space-3);
+  }
+
+  .toolbarBtn {
+    min-height: 38px;
+    padding: 0 10px;
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+  }
+
   .itemsList {
     padding: var(--space-2);
     gap: 6px;

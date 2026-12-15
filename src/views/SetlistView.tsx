@@ -1625,6 +1625,17 @@ export function SetlistView() {
               <div className={styles.itemMenuPopover} role="menu">
                 <button
                   type="button"
+                  className={`${styles.itemMenuItem} ${styles.headerMobileOnly}`}
+                  role="menuitem"
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShowPasteModal(true);
+                  }}
+                >
+                  <span>Paste Setlist…</span>
+                </button>
+                <button
+                  type="button"
                   className={styles.itemMenuItem}
                   role="menuitem"
                   onClick={() => {
@@ -1692,7 +1703,7 @@ export function SetlistView() {
         </button>
         <button
           type="button"
-          className={styles.toolbarBtn}
+          className={`${styles.toolbarBtn} ${styles.toolbarDesktopOnly}`}
           data-testid="paste-setlist-btn"
           onClick={() => setShowPasteModal(true)}
         >
