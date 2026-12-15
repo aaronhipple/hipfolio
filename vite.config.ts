@@ -78,6 +78,14 @@ export default defineConfig({
             purpose: 'any',
           },
         ],
+        file_handlers: [
+          {
+            action: base,
+            accept: {
+              'application/x-hipfolio-bundle': ['.gigbundle'],
+            },
+          },
+        ],
         share_target: {
           action: `${base}share-target`,
           method: 'POST',

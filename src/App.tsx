@@ -79,6 +79,35 @@ export function App(): JSX.Element {
         }
       }
     });
+
+    // Desktop PWA File Handling API: double-clicking a .gigbundle opens straight into ImportModal preview
+    const launchQueue = (
+      window as Window & {
+        launchQueue?: {
+          setConsumer: (
+            cb: (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void,
+          ) => void;
+        };
+      }
+    ).launchQueue;
+    if (launchQueue && typeof launchQueue.setConsumer === 'function') {
+      launchQueue.setConsumer((launchParams) => {
+        const handles = launchParams.files;
+        if (!handles || handles.length === 0) return;
+        void Promise.all(handles.map((h) => h.getFile()))
+          .then((files) => {
+            if (files.length === 0) return;
+            pendingShareImportSignal.value = { files };
+            pendingLibraryModalSignal.value = 'import';
+            if (activeView.value !== 'library') {
+              openLibrary();
+            }
+          })
+          .catch((err) => {
+            console.error('Failed to read launched file:', err);
+          });
+      });
+    }
     return cleanup;
   }, []);
 
