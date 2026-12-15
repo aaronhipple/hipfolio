@@ -52,10 +52,16 @@
   --z-modal: 40;
   --z-toast: 50;
 
-  /* Transitions */
-  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-normal: 250ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-slow: 350ms cubic-bezier(0.4, 0, 0.2, 1);
+  /* Transitions & Material Design 3 Motion Tokens */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --motion-enter-duration: 220ms;
+  --motion-exit-duration: 180ms;
+  --motion-popover-duration: 160ms;
+  --transition-fast: 150ms var(--ease-standard);
+  --transition-normal: 220ms var(--ease-standard);
+  --transition-slow: 320ms var(--ease-emphasized-decelerate);
 
   /* Stage Dark Mode Colors (Default) */
   --bg-app: #0b0d11;
@@ -133,4 +139,15 @@
   --stage-card-bg: #ffffff;
   --stage-card-border: #e2e8f0;
   --stage-cue-bg: rgba(2, 132, 199, 0.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-enter-duration: 0.01ms;
+    --motion-exit-duration: 0.01ms;
+    --motion-popover-duration: 0.01ms;
+    --transition-fast: 0.01ms linear;
+    --transition-normal: 0.01ms linear;
+    --transition-slow: 0.01ms linear;
+  }
 }

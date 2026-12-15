@@ -908,6 +908,7 @@
   padding: var(--space-4);
   box-sizing: border-box;
   pointer-events: auto;
+  animation: stageFadeIn var(--motion-popover-duration) var(--ease-standard);
 }
 
 .popover {
@@ -923,6 +924,27 @@
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);
   box-sizing: border-box;
   color: var(--text-primary);
+  animation: stageSheetIn var(--motion-popover-duration) var(--ease-emphasized-decelerate);
+}
+
+@keyframes stageFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes stageSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .popoverHeader {
@@ -2212,6 +2234,19 @@
   flex-direction: column;
   gap: 2px;
   z-index: 2;
+  transform-origin: top right;
+  animation: hudMenuIn var(--motion-popover-duration) var(--ease-emphasized-decelerate);
+}
+
+@keyframes hudMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .hudMobileOverflowItem {

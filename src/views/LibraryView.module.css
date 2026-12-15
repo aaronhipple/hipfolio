@@ -33,9 +33,11 @@
     box-shadow: none;
     visibility: hidden;
     pointer-events: none;
+    will-change: transform;
     transition:
-      transform var(--transition-normal),
-      visibility 0s linear var(--transition-normal);
+      transform var(--motion-exit-duration) var(--ease-emphasized-accelerate),
+      box-shadow var(--motion-exit-duration) ease,
+      visibility 0s linear var(--motion-exit-duration);
 
     &.sidebarOpen {
       transform: translateX(0);
@@ -43,7 +45,8 @@
       visibility: visible;
       pointer-events: auto;
       transition:
-        transform var(--transition-normal),
+        transform var(--motion-enter-duration) var(--ease-emphasized-decelerate),
+        box-shadow var(--motion-enter-duration) ease,
         visibility 0s linear 0s;
     }
   }
@@ -53,14 +56,27 @@
   display: none;
 
   @media (max-width: 960px) {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background-color: var(--bg-overlay);
+    z-index: calc(var(--z-drawer) - 1);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-exit-duration) var(--ease-emphasized-accelerate),
+      visibility 0s linear var(--motion-exit-duration);
+
     &.drawerOverlayOpen {
-      display: block;
-      position: fixed;
-      inset: 0;
-      background-color: var(--bg-overlay);
-      z-index: calc(var(--z-drawer) - 1);
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
       -webkit-backdrop-filter: blur(8px);
       backdrop-filter: blur(8px);
+      transition:
+        opacity var(--motion-enter-duration) var(--ease-emphasized-decelerate),
+        visibility 0s linear 0s;
     }
   }
 }
@@ -625,7 +641,7 @@
     border-top: 2px solid var(--accent-primary);
     border-bottom: none;
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.35);
-    animation: slideUpBulk var(--transition-fast) ease-out;
+    animation: slideUpBulk var(--motion-enter-duration) var(--ease-emphasized-decelerate);
   }
 }
 
@@ -754,6 +770,19 @@
   flex-direction: column;
   gap: 2px;
   z-index: 2;
+  transform-origin: bottom right;
+  animation: popoverUp var(--motion-popover-duration) var(--ease-emphasized-decelerate);
+}
+
+@keyframes popoverUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .bulkMoreItem {
@@ -2622,6 +2651,11 @@
 }
 
 @media (max-width: 640px) {
+  .tableHeader {
+    height: 44px;
+    min-height: 44px;
+  }
+
   .mobileSelectToggleBtn {
     display: inline-flex;
     align-items: center;
