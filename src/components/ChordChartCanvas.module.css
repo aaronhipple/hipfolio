@@ -18,7 +18,7 @@
 
 .sheet {
   width: 100%;
-  max-width: 980px;
+  max-width: 680px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -115,6 +115,7 @@
   display: flex;
   flex-direction: column;
   gap: clamp(6px, 1.1vh, 12px);
+  font-family: "Roboto Condensed", "Arial Narrow", system-ui, -apple-system, sans-serif;
 }
 
 .gridRow {
@@ -370,23 +371,25 @@
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  font-size: clamp(0.875rem, 2.4vw, 1.5rem);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: -0.025em;
-  line-height: 1.05;
+  font-size: clamp(1.125rem, 3.6vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
   color: var(--text-primary);
 }
 
 .chordSmall {
-  font-size: 0.78em;
-  opacity: 0.92;
+  font-size: clamp(1.0625rem, 3.4vw, 1.75rem);
+  transform: scaleX(0.72);
+  transform-origin: left center;
+  letter-spacing: -0.03em;
 }
 
 .chordStack {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
-  line-height: 1.02;
+  line-height: 0.96;
 }
 
 .chordMainLine {
@@ -396,14 +399,16 @@
 }
 
 .chordRoot {
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .chordQuality {
-  font-size: 0.62em;
-  font-weight: var(--font-weight-semibold);
-  vertical-align: super;
-  line-height: 0;
+  font-size: 0.66em;
+  font-weight: 500;
+  vertical-align: baseline;
+  position: relative;
+  top: -0.06em;
+  line-height: 1;
   margin-left: 0.5px;
   color: var(--text-primary);
 }
