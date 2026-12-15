@@ -3567,7 +3567,8 @@ export function StageReaderView(): JSX.Element {
                     <span className={styles.transpositionText}>Editions</span>
                   ) : activeKey?.display ? (
                     <span className={styles.transpositionLabelRow}>
-                      <span className={styles.transpositionText}>{activeKey.display}</span>
+                      <span className={styles.transpositionKeyText}>{activeKey.display}</span>
+                      <span className={styles.transpositionDivider} aria-hidden="true" />
                       <span className={styles.transpositionEditionSub}>
                         {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
                       </span>
