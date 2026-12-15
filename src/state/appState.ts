@@ -1,5 +1,6 @@
 import { batch, computed, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
+import { buildLibrarySearchIndex, type LibrarySearchIndex } from '../engine/searchIndex';
 import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from '../model/schemas';
 import type {
   AppSettings,
@@ -48,6 +49,19 @@ export const availableTranspositionsSignal = computed<InstrumentTransposition[]>
   }
   return CANONICAL_TRANSPOSITION_ORDER.filter((inst) => found.has(inst));
 });
+
+/**
+ * Shared pre-normalized reactive search index across Library, Setlist, Choose Chart,
+ * and Stage Reader Audible drawer. Rebuilds only when library entities change—never on keystrokes.
+ */
+export const searchIndexSignal = computed<LibrarySearchIndex>(() =>
+  buildLibrarySearchIndex({
+    songs: songsSignal.value,
+    charts: chartsSignal.value,
+    books: booksSignal.value,
+    projects: projectsSignal.value,
+  }),
+);
 
 export type AppView = 'library' | 'setlist' | 'reader' | 'transfer' | 'settings';
 export const activeView = signal<AppView>('library');
