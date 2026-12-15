@@ -39,6 +39,28 @@ describe('AppSettingsSchema', () => {
     });
     expect(parsed.theme).toBe('dark');
   });
+
+  it('defaults preferredBookIds to [] and multiEditionClickAction to expand', () => {
+    const parsed = AppSettingsSchema.parse({});
+    expect(parsed.preferredBookIds).toEqual([]);
+    expect(parsed.multiEditionClickAction).toBe('expand');
+    expect(DEFAULT_APP_SETTINGS.preferredBookIds).toEqual([]);
+    expect(DEFAULT_APP_SETTINGS.multiEditionClickAction).toBe('expand');
+  });
+
+  it('accepts valid preferredBookIds and multiEditionClickAction values', () => {
+    const parsed = AppSettingsSchema.parse({
+      preferredBookIds: ['book:nrealbk1', 'book:realbk6'],
+      multiEditionClickAction: 'open-preferred',
+    });
+    expect(parsed.preferredBookIds).toEqual(['book:nrealbk1', 'book:realbk6']);
+    expect(parsed.multiEditionClickAction).toBe('open-preferred');
+
+    const bad = AppSettingsSchema.safeParse({
+      multiEditionClickAction: 'invalid',
+    });
+    expect(bad.success).toBe(false);
+  });
 });
 
 describe('SetlistChartItemSchema', () => {

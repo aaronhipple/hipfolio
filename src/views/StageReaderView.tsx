@@ -9,6 +9,7 @@ import {
   IconX,
 } from '../components/Icons';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
+import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPriority';
 import { resolveChartPdfPages, upsertPageAnchor } from '../engine/pageResolver';
 import { useWakeLock } from '../hooks/useWakeLock';
 import type { Chart, InstrumentTransposition, PdfFile, Song } from '../model/types';
@@ -505,7 +506,19 @@ export function StageReaderView(): JSX.Element {
   // - Fakebook Charts: 1 row per linked PdfFile scan where the page is not missing
   const chartVariants = useMemo<ChartVariantOption[]>(() => {
     if (!currentSong) return [];
-    const songCharts = charts.filter((c) => c.songId === currentSong.id);
+    const bookTitlesById = new Map(books.map((b) => [b.id, b.title]));
+    const pdfFilesById = new Map(pdfFiles.map((p) => [p.id, p]));
+    const bookPdfsByBookId = buildBookPdfsByBookId(pdfFiles);
+    const songCharts = sortChartsByPreference(
+      charts.filter((c) => c.songId === currentSong.id),
+      {
+        preferredBookIds: settings.preferredBookIds,
+        activeInstrument: settings.activeInstrument,
+        bookTitlesById,
+        pdfFilesById,
+        bookPdfsByBookId,
+      },
+    );
     const variants: ChartVariantOption[] = [];
 
     for (const c of songCharts) {
@@ -553,7 +566,16 @@ export function StageReaderView(): JSX.Element {
     }
 
     return variants;
-  }, [currentSong, charts, books, pdfFiles, currentChart?.id, currentPdfFile?.id]);
+  }, [
+    currentSong,
+    charts,
+    books,
+    pdfFiles,
+    currentChart?.id,
+    currentPdfFile?.id,
+    settings.preferredBookIds,
+    settings.activeInstrument,
+  ]);
 
   const isBookMode = Boolean(currentChart?.bookId && (!currentSetlist || isAudible));
 

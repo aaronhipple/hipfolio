@@ -993,6 +993,38 @@
   color: var(--text-secondary);
 }
 
+.expandBtn {
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: -10px;
+  margin-right: -4px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+
+  &:hover {
+    background-color: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+
+  @media (pointer: fine) and (hover: hover) {
+    min-width: 32px;
+    min-height: 32px;
+    margin-left: -7px;
+    margin-right: -4px;
+  }
+}
+
 .countBadge {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);

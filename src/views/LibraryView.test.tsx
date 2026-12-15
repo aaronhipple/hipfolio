@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
 import * as metadataService from '../services/metadataService';
 import {
+  activeView,
   booksSignal,
   chartsSignal,
   pdfFilesSignal,
   projectsSignal,
+  readerState,
+  resetNavigationState,
   selectedBookId,
   selectedProjectId,
   setlistsSignal,
@@ -970,5 +973,179 @@ describe('LibraryView - Progressive Multi-Transposition Horn Switcher', () => {
       expect.objectContaining({ activeInstrument: 'Bb' }),
       expect.anything(),
     );
+  });
+});
+
+describe('LibraryView - Preferred Book Order & Multi-Edition Click Preference', () => {
+  let container: HTMLDivElement;
+
+  const bookReal6: Book = {
+    id: 'book:realbk6',
+    title: 'The Real Book Vol. 1 (6th Ed.)',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  const bookNewReal1: Book = {
+    id: 'book:nrealbk1',
+    title: 'The New Real Book Vol. 1',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  const pdfReal6: PdfFile = {
+    id: 'pdf-real6',
+    filename: 'realbk6.pdf',
+    aliases: [],
+    pageCount: 400,
+    byteSize: 2000,
+    bookId: 'book:realbk6',
+    kind: 'fakebook',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1000,
+  };
+
+  const pdfNewReal1: PdfFile = {
+    id: 'pdf-nreal1',
+    filename: 'nrealbk1.pdf',
+    aliases: [],
+    pageCount: 400,
+    byteSize: 2000,
+    bookId: 'book:nrealbk1',
+    kind: 'fakebook',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1000,
+  };
+
+  const songAutumn: Song = {
+    id: 'song-autumn',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartReal6: Chart = {
+    id: 'chart-autumn-real6',
+    songId: 'song-autumn',
+    bookId: 'book:realbk6',
+    bookPage: 36,
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartNewReal1: Chart = {
+    id: 'chart-autumn-nreal1',
+    songId: 'song-autumn',
+    bookId: 'book:nrealbk1',
+    bookPage: 15,
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    resetNavigationState();
+    projectsSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    booksSignal.value = [bookReal6, bookNewReal1];
+    pdfFilesSignal.value = [pdfReal6, pdfNewReal1];
+    songsSignal.value = [songAutumn];
+    chartsSignal.value = [chartReal6, chartNewReal1];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      preferredBookIds: ['book:nrealbk1', 'book:realbk6'],
+      multiEditionClickAction: 'expand',
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      preferredBookIds: [],
+      multiEditionClickAction: 'expand',
+    };
+    vi.restoreAllMocks();
+  });
+
+  it('sorts multi-edition subcharts by preferredBookIds', async () => {
+    render(<LibraryView />, container);
+
+    const parentRow = container.querySelector(
+      '[data-testid="song-row"][data-song-id="song-autumn"]',
+    ) as HTMLElement;
+    expect(parentRow).not.toBeNull();
+    expect(parentRow.textContent).toContain('2 editions');
+
+    // Expand via chevron button
+    const expandBtn = parentRow.querySelector(
+      '[data-testid="song-expand-btn"]',
+    ) as HTMLButtonElement;
+    expect(expandBtn).not.toBeNull();
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const subRows = Array.from(container.querySelectorAll('[data-parent-song-id="song-autumn"]'));
+    expect(subRows.length).toBe(2);
+    expect(subRows[0].textContent).toContain('The New Real Book Vol. 1');
+    expect(subRows[1].textContent).toContain('The Real Book Vol. 1 (6th Ed.)');
+
+    // Collapse back so persistedExpandedSongIds stays clean
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  it('opens preferred chart directly on row click when multiEditionClickAction is open-preferred, while expand button toggles editions', async () => {
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      preferredBookIds: ['book:nrealbk1', 'book:realbk6'],
+      multiEditionClickAction: 'open-preferred',
+    };
+
+    render(<LibraryView />, container);
+
+    const parentRow = container.querySelector(
+      '[data-testid="song-row"][data-song-id="song-autumn"]',
+    ) as HTMLElement;
+    expect(parentRow).not.toBeNull();
+    expect(parentRow.textContent).toContain('The New Real Book Vol. 1 · +1');
+
+    // Clicking the chevron expands without opening reader
+    const expandBtn = parentRow.querySelector(
+      '[data-testid="song-expand-btn"]',
+    ) as HTMLButtonElement;
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(activeView.value).toBe('library');
+    expect(container.querySelectorAll('[data-parent-song-id="song-autumn"]').length).toBe(2);
+
+    // Collapse back
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelectorAll('[data-parent-song-id="song-autumn"]').length).toBe(0);
+
+    // Clicking the parent row opens the preferred chart directly in StageReaderView
+    parentRow.click();
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('chart-autumn-nreal1');
   });
 });

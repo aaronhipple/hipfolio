@@ -22,6 +22,7 @@ import {
   OnboardingGuide,
 } from '../components/OnboardingGuide';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
+import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPriority';
 import type {
   Book,
   Chart,
@@ -345,6 +346,8 @@ export function LibraryView() {
   const currentProjectId = selectedProjectId.value;
   const currentBookId = selectedBookId.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
+  const preferredBookIds = settingsSignal.value.preferredBookIds;
+  const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
   const availableTranspositions = availableTranspositionsSignal.value;
 
   // Lookup maps
@@ -374,6 +377,14 @@ export function LibraryView() {
     for (const b of books) map.set(b.id, b);
     return map;
   }, [books]);
+
+  const bookTitlesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of books) map.set(b.id, b.title);
+    return map;
+  }, [books]);
+
+  const bookPdfsByBookId = useMemo(() => buildBookPdfsByBookId(pdfFiles), [pdfFiles]);
 
   const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
 
@@ -711,6 +722,13 @@ export function LibraryView() {
         entry.charts.push(c);
       }
       const sorted = Array.from(map.values());
+      const priorityOptions = {
+        preferredBookIds,
+        activeInstrument,
+        bookTitlesById,
+        pdfFilesById: pdfMap,
+        bookPdfsByBookId,
+      };
       if (isBookScoped && bookSortMode === 'page') {
         for (const group of sorted) {
           group.charts.sort((a, b) => getChartOrderPage(a) - getChartOrderPage(b));
@@ -723,6 +741,11 @@ export function LibraryView() {
           return titleCollator.compare(a.song.title, b.song.title);
         });
       } else {
+        for (const group of sorted) {
+          if (group.charts.length > 1) {
+            group.charts = sortChartsByPreference(group.charts, priorityOptions);
+          }
+        }
         sorted.sort((a, b) => titleCollator.compare(a.song.title, b.song.title));
       }
       return sorted;
@@ -746,6 +769,11 @@ export function LibraryView() {
     matchesQuery,
     isChartMissingInBookPdf,
     songMap,
+    preferredBookIds,
+    activeInstrument,
+    bookTitlesById,
+    pdfMap,
+    bookPdfsByBookId,
   ]);
 
   // Bulk actions handlers
@@ -1199,6 +1227,11 @@ export function LibraryView() {
       const { isExpanded } = row;
       const allGroupSelected = group.charts.every((c) => selectedChartIds.has(c.id));
       const someGroupSelected = group.charts.some((c) => selectedChartIds.has(c.id));
+      const preferredChart = group.charts[0];
+      const preferredSourceLabel =
+        multiEditionClickAction === 'open-preferred' && preferredChart
+          ? `${getChartSource(preferredChart) || preferredChart.label || 'Edition'} · +${group.charts.length - 1}`
+          : `${group.charts.length} editions`;
 
       return (
         <div
@@ -1207,7 +1240,13 @@ export function LibraryView() {
           data-testid="song-row"
           data-song-id={group.song.id}
           aria-expanded={isExpanded}
-          onClick={() => toggleSongExpand(group.song.id)}
+          onClick={() => {
+            if (multiEditionClickAction === 'open-preferred' && preferredChart) {
+              openChartInReader(preferredChart.id);
+            } else {
+              toggleSongExpand(group.song.id);
+            }
+          }}
         >
           <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
             <input
@@ -1222,9 +1261,19 @@ export function LibraryView() {
             />
           </label>
           <div className={styles.titleCell}>
-            <span className={styles.expandIcon} aria-hidden="true">
+            <button
+              type="button"
+              data-testid="song-expand-btn"
+              className={styles.expandBtn}
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} editions of ${group.song.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleSongExpand(group.song.id);
+              }}
+            >
               {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-            </span>
+            </button>
             <span className={styles.songTitleText}>{group.song.title}</span>
             <span className={styles.countBadge}>({group.charts.length})</span>
             {isPublicDomainUS(group.song) && (
@@ -1241,7 +1290,16 @@ export function LibraryView() {
             <span className={styles.emptyDash}>—</span>
           </div>
           <div className={styles.sourceCell}>
-            <span className={styles.multiSourceHint}>{group.charts.length} editions</span>
+            <span
+              className={
+                multiEditionClickAction === 'open-preferred'
+                  ? styles.sourceText
+                  : styles.multiSourceHint
+              }
+              title={preferredSourceLabel}
+            >
+              {preferredSourceLabel}
+            </span>
           </div>
           <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
             <button

@@ -12,6 +12,12 @@ import {
 } from '../components/Icons';
 import { SetlistExportModal } from '../components/SetlistExportModal';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
+import {
+  buildBookPdfsByBookId,
+  type ChartPriorityOptions,
+  pickPreferredChart,
+  sortChartsByPreference,
+} from '../engine/chartPriority';
 import { parseTextSetlist } from '../engine/textSetlistParser';
 import { normalizeTitle, titleSimilarity } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
@@ -181,10 +187,30 @@ export function SetlistView() {
   const pdfFiles = pdfFilesSignal.value;
   const books = booksSignal.value;
   const activeInstrument = settingsSignal.value.activeInstrument;
+  const preferredBookIds = settingsSignal.value.preferredBookIds;
   const availableTranspositions = availableTranspositionsSignal.value;
   const songsMap = useMemo(() => new Map<string, Song>(songs.map((s) => [s.id, s])), [songs]);
   const chartsMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
   const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
+  const bookTitlesById = useMemo(
+    () => new Map<string, string>(books.map((b) => [b.id, b.title])),
+    [books],
+  );
+  const pdfFilesById = useMemo(
+    () => new Map<string, PdfFile>(pdfFiles.map((p) => [p.id, p])),
+    [pdfFiles],
+  );
+  const bookPdfsByBookId = useMemo(() => buildBookPdfsByBookId(pdfFiles), [pdfFiles]);
+  const chartPriorityOptions = useMemo<ChartPriorityOptions>(
+    () => ({
+      preferredBookIds,
+      activeInstrument,
+      bookTitlesById,
+      pdfFilesById,
+      bookPdfsByBookId,
+    }),
+    [preferredBookIds, activeInstrument, bookTitlesById, pdfFilesById, bookPdfsByBookId],
+  );
   const activeBookPdfByBookId = useMemo(() => {
     const map = new Map<string, PdfFile>();
     for (const b of books) {
@@ -378,13 +404,12 @@ export function SetlistView() {
 
     interface ChartMatcher {
       exactByNormTitle: Map<string, Chart[]>;
-      uniqueSongs: Array<{ song: Song; firstChart: Chart }>;
+      uniqueSongs: Array<{ song: Song; preferredChart: Chart }>;
     }
 
     function buildMatcher(candidates: Chart[]): ChartMatcher {
       const exactByNormTitle = new Map<string, Chart[]>();
-      const seenSongIds = new Set<string>();
-      const uniqueSongs: Array<{ song: Song; firstChart: Chart }> = [];
+      const chartsBySongId = new Map<string, { song: Song; charts: Chart[] }>();
 
       for (const c of candidates) {
         const s = localSongMap.get(c.songId);
@@ -408,9 +433,19 @@ export function SetlistView() {
           }
         }
 
-        if (!seenSongIds.has(s.id)) {
-          seenSongIds.add(s.id);
-          uniqueSongs.push({ song: s, firstChart: c });
+        const songEntry = chartsBySongId.get(s.id);
+        if (songEntry) {
+          songEntry.charts.push(c);
+        } else {
+          chartsBySongId.set(s.id, { song: s, charts: [c] });
+        }
+      }
+
+      const uniqueSongs: Array<{ song: Song; preferredChart: Chart }> = [];
+      for (const { song, charts: songCharts } of chartsBySongId.values()) {
+        const preferred = pickPreferredChart(songCharts, chartPriorityOptions);
+        if (preferred) {
+          uniqueSongs.push({ song, preferredChart: preferred });
         }
       }
 
@@ -421,16 +456,16 @@ export function SetlistView() {
       const norm = normalizeTitle(tuneTitle);
       const exactMatches = matcher.exactByNormTitle.get(norm);
       if (exactMatches && exactMatches.length > 0) {
-        return exactMatches[0];
+        return pickPreferredChart(exactMatches, chartPriorityOptions) ?? exactMatches[0];
       }
 
       let bestChart: Chart | null = null;
       let bestSim = 0;
-      for (const { song, firstChart } of matcher.uniqueSongs) {
+      for (const { song, preferredChart } of matcher.uniqueSongs) {
         const sim = titleSimilarity(tuneTitle, song.title);
         if (sim >= 0.72 && sim > bestSim) {
           bestSim = sim;
-          bestChart = firstChart;
+          bestChart = preferredChart;
         }
       }
       return bestChart;
@@ -541,8 +576,17 @@ export function SetlistView() {
     const totalPlaceholders = setlist.items.filter((it) => it.kind === 'placeholder').length;
     if (totalPlaceholders === 0) return;
 
-    const prioritizedByNorm = new Map<string, Chart>();
-    const allByNorm = new Map<string, Chart>();
+    const prioritizedByNorm = new Map<string, Chart[]>();
+    const allByNorm = new Map<string, Chart[]>();
+
+    const pushToBucket = (map: Map<string, Chart[]>, key: string, chart: Chart) => {
+      const bucket = map.get(key);
+      if (bucket) {
+        bucket.push(chart);
+      } else {
+        map.set(key, [chart]);
+      }
+    };
 
     for (const c of charts) {
       const s = songsMap.get(c.songId);
@@ -554,15 +598,15 @@ export function SetlistView() {
         chartBelongsToProject(c, prioritizedProjectId, bookProjectMap);
 
       if (isPrioritized) {
-        if (!prioritizedByNorm.has(primaryKey)) prioritizedByNorm.set(primaryKey, c);
-        if (altKey !== primaryKey && !prioritizedByNorm.has(altKey)) {
-          prioritizedByNorm.set(altKey, c);
+        pushToBucket(prioritizedByNorm, primaryKey, c);
+        if (altKey !== primaryKey) {
+          pushToBucket(prioritizedByNorm, altKey, c);
         }
       }
 
-      if (!allByNorm.has(primaryKey)) allByNorm.set(primaryKey, c);
-      if (altKey !== primaryKey && !allByNorm.has(altKey)) {
-        allByNorm.set(altKey, c);
+      pushToBucket(allByNorm, primaryKey, c);
+      if (altKey !== primaryKey) {
+        pushToBucket(allByNorm, altKey, c);
       }
     }
 
@@ -570,7 +614,13 @@ export function SetlistView() {
     const updatedItems = setlist.items.map((item): SetlistItem => {
       if (item.kind !== 'placeholder') return item;
       const norm = normalizeTitle(item.title);
-      const matched = prioritizedByNorm.get(norm) ?? allByNorm.get(norm);
+      const prioritizedCandidates = prioritizedByNorm.get(norm);
+      const allCandidates = allByNorm.get(norm);
+      const matched =
+        (prioritizedCandidates
+          ? pickPreferredChart(prioritizedCandidates, chartPriorityOptions)
+          : undefined) ??
+        (allCandidates ? pickPreferredChart(allCandidates, chartPriorityOptions) : undefined);
       if (!matched) return item;
       matchedCount++;
       return {
@@ -799,7 +849,7 @@ export function SetlistView() {
   // Filter library charts for chart picker
   const filteredCharts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return charts.filter((chart) => {
+    const matched = charts.filter((chart) => {
       if (chart.bookId) {
         const resolvedBookPdf = activeBookPdfByBookId.get(chart.bookId);
         if (isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf)) {
@@ -824,7 +874,21 @@ export function SetlistView() {
       const labelMatch = chart.label?.toLowerCase().includes(q);
       return Boolean(titleMatch || composerMatch || aliasMatch || tagMatch || labelMatch);
     });
-  }, [searchQuery, selectedTag, charts, songsMap, activeBookPdfByBookId]);
+
+    const preferredOrder = sortChartsByPreference(matched, chartPriorityOptions);
+    const rankById = new Map<string, number>();
+    for (let i = 0; i < preferredOrder.length; i++) {
+      rankById.set(preferredOrder[i].id, i);
+    }
+
+    return [...matched].sort((a, b) => {
+      const titleA = songsMap.get(a.songId)?.title ?? '';
+      const titleB = songsMap.get(b.songId)?.title ?? '';
+      const titleDiff = titleA.localeCompare(titleB);
+      if (titleDiff !== 0) return titleDiff;
+      return (rankById.get(a.id) ?? 0) - (rankById.get(b.id) ?? 0);
+    });
+  }, [searchQuery, selectedTag, charts, songsMap, activeBookPdfByBookId, chartPriorityOptions]);
 
   // Partition charts if a project is prioritized
   const { visiblePrioritizedCharts, visibleOtherCharts, hasTruncatedPicker } = useMemo(() => {

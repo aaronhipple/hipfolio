@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
-import { IconCheck, IconChevronLeft, IconX } from '../components/Icons';
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import {
+  IconCheck,
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronUp,
+  IconX,
+} from '../components/Icons';
 import { OnboardingGuide } from '../components/OnboardingGuide';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
@@ -26,6 +32,8 @@ const INSTRUMENT_OPTIONS: { id: InstrumentTransposition; label: string }[] = [
   { id: 'Eb', label: 'E♭' },
   { id: 'Bass', label: 'Bass' },
 ];
+
+const CANONICAL_TRANSPOSITIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
 
 const DEFAULT_PEDAL_NEXT = ['ArrowRight', 'ArrowDown', 'PageDown', ' '];
 const DEFAULT_PEDAL_PREV = ['ArrowLeft', 'ArrowUp', 'PageUp'];
@@ -182,6 +190,58 @@ export function SettingsView({ onBack }: SettingsViewProps) {
 
   const hasServiceWorker = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
   const isOfflineReady = offlineReady && hasServiceWorker;
+
+  const orderedBooks = useMemo(() => {
+    const byId = new Map(books.map((b) => [b.id, b]));
+    const seen = new Set<string>();
+    const result: typeof books = [];
+
+    for (const id of settings.preferredBookIds) {
+      const book = byId.get(id);
+      if (book && !seen.has(id)) {
+        seen.add(id);
+        result.push(book);
+      }
+    }
+
+    const remaining = books
+      .filter((b) => !seen.has(b.id))
+      .sort((a, b) => a.title.localeCompare(b.title));
+
+    return [...result, ...remaining];
+  }, [books, settings.preferredBookIds]);
+
+  const bookTranspositionsHintById = useMemo(() => {
+    const byBook = new Map<string, Set<InstrumentTransposition>>();
+    for (const pdf of pdfFiles) {
+      if (!pdf.bookId) continue;
+      let set = byBook.get(pdf.bookId);
+      if (!set) {
+        set = new Set<InstrumentTransposition>();
+        byBook.set(pdf.bookId, set);
+      }
+      set.add(pdf.writtenFor);
+    }
+    const hints = new Map<string, string>();
+    for (const book of books) {
+      const set = byBook.get(book.id);
+      if (!set || set.size === 0) {
+        hints.set(book.id, 'Unlinked');
+      } else {
+        hints.set(book.id, CANONICAL_TRANSPOSITIONS.filter((t) => set.has(t)).join(' · '));
+      }
+    }
+    return hints;
+  }, [books, pdfFiles]);
+
+  const handleMoveBook = (index: number, delta: -1 | 1) => {
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= orderedBooks.length) return;
+    const next = [...orderedBooks];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    void updateSettings({ preferredBookIds: next.map((b) => b.id) });
+  };
 
   return (
     <div className={styles.container}>
@@ -435,6 +495,138 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 </button>
               </div>
             </div>
+          </section>
+
+          {/* Section 2 — Library & Editions */}
+          <section
+            className={styles.section}
+            aria-labelledby="section-library-editions"
+            data-testid="library-editions-section"
+          >
+            <div className={styles.sectionHeader}>
+              <h2 id="section-library-editions" className={styles.sectionTitle}>
+                Library &amp; Editions
+              </h2>
+              <p className={styles.sectionDesc}>
+                Choose how multi-edition tunes open and rank your preferred fakebooks.
+              </p>
+            </div>
+
+            {/* Multi-Edition Song Tap */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Multi-Edition Song Tap</span>
+                <span className={styles.settingHelp}>
+                  Expand all editions inline, or open your top-ranked playable edition immediately.
+                </span>
+              </div>
+              <div
+                className={styles.segmentedGroup}
+                aria-label="Multi-Edition Song Tap"
+                data-testid="multi-edition-action-setting"
+              >
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.multiEditionClickAction === 'expand' ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ multiEditionClickAction: 'expand' })}
+                  aria-pressed={settings.multiEditionClickAction === 'expand'}
+                  data-testid="multi-edition-action-expand"
+                >
+                  Expand Editions
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.multiEditionClickAction === 'open-preferred'
+                      ? styles.segmentedBtnActive
+                      : ''
+                  }`}
+                  onClick={() => void updateSettings({ multiEditionClickAction: 'open-preferred' })}
+                  aria-pressed={settings.multiEditionClickAction === 'open-preferred'}
+                  data-testid="multi-edition-action-open-preferred"
+                >
+                  Open Preferred
+                </button>
+              </div>
+            </div>
+
+            {/* Preferred Book Order */}
+            {orderedBooks.length > 0 && (
+              <div className={styles.bookOrderBlock}>
+                <div className={styles.bookOrderHeader}>
+                  <div className={styles.settingMeta}>
+                    <span className={styles.settingLabel}>Preferred Book Order</span>
+                    <span className={styles.settingHelp}>
+                      Higher-ranked playable books appear first in Library, Setlists, and Reader.
+                    </span>
+                  </div>
+                  {settings.preferredBookIds.length > 0 && (
+                    <button
+                      type="button"
+                      className={styles.resetOrderBtn}
+                      onClick={() => void updateSettings({ preferredBookIds: [] })}
+                      data-testid="reset-preferred-books-btn"
+                    >
+                      Reset Order
+                    </button>
+                  )}
+                </div>
+
+                <div className={styles.bookOrderList} role="list" aria-label="Preferred Book Order">
+                  {orderedBooks.map((book, idx) => {
+                    const hint = bookTranspositionsHintById.get(book.id) ?? 'Unlinked';
+                    const isUnlinked = hint === 'Unlinked';
+                    return (
+                      <div
+                        key={book.id}
+                        className={styles.bookOrderRow}
+                        role="listitem"
+                        data-testid="preferred-book-row"
+                        data-book-id={book.id}
+                      >
+                        <span className={styles.bookRank}>{idx + 1}</span>
+                        <div className={styles.bookOrderInfo}>
+                          <span className={styles.bookOrderTitle}>{book.title}</span>
+                          <span
+                            className={`${styles.bookOrderHint} ${
+                              isUnlinked ? styles.bookOrderHintUnlinked : ''
+                            }`}
+                          >
+                            {hint}
+                          </span>
+                        </div>
+                        <div className={styles.bookOrderActions}>
+                          <button
+                            type="button"
+                            className={styles.bookMoveBtn}
+                            onClick={() => handleMoveBook(idx, -1)}
+                            disabled={idx === 0}
+                            aria-label={`Move ${book.title} up`}
+                            title="Move Up"
+                            data-testid={`book-move-up-${book.id}`}
+                          >
+                            <IconChevronUp size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.bookMoveBtn}
+                            onClick={() => handleMoveBook(idx, 1)}
+                            disabled={idx === orderedBooks.length - 1}
+                            aria-label={`Move ${book.title} down`}
+                            title="Move Down"
+                            data-testid={`book-move-down-${book.id}`}
+                          >
+                            <IconChevronDown size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Section: Bluetooth / USB Pedal Mapping */}
