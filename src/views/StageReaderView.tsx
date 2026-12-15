@@ -129,7 +129,52 @@ function makeQuantizedBucket(width: number, height: number, dpr: number): string
   return `${qW}x${qH}@${dpr}`;
 }
 
-function applyCanvasSizing(canvas: HTMLCanvasElement): void {
+/**
+ * iPad-safe maximum backing-store dimension (in physical pixels) for any single rendered canvas.
+ * 2400px on touch/iPad keeps a single canvas under ~18MB RGBA even at 2x DPR + crop/zoom boost;
+ * 3200px on desktop provides extra crispness for high-DPI monitors.
+ */
+function getMaxCanvasBackingDim(): number {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const isDesktopFinePointer = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
+    return isDesktopFinePointer ? 3200 : 2400;
+  }
+  return 2400;
+}
+
+/**
+ * Compute a safe PDF.js render scale that fits `dims` into `targetW × targetH`,
+ * optionally baking in known auto-crop zoom or post-zoom crispness while staying
+ * strictly below the platform's GPU backing-store ceiling.
+ */
+function computeSafeRenderScale(
+  dims: { width: number; height: number },
+  targetW: number,
+  targetH: number,
+  effectiveDpr: number,
+  cropBounds?: ContentBounds | null,
+  zoomBoost = 1,
+): number {
+  const baseScale = Math.min(targetW / dims.width, targetH / dims.height);
+  const cropFactor =
+    cropBounds && cropBounds.width > 0 && cropBounds.height > 0
+      ? Math.min(1 / Math.max(cropBounds.width, cropBounds.height), 1.35)
+      : 1;
+  const desiredScale = baseScale * cropFactor * Math.max(1, zoomBoost);
+  const maxBackingDim = getMaxCanvasBackingDim();
+  const maxPageDim = Math.max(dims.width, dims.height, 1);
+  const maxAllowedScale = maxBackingDim / (maxPageDim * effectiveDpr);
+  return Math.max(0.1, Math.min(desiredScale, maxAllowedScale));
+}
+
+function applyCanvasSizing(canvas: HTMLCanvasElement, targetW?: number, targetH?: number): void {
+  if (canvas.width <= 0 || canvas.height <= 0) return;
+  if (targetW && targetH && targetW > 0 && targetH > 0) {
+    const fitScale = Math.min(targetW / canvas.width, targetH / canvas.height);
+    canvas.style.width = `${Math.round(canvas.width * fitScale)}px`;
+    canvas.style.height = `${Math.round(canvas.height * fitScale)}px`;
+    return;
+  }
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const effectiveDpr = Math.min(dpr, 2);
   canvas.style.width = `${Math.round(canvas.width / effectiveDpr)}px`;
@@ -141,13 +186,6 @@ function clearCanvas(canvas: HTMLCanvasElement): void {
   canvas.height = 0;
   canvas.style.width = '';
   canvas.style.height = '';
-}
-
-function clearCanvasPixels(canvas: HTMLCanvasElement): void {
-  if (canvas.width > 0 && canvas.height > 0) {
-    const ctx = canvas.getContext('2d');
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
-  }
 }
 
 function getOrDetectContentBounds(
@@ -971,8 +1009,9 @@ export function StageReaderView(): JSX.Element {
     setDismissedCalledKey(false);
   }, [currentSongId, itemIndex]);
 
-  // Reset page index and UI dock state on chart switch
-  useEffect(() => {
+  // Reset page index and UI dock state on chart switch; useLayoutEffect ensures
+  // horizontal scrollLeft resets synchronously before browser paint (zero 1-frame jump).
+  useLayoutEffect(() => {
     if (effectiveChartId) {
       // Trigger reset on chart change
     }
@@ -1963,7 +2002,7 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(cached, canvas, bounds);
-              applyCanvasSizing(canvas);
+              applyCanvasSizing(canvas, targetPageW, targetPageH);
               setHorizontalReady((prev) => {
                 if (prev[idx]) return prev;
                 const next = [...prev];
@@ -2011,7 +2050,7 @@ export function StageReaderView(): JSX.Element {
                   settings.autoCropMargins,
                 );
                 blitCroppedCanvas(cached, canvas, bounds);
-                applyCanvasSizing(canvas);
+                applyCanvasSizing(canvas, targetPageW, targetPageH);
                 setHorizontalReady((prev) => {
                   if (prev[idx]) return prev;
                   const next = [...prev];
@@ -2024,7 +2063,16 @@ export function StageReaderView(): JSX.Element {
               const dims = await handle.getPageDimensions(pNum);
               if (signal.aborted) return;
 
-              const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+              const knownBounds = settings.autoCropMargins
+                ? (contentBoundsCache.get(`${currentPdfFile.id}:${pNum}`) ?? null)
+                : null;
+              const scale = computeSafeRenderScale(
+                dims,
+                targetPageW,
+                targetPageH,
+                effectiveDpr,
+                knownBounds,
+              );
               const offscreen = await renderPageToOffscreenAndCache(
                 handle,
                 pNum,
@@ -2041,7 +2089,7 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(offscreen, canvas, bounds);
-              applyCanvasSizing(canvas);
+              applyCanvasSizing(canvas, targetPageW, targetPageH);
               setHorizontalReady((prev) => {
                 if (prev[idx]) return prev;
                 const next = [...prev];
@@ -2179,7 +2227,7 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(cached1, canvas1Ref.current, bounds1);
-            applyCanvasSizing(canvas1Ref.current);
+            applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
 
             const bounds2 = getOrDetectContentBounds(
               currentPdfFile.id,
@@ -2188,23 +2236,13 @@ export function StageReaderView(): JSX.Element {
               settings.autoCropMargins,
             );
             blitCroppedCanvas(cached2, canvas2Ref.current, bounds2);
-            applyCanvasSizing(canvas2Ref.current);
+            applyCanvasSizing(canvas2Ref.current, targetPageW, targetPageH);
 
             setCanvas1Ready(true);
             setCanvas2Ready(true);
           } else {
-            // Cache miss for at least one active DOM canvas:
-            // Do NOT call clearCanvas (which zeroes width = 0; height = 0 and causes
-            // WebKit to create a contentsScale: 1.0 layer). Clear pixels instead.
-            if (canvas1Ref.current) {
-              clearCanvasPixels(canvas1Ref.current);
-              setCanvas1Ready(false);
-            }
-            if (canvas2Ref.current) {
-              clearCanvasPixels(canvas2Ref.current);
-              setCanvas2Ready(false);
-            }
-
+            // Cache miss: keep the currently visible spread painted while rendering offscreen
+            // so page turns never flash black, then swap both canvases atomically.
             const handle = await sharedDocCache.getOrOpenBlob(
               currentPdfFile.id,
               () => blobStore.getBlob(currentPdfFile.id),
@@ -2219,7 +2257,16 @@ export function StageReaderView(): JSX.Element {
               if (!off || off.width === 0 || off.height === 0) {
                 const dims = await handle.getPageDimensions(pageNum);
                 if (signal.aborted) throw new Error('aborted');
-                const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+                const knownBounds = settings.autoCropMargins
+                  ? (contentBoundsCache.get(`${currentPdfFile.id}:${pageNum}`) ?? null)
+                  : null;
+                const scale = computeSafeRenderScale(
+                  dims,
+                  targetPageW,
+                  targetPageH,
+                  effectiveDpr,
+                  knownBounds,
+                );
                 const rendered = await renderPageToOffscreenAndCache(
                   handle,
                   pageNum,
@@ -2249,9 +2296,9 @@ export function StageReaderView(): JSX.Element {
 
               if (canvas1Ref.current && canvas2Ref.current) {
                 blitCroppedCanvas(p1Res.offscreen, canvas1Ref.current, p1Res.bounds);
-                applyCanvasSizing(canvas1Ref.current);
+                applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
                 blitCroppedCanvas(p2Res.offscreen, canvas2Ref.current, p2Res.bounds);
-                applyCanvasSizing(canvas2Ref.current);
+                applyCanvasSizing(canvas2Ref.current, targetPageW, targetPageH);
 
                 // Only call setCanvas1Ready/setCanvas2Ready AFTER both offscreen renders
                 // have been blitted and sized, so WebKit never paints an intermediate frame!
@@ -2278,12 +2325,10 @@ export function StageReaderView(): JSX.Element {
                 settings.autoCropMargins,
               );
               blitCroppedCanvas(cached1, canvas1Ref.current, bounds1);
-              applyCanvasSizing(canvas1Ref.current);
+              applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
               setCanvas1Ready(true);
             } else {
-              clearCanvasPixels(canvas1Ref.current);
-              setCanvas1Ready(false);
-
+              // Keep outgoing page painted while rendering offscreen to avoid black flash
               const handle = await sharedDocCache.getOrOpenBlob(
                 currentPdfFile.id,
                 () => blobStore.getBlob(currentPdfFile.id),
@@ -2294,7 +2339,16 @@ export function StageReaderView(): JSX.Element {
               const dims = await handle.getPageDimensions(page1Num);
               if (signal.aborted) return;
 
-              const scale = Math.min(targetPageW / dims.width, targetPageH / dims.height);
+              const knownBounds = settings.autoCropMargins
+                ? (contentBoundsCache.get(`${currentPdfFile.id}:${page1Num}`) ?? null)
+                : null;
+              const scale = computeSafeRenderScale(
+                dims,
+                targetPageW,
+                targetPageH,
+                effectiveDpr,
+                knownBounds,
+              );
               const offscreen = await renderPageToOffscreenAndCache(
                 handle,
                 page1Num,
@@ -2312,7 +2366,7 @@ export function StageReaderView(): JSX.Element {
                   settings.autoCropMargins,
                 );
                 blitCroppedCanvas(offscreen, canvas1Ref.current, bounds);
-                applyCanvasSizing(canvas1Ref.current);
+                applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
                 setCanvas1Ready(true);
               }
             }
@@ -2974,8 +3028,6 @@ export function StageReaderView(): JSX.Element {
                     ref={(el) => {
                       horizontalCanvasRefs.current[idx] = el;
                     }}
-                    width={0}
-                    height={0}
                     data-testid="pdf-page-canvas"
                     className={`${styles.horizontalCanvas} ${
                       horizontalReady[idx] ? styles.horizontalCanvasReady : ''
@@ -3001,14 +3053,14 @@ export function StageReaderView(): JSX.Element {
                 <div className={styles.landscapeSpread} data-testid="landscape-spread">
                   <canvas
                     ref={canvas1Ref}
-                    key={`p1-${viewportSize.width}x${viewportSize.height}`}
+                    key="p1-landscape"
                     data-testid="pdf-page-canvas"
                     className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
                   />
                   {isLandscapeSpread && page2Num !== undefined && (
                     <canvas
                       ref={canvas2Ref}
-                      key={`p2-${viewportSize.width}x${viewportSize.height}`}
+                      key="p2-landscape"
                       data-testid="pdf-page-canvas"
                       className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
                     />
@@ -3018,7 +3070,7 @@ export function StageReaderView(): JSX.Element {
                 <div className={styles.singlePageContainer}>
                   <canvas
                     ref={canvas1Ref}
-                    key={`p1-${viewportSize.width}x${viewportSize.height}`}
+                    key="p1-portrait"
                     data-testid="pdf-page-canvas"
                     className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
                   />
