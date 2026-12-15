@@ -3566,12 +3566,12 @@ export function StageReaderView(): JSX.Element {
                   {isChordChart ? (
                     <span className={styles.transpositionText}>Editions</span>
                   ) : activeKey?.display ? (
-                    <>
+                    <span className={styles.transpositionLabelRow}>
                       <span className={styles.transpositionText}>{activeKey.display}</span>
                       <span className={styles.transpositionEditionSub}>
                         {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
                       </span>
-                    </>
+                    </span>
                   ) : (
                     <span className={styles.transpositionText}>
                       {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}

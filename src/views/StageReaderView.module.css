@@ -1272,8 +1272,15 @@
   font-weight: var(--font-weight-bold);
   color: var(--accent-primary);
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+}
+
+.transpositionLabelRow {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1;
 }
 
 .transpositionText {
