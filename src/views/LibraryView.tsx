@@ -98,7 +98,7 @@ const QUICK_BULK_TAGS = [
   'holiday',
 ] as const;
 const ROW_HEIGHT_FINE = 38;
-const ROW_HEIGHT_COARSE = 52;
+const ROW_HEIGHT_COARSE = 58;
 const OVERSCAN = 12;
 const FALLBACK_VIEWPORT_HEIGHT = 600;
 const MAX_OTHER_PROJECT_ROWS = 100;
@@ -281,6 +281,10 @@ export function LibraryView() {
   const [confirmDeletePacketId, setConfirmDeletePacketId] = useState<string | null>(null);
   const [isDeletingPacket, setIsDeletingPacket] = useState(false);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
+  const [mobileSelectionMode, setMobileSelectionMode] = useState(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextRowClickRef = useRef(false);
   const [isBulkNewSetlistOpen, setIsBulkNewSetlistOpen] = useState(false);
   const [bulkNewSetlistName, setBulkNewSetlistName] = useState('');
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
@@ -465,11 +469,55 @@ export function LibraryView() {
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
   useEscapeKey(() => setIsBulkNewSetlistOpen(false), isBulkNewSetlistOpen);
 
+  const isMobileSelecting = mobileSelectionMode || selectedChartIds.size > 0;
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  }, []);
+
+  const handleRowPointerDown = useCallback(
+    (e: PointerEvent, onLongPress: () => void) => {
+      if (e.pointerType !== 'touch') return;
+      cancelLongPress();
+      longPressStartRef.current = { x: e.clientX, y: e.clientY };
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        longPressStartRef.current = null;
+        suppressNextRowClickRef.current = true;
+        try {
+          navigator.vibrate?.(15);
+        } catch {
+          // ignore vibration errors
+        }
+        setMobileSelectionMode(true);
+        onLongPress();
+      }, 420);
+    },
+    [cancelLongPress],
+  );
+
+  const handleRowPointerMove = useCallback(
+    (e: PointerEvent) => {
+      const start = longPressStartRef.current;
+      if (!start) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+        cancelLongPress();
+      }
+    },
+    [cancelLongPress],
+  );
+
   useEffect(() => {
     if (selectedChartIds.size === 0) {
       setBulkMoreOpen(false);
     }
   }, [selectedChartIds.size]);
+
+  useEffect(() => cancelLongPress, [cancelLongPress]);
 
   const handleConfirmDeletePacket = async (pdfId: string) => {
     if (isDeletingPacket) return;
@@ -1140,6 +1188,7 @@ export function LibraryView() {
 
   const handleClearSelection = () => {
     setSelectedChartIds(new Set());
+    setMobileSelectionMode(false);
   };
 
   const selectedDistinctSongIds = useMemo(() => {
@@ -1656,12 +1705,32 @@ export function LibraryView() {
           isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
       );
 
+      const mobileSubText = [
+        composerPart,
+        chart.key?.display,
+        chart.chordChart ? 'Chords' : source && source !== '—' ? source : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
       return (
         <div
           key={row.key}
           className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
           data-testid="song-row"
+          onPointerDown={(e) => handleRowPointerDown(e, () => handleToggleSelectChart(chart.id))}
+          onPointerMove={handleRowPointerMove}
+          onPointerUp={cancelLongPress}
+          onPointerCancel={cancelLongPress}
           onClick={() => {
+            if (suppressNextRowClickRef.current) {
+              suppressNextRowClickRef.current = false;
+              return;
+            }
+            if (mobileSelectionMode) {
+              handleToggleSelectChart(chart.id);
+              return;
+            }
             if (!isMissingInScan) openChartInReader(chart.id);
           }}
         >
@@ -1675,19 +1744,22 @@ export function LibraryView() {
             />
           </label>
           <div className={styles.titleCell}>
-            <span className={styles.disclosureSpacer} aria-hidden="true" />
-            <span className={styles.songTitleText}>{group.song.title}</span>
-            {isMissingInScan && (
-              <span className={styles.missingBadge} title="Missing in scan">
-                ● Missing
-              </span>
-            )}
-            {isPublicDomainUS(group.song) && (
-              <span className={styles.pdBadge} title="Public Domain (US)">
-                PD
-              </span>
-            )}
+            <div className={styles.titleMainLine}>
+              <span className={styles.disclosureSpacer} aria-hidden="true" />
+              <span className={styles.songTitleText}>{group.song.title}</span>
+              {isMissingInScan && (
+                <span className={styles.missingBadge} title="Missing in scan">
+                  ● Missing
+                </span>
+              )}
+              {isPublicDomainUS(group.song) && (
+                <span className={styles.pdBadge} title="Public Domain (US)">
+                  PD
+                </span>
+              )}
+            </div>
             {metaText && <span className={styles.metaText}>{metaText}</span>}
+            {mobileSubText && <span className={styles.mobileMetaLine}>{mobileSubText}</span>}
           </div>
           <div className={styles.keyCell}>
             {chart.key ? (
@@ -1771,6 +1843,8 @@ export function LibraryView() {
           ? `${getChartSource(preferredChart) || preferredChart.label || 'Edition'} · +${group.charts.length - 1}`
           : `${group.charts.length} editions`;
 
+      const mobileGroupSubText = [composerPart, preferredSourceLabel].filter(Boolean).join(' · ');
+
       return (
         <div
           key={row.key}
@@ -1778,7 +1852,21 @@ export function LibraryView() {
           data-testid="song-row"
           data-song-id={group.song.id}
           aria-expanded={isExpanded}
+          onPointerDown={(e) =>
+            handleRowPointerDown(e, () => handleToggleSelectGroup(group.charts))
+          }
+          onPointerMove={handleRowPointerMove}
+          onPointerUp={cancelLongPress}
+          onPointerCancel={cancelLongPress}
           onClick={() => {
+            if (suppressNextRowClickRef.current) {
+              suppressNextRowClickRef.current = false;
+              return;
+            }
+            if (mobileSelectionMode) {
+              handleToggleSelectGroup(group.charts);
+              return;
+            }
             if (multiEditionClickAction === 'open-preferred' && preferredChart) {
               openChartInReader(preferredChart.id);
             } else {
@@ -1799,27 +1887,32 @@ export function LibraryView() {
             />
           </label>
           <div className={styles.titleCell}>
-            <button
-              type="button"
-              data-testid="song-expand-btn"
-              className={styles.expandBtn}
-              aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} editions of ${group.song.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleSongExpand(group.song.id);
-              }}
-            >
-              {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-            </button>
-            <span className={styles.songTitleText}>{group.song.title}</span>
-            <span className={styles.countBadge}>({group.charts.length})</span>
-            {isPublicDomainUS(group.song) && (
-              <span className={styles.pdBadge} title="Public Domain (US)">
-                PD
-              </span>
-            )}
+            <div className={styles.titleMainLine}>
+              <button
+                type="button"
+                data-testid="song-expand-btn"
+                className={styles.expandBtn}
+                aria-expanded={isExpanded}
+                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} editions of ${group.song.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleSongExpand(group.song.id);
+                }}
+              >
+                {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+              </button>
+              <span className={styles.songTitleText}>{group.song.title}</span>
+              <span className={styles.countBadge}>({group.charts.length})</span>
+              {isPublicDomainUS(group.song) && (
+                <span className={styles.pdBadge} title="Public Domain (US)">
+                  PD
+                </span>
+              )}
+            </div>
             {metaText && <span className={styles.metaText}>{metaText}</span>}
+            {mobileGroupSubText && (
+              <span className={styles.mobileMetaLine}>{mobileGroupSubText}</span>
+            )}
           </div>
           <div className={styles.keyCell}>
             <span className={styles.emptyDash}>—</span>
@@ -3165,7 +3258,10 @@ export function LibraryView() {
             )
           ) : (
             <>
-              <div className={styles.tableWrapper}>
+              <div
+                className={styles.tableWrapper}
+                data-mobile-selecting={isMobileSelecting ? 'true' : 'false'}
+              >
                 <div className={styles.tableHeader}>
                   <label className={styles.checkboxCell}>
                     <input
@@ -3193,6 +3289,20 @@ export function LibraryView() {
                   </label>
                   <div className={styles.headerTitle}>
                     <span>Title</span>
+                    <button
+                      type="button"
+                      data-testid="mobile-select-mode-btn"
+                      className={`${styles.expandAllBtn} ${styles.mobileSelectToggleBtn}`}
+                      onClick={() => {
+                        if (isMobileSelecting) {
+                          handleClearSelection();
+                        } else {
+                          setMobileSelectionMode(true);
+                        }
+                      }}
+                    >
+                      {isMobileSelecting ? 'Done' : 'Select'}
+                    </button>
                     {multiEditionSongIds.length > 0 && (
                       <button
                         type="button"

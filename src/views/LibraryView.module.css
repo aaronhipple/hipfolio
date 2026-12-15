@@ -2601,3 +2601,84 @@
     min-height: 44px;
   }
 }
+
+/* Two-line mobile Library rows + dual-entry selection mode (<= 640px) */
+.titleMainLine {
+  display: contents;
+}
+
+.mobileMetaLine {
+  display: none;
+}
+
+.mobileSelectToggleBtn {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .row {
+    height: 58px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mobileSelectToggleBtn {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .tableWrapper[data-mobile-selecting="false"] .checkboxCell {
+    display: none;
+  }
+
+  .tableWrapper[data-mobile-selecting="false"] .tableHeader,
+  .tableWrapper[data-mobile-selecting="false"] .row {
+    grid-template-columns: minmax(0, 1fr) 48px;
+    padding-left: var(--space-3);
+  }
+
+  .tableWrapper[data-mobile-selecting="true"] .tableHeader,
+  .tableWrapper[data-mobile-selecting="true"] .row {
+    grid-template-columns: 44px minmax(0, 1fr) 48px;
+  }
+
+  .titleCell {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .titleMainLine {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .titleMainLine .songTitleText {
+    font-size: var(--font-size-base);
+    line-height: 1.25;
+  }
+
+  .titleCell .metaText {
+    display: none;
+  }
+
+  .mobileMetaLine {
+    display: block;
+    width: 100%;
+    font-size: var(--font-size-xs);
+    line-height: 1.2;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .disclosureSpacer {
+    display: none;
+  }
+}
