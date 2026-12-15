@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { InstrumentTransposition, Setlist } from '../model/types';
+import { exportBundle, exportCompactSetlistPacket } from '../services/bundleService';
 import {
   exportSetlistPacket,
   previewSetlistExportPlan,
@@ -29,8 +30,10 @@ const INSTRUMENTS: readonly { value: InstrumentTransposition; label: string }[] 
   { value: 'Bass', label: 'Bass' },
 ];
 
+type ModalExportFormat = SetlistExportFormat | 'hipfolio-packet' | 'hipfolio-sync';
+
 export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps) {
-  const [format, setFormat] = useState<SetlistExportFormat>('pdf');
+  const [format, setFormat] = useState<ModalExportFormat>('pdf');
   const [instrument, setInstrument] = useState<InstrumentTransposition>(
     () => settingsSignal.value.activeInstrument,
   );
@@ -47,6 +50,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SetlistExportResult | null>(null);
+  const [bundleExportFilename, setBundleExportFilename] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [showSourceList, setShowSourceList] = useState(false);
 
@@ -207,10 +211,37 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   const handleExport = async () => {
     setError(null);
     setResult(null);
+    setBundleExportFilename(null);
     setIsExporting(true);
-    setProgress({ current: 0, total: setlist.items.length, label: 'Preparing...' });
+    setProgress({ current: 0, total: Math.max(1, setlist.items.length), label: 'Preparing...' });
 
     try {
+      if (format === 'hipfolio-packet') {
+        const res = await exportCompactSetlistPacket({
+          setlistId: setlist.id,
+          instrument,
+          onProgress: (label) => setProgress({ current: 1, total: 2, label }),
+        });
+        const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
+        triggerBlobDownload(dlBlob, res.filename);
+        setBundleExportFilename(res.filename);
+        return;
+      }
+
+      if (format === 'hipfolio-sync') {
+        setProgress({ current: 1, total: 2, label: 'Packaging setlist sync bundle…' });
+        const res = await exportBundle({
+          scope: 'setlist',
+          targetId: setlist.id,
+          includeBlobs: false,
+          asGigbundleZip: true,
+        });
+        const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
+        triggerBlobDownload(dlBlob, res.filename);
+        setBundleExportFilename(res.filename);
+        return;
+      }
+
       const exportResult = await exportSetlistPacket({
         setlist,
         format,
@@ -270,10 +301,47 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         </div>
 
         <div className={styles.body}>
-          {/* Format */}
+          {/* HipFolio (.gigbundle) Formats */}
           <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>Format</span>
-            <div className={styles.segmented} role="radiogroup" aria-label="Export format">
+            <span className={styles.fieldLabel}>HipFolio (.gigbundle)</span>
+            <div className={styles.segmented} role="radiogroup" aria-label="HipFolio bundle format">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={format === 'hipfolio-packet'}
+                className={`${styles.segmentBtn} ${format === 'hipfolio-packet' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-hipfolio-packet"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('hipfolio-packet');
+                  setResult(null);
+                  setBundleExportFilename(null);
+                }}
+              >
+                Compact Gig Packet
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={format === 'hipfolio-sync'}
+                className={`${styles.segmentBtn} ${format === 'hipfolio-sync' ? styles.segmentBtnActive : ''}`}
+                data-testid="export-format-hipfolio-sync"
+                disabled={isExporting}
+                onClick={() => {
+                  setFormat('hipfolio-sync');
+                  setResult(null);
+                  setBundleExportFilename(null);
+                }}
+              >
+                Setlist Sync
+              </button>
+            </div>
+          </div>
+
+          {/* PDF / Other Apps Formats */}
+          <div className={styles.fieldGroup}>
+            <span className={styles.fieldLabel}>PDF / Other Apps</span>
+            <div className={styles.segmented} role="radiogroup" aria-label="PDF export format">
               <button
                 type="button"
                 role="radio"
@@ -284,6 +352,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 onClick={() => {
                   setFormat('pdf');
                   setResult(null);
+                  setBundleExportFilename(null);
                 }}
               >
                 Merged PDF
@@ -298,6 +367,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 onClick={() => {
                   setFormat('individual-zip');
                   setResult(null);
+                  setBundleExportFilename(null);
                 }}
               >
                 Individual PDFs (.zip)
@@ -312,6 +382,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 onClick={() => {
                   setFormat('floor-pdf');
                   setResult(null);
+                  setBundleExportFilename(null);
                 }}
               >
                 Floor Setlist
@@ -326,6 +397,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 onClick={() => {
                   setFormat('igigbook-zip');
                   setResult(null);
+                  setBundleExportFilename(null);
                 }}
               >
                 Merged PDF + .igbset (.zip)
@@ -333,8 +405,15 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
             </div>
           </div>
 
-          {/* Instrument & Options (only for sheet-music exports, not 1-page Floor Setlist) */}
-          {format !== 'floor-pdf' ? (
+          {/* Instrument & Options */}
+          {format === 'hipfolio-sync' ? (
+            <div className={styles.summaryBar} data-testid="export-hipfolio-sync-note">
+              <span>
+                Lightweight metadata-only <code>.gigbundle</code> (~5 KB) for syncing this setlist
+                to your other HipFolio devices that already have the books.
+              </span>
+            </div>
+          ) : format !== 'floor-pdf' ? (
             <>
               <div className={styles.fieldGroup}>
                 <span className={styles.fieldLabel}>Instrument</span>
@@ -438,96 +517,102 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 )}
               </div>
 
-              {/* Options */}
-              <div className={styles.fieldGroup}>
-                <span className={styles.fieldLabel}>Options</span>
-                <div className={styles.checkboxList}>
-                  <label className={styles.checkboxRow}>
-                    <input
-                      type="checkbox"
-                      className={styles.checkboxInput}
-                      checked={includeCoverToc}
-                      disabled={isExporting}
-                      data-testid="export-opt-toc"
-                      onChange={(e) => {
-                        setIncludeCoverToc(e.currentTarget.checked);
-                        setResult(null);
-                      }}
-                    />
-                    <span>
-                      {format === 'individual-zip'
-                        ? 'Include Setlist sheet (00 - Setlist.pdf)'
-                        : 'Include Table of Contents (Page 1)'}
-                    </span>
-                  </label>
-
-                  {stats.placeholderCount > 0 && (
+              {/* Options (PDF formats only; Compact Gig Packet keeps live HipFolio structure) */}
+              {format !== 'hipfolio-packet' && (
+                <div className={styles.fieldGroup}>
+                  <span className={styles.fieldLabel}>Options</span>
+                  <div className={styles.checkboxList}>
                     <label className={styles.checkboxRow}>
                       <input
                         type="checkbox"
                         className={styles.checkboxInput}
-                        checked={includePlaceholders}
+                        checked={includeCoverToc}
                         disabled={isExporting}
-                        data-testid="export-opt-placeholders"
+                        data-testid="export-opt-toc"
                         onChange={(e) => {
-                          setIncludePlaceholders(e.currentTarget.checked);
+                          setIncludeCoverToc(e.currentTarget.checked);
                           setResult(null);
                         }}
                       />
-                      <span>Include chartless tunes as stage cards</span>
+                      <span>
+                        {format === 'individual-zip'
+                          ? 'Include Setlist sheet (00 - Setlist.pdf)'
+                          : 'Include Table of Contents (Page 1)'}
+                      </span>
                     </label>
-                  )}
 
-                  {format !== 'individual-zip' && stats.sectionCount > 0 && (
-                    <label className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        className={styles.checkboxInput}
-                        checked={includeSectionDividers}
-                        disabled={isExporting}
-                        data-testid="export-opt-dividers"
-                        onChange={(e) => {
-                          setIncludeSectionDividers(e.currentTarget.checked);
-                          setResult(null);
-                        }}
-                      />
-                      <span>Include section divider pages</span>
-                    </label>
-                  )}
+                    {stats.placeholderCount > 0 && (
+                      <label className={styles.checkboxRow}>
+                        <input
+                          type="checkbox"
+                          className={styles.checkboxInput}
+                          checked={includePlaceholders}
+                          disabled={isExporting}
+                          data-testid="export-opt-placeholders"
+                          onChange={(e) => {
+                            setIncludePlaceholders(e.currentTarget.checked);
+                            setResult(null);
+                          }}
+                        />
+                        <span>Include chartless tunes as stage cards</span>
+                      </label>
+                    )}
 
-                  {stats.slotOverrideCount > 0 && (
-                    <label className={styles.checkboxRow}>
-                      <input
-                        type="checkbox"
-                        className={styles.checkboxInput}
-                        checked={respectSlotOverrides}
-                        disabled={isExporting}
-                        data-testid="export-opt-slot-overrides"
-                        onChange={(e) => {
-                          setRespectSlotOverrides(e.currentTarget.checked);
-                          setResult(null);
-                        }}
-                      />
-                      <span>Keep per-slot horn overrides</span>
-                    </label>
-                  )}
+                    {format !== 'individual-zip' && stats.sectionCount > 0 && (
+                      <label className={styles.checkboxRow}>
+                        <input
+                          type="checkbox"
+                          className={styles.checkboxInput}
+                          checked={includeSectionDividers}
+                          disabled={isExporting}
+                          data-testid="export-opt-dividers"
+                          onChange={(e) => {
+                            setIncludeSectionDividers(e.currentTarget.checked);
+                            setResult(null);
+                          }}
+                        />
+                        <span>Include section divider pages</span>
+                      </label>
+                    )}
+
+                    {stats.slotOverrideCount > 0 && (
+                      <label className={styles.checkboxRow}>
+                        <input
+                          type="checkbox"
+                          className={styles.checkboxInput}
+                          checked={respectSlotOverrides}
+                          disabled={isExporting}
+                          data-testid="export-opt-slot-overrides"
+                          onChange={(e) => {
+                            setRespectSlotOverrides(e.currentTarget.checked);
+                            setResult(null);
+                          }}
+                        />
+                        <span>Keep per-slot horn overrides</span>
+                      </label>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           ) : null}
 
           {/* Summary Readout */}
-          <div className={styles.summaryBar} data-testid="export-summary">
-            <span>
-              {format === 'floor-pdf'
-                ? `Bold 1-page wedge-monitor print sheet (${stats.chartCount + stats.placeholderCount} tunes, no sheet music)`
-                : format === 'igigbook-zip'
-                  ? `ZIP containing merged PDF + .igbset · ${summaryParts.join(' · ')}`
-                  : format === 'individual-zip'
-                    ? `ZIP containing 1 numbered PDF per tune · ${summaryParts.join(' · ')}`
-                    : summaryParts.join(' · ')}
-            </span>
-          </div>
+          {format !== 'hipfolio-sync' && (
+            <div className={styles.summaryBar} data-testid="export-summary">
+              <span>
+                {format === 'hipfolio-packet'
+                  ? `Compact .gigbundle extracting only this gig's ${formatHornShort(instrument)} PDF pages + live transposable Chord Charts, sections & notes`
+                  : format === 'floor-pdf'
+                    ? `Bold 1-page wedge-monitor print sheet (${stats.chartCount + stats.placeholderCount} tunes, no sheet music)`
+                    : format === 'igigbook-zip'
+                      ? `ZIP containing merged PDF + .igbset · ${summaryParts.join(' · ')}`
+                      : format === 'individual-zip'
+                        ? `ZIP containing 1 numbered PDF per tune · ${summaryParts.join(' · ')}`
+                        : summaryParts.join(' · ')}
+              </span>
+            </div>
+          )}
 
           {/* Live Progress */}
           {isExporting && progress && (
@@ -563,6 +648,16 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           )}
 
           {/* Non-blocking Warnings */}
+          {bundleExportFilename && (
+            <div className={styles.successBox} data-testid="export-bundle-success">
+              <IconCheck size={16} />
+              <span>
+                Downloaded <strong>{bundleExportFilename}</strong>. Drop this file onto any HipFolio
+                device to preview and import.
+              </span>
+            </div>
+          )}
+
           {result && result.warnings.length > 0 && (
             <div className={styles.warningBox} data-testid="export-warnings">
               <span className={styles.warningTitle}>
@@ -578,7 +673,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         </div>
 
         <div className={styles.footer}>
-          {result ? (
+          {result || bundleExportFilename ? (
             <button
               type="button"
               className={styles.primaryBtn}
@@ -611,18 +706,27 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 type="button"
                 className={styles.primaryBtn}
                 data-testid="export-confirm-btn"
-                disabled={isExporting || stats.estimatedPages === 0}
+                disabled={
+                  isExporting ||
+                  (format !== 'hipfolio-sync' &&
+                    format !== 'hipfolio-packet' &&
+                    stats.estimatedPages === 0)
+                }
                 onClick={() => void handleExport()}
               >
                 <IconDownload size={15} />
                 <span>
                   {isExporting
                     ? 'Exporting…'
-                    : format === 'igigbook-zip'
-                      ? 'Export Packet'
-                      : format === 'individual-zip'
-                        ? 'Export ZIP'
-                        : 'Export PDF'}
+                    : format === 'hipfolio-packet'
+                      ? 'Export Gig Packet'
+                      : format === 'hipfolio-sync'
+                        ? 'Export Sync Bundle'
+                        : format === 'igigbook-zip'
+                          ? 'Export Packet'
+                          : format === 'individual-zip'
+                            ? 'Export ZIP'
+                            : 'Export PDF'}
                 </span>
               </button>
             </>

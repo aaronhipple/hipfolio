@@ -3,6 +3,7 @@ import type {
   AppSettingsSchema,
   AudioTrackSchema,
   BookSchema,
+  BundleKindSchema,
   BundleScopeSchema,
   ChartSchema,
   ChordChartSchema,
@@ -59,4 +60,5 @@ export type CuratedIndexManifestItem = z.infer<typeof CuratedIndexManifestItemSc
 export type CuratedIndexManifest = z.infer<typeof CuratedIndexManifestSchema>;
 export type CuratedBookIndexFile = z.infer<typeof CuratedBookIndexFileSchema>;
 export type BundleScope = z.infer<typeof BundleScopeSchema>;
+export type BundleKind = z.infer<typeof BundleKindSchema>;
 export type PortableBundleV1 = z.infer<typeof PortableBundleV1Schema>;

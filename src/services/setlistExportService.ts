@@ -64,6 +64,8 @@ export interface SetlistExportPreviewRow {
   status: 'native' | 'transposed-chord' | 'fallback' | 'missing';
   sourceLabel: string;
   resolvedHorn?: InstrumentTransposition;
+  resolvedChartId?: string;
+  resolvedPdfId?: string;
 }
 
 export interface SetlistExportPreview {
@@ -177,6 +179,7 @@ export function previewSetlistExportPlan(options: {
         status: 'transposed-chord',
         sourceLabel: book?.title ?? 'Chord Chart',
         resolvedHorn: effectiveInstrument,
+        resolvedChartId: chart.id,
       });
       continue;
     }
@@ -224,6 +227,8 @@ export function previewSetlistExportPlan(options: {
         status: 'native',
         sourceLabel,
         resolvedHorn: effectiveInstrument,
+        resolvedChartId: effectiveChart.id,
+        resolvedPdfId: pdfFile.id,
       });
     } else {
       fallbackCount += 1;
@@ -235,6 +240,8 @@ export function previewSetlistExportPlan(options: {
         status: 'fallback',
         sourceLabel,
         resolvedHorn,
+        resolvedChartId: effectiveChart.id,
+        resolvedPdfId: pdfFile.id,
       });
     }
   }

@@ -132,6 +132,8 @@ describe('OnboardingGuide', () => {
       skippedBlobs: 0,
       mergedEntities: 10,
       missingPdfCount: 0,
+      bundleKind: 'full-backup',
+      bundleLabel: 'Full Library',
     });
 
     render(

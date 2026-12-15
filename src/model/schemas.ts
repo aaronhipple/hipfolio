@@ -255,10 +255,22 @@ export const CuratedBookIndexFileSchema = z.object({
 
 export const BundleScopeSchema = z.enum(['full', 'project', 'setlist', 'books']);
 
+export const BundleKindSchema = z.enum([
+  'full-backup',
+  'books',
+  'project',
+  'setlist-packet',
+  'setlist-sync',
+]);
+
 export const PortableBundleV1Schema = z.object({
   schemaVersion: z.literal(1),
   exportedAt: z.number(),
   scope: BundleScopeSchema,
+  bundleKind: BundleKindSchema.optional(),
+  bundleLabel: z.string().optional(),
+  includesPdfBlobs: z.boolean().optional(),
+  instrument: InstrumentTranspositionSchema.optional(),
   books: z.array(BookSchema).default([]),
   pdfFiles: z.array(PdfFileSchema).default([]),
   songs: z.array(SongSchema).default([]),

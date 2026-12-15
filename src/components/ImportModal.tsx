@@ -13,7 +13,12 @@ import {
   importFakebookFromCsv,
   importFakebookFromOutline,
 } from '../services/bookIndexService';
-import { type ImportBundleResult, importBundle } from '../services/bundleService';
+import {
+  type BundleInspection,
+  type ImportBundleResult,
+  importBundle,
+  inspectBundle,
+} from '../services/bundleService';
 import type {
   ImportIgbsetResult,
   ImportIrealResult,
@@ -30,6 +35,7 @@ import {
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
+import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
 
@@ -102,8 +108,12 @@ export function ImportModal({
   const [error, setError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<
-    'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle' | 'ireal'
+    'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle-preview' | 'bundle' | 'ireal'
   >('idle');
+  const [pendingBundle, setPendingBundle] = useState<{
+    file: File;
+    inspection: BundleInspection;
+  } | null>(null);
   const [bundleResult, setBundleResult] = useState<
     (ImportBundleResult & { filename: string }) | null
   >(null);
@@ -402,19 +412,17 @@ export function ImportModal({
       setIsLoading(true);
       setError(null);
       try {
-        // Fast-path streaming import for HipFolio .gigbundle / .json backups (never load full file into RAM)
+        // Fast-path manifest inspection for HipFolio .gigbundle / .json backups (never load blobs into RAM)
         const filesArr = Array.from(fileList);
         const bundleFile = filesArr.find((f) => {
           const lower = f.name.toLowerCase();
           return lower.endsWith('.gigbundle') || lower.endsWith('.json');
         });
         if (bundleFile) {
-          setImportProgress('Reading backup file...');
-          const res = await importBundle(bundleFile, {
-            onProgress: (message) => setImportProgress(message),
-          });
-          setBundleResult({ ...res, filename: bundleFile.name });
-          setMode('bundle');
+          setImportProgress('Inspecting HipFolio bundle...');
+          const inspection = await inspectBundle(bundleFile);
+          setPendingBundle({ file: bundleFile, inspection });
+          setMode('bundle-preview');
           setImportProgress(null);
           setIsLoading(false);
           return;
@@ -982,11 +990,44 @@ export function ImportModal({
             </div>
           )}
 
+          {mode === 'bundle-preview' && pendingBundle && (
+            <BundleImportPreview
+              filename={pendingBundle.file.name}
+              inspection={pendingBundle.inspection}
+              isImporting={isLoading}
+              progressMessage={importProgress ?? undefined}
+              onCancel={() => {
+                setPendingBundle(null);
+                setMode('idle');
+                setError(null);
+              }}
+              onConfirm={async () => {
+                setIsLoading(true);
+                setError(null);
+                setImportProgress('Importing bundle...');
+                try {
+                  const res = await importBundle(pendingBundle.file, {
+                    onProgress: (message) => setImportProgress(message),
+                  });
+                  setBundleResult({ ...res, filename: pendingBundle.file.name });
+                  setPendingBundle(null);
+                  setMode('bundle');
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setIsLoading(false);
+                  setImportProgress(null);
+                }
+              }}
+            />
+          )}
+
           {mode === 'bundle' && bundleResult && (
             <div className={styles.summaryCard} data-testid="bundle-import-summary">
               <h3 className={styles.summaryTitle}>
                 <IconCheck size={16} />
-                Backup Imported ({bundleResult.filename})
+                {getBundleKindMeta(bundleResult.bundleKind).badge} Imported (
+                {bundleResult.bundleLabel})
               </h3>
               <div className={styles.summaryStats}>
                 <div className={styles.statBox}>
@@ -1003,9 +1044,29 @@ export function ImportModal({
                 </div>
               </div>
               <div className={styles.summaryActions}>
-                <button type="button" className={styles.primaryButton} onClick={onClose}>
-                  Done
-                </button>
+                {bundleResult.primarySetlistId ? (
+                  <>
+                    <button type="button" className={styles.secondaryButton} onClick={onClose}>
+                      Done
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.primaryButton}
+                      data-testid="bundle-open-setlist-btn"
+                      onClick={() => {
+                        const sid = bundleResult.primarySetlistId;
+                        onClose();
+                        if (sid) openSetlist(sid);
+                      }}
+                    >
+                      Open Setlist →
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className={styles.primaryButton} onClick={onClose}>
+                    Done
+                  </button>
+                )}
               </div>
             </div>
           )}

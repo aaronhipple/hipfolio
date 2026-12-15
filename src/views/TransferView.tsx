@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { BundleImportPreview, getBundleKindMeta } from '../components/BundleImportPreview';
 import { IconCheck, IconChevronLeft, IconPackage } from '../components/Icons';
 import type { BundleScope } from '../model/types';
-import { exportBundle, type ImportBundleResult, importBundle } from '../services/bundleService';
+import {
+  type BundleInspection,
+  exportBundle,
+  type ImportBundleResult,
+  importBundle,
+  inspectBundle,
+} from '../services/bundleService';
 import { resetLocalAppData } from '../services/resetService';
 import {
   booksSignal,
   chartsSignal,
   openLibrary,
+  openSetlist,
   pdfFilesSignal,
   projectsSignal,
   setlistsSignal,
@@ -60,6 +68,8 @@ export function TransferView({ onBack }: TransferViewProps) {
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
+  const [pendingInspection, setPendingInspection] = useState<BundleInspection | null>(null);
+  const [isInspecting, setIsInspecting] = useState(false);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [importProgress, setImportProgress] = useState<string | null>(null);
@@ -216,16 +226,27 @@ export function TransferView({ onBack }: TransferViewProps) {
     }
   };
 
-  const stageImportFile = (file: File) => {
+  const stageImportFile = async (file: File) => {
     setImportError(null);
     setImportSummary(null);
-    setPendingImportFile(file);
+    setPendingImportFile(null);
+    setPendingInspection(null);
+    setIsInspecting(true);
+    try {
+      const inspection = await inspectBundle(file);
+      setPendingImportFile(file);
+      setPendingInspection(inspection);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } finally {
+      setIsInspecting(false);
+    }
   };
 
   const confirmImportPendingFile = async () => {
     if (!pendingImportFile) return;
     const file = pendingImportFile;
-    setPendingImportFile(null);
     setIsImporting(true);
     setImportProgress('Reading backup file...');
     setImportError(null);
@@ -235,6 +256,8 @@ export function TransferView({ onBack }: TransferViewProps) {
       const summary = await importBundle(file, {
         onProgress: (message) => setImportProgress(message),
       });
+      setPendingImportFile(null);
+      setPendingInspection(null);
       setImportSummary(summary);
       await refreshStorageInfo();
     } catch (err) {
@@ -574,9 +597,11 @@ export function TransferView({ onBack }: TransferViewProps) {
                 <IconPackage size={28} />
               </div>
               <p className={styles.dropzoneTitle} data-testid="transfer-import-status">
-                {isImporting
-                  ? (importProgress ?? 'Importing bundle...')
-                  : 'Drop .gigbundle or .json here, or click to browse'}
+                {isInspecting
+                  ? 'Inspecting bundle...'
+                  : isImporting
+                    ? (importProgress ?? 'Importing bundle...')
+                    : 'Drop .gigbundle or .json here, or click to browse'}
               </p>
               <p className={styles.dropzoneHelp}>
                 {isImporting
@@ -585,40 +610,22 @@ export function TransferView({ onBack }: TransferViewProps) {
               </p>
             </div>
 
-            {/* Pending Import Confirmation */}
-            {pendingImportFile && !isImporting && (
-              <div
-                className={`${styles.callout} ${styles.calloutInfo} ${styles.importConfirmBox}`}
-                data-testid="import-confirm-box"
-              >
-                <div>
-                  <strong>Ready to import: {pendingImportFile.name}</strong> (
-                  {formatBytes(pendingImportFile.size)})
-                  <p className={styles.settingHelp}>
-                    Records will merge into your library. Your local horn, theme, and scan
-                    calibrations are preserved.
-                  </p>
-                </div>
-                <div className={styles.importConfirmActions}>
-                  <button
-                    type="button"
-                    className={styles.btnPrimary}
-                    data-testid="confirm-import-bundle-btn"
-                    onClick={() => void confirmImportPendingFile()}
-                  >
-                    Confirm Import
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    onClick={() => {
-                      setPendingImportFile(null);
-                      if (fileInputRef.current) fileInputRef.current.value = '';
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
+            {/* Pending Import Confirmation (explicit validated BundleImportPreview) */}
+            {pendingImportFile && pendingInspection && (
+              <div data-testid="import-confirm-box">
+                <BundleImportPreview
+                  filename={pendingImportFile.name}
+                  inspection={pendingInspection}
+                  isImporting={isImporting}
+                  progressMessage={importProgress ?? undefined}
+                  confirmTestId="confirm-import-bundle-btn"
+                  onCancel={() => {
+                    setPendingImportFile(null);
+                    setPendingInspection(null);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  onConfirm={() => void confirmImportPendingFile()}
+                />
               </div>
             )}
 
@@ -633,7 +640,10 @@ export function TransferView({ onBack }: TransferViewProps) {
                 className={`${styles.callout} ${styles.calloutInfo}`}
                 data-testid="import-summary"
               >
-                <strong>Import completed successfully:</strong>
+                <strong>
+                  {getBundleKindMeta(importSummary.bundleKind).badge} imported (
+                  {importSummary.bundleLabel}):
+                </strong>
                 <div className={styles.summaryGrid}>
                   <div className={styles.summaryItem}>
                     <div className={styles.summaryVal}>{importSummary.importedBlobs}</div>
@@ -648,6 +658,22 @@ export function TransferView({ onBack }: TransferViewProps) {
                     <div className={styles.summaryLabel}>Records Merged</div>
                   </div>
                 </div>
+                {importSummary.primarySetlistId && (
+                  <div className={styles.importConfirmActions}>
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      data-testid="transfer-open-setlist-btn"
+                      onClick={() => {
+                        if (importSummary.primarySetlistId) {
+                          openSetlist(importSummary.primarySetlistId);
+                        }
+                      }}
+                    >
+                      Open Setlist →
+                    </button>
+                  </div>
+                )}
                 {importSummary.missingPdfCount > 0 && (
                   <p className={styles.settingHelp} data-testid="missing-pdf-warning">
                     Note: {importSummary.missingPdfCount} referenced PDF

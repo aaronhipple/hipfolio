@@ -8,6 +8,7 @@ import {
   ZipDeflate,
   ZipPassThrough,
 } from 'fflate';
+import { resolveChartPdfPages } from '../engine/pageResolver';
 import { normalizeTitle } from '../engine/titleMatch';
 import {
   AppSettingsSchema,
@@ -25,8 +26,10 @@ import type {
   AppSettings,
   AudioTrack,
   Book,
+  BundleKind,
   BundleScope,
   Chart,
+  InstrumentTransposition,
   PageAnnotation,
   PdfFile,
   PortableBundleV1,
@@ -37,6 +40,11 @@ import type {
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import {
+  previewSetlistExportPlan,
+  sanitizeExportSlug,
+  sanitizeWinAnsi,
+} from './setlistExportService';
 
 const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
 
@@ -318,6 +326,8 @@ export interface ExportBundleParams {
   /** Optional multi-select IDs (used by `books` scope to export a chosen subset of books). */
   targetIds?: string[];
   includeBlobs: boolean;
+  /** When true and includeBlobs is false, still package manifest.json inside a `.gigbundle` ZIP. */
+  asGigbundleZip?: boolean;
   db?: HipFolioDb;
   blobStore?: BlobStore;
 }
@@ -340,6 +350,7 @@ export async function exportBundle({
   targetId,
   targetIds,
   includeBlobs,
+  asGigbundleZip = false,
   db = defaultDb,
   blobStore = defaultBlobStore,
 }: ExportBundleParams): Promise<ExportBundleResult> {
@@ -575,10 +586,35 @@ export async function exportBundle({
     }
   }
 
+  const bundleKind: BundleKind =
+    scope === 'full'
+      ? 'full-backup'
+      : scope === 'books'
+        ? 'books'
+        : scope === 'project'
+          ? 'project'
+          : 'setlist-sync';
+
+  const bundleLabel: string =
+    scope === 'full'
+      ? 'Full Library'
+      : scope === 'project'
+        ? (projects[0]?.name ?? 'Project')
+        : scope === 'setlist'
+          ? (setlists[0]?.name ?? 'Setlist')
+          : books.length === 1
+            ? books[0].title
+            : books.length > 1
+              ? `${books[0].title} + ${books.length - 1} more`
+              : 'Books';
+
   const rawBundle: PortableBundleV1 = {
     schemaVersion: 1,
     exportedAt: Date.now(),
     scope,
+    bundleKind,
+    bundleLabel,
+    includesPdfBlobs: includeBlobs && pdfFiles.length > 0,
     books,
     pdfFiles,
     songs,
@@ -593,9 +629,12 @@ export async function exportBundle({
   const bundle = PortableBundleV1Schema.parse(rawBundle);
 
   const dateStr = new Date().toISOString().slice(0, 10);
-  const baseFilename = `hipfolio-${filenameSlug}-${dateStr}`;
+  const baseFilename =
+    scope === 'setlist' && setlists[0] && asGigbundleZip
+      ? `${sanitizeExportSlug(setlists[0].name)}-sync`
+      : `hipfolio-${filenameSlug}-${dateStr}`;
 
-  if (!includeBlobs) {
+  if (!includeBlobs && !asGigbundleZip) {
     const jsonString = JSON.stringify(bundle, null, 2);
     return {
       filename: `${baseFilename}.json`,
@@ -606,7 +645,9 @@ export async function exportBundle({
   }
 
   // Stream manifest.json (DEFLATE) + OPFS blobs (STORE) into .gigbundle ZIP
-  const blobIds = [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)];
+  const blobIds = includeBlobs
+    ? [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)]
+    : [];
   const { blob, chunks } = await streamZipBundle(bundle, blobIds, blobStore);
 
   let cachedData: Uint8Array | null = null;
@@ -620,6 +661,552 @@ export async function exportBundle({
       }
       return cachedData;
     },
+  };
+}
+
+export interface CompactSetlistPacketParams {
+  setlistId: string;
+  instrument: InstrumentTransposition;
+  db?: HipFolioDb;
+  blobStore?: BlobStore;
+  onProgress?: (message: string) => void;
+}
+
+/**
+ * Exports a self-contained, compact HipFolio `.gigbundle` (`bundleKind: 'setlist-packet'`)
+ * for a single setlist in a specific horn transposition:
+ * - Extracts ONLY the PDF pages needed for this gig into a single compact flattened PDF
+ *   (`kind: 'flattened-setlist'`, `ownerSetlistId: setlist.id`, `writtenFor: instrument`).
+ * - Preserves live transposable `irealb://` Chord Charts as native HipFolio chord charts.
+ * - Preserves all section headers, placeholders, keys, tempos, composers, and gig notes.
+ */
+export async function exportCompactSetlistPacket({
+  setlistId,
+  instrument,
+  db = defaultDb,
+  blobStore = defaultBlobStore,
+  onProgress,
+}: CompactSetlistPacketParams): Promise<ExportBundleResult> {
+  const setlist = await db.setlists.get(setlistId);
+  if (!setlist) {
+    throw new Error(`Setlist not found: ${setlistId}`);
+  }
+
+  onProgress?.('Analyzing setlist charts…');
+  const [allCharts, allSongs, allBooks, allPdfFiles] = await Promise.all([
+    db.charts.toArray(),
+    db.songs.toArray(),
+    db.books.toArray(),
+    db.pdfFiles.toArray(),
+  ]);
+
+  const plan = previewSetlistExportPlan({
+    setlist,
+    instrument,
+    charts: allCharts,
+    songs: allSongs,
+    books: allBooks,
+    pdfFiles: allPdfFiles,
+  });
+
+  const chartById = new Map<string, Chart>(allCharts.map((c) => [c.id, c]));
+  const songById = new Map<string, Song>(allSongs.map((s) => [s.id, s]));
+  const pdfById = new Map<string, PdfFile>(allPdfFiles.map((p) => [p.id, p]));
+  const planRowByItemId = new Map(plan.rows.map((r) => [r.itemId, r]));
+
+  // Build compact flattened PDF containing ONLY the PDF chart pages used in this gig
+  const { PDFDocument } = await import('pdf-lib');
+  const outDoc = await PDFDocument.create();
+  outDoc.setTitle(sanitizeWinAnsi(setlist.name || 'Setlist'));
+  outDoc.setCreator('HipFolio');
+  outDoc.setKeywords(['hipfolio:flattened-setlist']);
+
+  const loadedSourceDocs = new Map<string, Awaited<ReturnType<typeof PDFDocument.load>>>();
+  const remappedPdfRanges = new Map<
+    string,
+    { startPage: number; endPage: number; sourceChart: Chart }
+  >();
+  let currentOutPage = 1;
+
+  const exportedSongsMap = new Map<string, Song>();
+  const exportedCharts: Chart[] = [];
+  const exportedItems: Setlist['items'] = [];
+
+  for (const item of setlist.items) {
+    if (item.kind === 'section') {
+      exportedItems.push({ ...item });
+      continue;
+    }
+    if (item.kind === 'placeholder') {
+      if (item.songId) {
+        const s = songById.get(item.songId);
+        if (s) exportedSongsMap.set(s.id, s);
+      }
+      exportedItems.push({ ...item });
+      continue;
+    }
+
+    const row = planRowByItemId.get(item.id);
+    const resolvedChart =
+      (row?.resolvedChartId ? chartById.get(row.resolvedChartId) : undefined) ??
+      chartById.get(item.chartId);
+    if (!resolvedChart) {
+      exportedItems.push({
+        id: item.id,
+        kind: 'placeholder',
+        title: '(Missing Chart)',
+        key: item.targetKey,
+        note: item.note,
+        tempo: item.tempo,
+      });
+      continue;
+    }
+
+    const song = songById.get(resolvedChart.songId);
+    if (song) exportedSongsMap.set(song.id, song);
+
+    // Keep live chord charts as native transposable HipFolio chord charts (not rasterized!)
+    if (resolvedChart.chordChart) {
+      const clonedChordChart: Chart = {
+        ...resolvedChart,
+        bookId: undefined,
+        projectIds: [],
+      };
+      exportedCharts.push(clonedChordChart);
+      exportedItems.push({
+        ...item,
+        chartId: clonedChordChart.id,
+      });
+      continue;
+    }
+
+    // Resolve PDF file & pages for this chart (respecting the instrument-resolved PDF from previewSetlistExportPlan)
+    let sourcePdf: PdfFile | undefined = row?.resolvedPdfId
+      ? pdfById.get(row.resolvedPdfId)
+      : undefined;
+    if (!sourcePdf) {
+      if (resolvedChart.bookId) {
+        sourcePdf =
+          allPdfFiles.find(
+            (p) => p.bookId === resolvedChart.bookId && p.writtenFor === instrument,
+          ) ?? allPdfFiles.find((p) => p.bookId === resolvedChart.bookId);
+      } else if (resolvedChart.pdfId) {
+        sourcePdf = pdfById.get(resolvedChart.pdfId);
+      }
+    }
+
+    if (!sourcePdf) {
+      exportedItems.push({
+        id: item.id,
+        kind: 'placeholder',
+        songId: resolvedChart.songId,
+        title: song?.title ?? resolvedChart.label ?? 'Untitled',
+        key: item.targetKey ?? resolvedChart.key,
+        note: item.note,
+        tempo: item.tempo,
+      });
+      continue;
+    }
+
+    const pages = resolveChartPdfPages(resolvedChart, sourcePdf, {
+      targetKey: item.targetKey ?? resolvedChart.key,
+      activeInstrument: instrument,
+    });
+    if (pages.length === 0) {
+      exportedItems.push({
+        id: item.id,
+        kind: 'placeholder',
+        songId: resolvedChart.songId,
+        title: song?.title ?? resolvedChart.label ?? 'Untitled',
+        key: item.targetKey ?? resolvedChart.key,
+        note: item.note,
+        tempo: item.tempo,
+      });
+      continue;
+    }
+
+    let srcDoc = loadedSourceDocs.get(sourcePdf.id);
+    if (!srcDoc) {
+      const srcBytes = await blobStore.get(sourcePdf.id);
+      if (!srcBytes) {
+        exportedItems.push({
+          id: item.id,
+          kind: 'placeholder',
+          songId: resolvedChart.songId,
+          title: song?.title ?? resolvedChart.label ?? 'Untitled',
+          key: item.targetKey ?? resolvedChart.key,
+          note: item.note,
+          tempo: item.tempo,
+        });
+        continue;
+      }
+      onProgress?.(`Extracting pages from ${sourcePdf.filename}…`);
+      srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      loadedSourceDocs.set(sourcePdf.id, srcDoc);
+    }
+
+    const pageCount = srcDoc.getPageCount();
+    const validZeroBased = pages
+      .map((p: number) => p - 1)
+      .filter((p: number) => p >= 0 && p < pageCount);
+    if (validZeroBased.length === 0) {
+      continue;
+    }
+
+    const copied = await outDoc.copyPages(srcDoc, validZeroBased);
+    for (const p of copied) {
+      outDoc.addPage(p);
+    }
+
+    const startPage = currentOutPage;
+    const endPage = currentOutPage + copied.length - 1;
+    currentOutPage = endPage + 1;
+
+    const packetChartId = crypto.randomUUID();
+    remappedPdfRanges.set(packetChartId, {
+      startPage,
+      endPage,
+      sourceChart: resolvedChart,
+    });
+    exportedItems.push({
+      ...item,
+      chartId: packetChartId,
+    });
+  }
+
+  const slug = sanitizeExportSlug(setlist.name || 'setlist');
+  const hornSuffix = instrument.toLowerCase();
+  const pdfFiles: PdfFile[] = [];
+  let compactPdfBytes: Uint8Array | null = null;
+  let compactPdfId: string | null = null;
+
+  if (outDoc.getPageCount() > 0) {
+    onProgress?.('Saving compact gig PDF…');
+    compactPdfBytes = await outDoc.save();
+    compactPdfId = await sha256Hex(compactPdfBytes);
+
+    const packetPdfFile: PdfFile = PdfFileSchema.parse({
+      id: compactPdfId,
+      filename: `${slug}-${hornSuffix}-packet.pdf`,
+      aliases: [],
+      pageCount: outDoc.getPageCount(),
+      kind: 'flattened-setlist',
+      ownerSetlistId: setlist.id,
+      writtenFor: instrument,
+      pageOffset: 0,
+      pageAnchors: [],
+      missingBookPages: [],
+      projectIds: [],
+      createdAt: Date.now(),
+    });
+    pdfFiles.push(packetPdfFile);
+
+    for (const [packetChartId, entry] of remappedPdfRanges) {
+      const src = entry.sourceChart;
+      exportedCharts.push(
+        ChartSchema.parse({
+          id: packetChartId,
+          songId: src.songId,
+          pdfId: compactPdfId,
+          pdfStartPage: entry.startPage,
+          pdfEndPage: entry.endPage,
+          writtenFor: instrument,
+          key: src.key,
+          label: src.label,
+          tags: src.tags,
+          projectIds: [],
+          updatedAt: Date.now(),
+        }),
+      );
+    }
+  }
+
+  const exportedSetlist: Setlist = SetlistSchema.parse({
+    id: setlist.id,
+    name: setlist.name,
+    items: exportedItems,
+    updatedAt: Date.now(),
+  });
+
+  const bundle = PortableBundleV1Schema.parse({
+    schemaVersion: 1,
+    exportedAt: Date.now(),
+    scope: 'setlist',
+    bundleKind: 'setlist-packet',
+    bundleLabel: setlist.name,
+    includesPdfBlobs: compactPdfBytes != null,
+    instrument,
+    books: [],
+    pdfFiles,
+    songs: Array.from(exportedSongsMap.values()),
+    charts: exportedCharts,
+    projects: [],
+    setlists: [exportedSetlist],
+    audioTracks: [],
+    annotations: [],
+  });
+
+  // Build ZIP with manifest.json + optional compact PDF blob
+  const zipChunks: Uint8Array[] = [];
+  let resolveZip!: () => void;
+  let rejectZip!: (err: Error) => void;
+  const zipDone = new Promise<void>((res, rej) => {
+    resolveZip = res;
+    rejectZip = rej;
+  });
+
+  const zipper = new Zip((err, chunk, final) => {
+    if (err) {
+      rejectZip(err);
+      return;
+    }
+    if (chunk && chunk.byteLength > 0) {
+      zipChunks.push(chunk);
+    }
+    if (final) {
+      resolveZip();
+    }
+  });
+
+  const manifestEntry = new ZipDeflate('manifest.json', { level: 6 });
+  zipper.add(manifestEntry);
+  manifestEntry.push(strToU8(JSON.stringify(bundle, null, 2)), true);
+
+  if (compactPdfBytes && compactPdfId) {
+    const pdfEntry = new ZipPassThrough(`blobs/${compactPdfId}.bin`);
+    zipper.add(pdfEntry);
+    pdfEntry.push(compactPdfBytes, true);
+  }
+
+  zipper.end();
+  await zipDone;
+
+  const blob = new Blob(zipChunks as BlobPart[], { type: 'application/octet-stream' });
+  let cachedData: Uint8Array | null = null;
+  return {
+    filename: `${slug}-${hornSuffix}-packet.gigbundle`,
+    mimeType: 'application/octet-stream',
+    blob,
+    get data(): Uint8Array {
+      if (!cachedData) {
+        cachedData = concatChunks(zipChunks);
+      }
+      return cachedData;
+    },
+  };
+}
+
+export interface BundleInspection {
+  bundleKind: BundleKind;
+  /** True only for older v1 bundles exported before explicit `bundleKind` classification existed. */
+  isLegacyInferred: boolean;
+  bundleLabel: string;
+  scope: BundleScope;
+  exportedAt: number;
+  includesPdfBlobs: boolean;
+  instrument?: InstrumentTransposition;
+  counts: {
+    projects: number;
+    books: number;
+    songs: number;
+    charts: number;
+    chordCharts: number;
+    setlists: number;
+    pdfFiles: number;
+    audioTracks: number;
+    annotations: number;
+  };
+  embeddedBlobCount: number;
+  embeddedBlobBytes: number;
+  matchedLocalPdfCount: number;
+  missingLocalPdfFilenames: string[];
+  primarySetlistId?: string;
+  primarySetlistName?: string;
+}
+
+/**
+ * Classifies a bundle's kind using explicit `bundle.bundleKind` when present,
+ * falling back deterministically only for legacy v1 bundles without `bundleKind`.
+ */
+export function classifyBundleKind(
+  bundle: PortableBundleV1,
+  embeddedBlobIds: Set<string>,
+): { bundleKind: BundleKind; isLegacyInferred: boolean } {
+  if (bundle.bundleKind) {
+    return { bundleKind: bundle.bundleKind, isLegacyInferred: false };
+  }
+  if (bundle.scope === 'full') {
+    return { bundleKind: 'full-backup', isLegacyInferred: true };
+  }
+  if (bundle.scope === 'books') {
+    return { bundleKind: 'books', isLegacyInferred: true };
+  }
+  if (bundle.scope === 'project') {
+    return { bundleKind: 'project', isLegacyInferred: true };
+  }
+  const hasFlattenedPacketPdf = bundle.pdfFiles.some(
+    (p) => p.kind === 'flattened-setlist' && embeddedBlobIds.has(p.id),
+  );
+  return {
+    bundleKind: hasFlattenedPacketPdf ? 'setlist-packet' : 'setlist-sync',
+    isLegacyInferred: true,
+  };
+}
+
+/**
+ * Streams ONLY `manifest.json` and ZIP entry headers from a `.gigbundle` or `.json` file
+ * without loading PDF blobs into RAM, validates against `PortableBundleV1Schema`, and checks
+ * local `blobStore` for already-present vs. missing referenced PDFs.
+ */
+export async function inspectBundle(
+  input: string | Uint8Array | Blob,
+  params: { blobStore?: BlobStore } = {},
+): Promise<BundleInspection> {
+  const targetBlobStore = params.blobStore ?? defaultBlobStore;
+  const embeddedBlobIds = new Set<string>();
+  let embeddedBlobBytes = 0;
+  let bundle: PortableBundleV1 | null = null;
+
+  const inspectZip = async (source: Blob | Uint8Array): Promise<void> => {
+    let manifestChunks: Uint8Array[] = [];
+    let manifestFound = false;
+    let streamError: Error | null = null;
+
+    const unzipper = new Unzip();
+    unzipper.register(UnzipPassThrough);
+    unzipper.register(UnzipInflate);
+
+    unzipper.onfile = (file) => {
+      if (file.name === 'manifest.json') {
+        manifestFound = true;
+        file.ondata = (err, chunk, final) => {
+          if (err) {
+            streamError = streamError ?? err;
+            return;
+          }
+          if (chunk && chunk.byteLength > 0) {
+            manifestChunks.push(chunk);
+          }
+          if (final) {
+            const bytes = concatChunks(manifestChunks);
+            manifestChunks = [];
+            try {
+              bundle = migrateBundle(strFromU8(bytes));
+            } catch (e) {
+              streamError = streamError ?? (e instanceof Error ? e : new Error(String(e)));
+            }
+          }
+        };
+        file.start();
+        return;
+      }
+
+      const blobMatch = /^blobs\/([a-f0-9]{64})\.bin$/i.exec(file.name);
+      if (blobMatch) {
+        embeddedBlobIds.add(blobMatch[1].toLowerCase());
+        embeddedBlobBytes += file.originalSize ?? file.size ?? 0;
+      }
+      // Intentionally do NOT call file.start() on binary blobs — zero RAM/CPU overhead!
+    };
+
+    if (source instanceof Blob) {
+      await forEachBlobChunk(source, (chunk) => {
+        if (streamError) throw streamError;
+        unzipper.push(chunk, false);
+      });
+      unzipper.push(new Uint8Array(0), true);
+    } else {
+      for (let offset = 0; offset < source.byteLength; offset += STREAM_CHUNK_SIZE) {
+        if (streamError) throw streamError;
+        const end = Math.min(offset + STREAM_CHUNK_SIZE, source.byteLength);
+        unzipper.push(source.subarray(offset, end), false);
+      }
+      unzipper.push(new Uint8Array(0), true);
+    }
+
+    if (streamError) throw streamError;
+    if (!manifestFound || !bundle) {
+      throw new Error('Invalid .gigbundle archive: missing or invalid manifest.json');
+    }
+  };
+
+  if (typeof input === 'string') {
+    bundle = migrateBundle(input);
+  } else if (input instanceof Blob) {
+    const header = new Uint8Array(await input.slice(0, 2).arrayBuffer());
+    const isZip = header.length >= 2 && header[0] === 0x50 && header[1] === 0x4b;
+    if (isZip) {
+      await inspectZip(input);
+    } else {
+      bundle = migrateBundle(await input.text());
+    }
+  } else {
+    const isZip = input.length >= 2 && input[0] === 0x50 && input[1] === 0x4b;
+    if (isZip) {
+      await inspectZip(input);
+    } else {
+      bundle = migrateBundle(strFromU8(input));
+    }
+  }
+
+  if (!bundle) {
+    throw new Error('Could not parse HipFolio bundle manifest');
+  }
+
+  const { bundleKind, isLegacyInferred } = classifyBundleKind(bundle, embeddedBlobIds);
+
+  const bundleLabel =
+    bundle.bundleLabel ||
+    (bundle.scope === 'setlist'
+      ? (bundle.setlists[0]?.name ?? 'Setlist')
+      : bundle.scope === 'project'
+        ? (bundle.projects[0]?.name ?? 'Project')
+        : bundle.scope === 'books'
+          ? bundle.books.length === 1
+            ? bundle.books[0].title
+            : `${bundle.books.length} Books`
+          : 'Full Library');
+
+  let matchedLocalPdfCount = 0;
+  const missingLocalPdfFilenames: string[] = [];
+  for (const pdf of bundle.pdfFiles) {
+    if (embeddedBlobIds.has(pdf.id)) continue;
+    const hasLocal = await targetBlobStore.has(pdf.id);
+    if (hasLocal) {
+      matchedLocalPdfCount++;
+    } else {
+      missingLocalPdfFilenames.push(pdf.filename);
+    }
+  }
+
+  const chordCharts = bundle.charts.filter((c) => Boolean(c.chordChart)).length;
+  const primarySetlist = bundle.setlists.length === 1 ? bundle.setlists[0] : undefined;
+
+  return {
+    bundleKind,
+    isLegacyInferred,
+    bundleLabel,
+    scope: bundle.scope,
+    exportedAt: bundle.exportedAt,
+    includesPdfBlobs: bundle.includesPdfBlobs ?? embeddedBlobIds.size > 0,
+    instrument: bundle.instrument,
+    counts: {
+      projects: bundle.projects.length,
+      books: bundle.books.length,
+      songs: bundle.songs.length,
+      charts: bundle.charts.length,
+      chordCharts,
+      setlists: bundle.setlists.length,
+      pdfFiles: bundle.pdfFiles.length,
+      audioTracks: bundle.audioTracks.length,
+      annotations: bundle.annotations.length,
+    },
+    embeddedBlobCount: embeddedBlobIds.size,
+    embeddedBlobBytes,
+    matchedLocalPdfCount,
+    missingLocalPdfFilenames,
+    primarySetlistId: primarySetlist?.id,
+    primarySetlistName: primarySetlist?.name,
   };
 }
 
@@ -637,6 +1224,10 @@ export interface ImportBundleResult {
   mergedEntities: number;
   /** Count of PdfFiles referenced by the bundle whose binary blobs are not currently stored on this device. */
   missingPdfCount: number;
+  bundleKind: BundleKind;
+  bundleLabel: string;
+  primarySetlistId?: string;
+  primarySetlistName?: string;
 }
 
 /**
@@ -1197,5 +1788,26 @@ export async function importBundle(
 
   onProgress?.('Import complete!');
 
-  return { importedBlobs, skippedBlobs, mergedEntities, missingPdfCount };
+  const { bundleKind } = classifyBundleKind(bundle, new Set(bundle.pdfFiles.map((p) => p.id)));
+  const bundleLabel =
+    bundle.bundleLabel ||
+    (bundle.scope === 'setlist'
+      ? (bundle.setlists[0]?.name ?? 'Setlist')
+      : bundle.scope === 'project'
+        ? (bundle.projects[0]?.name ?? 'Project')
+        : bundle.scope === 'books'
+          ? `${bundle.books.length} Books`
+          : 'Full Library');
+  const primarySetlist = bundle.setlists.length === 1 ? bundle.setlists[0] : undefined;
+
+  return {
+    importedBlobs,
+    skippedBlobs,
+    mergedEntities,
+    missingPdfCount,
+    bundleKind,
+    bundleLabel,
+    primarySetlistId: primarySetlist?.id,
+    primarySetlistName: primarySetlist?.name,
+  };
 }
