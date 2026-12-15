@@ -18,7 +18,7 @@ This document captures the core personas, real-world musician workflows ("jobs t
 
 - **Split library into Projects:** Assign standalone charts and books to one or more Projects (`Jazz Quartet`, `Soul Band`) while keeping one deduplicated SHA-256 copy of each PDF. *(**Rough** — works, but `"All Charts"` in `LibraryView` does not display Project badges in the `SOURCE` column, so band ownership isn't visible at a glance.)*
 - **Manage Project metadata:** Create, rename, color-code, and delete Projects without breaking charts, setlists, or PDF blobs. *(**Gap** — creation & assignment work; inline rename/color/delete controls in the Library sidebar are missing.)*
-- **Bulk-organize on import:** Drop a bandleader's folder or ZIP of PDFs directly into a Project with automatic horn detection and clean title parsing. *(**Rough** — PDF folders work well, but `ImportModal` hardcodes `projectId: null` on iReal Pro imports, page-1 text scanning has false positives on Concert lead sheets mentioning instrument credits, composer names in filenames aren't parsed, and `importService.ts:825` has a `pageCount` fallback bug.)*
+- **Bulk-organize on import:** Drop a bandleader's folder or ZIP of PDFs directly into a Project with automatic horn detection and clean title parsing. *(**Rough** — PDF folders work well, and chord-chart imports now respect the active project; composer names in filenames aren't parsed yet.)*
 - **Batch-fix metadata after messy imports:** Multi-select charts to bulk-assign Project, horn/transposition, or tags—instead of editing 40 modals one by one. *(**Gap**)*
 - **Search by Project, Title, Composer, Alias, Tag, or Book:** Search cleanly in both Library and Setlist Assembly views. *(**Rough** — neither `LibraryView` nor `SetlistView` matches `Project.name` in search, even though the Swap Chart placeholder promises it.)*
 
@@ -39,7 +39,7 @@ This document captures the core personas, real-world musician workflows ("jobs t
   1. `setlist` scope silently drops all Fakebook PDFs (`pdfFile.bookId`) and all sibling horn charts.
   2. `books` scope exports all books with no single-book picker and locks blobs off.
   3. `importBundle` runs with zero preview/confirmation, silently overwrites recipient `AppSettings` (e.g. horn) and `PdfFile.pageAnchors` calibrations, duplicates standalone PDF charts across devices, and doesn't warn about missing blobs on metadata-only imports.)*
-- **Receive shared files natively on mobile:** Share a PDF, `.igbset`, iReal Pro chart, or `.gigbundle` into HipFolio via OS Share Sheet. *(**Solid** on Android PWA via `share_target`; file picker / drag-and-drop everywhere)*
+- **Receive shared files natively on mobile:** Share a PDF, `.igbset`, `irealb://` chord chart, or `.gigbundle` into HipFolio via OS Share Sheet. *(**Solid** on Android PWA via `share_target`; file picker / drag-and-drop everywhere)*
 
 ### 1.4 Stay Flexible & Responsive on the Bandstand
 > **Job:** *When a bandleader calls an audible, changes the key, skips ahead in the set, or asks me to switch horns mid-set, I want to adapt in two taps without losing my place or mutating my global settings.*
@@ -47,7 +47,7 @@ This document captures the core personas, real-world musician workflows ("jobs t
 - **Stage-proof reading ergonomics:** Dark high-contrast chrome, daylight mode, Screen Wake Lock, 2-page landscape spreads, 1-page portrait with quick rotate, HUD hidden by default, Pedal Learn Mode (`SettingsView`), and `≥52px` touch targets. *(**Rough** — PDF reading is solid, but **chord chart tap-to-advance is broken** (`StageReaderView.tsx:1673`: left/right 25% taps toggle HUD instead of turning to prev/next tune).)*
 - **Quick on-stage search ("Call an Audible"):** Pull up any chart mid-gig and return cleanly to the current setlist slot. *(**Rough** — exists via Setlist Drawer, but once HUD hides there is **no visible Audible indicator** while right-tap silently stops advancing; results are ungrouped loose charts capped at 25 with no current-project boost.)*
 - **Switch sibling editions on stage without side effects:** Peek at or switch to another edition/transposition mid-gig. *(**Rough** — currently permanently mutates the saved Setlist's `chartId` in IndexedDB instead of using a session override, and the chord-chart horn popover overwrites **global** `settings.activeInstrument`!)*
-- **Live-transpose chord charts:** Transpose iReal Pro chord charts live across all 12 keys. *(**Solid**)*
+- **Live-transpose chord charts:** Transpose interactive chord charts live across all 12 keys. *(**Solid**)*
 - **Static-PDF "Called Key" & "Concert Fallback" warnings:** Show an unmistakable on-stage warning when (a) a slot's `targetKey` differs from a static PDF's printed key (`"PLAY IN G (chart in F)"`), or (b) a `B♭`/`E♭` player is handed a Concert `C` fallback. *(**Gap**)*
 - **Mid-set "Played" state & live reorder:** Track which tunes have been played and reorder slots inside the Stage Reader drawer when the leader scrambles the set. *(**Gap**)*
 - **Passive offline & trust warnings (no manual checklists):** The app should be trustworthy by default and surface proactive, non-intrusive warnings *only* when something is wrong (e.g., a setlist chart's PDF blob is missing locally, Wake Lock fails to acquire on stage, or storage persistence was denied). *(**Gap**)*
@@ -62,8 +62,8 @@ This document captures the core personas, real-world musician workflows ("jobs t
 > **Job:** *When I hire a sub or add a new musician to my band, I want to hand them a single file—a Project, a Setlist (with or without assets), a Book, or a horn-specific PDF packet—so they can be gig-ready in seconds.*
 
 - **Share a Project, Setlist, or Book(s) with another HipFolio user:** Export a clean `.gigbundle` that merges safely into a sideman's library without clobbering their horn settings, calibrations, or creating duplicates. *(**Rough** — blocked by the `bundleService` bugs listed in §1.3.)*
-- **Export a printable / universal PDF packet for non-HipFolio players:** Generate a merged Setlist PDF (cover sheet, set breaks, stage cards, horn-specific PDFs, vector Oswald iReal Pro chord charts). *(**Rough** — `setlistExportService.ts:666` ignores `effectiveInstrument` on standalone charts, fakebook horn fallbacks are silent, missing charts vanish instead of rendering a Stage Card, and Blob URL revocation at `1000ms` is too short for iPad Safari.)*
-- **Export `.igbset` for iGigBook users:** Export a setlist for bandmates on iGigBook. *(**Rough** — currently builds a flattened PDF + `_flat.igbset` ZIP synchronously on the main thread via `zipSync`, with no lightweight book-referenced `.igbset` option.)*
+- **Export a printable / universal PDF packet for non-HipFolio players:** Generate a merged Setlist PDF (cover sheet, set breaks, stage cards, horn-specific PDFs, vector Oswald chord charts). *(**Solid** — resolves sibling standalone charts per horn and emits explicit warnings on horn fallbacks.)*
+- **Export `.igbset` for cross-platform readers:** Export a portable flattened PDF + `.igbset` packet ZIP for bandmates on external readers. *(**Rough** — currently builds a flattened PDF + `_flat.igbset` ZIP synchronously on the main thread via `zipSync`, with no lightweight book-referenced `.igbset` option.)*
 
 ### 2.2 Curate Multi-Horn Repertoire & Arrangement Versions
 > **Job:** *When I arrange a tune with Concert, B♭, E♭, and Bass parts—or revise a chart (`v2`) after rehearsal—I want all parts grouped cleanly under one Song and revisions replaced in-place so every player stays on the latest version.*
@@ -84,7 +84,7 @@ This document captures the core personas, real-world musician workflows ("jobs t
 
 ## Persona 4: The Fakebook & Library Librarian
 
-*Owns dozens of scanned fakebooks, iReal Pro playlists, and loose PDFs across folders. Wants a clean, trustworthy, local-first archive that never loses data or spawns duplicates.*
+*Owns dozens of scanned fakebooks, chord-chart playlists, and loose PDFs across folders. Wants a clean, trustworthy, local-first archive that never loses data or spawns duplicates.*
 
 - **Zero-duplicate SHA-256 storage:** Importing identical PDF bytes reuses the existing blob. *(**Solid**)*
 - **Curated fakebook indexes + scan-specific calibration:** Link real scans (including B♭/E♭/Bass fakebooks) with per-PDF page anchors and missing-page markers. *(**Rough** — `BookManagerModal` silently replaces linked scans without confirmation, holds unmatched PDF bytes in React/Preact state RAM, and lacks unlink/delete/project controls.)*
@@ -100,7 +100,7 @@ To keep HipFolio fast, focused, and rock-solid offline, the following are delibe
 - **Real-Time Multi-Device Stage Sync** (*"Leader turns page → all iPads turn"*) — Fragile on club Wi-Fi/BLE and conflicts with local-first simplicity.
 - **Practice-Habit / Readiness CRM & Analytics** — Simple tags (`#shed`) cover sub triage without dashboard bloat.
 - **Gig Business / Band CRM** (Call times, venue maps, invoicing, payroll) — Belongs in Calendar/email.
-- **Automatic OMR (Optical Music Recognition) to Transpose Static PDFs** — Error-prone on jazz/handwritten scans; multi-horn sibling charts, iReal Pro live transposition, and clear `"PLAY IN X"` banners solve the real problem cleanly.
+- **Automatic OMR (Optical Music Recognition) to Transpose Static PDFs** — Error-prone on jazz/handwritten scans; multi-horn sibling charts, live chord-chart transposition, and clear `"PLAY IN X"` banners solve the real problem cleanly.
 
 ---
 
@@ -111,7 +111,7 @@ To keep HipFolio fast, focused, and rock-solid offline, the following are delibe
 2. **Fix Stage Reader side-effects:** Stop chord horn popover (`:3378`) from overwriting global `settings.activeInstrument`, and stop variant switching (`:3159`) from permanently mutating the saved setlist (use session override + optional "Save for slot").
 3. **Fix Audible Mode visibility & search** (`StageReaderView.tsx`): Show a persistent, non-blocking `Audible · Return to Setlist` pill even when HUD is hidden; group drawer search by Song and boost the active setlist's Project.
 4. **Enable per-slot Horn Override on standalone & chord charts** (`SetlistView.tsx:2013`), and add visible **Concert C / Horn Fallback** & **Called Key (`PLAY IN G`)** warnings on stage.
-5. **Implement real Project search & visibility:** Match `Project.name` in `LibraryView`, `SetlistView` left picker, and Swap Chart modal; show subtle Project badges in `LibraryView` `"All Charts"`; allow Project selection on iReal Pro imports (`ImportModal.tsx`).
+5. **Implement real Project search & visibility:** Match `Project.name` in `LibraryView`, `SetlistView` left picker, and Swap Chart modal; show subtle Project badges in `LibraryView` `"All Charts"`; allow Project selection on chord-chart imports (`ImportModal.tsx`).
 
 ### Batch 2 — Transfer, Onboarding & Export Reliability *(Fixes bandleader & multi-device traps)*
 1. **Fix `bundleService.ts` `setlist` scope:** Include fakebook `PdfFile`s linked via `bookId` and sibling horn charts for every song in the setlist; add single-book picker for `books` scope.

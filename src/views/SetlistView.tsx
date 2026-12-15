@@ -1486,7 +1486,7 @@ export function SetlistView() {
               data-testid="export-setlist-btn"
               disabled={setlist.items.length === 0}
               onClick={() => setShowExportModal(true)}
-              title="Export setlist as merged PDF or iGigBook packet"
+              title="Export setlist as merged PDF or portable .igbset packet"
             >
               <IconDownload size={14} />
               <span>Export</span>

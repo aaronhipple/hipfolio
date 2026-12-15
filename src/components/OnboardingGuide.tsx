@@ -326,7 +326,9 @@ export function OnboardingGuide({
             </span>
             <span className={styles.rowText}>
               <span className={styles.rowTitle}>Import PDFs or .igbset</span>
-              <span className={styles.rowSub}>Add standalone lead sheets or iGigBook setlists</span>
+              <span className={styles.rowSub}>
+                Add standalone lead sheets, chord charts, or .igbset setlists
+              </span>
             </span>
             <span className={styles.rowChevron}>
               <IconChevronRight size={14} />

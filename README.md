@@ -1,6 +1,6 @@
 # HipFolio — Sheet Music PWA
 
-A local-first, offline-capable Progressive Web App (PWA) for gigging musicians across **PC, iPad, and Android**. Designed to eliminate duplicate PDFs, make desktop setlist assembly effortless, and provide a finger-first Stage Reader with iGigBook (`.igbset`) compatibility.
+A local-first, offline-capable Progressive Web App (PWA) for gigging musicians across **PC, iPad, and Android**. Designed to eliminate duplicate PDFs, make desktop setlist assembly effortless, and provide a finger-first Stage Reader with cross-platform `.igbset` setlist and `irealb://` chord-chart interoperability.
 
 See [`PLAN.md`](./PLAN.md) for the full architecture, data model, and roadmap, and [`AGENTS.md`](./AGENTS.md) for strict project conventions.
 
@@ -76,3 +76,10 @@ npm run preview
 
 ## Local Test Fixtures
 `e2e/hipfolio.spec.ts` and `src/engine/igbsetParser.test.ts` use local sample fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) in the repo root. These files are listed in `.gitignore` so copyrighted sheet music is never committed to git.
+
+---
+
+## License & Disclaimer
+Licensed under the [MIT License](./LICENSE).
+
+HipFolio is an independent open-source project and is not affiliated with, endorsed by, or sponsored by any third-party sheet music or chord-chart software. File-format interoperability (`.igbset`, `irealb://`, `.pdf`) is provided solely for user convenience and cross-platform portability.

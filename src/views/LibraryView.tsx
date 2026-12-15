@@ -743,7 +743,7 @@ export function LibraryView() {
           .filter((n): n is string => Boolean(n));
         if (names.length > 0) return names.join(', ');
       }
-      return chart.label || 'iReal Pro';
+      return chart.label || 'Chord Chart';
     }
     if (chart.bookId) {
       const b = bookMap.get(chart.bookId);
@@ -2619,7 +2619,7 @@ export function LibraryView() {
                     ? `No sheet music matching "${searchQuery}".`
                     : selectedBook
                       ? `No charts are currently linked to "${selectedBook.title}".`
-                      : 'Import PDF charts or an iGigBook setlist (.igbset) to get started.'}
+                      : 'Import PDF charts, chord charts, or a .igbset setlist to get started.'}
                 </p>
                 {!q && !selectedBook && (
                   <button

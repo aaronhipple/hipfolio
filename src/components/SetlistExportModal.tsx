@@ -251,7 +251,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                   setResult(null);
                 }}
               >
-                iGigBook Packet (.zip)
+                Portable Packet (.zip)
               </button>
             </div>
           </div>

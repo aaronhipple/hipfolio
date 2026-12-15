@@ -628,7 +628,7 @@ export function StageReaderView(): JSX.Element {
     for (const c of songCharts) {
       if (c.chordChart) {
         const book = c.bookId ? books.find((b) => b.id === c.bookId) : undefined;
-        const title = book?.title || c.label || 'iReal Pro Chords';
+        const title = book?.title || c.label || 'Chord Chart';
         variants.push({
           id: c.id,
           chart: c,

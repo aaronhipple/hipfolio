@@ -476,7 +476,7 @@ export function ImportModal({
           const decoder = new TextDecoder();
           const combinedText = irealFiles.map((f) => decoder.decode(f.bytes)).join('\n');
           if (/irealb(?:ook)?:\/\//i.test(combinedText)) {
-            setImportProgress('Importing iReal Pro charts...');
+            setImportProgress('Importing chord charts...');
             const res = await importIrealPlaylist(combinedText, {
               projectId: defaultProjectId ?? null,
             });
@@ -559,7 +559,7 @@ export function ImportModal({
     if (!trimmed) return;
     setIsLoading(true);
     setError(null);
-    setImportProgress('Importing iReal Pro charts...');
+    setImportProgress('Importing chord charts...');
     try {
       const res = await importIrealPlaylist(trimmed, {
         projectId: defaultProjectId ?? null,
@@ -567,7 +567,7 @@ export function ImportModal({
       setIrealResult(res);
       setMode('ireal');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import iReal Pro link');
+      setError(err instanceof Error ? err.message : 'Failed to import chord chart link');
     } finally {
       setImportProgress(null);
       setIsLoading(false);
@@ -821,7 +821,7 @@ export function ImportModal({
         <header className={styles.header}>
           <h2 id="import-dialog-title" className={styles.title}>
             {mode === 'igbset'
-              ? 'Import iGigBook Setlist'
+              ? 'Import .igbset Setlist'
               : mode === 'csv-fakebook'
                 ? 'Import CSV Fakebook Index'
                 : mode === 'project-book'
@@ -879,7 +879,7 @@ export function ImportModal({
               <p className={styles.dropzoneHint}>
                 {isLoading && importProgress
                   ? 'Please keep this tab open while importing...'
-                  : 'Auto-detects HipFolio backups, iReal Pro playlists, iGigBook setlists, CSV indexes, and Project Book PDFs.'}
+                  : 'Auto-detects HipFolio backups, chord-chart playlists (.html/.ireal), .igbset setlists, CSV indexes, and Project Book PDFs.'}
               </p>
               <div className={styles.dropzoneActions}>
                 <button
@@ -906,7 +906,7 @@ export function ImportModal({
           {mode === 'idle' && (
             <div className={styles.irealPasteBox}>
               <label htmlFor="ireal-link-input" className={styles.irealPasteLabel}>
-                Paste iReal Pro Link
+                Paste Chord Chart Link (irealb://)
               </label>
               <div className={styles.irealPasteRow}>
                 <input
@@ -945,7 +945,7 @@ export function ImportModal({
             <div className={styles.summaryCard} data-testid="ireal-import-summary">
               <h3 className={styles.summaryTitle}>
                 <IconCheck size={16} />
-                iReal Pro Charts Imported
+                Chord Charts Imported
               </h3>
               <p className={styles.irealSummaryText}>
                 Imported {irealResult.songCount.toLocaleString()} chord chart
@@ -1188,7 +1188,7 @@ export function ImportModal({
 
                 <div className={styles.fieldGroup}>
                   <label htmlFor="csv-igb-code-input" className={styles.fieldLabel}>
-                    iGigBook Book Code (Optional)
+                    Book Code (Optional)
                   </label>
                   <input
                     id="csv-igb-code-input"
