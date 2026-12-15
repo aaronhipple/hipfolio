@@ -23,9 +23,18 @@
 .stageContainerWithLabelDock {
   padding-bottom: calc(42dvh + env(safe-area-inset-bottom, 0px));
 
+  .stageHud {
+    bottom: 42dvh;
+  }
+
   @media (min-width: 820px) {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     padding-right: calc(296px + env(safe-area-inset-right, 0px));
+
+    .stageHud {
+      bottom: 0;
+      right: calc(296px + env(safe-area-inset-right, 0px));
+    }
   }
 }
 
@@ -1790,7 +1799,7 @@
 
 .labelDock {
   position: fixed;
-  z-index: var(--z-hud);
+  z-index: var(--z-drawer);
   left: 0;
   right: 0;
   bottom: 0;
@@ -2121,4 +2130,37 @@
   background: var(--accent-primary);
   border-color: var(--accent-primary);
   color: var(--text-on-accent);
+}
+
+@media (pointer: coarse) {
+  .labelDockCloseBtn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .labelQualityBtn,
+  .labelClearBtn {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: var(--font-size-xs);
+  }
+
+  .labelKeyBtn {
+    min-height: 48px;
+  }
+
+  .labelTagChip {
+    min-height: 38px;
+    padding: 0 12px;
+  }
+
+  .labelInstBtn,
+  .labelInput,
+  .labelSmallBtn {
+    min-height: 44px;
+  }
+
+  .labelNavBtn {
+    min-height: var(--touch-min);
+  }
 }

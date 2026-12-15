@@ -144,6 +144,10 @@ function handlePopState(event: PopStateEvent): void {
             itemIndex: raw.reader.itemIndex ?? 0,
             chartId: raw.reader.chartId ?? null,
             audibleChartId: raw.reader.audibleChartId ?? null,
+            ...(raw.reader.queueChartIds ? { queueChartIds: raw.reader.queueChartIds } : {}),
+            ...(raw.reader.openLabelDock !== undefined
+              ? { openLabelDock: raw.reader.openLabelDock }
+              : {}),
           }
         : { ...defaultReaderState };
     } else {

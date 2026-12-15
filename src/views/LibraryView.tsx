@@ -1270,13 +1270,26 @@ export function LibraryView() {
         chartsSignal.value = chartsSignal.value.map((c) => chartUpdatesMap.get(c.id) ?? c);
       }
 
-      const summaryCount = updatedSongs.length || updatedCharts.length;
-      const summaryUnit = updatedSongs.length > 0 ? 'song' : 'chart';
-      setToastMessage(
-        `Updated metadata for ${summaryCount} ${summaryUnit}${summaryCount === 1 ? '' : 's'}`,
-      );
+      if (updatedSongs.length === 0 && updatedCharts.length === 0) {
+        setToastMessage('No eligible items to update');
+      } else if (updatedSongs.length > 0 && updatedCharts.length > 0) {
+        setToastMessage(
+          `Updated ${updatedSongs.length} ${updatedSongs.length === 1 ? 'song' : 'songs'} and ${updatedCharts.length} ${updatedCharts.length === 1 ? 'chart' : 'charts'}`,
+        );
+      } else if (updatedSongs.length > 0) {
+        setToastMessage(
+          `Updated metadata for ${updatedSongs.length} ${updatedSongs.length === 1 ? 'song' : 'songs'}`,
+        );
+      } else {
+        setToastMessage(
+          `Updated metadata for ${updatedCharts.length} ${updatedCharts.length === 1 ? 'chart' : 'charts'}`,
+        );
+      }
       setIsBulkMetadataOpen(false);
       setSelectedChartIds(new Set());
+    } catch (err) {
+      console.error('Bulk metadata save failed:', err);
+      setToastMessage('Failed to save metadata changes');
     } finally {
       setIsSavingBulkMetadata(false);
     }

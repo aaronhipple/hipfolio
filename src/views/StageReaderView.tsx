@@ -324,6 +324,11 @@ export function StageReaderView(): JSX.Element {
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
   const [isLabelDockOpen, setIsLabelDockOpen] = useState(Boolean(openLabelDock));
+  useEffect(() => {
+    if (openLabelDock !== undefined) {
+      setIsLabelDockOpen(Boolean(openLabelDock));
+    }
+  }, [openLabelDock]);
   const [labelKeyQuality, setLabelKeyQuality] = useState<'maj' | 'min'>('maj');
   const [labelComposer, setLabelComposer] = useState('');
   const [labelLyricist, setLabelLyricist] = useState('');
@@ -354,6 +359,7 @@ export function StageReaderView(): JSX.Element {
 
   // Viewport orientation & container sizing
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageCanvasAreaRef = useRef<HTMLDivElement | null>(null);
   const drawerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -806,7 +812,12 @@ export function StageReaderView(): JSX.Element {
     settings.activeInstrument,
   ]);
 
-  const isBookMode = Boolean(currentChart?.bookId && (!currentSetlist || isAudible));
+  const isQueueMode = Boolean(
+    !currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 0,
+  );
+  const isBookMode = Boolean(
+    !isQueueMode && currentChart?.bookId && (!currentSetlist || isAudible),
+  );
 
   const bookCharts = useMemo(() => {
     if (!isBookMode || !currentChart?.bookId) return [];
@@ -1361,6 +1372,26 @@ export function StageReaderView(): JSX.Element {
       } else {
         showToast('Start of Book');
       }
+      return;
+    }
+
+    if (isQueueMode && queueChartIds && queueChartIds.length > 1) {
+      const prevIdx = itemIndex - 1;
+      if (prevIdx >= 0) {
+        const prevChartId = queueChartIds[prevIdx];
+        const c = charts.find((chart) => chart.id === prevChartId);
+        const s = songs.find((song) => song.id === c?.songId);
+        showToast(s?.title ?? c?.label ?? 'Chart', `${prevIdx + 1} / ${queueChartIds.length}`);
+        setChartPageIndex(0);
+        setSelectedBookPdfId(null);
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: prevIdx,
+          chartId: prevChartId,
+        };
+      } else {
+        showToast('Start of Queue');
+      }
     }
   }, [
     isHorizontalMode,
@@ -1372,6 +1403,9 @@ export function StageReaderView(): JSX.Element {
     chartPageIndex,
     isAudible,
     currentSetlist,
+    isQueueMode,
+    queueChartIds,
+    itemIndex,
     charts,
     songs,
     showToast,
@@ -1592,7 +1626,13 @@ export function StageReaderView(): JSX.Element {
       } else if (isNext) {
         e.preventDefault();
         goToNextRef.current();
-      } else if ((e.key === 'l' || e.key === 'L') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (
+        (e.key === 'l' || e.key === 'L') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        currentChart
+      ) {
         e.preventDefault();
         setIsLabelDockOpen((v) => !v);
       } else if (e.key === 'Escape') {
@@ -2078,10 +2118,10 @@ export function StageReaderView(): JSX.Element {
       try {
         setErrorMsg(null);
 
-        // Determine available container dimensions
+        // Determine available unobstructed canvas dimensions
         const container = isHorizontalMode
-          ? horizontalContainerRef.current || containerRef.current
-          : containerRef.current;
+          ? horizontalContainerRef.current || stageCanvasAreaRef.current || containerRef.current
+          : stageCanvasAreaRef.current || containerRef.current;
         const containerW = container ? container.clientWidth : viewportSize.width;
         const containerH = container ? container.clientHeight : viewportSize.height;
 
@@ -2763,7 +2803,7 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
-    const container = containerRef.current;
+    const container = stageCanvasAreaRef.current || containerRef.current;
     const containerW = container ? container.clientWidth : viewportSize.width;
     const containerH = container ? container.clientHeight : viewportSize.height;
     const availW = Math.max(100, containerW - 16);
@@ -3289,10 +3329,6 @@ export function StageReaderView(): JSX.Element {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [songs]);
 
-  const isQueueMode = Boolean(
-    !currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 0,
-  );
-
   const labelProgressText = useMemo(() => {
     if (isQueueMode && queueChartIds) {
       return `${itemIndex + 1} / ${queueChartIds.length}`;
@@ -3315,16 +3351,43 @@ export function StageReaderView(): JSX.Element {
     currentBookChartIdx,
   ]);
 
+  const handleQuickSaveCredits = useCallback(async () => {
+    if (!currentSong) return;
+    const nextComposer = labelComposer.trim();
+    const nextLyricist = labelLyricist.trim();
+    if (
+      nextComposer === (currentSong.composer ?? '') &&
+      nextLyricist === (currentSong.lyricist ?? '')
+    ) {
+      return;
+    }
+    const { composer: _oldC, lyricist: _oldL, ...rest } = currentSong;
+    const updated = SongSchema.parse({
+      ...rest,
+      ...(nextComposer ? { composer: nextComposer } : {}),
+      ...(nextLyricist ? { lyricist: nextLyricist } : {}),
+      updatedAt: Date.now(),
+    });
+    await putSong(updated);
+    songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
+    showToast('Saved credits');
+  }, [currentSong, labelComposer, labelLyricist, showToast]);
+
   const stepLabelTune = useCallback(
-    (dir: 1 | -1) => {
-      if (!labelSkipWithKey) {
+    async (dir: 1 | -1) => {
+      // Flush any unsaved Composer/Lyricist edits before navigating (important on iPadOS Safari
+      // where tapping a button does not blur a focused text input).
+      await handleQuickSaveCredits();
+
+      // Stepping backward always goes back 1 tune unconditionally so users can fix typos
+      if (dir === -1 || !labelSkipWithKey) {
         if (dir === 1) goToNextTune();
         else goToPrevTune();
         return;
       }
 
       if (isQueueMode && queueChartIds && queueChartIds.length > 1) {
-        for (let idx = itemIndex + dir; idx >= 0 && idx < queueChartIds.length; idx += dir) {
+        for (let idx = itemIndex + 1; idx < queueChartIds.length; idx++) {
           const c = charts.find((ch) => ch.id === queueChartIds[idx]);
           if (c && !c.key) {
             setChartPageIndex(0);
@@ -3338,7 +3401,7 @@ export function StageReaderView(): JSX.Element {
       }
 
       if (currentSetlist && !isAudible) {
-        for (let idx = itemIndex + dir; idx >= 0 && idx < currentSetlist.items.length; idx += dir) {
+        for (let idx = itemIndex + 1; idx < currentSetlist.items.length; idx++) {
           const it = currentSetlist.items[idx];
           if (it.kind === 'chart') {
             const c = charts.find((ch) => ch.id === it.chartId);
@@ -3355,7 +3418,7 @@ export function StageReaderView(): JSX.Element {
       }
 
       if (isBookMode && bookCharts.length > 1 && currentBookChartIdx >= 0) {
-        for (let idx = currentBookChartIdx + dir; idx >= 0 && idx < bookCharts.length; idx += dir) {
+        for (let idx = currentBookChartIdx + 1; idx < bookCharts.length; idx++) {
           if (!bookCharts[idx].key) {
             switchToBookChart(bookCharts[idx], false);
             return;
@@ -3365,6 +3428,7 @@ export function StageReaderView(): JSX.Element {
       }
     },
     [
+      handleQuickSaveCredits,
       labelSkipWithKey,
       goToNextTune,
       goToPrevTune,
@@ -3383,7 +3447,7 @@ export function StageReaderView(): JSX.Element {
   );
 
   const handleQuickSetKey = useCallback(
-    async (pc: MusicalKey['pitchClass'], quality: 'maj' | 'min') => {
+    async (pc: MusicalKey['pitchClass'], quality: 'maj' | 'min', skipAutoAdvance = false) => {
       if (!currentChart) return;
       const rootLabel = PITCH_CLASS_OPTIONS.find((p) => p.pc === pc)?.label ?? 'C';
       const display = quality === 'min' ? `${rootLabel}m` : rootLabel;
@@ -3396,8 +3460,8 @@ export function StageReaderView(): JSX.Element {
       await putChart(updated);
       chartsSignal.value = chartsSignal.value.map((c) => (c.id === updated.id ? updated : c));
       showToast(`Key set to ${display}`);
-      if (labelAutoAdvance) {
-        stepLabelTune(1);
+      if (labelAutoAdvance && !skipAutoAdvance) {
+        await stepLabelTune(1);
       }
     },
     [currentChart, showToast, labelAutoAdvance, stepLabelTune],
@@ -3454,28 +3518,6 @@ export function StageReaderView(): JSX.Element {
     setLabelNewTag('');
   }, [labelNewTag, currentSong]);
 
-  const handleQuickSaveCredits = useCallback(async () => {
-    if (!currentSong) return;
-    const nextComposer = labelComposer.trim();
-    const nextLyricist = labelLyricist.trim();
-    if (
-      nextComposer === (currentSong.composer ?? '') &&
-      nextLyricist === (currentSong.lyricist ?? '')
-    ) {
-      return;
-    }
-    const { composer: _oldC, lyricist: _oldL, ...rest } = currentSong;
-    const updated = SongSchema.parse({
-      ...rest,
-      ...(nextComposer ? { composer: nextComposer } : {}),
-      ...(nextLyricist ? { lyricist: nextLyricist } : {}),
-      updatedAt: Date.now(),
-    });
-    await putSong(updated);
-    songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
-    showToast('Saved credits');
-  }, [currentSong, labelComposer, labelLyricist, showToast]);
-
   const handleQuickSetWrittenFor = useCallback(
     async (inst: InstrumentTransposition) => {
       if (!currentChart || currentChart.chordChart) return;
@@ -3526,10 +3568,14 @@ export function StageReaderView(): JSX.Element {
   return (
     <main
       ref={containerRef}
-      className={`${styles.stageContainer} ${isLabelDockOpen ? styles.stageContainerWithLabelDock : ''}`}
+      className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
       onClick={handleContainerClick}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('input, textarea, select, button, [data-interactive="true"]')) {
+            return;
+          }
           setIsHudVisible((v) => !v);
         }
       }}
@@ -3538,6 +3584,7 @@ export function StageReaderView(): JSX.Element {
     >
       {/* 1. Stage Canvas & Card Area */}
       <div
+        ref={stageCanvasAreaRef}
         className={`${styles.stageCanvasArea} ${!isHorizontalMode ? styles.stageCanvasAreaPaged : ''}`}
       >
         {isSectionLanding && (
@@ -4713,7 +4760,7 @@ export function StageReaderView(): JSX.Element {
                     onClick={() => {
                       setLabelKeyQuality('maj');
                       if (currentChart.key && currentChart.key.quality !== 'maj') {
-                        void handleQuickSetKey(currentChart.key.pitchClass, 'maj');
+                        void handleQuickSetKey(currentChart.key.pitchClass, 'maj', true);
                       }
                     }}
                   >
@@ -4727,7 +4774,7 @@ export function StageReaderView(): JSX.Element {
                     onClick={() => {
                       setLabelKeyQuality('min');
                       if (currentChart.key && currentChart.key.quality !== 'min') {
-                        void handleQuickSetKey(currentChart.key.pitchClass, 'min');
+                        void handleQuickSetKey(currentChart.key.pitchClass, 'min', true);
                       }
                     }}
                   >
@@ -4922,7 +4969,7 @@ export function StageReaderView(): JSX.Element {
                 className={styles.labelNavBtn}
                 data-testid="label-prev-btn"
                 disabled={!canGoPrevTune}
-                onClick={() => stepLabelTune(-1)}
+                onClick={() => void stepLabelTune(-1)}
               >
                 <IconChevronLeft size={16} />
                 Prev
@@ -4932,7 +4979,7 @@ export function StageReaderView(): JSX.Element {
                 className={`${styles.labelNavBtn} ${styles.labelNavBtnPrimary}`}
                 data-testid="label-next-btn"
                 disabled={!canGoNextTune}
-                onClick={() => stepLabelTune(1)}
+                onClick={() => void stepLabelTune(1)}
               >
                 Next
                 <IconChevronRight size={16} />
