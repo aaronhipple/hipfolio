@@ -1014,6 +1014,7 @@ export async function importBundle(
           const mergedProjectIds = Array.from(
             new Set([...(existing.projectIds ?? []), ...(chart.projectIds ?? [])]),
           );
+          const mergedTags = Array.from(new Set([...(existing.tags ?? []), ...(chart.tags ?? [])]));
           const supersededPdfHashes = Array.from(
             new Set([
               ...(existing.supersededPdfHashes ?? []),
@@ -1025,6 +1026,10 @@ export async function importBundle(
               ...chart,
               id: existing.id,
               songId: remappedSongId,
+              key: chart.key ?? existing.key,
+              label: chart.label || existing.label,
+              writtenFor: chart.writtenFor ?? existing.writtenFor,
+              tags: mergedTags,
               projectIds: mergedProjectIds,
               supersededPdfHashes,
             });
@@ -1042,17 +1047,27 @@ export async function importBundle(
             }
             chartsToPutMap.set(updated.id, updated);
             mergedEntities++;
-          } else if (
-            mergedProjectIds.length > (existing.projectIds ?? []).length ||
-            supersededPdfHashes.length > (existing.supersededPdfHashes ?? []).length
-          ) {
-            const updated: Chart = ChartSchema.parse({
-              ...existing,
-              projectIds: mergedProjectIds,
-              supersededPdfHashes,
-            });
-            chartMap.set(updated.id, updated);
-            chartsToPutMap.set(updated.id, updated);
+          } else {
+            const needsChartBackfill =
+              mergedProjectIds.length > (existing.projectIds ?? []).length ||
+              mergedTags.length > (existing.tags ?? []).length ||
+              supersededPdfHashes.length > (existing.supersededPdfHashes ?? []).length ||
+              (!existing.key && Boolean(chart.key)) ||
+              (!existing.label && Boolean(chart.label)) ||
+              (!existing.writtenFor && Boolean(chart.writtenFor));
+            if (needsChartBackfill) {
+              const updated: Chart = ChartSchema.parse({
+                ...existing,
+                key: existing.key ?? chart.key,
+                label: existing.label || chart.label,
+                writtenFor: existing.writtenFor ?? chart.writtenFor,
+                tags: mergedTags,
+                projectIds: mergedProjectIds,
+                supersededPdfHashes,
+              });
+              chartMap.set(updated.id, updated);
+              chartsToPutMap.set(updated.id, updated);
+            }
           }
         }
       }

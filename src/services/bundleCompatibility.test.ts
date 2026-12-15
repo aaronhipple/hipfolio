@@ -1,0 +1,495 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  AppSettingsSchema,
+  AudioTrackSchema,
+  BookSchema,
+  ChartSchema,
+  PageAnnotationSchema,
+  PdfFileSchema,
+  PortableBundleV1Schema,
+  ProjectSchema,
+  SetlistSchema,
+  SongSchema,
+} from '../model/schemas';
+import { IdbBlobStore } from '../storage/blobStore';
+import { createDb, type HipFolioDb } from '../storage/db';
+import { sha256Hex } from '../storage/hash';
+import { exportBundle, importBundle, migrateBundle } from './bundleService';
+import { resetLocalAppData } from './resetService';
+
+describe('bundleService compatibility & completeness guardrails', () => {
+  const openDbs: HipFolioDb[] = [];
+
+  function makeDb(): HipFolioDb {
+    const db = createDb(`BundleCompatDb_${Math.random().toString(36).slice(2)}`);
+    openDbs.push(db);
+    return db;
+  }
+
+  afterEach(async () => {
+    while (openDbs.length > 0) {
+      const db = openDbs.pop();
+      if (db) {
+        db.close();
+        await db.delete();
+      }
+    }
+  });
+
+  it('guards table completeness: every non-blobs Dexie table is represented in PortableBundleV1Schema and full export', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    // Every Dexie table except 'blobs' (which is serialized as blobs/<sha256>.bin) must exist on PortableBundleV1Schema
+    const dexieTableNames = db.tables.map((t) => t.name).filter((name) => name !== 'blobs');
+    const schemaKeys = new Set(Object.keys(PortableBundleV1Schema.shape));
+
+    for (const tableName of dexieTableNames) {
+      expect(schemaKeys.has(tableName)).toBe(true);
+    }
+
+    // Confirm full JSON export emits every non-settings array key
+    const exported = await exportBundle({ scope: 'full', includeBlobs: false, db, blobStore });
+    const parsed = JSON.parse(exported.data as string) as Record<string, unknown>;
+    for (const tableName of dexieTableNames) {
+      if (tableName === 'settings') continue; // optional when db.settings('app') is absent
+      expect(Array.isArray(parsed[tableName])).toBe(true);
+    }
+  });
+
+  it('round-trips EVERY optional and non-default field across all 9 entity types + blobs through export -> reset -> import', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55, 10, 1, 2, 3]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    await blobStore.put(pdfHash, pdfBytes);
+
+    const audioBytes = new Uint8Array([73, 68, 51, 3, 0, 0, 0, 9, 8, 7]);
+    const audioHash = await sha256Hex(audioBytes);
+    await blobStore.put(audioHash, audioBytes);
+
+    const project = ProjectSchema.parse({
+      id: 'proj-jazz',
+      name: 'Jazz Quartet',
+      color: '#10b981',
+      updatedAt: 1700000100,
+    });
+
+    const book = BookSchema.parse({
+      id: 'book-rb1',
+      title: 'Real Book Vol 1',
+      igbBookCode: 'realbk1',
+      indexVersion: 3,
+      twelveKeyLayout: {
+        order: [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7],
+        pagesPerKey: 2,
+        baseKey: 0,
+      },
+      projectIds: ['proj-jazz'],
+      updatedAt: 1700000200,
+    });
+
+    const pdfFile = PdfFileSchema.parse({
+      id: pdfHash,
+      filename: 'realbk1-bb.pdf',
+      aliases: ['RealBook1_Bb_5thEd.pdf'],
+      pageCount: 412,
+      byteSize: pdfBytes.byteLength,
+      bookId: 'book-rb1',
+      kind: 'fakebook',
+      writtenFor: 'Bb',
+      twelveKeyLayout: {
+        order: [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7],
+        pagesPerKey: 2,
+        baseKey: 0,
+      },
+      projectIds: ['proj-jazz'],
+      pageAnchors: [
+        { bookPage: 1, pdfPage: 13, note: 'TOC offset' },
+        { bookPage: 200, pdfPage: 214, note: 'Missing scan page 198' },
+      ],
+      missingBookPages: [198, 305],
+      createdAt: 1700000300,
+    });
+
+    const song = SongSchema.parse({
+      id: 'song-autumn',
+      title: 'Autumn Leaves',
+      normalizedTitle: 'autumn leaves',
+      composer: 'Joseph Kosma',
+      lyricist: 'Johnny Mercer',
+      year: 1945,
+      copyrightStatus: 'copyrighted',
+      aliases: ['Les Feuilles Mortes'],
+      tags: ['Jazz', 'Standard', 'Ballad'],
+      updatedAt: 1700000400,
+    });
+
+    const pdfChart = ChartSchema.parse({
+      id: 'chart-autumn-pdf',
+      songId: 'song-autumn',
+      bookId: 'book-rb1',
+      pdfId: pdfHash,
+      label: 'Bb Trumpet Scan',
+      key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+      writtenFor: 'Bb',
+      bookPage: 34,
+      pdfStartPage: 46,
+      pdfPages: [46, 47],
+      pageCount: 2,
+      supersededPdfHashes: ['old-hash-v1'],
+      projectIds: ['proj-jazz'],
+      tags: ['Horn Section', 'Opener'],
+      updatedAt: 1700000500,
+    });
+
+    const chordChart = ChartSchema.parse({
+      id: 'chart-autumn-ireal',
+      songId: 'song-autumn',
+      bookId: 'book-rb1',
+      label: 'Chord Grid',
+      key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+      writtenFor: 'C',
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '[T44*A|C-7 |F7 |Bb^7 |Eb^7 |A-7b5 |D7b9 |G-6 |G-6 ]',
+        style: 'Medium Swing',
+        tempo: 138,
+        repeats: 3,
+      },
+      supersededPdfHashes: [],
+      projectIds: ['proj-jazz'],
+      tags: ['Chord Chart'],
+      updatedAt: 1700000550,
+    });
+
+    const setlist = SetlistSchema.parse({
+      id: 'set-gig-1',
+      name: 'Friday Night Quartet',
+      projectId: 'proj-jazz',
+      items: [
+        { id: 'item-sec-1', kind: 'section', title: 'Set 1' },
+        {
+          id: 'item-ch-1',
+          kind: 'chart',
+          chartId: 'chart-autumn-ireal',
+          targetKey: { pitchClass: 2, display: 'Dm', quality: 'min' },
+          instrumentOverride: 'Eb',
+          tempo: '140 bpm',
+          note: 'Bass intro 8 bars',
+        },
+        {
+          id: 'item-ph-1',
+          kind: 'placeholder',
+          title: 'Encore Jam',
+          songId: 'song-autumn',
+          key: { pitchClass: 5, display: 'F', quality: 'maj' },
+          tempo: 'Up Swing',
+          note: 'Trade 4s',
+          sourceHint: { pdfFilename: 'encore.pdf', startPage: 3, pageCount: 2 },
+        },
+      ],
+      updatedAt: 1700000600,
+    });
+
+    const audioTrack = AudioTrackSchema.parse({
+      id: audioHash,
+      songId: 'song-autumn',
+      chartId: 'chart-autumn-pdf',
+      projectIds: ['proj-jazz'],
+      filename: 'autumn-leaves-ref.mp3',
+      title: 'Cannonball Reference',
+      mimeType: 'audio/mpeg',
+      durationSec: 342.5,
+      createdAt: 1700000700,
+    });
+
+    const annotation = PageAnnotationSchema.parse({
+      id: 'ann-1',
+      chartId: 'chart-autumn-pdf',
+      pageIndex: 0,
+      kind: 'stamp',
+      data: { label: 'D.S. al Coda', x: 0.72, y: 0.14, color: '#ef4444' },
+      updatedAt: 1700000800,
+    });
+
+    const settings = AppSettingsSchema.parse({
+      id: 'app',
+      theme: 'light',
+      activeInstrument: 'Bb',
+      cueRotateForMultiPage: false,
+      landscapeSpreadStep: 1,
+      autoCropMargins: true,
+      readerMode: 'paged',
+      pedalNextKeys: ['ArrowRight', 'Enter'],
+      pedalPrevKeys: ['ArrowLeft', 'Backspace'],
+      preferredBookIds: ['book-rb1'],
+      multiEditionClickAction: 'open-preferred',
+      showBuildShaOverlay: true,
+    });
+
+    await db.projects.put(project);
+    await db.books.put(book);
+    await db.pdfFiles.put(pdfFile);
+    await db.songs.put(song);
+    await db.charts.bulkPut([pdfChart, chordChart]);
+    await db.setlists.put(setlist);
+    await db.audioTracks.put(audioTrack);
+    await db.annotations.put(annotation);
+    await db.settings.put(settings);
+
+    const exported = await exportBundle({ scope: 'full', includeBlobs: true, db, blobStore });
+    expect(exported.blob).toBeInstanceOf(Blob);
+
+    await resetLocalAppData({ db, blobStore });
+    expect(await db.songs.count()).toBe(0);
+    expect(await db.settings.get('app')).toBeUndefined();
+    expect(await blobStore.has(pdfHash)).toBe(false);
+
+    const result = await importBundle(exported.blob as Blob, { db, blobStore });
+    expect(result.importedBlobs).toBe(2);
+    expect(result.missingPdfCount).toBe(0);
+
+    expect(await db.projects.get('proj-jazz')).toEqual(project);
+    expect(await db.books.get('book-rb1')).toEqual(book);
+    expect(await db.pdfFiles.get(pdfHash)).toEqual(pdfFile);
+    expect(await db.songs.get('song-autumn')).toEqual(song);
+    expect(await db.charts.get('chart-autumn-pdf')).toEqual(pdfChart);
+    expect(await db.charts.get('chart-autumn-ireal')).toEqual(chordChart);
+    expect(await db.setlists.get('set-gig-1')).toEqual(setlist);
+    expect(await db.audioTracks.get(audioHash)).toEqual(audioTrack);
+    expect(await db.annotations.get('ann-1')).toEqual(annotation);
+    expect(await db.settings.get('app')).toEqual(settings);
+    expect(await blobStore.has(pdfHash)).toBe(true);
+    expect(await blobStore.has(audioHash)).toBe(true);
+  });
+
+  it('backwards compatibility: imports a frozen minimal early-v1 golden bundle with legacy theme/readerMode and omitted newer fields', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    // DO NOT add newly invented fields to this frozen fixture — it represents an early v1 backup.
+    const frozenLegacyV1Json = JSON.stringify({
+      exportedAt: 1690000000000,
+      scope: 'full',
+      books: [
+        {
+          id: 'legacy-book-1',
+          title: 'Legacy Fakebook',
+          updatedAt: 1690000000000,
+        },
+      ],
+      pdfFiles: [
+        {
+          id: 'legacy-pdf-sha',
+          filename: 'legacy.pdf',
+          pageCount: 100,
+          byteSize: 12345,
+          bookId: 'legacy-book-1',
+          createdAt: 1690000000000,
+        },
+      ],
+      songs: [
+        {
+          id: 'legacy-song-1',
+          title: 'Blue Bossa',
+          normalizedTitle: 'blue bossa',
+          updatedAt: 1690000000000,
+        },
+      ],
+      charts: [
+        {
+          id: 'legacy-chart-1',
+          songId: 'legacy-song-1',
+          bookId: 'legacy-book-1',
+          pdfId: 'legacy-pdf-sha',
+          bookPage: 42,
+          pageCount: 1,
+          updatedAt: 1690000000000,
+        },
+      ],
+      projects: [{ id: 'legacy-proj-1', name: 'Old Combo' }],
+      setlists: [
+        {
+          id: 'legacy-set-1',
+          name: '2024 Gig',
+          items: [
+            { id: 'li-1', kind: 'chart', chartId: 'legacy-chart-1' },
+            { id: 'li-2', kind: 'placeholder', title: 'Vocal Feature' },
+          ],
+          updatedAt: 1690000000000,
+        },
+      ],
+      settings: {
+        id: 'app',
+        theme: 'stage',
+        readerMode: 'continuous',
+      },
+    });
+
+    const migrated = migrateBundle(frozenLegacyV1Json);
+    expect(migrated.schemaVersion).toBe(1);
+    expect(migrated.settings?.theme).toBe('dark');
+    expect(migrated.settings?.readerMode).toBe('horizontal');
+    expect(migrated.settings?.showBuildShaOverlay).toBe(false);
+    expect(migrated.settings?.multiEditionClickAction).toBe('expand');
+    expect(migrated.settings?.preferredBookIds).toEqual([]);
+    expect(migrated.pdfFiles[0].writtenFor).toBe('C');
+    expect(migrated.pdfFiles[0].pageAnchors).toEqual([]);
+
+    const imported = await importBundle(frozenLegacyV1Json, { db, blobStore });
+    expect(imported.mergedEntities).toBeGreaterThanOrEqual(6);
+    expect((await db.settings.get('app'))?.theme).toBe('dark');
+    expect((await db.settings.get('app'))?.readerMode).toBe('horizontal');
+    expect((await db.charts.get('legacy-chart-1'))?.tags).toEqual([]);
+  });
+
+  it('forward compatibility: safely ignores unknown extra fields from newer app versions', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    const futureBundleJson = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 1750000000000,
+      scope: 'full',
+      futureRootField: { nested: true },
+      songs: [
+        {
+          id: 'song-future',
+          title: 'Solar',
+          normalizedTitle: 'solar',
+          updatedAt: 1750000000000,
+          futureSongField: 'miles-davis-extra',
+        },
+      ],
+      charts: [
+        {
+          id: 'chart-future',
+          songId: 'song-future',
+          pageCount: 1,
+          updatedAt: 1750000000000,
+          futureChartNotes: 'Repeat bridge 2x',
+        },
+      ],
+      settings: {
+        id: 'app',
+        theme: 'dark',
+        futureExperimentalFlag: true,
+      },
+    });
+
+    const migrated = migrateBundle(futureBundleJson);
+    expect(migrated.songs[0].title).toBe('Solar');
+
+    await importBundle(futureBundleJson, { db, blobStore });
+    expect((await db.songs.get('song-future'))?.title).toBe('Solar');
+    expect((await db.charts.get('chart-future'))?.pageCount).toBe(1);
+    expect((await db.settings.get('app'))?.theme).toBe('dark');
+  });
+
+  it('preserves Chart.tags (union) and non-empty key/label/writtenFor across both newer and older incoming merges', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    await db.songs.put(
+      SongSchema.parse({
+        id: 'song-1',
+        title: 'All The Things You Are',
+        normalizedTitle: 'all the things you are',
+        updatedAt: 1000,
+      }),
+    );
+
+    // Local chart already has manually labeled key + local tag
+    await db.charts.put(
+      ChartSchema.parse({
+        id: 'chart-1',
+        songId: 'song-1',
+        label: 'Quartet Lead Sheet',
+        key: { pitchClass: 8, display: 'Ab', quality: 'maj' },
+        writtenFor: 'C',
+        pageCount: 1,
+        tags: ['Swing'],
+        updatedAt: 2000,
+      }),
+    );
+
+    // 1. Incoming NEWER chart has blank key/label/writtenFor + a different tag -> must NOT wipe local key/label/tags!
+    const newerSparseBundle = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 3000,
+      scope: 'full',
+      songs: [
+        {
+          id: 'song-1',
+          title: 'All The Things You Are',
+          normalizedTitle: 'all the things you are',
+          updatedAt: 3000,
+        },
+      ],
+      charts: [
+        {
+          id: 'chart-1',
+          songId: 'song-1',
+          pageCount: 1,
+          tags: ['Standard'],
+          updatedAt: 3000,
+        },
+      ],
+    });
+
+    await importBundle(newerSparseBundle, { db, blobStore });
+    const afterNewer = await db.charts.get('chart-1');
+    expect(afterNewer?.key).toEqual({ pitchClass: 8, display: 'Ab', quality: 'maj' });
+    expect(afterNewer?.label).toBe('Quartet Lead Sheet');
+    expect(afterNewer?.writtenFor).toBe('C');
+    expect(new Set(afterNewer?.tags)).toEqual(new Set(['Swing', 'Standard']));
+
+    // 2. Local chart without key receives OLDER chart that has a key + extra tag -> must backfill key + union tags!
+    await db.charts.put(
+      ChartSchema.parse({
+        id: 'chart-2',
+        songId: 'song-1',
+        pageCount: 1,
+        tags: ['Ballad'],
+        updatedAt: 5000,
+      }),
+    );
+
+    const olderEnrichedBundle = JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: 4000,
+      scope: 'full',
+      songs: [
+        {
+          id: 'song-1',
+          title: 'All The Things You Are',
+          normalizedTitle: 'all the things you are',
+          updatedAt: 4000,
+        },
+      ],
+      charts: [
+        {
+          id: 'chart-2',
+          songId: 'song-1',
+          label: 'Vocal Key',
+          key: { pitchClass: 5, display: 'F', quality: 'maj' },
+          writtenFor: 'Bb',
+          pageCount: 1,
+          tags: ['Vocal'],
+          updatedAt: 4000,
+        },
+      ],
+    });
+
+    await importBundle(olderEnrichedBundle, { db, blobStore });
+    const afterOlder = await db.charts.get('chart-2');
+    expect(afterOlder?.key).toEqual({ pitchClass: 5, display: 'F', quality: 'maj' });
+    expect(afterOlder?.label).toBe('Vocal Key');
+    expect(afterOlder?.writtenFor).toBe('Bb');
+    expect(new Set(afterOlder?.tags)).toEqual(new Set(['Ballad', 'Vocal']));
+  });
+});
