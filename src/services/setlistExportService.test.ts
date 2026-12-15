@@ -6,7 +6,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseIgbset } from '../engine/igbsetParser';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../model/types';
 import type { BlobStore } from '../storage/blobStore';
-import { exportSetlistPacket, sanitizeExportSlug, sanitizeWinAnsi } from './setlistExportService';
+import {
+  exportSetlistPacket,
+  previewSetlistExportPlan,
+  sanitizeExportSlug,
+  sanitizeWinAnsi,
+} from './setlistExportService';
 
 const originalFetch = globalThis.fetch;
 
@@ -878,5 +883,163 @@ describe('setlistExportService', () => {
     });
     expect(marathonRes.totalPages).toBe(2);
     expect(marathonRes.exportedItemCount).toBe(45);
+  });
+
+  it('previewSetlistExportPlan accurately reports native, transposed-chord, fallback, and missing sources per horn', () => {
+    const books: Book[] = [
+      { id: 'b-rb', title: 'Real Book 1', projectIds: [], updatedAt: 1 },
+      { id: 'b-ireal', title: 'Jazz 1460', projectIds: [], updatedAt: 1 },
+    ];
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-rb-c',
+        filename: 'rb-c.pdf',
+        aliases: [],
+        pageCount: 100,
+        byteSize: 100,
+        bookId: 'b-rb',
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-rb-bb',
+        filename: 'rb-bb.pdf',
+        aliases: [],
+        pageCount: 100,
+        byteSize: 100,
+        bookId: 'b-rb',
+        kind: 'fakebook',
+        writtenFor: 'Bb',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+      {
+        id: 'pdf-solo-c',
+        filename: 'solo-c.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: 100,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: ['proj-1'],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 's1',
+        title: 'Tune Book',
+        normalizedTitle: 'tune book',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        title: 'Tune Chords',
+        normalizedTitle: 'tune chords',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's3',
+        title: 'Tune Solo C',
+        normalizedTitle: 'tune solo c',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 's4',
+        title: 'Tune Missing',
+        normalizedTitle: 'tune missing',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'c1',
+        songId: 's1',
+        bookId: 'b-rb',
+        bookPage: 10,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c2',
+        songId: 's2',
+        bookId: 'b-ireal',
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[T44|C^7 ]' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c3',
+        songId: 's3',
+        pdfId: 'pdf-solo-c',
+        label: 'Band Arr',
+        writtenFor: 'C',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'c4',
+        songId: 's4',
+        pdfId: 'pdf-gone',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const setlist: Setlist = {
+      id: 'sl-prev',
+      name: 'Preview Gig',
+      projectId: 'proj-1',
+      items: [
+        { id: 'i1', kind: 'chart', chartId: 'c1' },
+        { id: 'i2', kind: 'chart', chartId: 'c2' },
+        { id: 'i3', kind: 'chart', chartId: 'c3' },
+        { id: 'i4', kind: 'chart', chartId: 'c4' },
+      ],
+      updatedAt: 1,
+    };
+
+    const bbPlan = previewSetlistExportPlan({
+      setlist,
+      instrument: 'Bb',
+      charts,
+      songs,
+      books,
+      pdfFiles,
+    });
+    expect(bbPlan.nativeCount).toBe(2);
+    expect(bbPlan.chordCount).toBe(1);
+    expect(bbPlan.fallbackCount).toBe(1);
+    expect(bbPlan.missingCount).toBe(1);
+    expect(bbPlan.rows.map((r) => [r.title, r.status, r.sourceLabel, r.resolvedHorn])).toEqual([
+      ['Tune Book', 'native', 'Real Book 1', 'Bb'],
+      ['Tune Chords', 'transposed-chord', 'Jazz 1460', 'Bb'],
+      ['Tune Solo C', 'fallback', 'Band Arr', 'C'],
+      ['Tune Missing', 'missing', 'No PDF linked', undefined],
+    ]);
   });
 });

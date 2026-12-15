@@ -2,11 +2,18 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { InstrumentTransposition, Setlist } from '../model/types';
 import {
   exportSetlistPacket,
+  previewSetlistExportPlan,
   type SetlistExportFormat,
   type SetlistExportResult,
   triggerBlobDownload,
 } from '../services/setlistExportService';
-import { chartsSignal, settingsSignal, songsSignal } from '../state/appState';
+import {
+  booksSignal,
+  chartsSignal,
+  pdfFilesSignal,
+  settingsSignal,
+  songsSignal,
+} from '../state/appState';
 import { IconCheck, IconDownload, IconX } from './Icons';
 import styles from './SetlistExportModal.module.css';
 
@@ -41,8 +48,50 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SetlistExportResult | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [showSourceList, setShowSourceList] = useState(false);
 
   const charts = chartsSignal.value;
+  const songs = songsSignal.value;
+  const books = booksSignal.value;
+  const pdfFiles = pdfFilesSignal.value;
+
+  const formatHornShort = (h?: InstrumentTransposition): string => {
+    if (h === 'Bb') return 'B♭';
+    if (h === 'Eb') return 'E♭';
+    return h ?? 'C';
+  };
+
+  // Live per-horn availability counts + scannable source list for the selected horn
+  const hornCounts = useMemo(() => {
+    const counts: Record<InstrumentTransposition, number> = { C: 0, Bb: 0, Eb: 0, Bass: 0 };
+    for (const inst of INSTRUMENTS) {
+      const plan = previewSetlistExportPlan({
+        setlist,
+        instrument: inst.value,
+        respectSlotOverrides,
+        charts,
+        songs,
+        books,
+        pdfFiles,
+      });
+      counts[inst.value] = plan.nativeCount;
+    }
+    return counts;
+  }, [setlist, respectSlotOverrides, charts, songs, books, pdfFiles]);
+
+  const activePreview = useMemo(
+    () =>
+      previewSetlistExportPlan({
+        setlist,
+        instrument,
+        respectSlotOverrides,
+        charts,
+        songs,
+        books,
+        pdfFiles,
+      }),
+    [setlist, instrument, respectSlotOverrides, charts, songs, books, pdfFiles],
+  );
 
   const handleCopyPlainText = async () => {
     const lines: string[] = [setlist.name, ''];
@@ -280,24 +329,99 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                   role="radiogroup"
                   aria-label="Export instrument"
                 >
-                  {INSTRUMENTS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={instrument === opt.value}
-                      className={`${styles.instrumentBtn} ${instrument === opt.value ? styles.segmentBtnActive : ''}`}
-                      data-testid={`export-instrument-${opt.value}`}
-                      disabled={isExporting}
-                      onClick={() => {
-                        setInstrument(opt.value);
-                        setResult(null);
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  {INSTRUMENTS.map((opt) => {
+                    const nativeCount = hornCounts[opt.value];
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={instrument === opt.value}
+                        className={`${styles.instrumentBtn} ${instrument === opt.value ? styles.instrumentBtnActive : ''}`}
+                        data-testid={`export-instrument-${opt.value}`}
+                        disabled={isExporting}
+                        onClick={() => {
+                          setInstrument(opt.value);
+                          setResult(null);
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        {activePreview.rows.length > 0 && (
+                          <span className={styles.instrumentCount}>{nativeCount}</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {activePreview.rows.length > 0 && (
+                  <div className={styles.previewStatusRow} data-testid="export-horn-preview-status">
+                    <span
+                      className={
+                        activePreview.fallbackCount > 0 || activePreview.missingCount > 0
+                          ? styles.previewStatusWarn
+                          : styles.previewStatusOk
+                      }
+                    >
+                      {activePreview.fallbackCount === 0 && activePreview.missingCount === 0
+                        ? `All ${activePreview.rows.length} charts available in ${formatHornShort(instrument)}`
+                        : `${activePreview.nativeCount} of ${activePreview.rows.length} in ${formatHornShort(instrument)}${
+                            activePreview.fallbackCount > 0
+                              ? ` · ${activePreview.fallbackCount} fallback`
+                              : ''
+                          }${
+                            activePreview.missingCount > 0
+                              ? ` · ${activePreview.missingCount} missing`
+                              : ''
+                          }`}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.previewToggleBtn}
+                      data-testid="export-preview-sources-toggle"
+                      aria-expanded={showSourceList}
+                      onClick={() => setShowSourceList((prev) => !prev)}
+                    >
+                      {showSourceList
+                        ? 'Hide sources'
+                        : `View sources (${activePreview.rows.length})`}
+                    </button>
+                  </div>
+                )}
+
+                {showSourceList && activePreview.rows.length > 0 && (
+                  <div
+                    className={styles.sourcePreviewList}
+                    data-testid="export-source-preview-list"
+                  >
+                    {activePreview.rows.map((row) => (
+                      <div key={row.itemId} className={styles.sourcePreviewRow}>
+                        <span className={styles.sourcePreviewNum}>{row.orderNumber}.</span>
+                        <span className={styles.sourcePreviewTitle}>{row.title}</span>
+                        <span className={styles.sourcePreviewSource} title={row.sourceLabel}>
+                          {row.sourceLabel}
+                        </span>
+                        <span
+                          className={`${styles.sourcePreviewBadge} ${
+                            row.status === 'fallback'
+                              ? styles.sourceBadgeFallback
+                              : row.status === 'missing'
+                                ? styles.sourceBadgeMissing
+                                : styles.sourceBadgeOk
+                          }`}
+                        >
+                          {row.status === 'transposed-chord'
+                            ? `Chords → ${formatHornShort(row.resolvedHorn)}`
+                            : row.status === 'native'
+                              ? formatHornShort(row.resolvedHorn)
+                              : row.status === 'fallback'
+                                ? `${formatHornShort(row.resolvedHorn)} fallback`
+                                : 'Missing'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Options */}
