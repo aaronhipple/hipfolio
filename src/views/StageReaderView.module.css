@@ -603,9 +603,12 @@
 }
 
 .stageWarningPill {
+  position: relative;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
+  gap: var(--space-1);
+  min-height: 36px;
   padding: 5px 12px;
   border-radius: var(--radius-full);
   background-color: rgba(180, 83, 9, 0.92);
@@ -615,11 +618,24 @@
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.02em;
   box-shadow: var(--shadow-md);
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
 
   @media (max-width: 640px) {
     padding: 4px 10px;
     font-size: 11px;
   }
+}
+
+.transpositionBtnFallback {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
 }
 
 .toastBannerWithHud {

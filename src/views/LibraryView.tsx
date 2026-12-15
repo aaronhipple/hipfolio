@@ -1462,7 +1462,7 @@ export function LibraryView() {
           aria-expanded={isExpanded}
           onClick={() => {
             if (multiEditionClickAction === 'open-preferred' && preferredChart) {
-              openChartInReader(preferredChart.id);
+              openChartInReader(preferredChart.id, { autoResolved: true });
             } else {
               toggleSongExpand(group.song.id);
             }

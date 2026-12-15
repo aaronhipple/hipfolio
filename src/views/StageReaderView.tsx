@@ -218,6 +218,7 @@ export function StageReaderView(): JSX.Element {
   } | null>(null);
   const [sessionInstrumentOverride, setSessionInstrumentOverride] =
     useState<InstrumentTransposition | null>(null);
+  const [dismissedCalledKey, setDismissedCalledKey] = useState(false);
   const [fixPageDelta, setFixPageDelta] = useState(0);
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -538,15 +539,34 @@ export function StageReaderView(): JSX.Element {
 
   const activeChordInstrument: InstrumentTransposition = desiredInstrument;
 
-  // On-stage warnings for static PDFs: horn fallback & vocalist called-key mismatch
+  // Genuine automatic horn fallback ONLY (never fires when the user explicitly clicked a transposed chart
+  // or manually chose a variant/horn in the Stage Reader picker).
+  const isAutoResolvedContext =
+    Boolean(currentChart?.bookId) ||
+    (Boolean(currentSetlist) && !isAudible) ||
+    Boolean(readerState.value.autoResolved);
+
   const hornFallbackLabel = useMemo<string | null>(() => {
     if (isChordChart || !currentPdfFile) return null;
-    const pdfHorn = currentPdfFile.writtenFor ?? currentChart?.writtenFor;
+    if (selectedBookPdfId || sessionVariant) return null;
+    if (!isAutoResolvedContext) return null;
+    const pdfHorn = currentChart?.bookId
+      ? currentPdfFile.writtenFor
+      : (currentChart?.writtenFor ?? currentPdfFile.writtenFor);
     if (!pdfHorn || pdfHorn === desiredInstrument) return null;
     return pdfHorn === 'C'
-      ? 'Concert C Fallback'
-      : `Fallback: ${TRANSPOSITION_LABELS[pdfHorn] ?? pdfHorn}`;
-  }, [isChordChart, currentPdfFile, currentChart?.writtenFor, desiredInstrument]);
+      ? 'Concert C fallback'
+      : `${TRANSPOSITION_LABELS[pdfHorn] ?? pdfHorn} fallback`;
+  }, [
+    isChordChart,
+    currentPdfFile,
+    selectedBookPdfId,
+    sessionVariant,
+    isAutoResolvedContext,
+    currentChart?.bookId,
+    currentChart?.writtenFor,
+    desiredInstrument,
+  ]);
 
   const calledKeyMismatchLabel = useMemo<string | null>(() => {
     if (isChordChart || isAudible || currentItem?.kind !== 'chart') return null;
@@ -978,7 +998,22 @@ export function StageReaderView(): JSX.Element {
     setSelectedBookPdfId(null);
     setSessionVariant(null);
     setSessionInstrumentOverride(null);
+    setDismissedCalledKey(false);
   }, [currentSongId, itemIndex]);
+
+  // Announce genuine automatic horn fallbacks via the auto-fading toast (never covering the music permanently)
+  const lastAnnouncedFallbackRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hornFallbackLabel || !effectiveChartId) {
+      lastAnnouncedFallbackRef.current = null;
+      return;
+    }
+    const key = `${effectiveChartId}:${itemIndex}:${hornFallbackLabel}`;
+    if (lastAnnouncedFallbackRef.current === key) return;
+    lastAnnouncedFallbackRef.current = key;
+    const title = currentSong?.title ?? currentChart?.label ?? 'Chart';
+    showToast(title, hornFallbackLabel);
+  }, [hornFallbackLabel, effectiveChartId, itemIndex, currentSong?.title, currentChart?.label]);
 
   // Reset page index and UI dock state on chart switch
   useEffect(() => {
@@ -3018,8 +3053,8 @@ export function StageReaderView(): JSX.Element {
           </button>
         )}
 
-      {/* 2.5 Persistent Stage Status Pills (Audible Return when HUD hidden, Horn Fallback, Called Key) */}
-      {((isAudible && !isHudVisible) || hornFallbackLabel || calledKeyMismatchLabel) && (
+      {/* 2.5 Persistent Stage Status Pills (Audible Return when HUD hidden, dismissible Called Key) */}
+      {((isAudible && !isHudVisible) || (calledKeyMismatchLabel && !dismissedCalledKey)) && (
         <div
           className={`${styles.stageAlertBar} ${isHudVisible ? styles.stageAlertBarWithHud : ''}`}
           data-interactive="true"
@@ -3037,15 +3072,18 @@ export function StageReaderView(): JSX.Element {
               </span>
             </button>
           )}
-          {calledKeyMismatchLabel && (
-            <span className={styles.stageWarningPill} data-testid="called-key-badge">
-              {calledKeyMismatchLabel}
-            </span>
-          )}
-          {hornFallbackLabel && (
-            <span className={styles.stageWarningPill} data-testid="horn-fallback-badge">
-              {hornFallbackLabel}
-            </span>
+          {calledKeyMismatchLabel && !dismissedCalledKey && (
+            <button
+              type="button"
+              className={styles.stageWarningPill}
+              data-testid="called-key-badge"
+              onClick={() => setDismissedCalledKey(true)}
+              title="Tap to dismiss"
+              aria-label={`${calledKeyMismatchLabel}. Tap to dismiss.`}
+            >
+              <span>{calledKeyMismatchLabel}</span>
+              <IconX size={13} />
+            </button>
           )}
         </div>
       )}
@@ -3160,18 +3198,23 @@ export function StageReaderView(): JSX.Element {
               {currentChart && (!isChordChart || chartVariants.length > 1) && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.transpositionBtn}`}
+                  className={`${styles.hudButton} ${styles.transpositionBtn} ${hornFallbackLabel ? styles.transpositionBtnFallback : ''}`}
                   onClick={() => {
                     setIsChordKeyPickerOpen(false);
                     setIsEditionPickerOpen((v) => !v);
                   }}
                   data-testid="transposition-edition-btn"
+                  data-horn-fallback={hornFallbackLabel ? 'true' : undefined}
                   aria-label={
                     isChordChart
                       ? 'Charts and variants'
-                      : `Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`
+                      : hornFallbackLabel
+                        ? `Chart variant: ${activeWrittenFor} (${hornFallbackLabel}). Open chart and variant picker`
+                        : `Chart variant: ${activeWrittenFor}${activeKey?.display ? ` · ${activeKey.display}` : ''}. Open chart and variant picker`
                   }
-                  title="Chart & Variants"
+                  title={
+                    hornFallbackLabel ? `${hornFallbackLabel} — tap to switch` : 'Chart & Variants'
+                  }
                 >
                   <span className={styles.transpositionText}>
                     {isChordChart
@@ -3330,11 +3373,13 @@ export function StageReaderView(): JSX.Element {
                         readerState.value = {
                           ...readerState.value,
                           audibleChartId: variant.chart.id,
+                          autoResolved: false,
                         };
                       } else {
                         readerState.value = {
                           ...readerState.value,
                           chartId: variant.chart.id,
+                          autoResolved: false,
                         };
                       }
 
