@@ -7,9 +7,12 @@ import { sha256Hex } from '../storage/hash';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
+  clearBookProjectAssignments,
   createSetlistFromText,
+  deleteChordBook,
   importIgbsetWithPdfs,
   importIrealPlaylist,
+  isChordBook,
   resolvePlaceholdersForPdf,
 } from './importService';
 
@@ -632,5 +635,228 @@ describe('importService', () => {
     await expect(importIrealPlaylist('not a valid link', { db: testDb })).rejects.toThrow(
       /No valid iReal Pro songs/i,
     );
+  });
+
+  it('identifies chord books via book:ireal- prefix or all-chordChart membership', () => {
+    const irealBook = {
+      id: 'book:ireal-jazz-1460',
+      title: 'Jazz 1460 (iReal)',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const customChordBook = {
+      id: 'book-custom-chords',
+      title: 'Custom Chord Book',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const pdfBook = {
+      id: 'book-rb6',
+      title: 'Real Book 6th',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const mixedBook = {
+      id: 'book-mixed',
+      title: 'Mixed Book',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const emptyBook = {
+      id: 'book-empty',
+      title: 'Empty Book',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+
+    const charts = [
+      {
+        id: 'c-1',
+        songId: 's-1',
+        bookId: 'book-custom-chords',
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal' as const, rawProgression: '[*AT44C^7 Z' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-2',
+        songId: 's-2',
+        bookId: 'book-rb6',
+        pdfId: 'pdf-1',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-3',
+        songId: 's-3',
+        bookId: 'book-mixed',
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal' as const, rawProgression: '[*AT44F^7 Z' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-4',
+        songId: 's-4',
+        bookId: 'book-mixed',
+        pdfId: 'pdf-2',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ];
+
+    expect(isChordBook(irealBook, [])).toBe(true);
+    expect(isChordBook(customChordBook, charts)).toBe(true);
+    expect(isChordBook(pdfBook, charts)).toBe(false);
+    expect(isChordBook(mixedBook, charts)).toBe(false);
+    expect(isChordBook(emptyBook, charts)).toBe(false);
+  });
+
+  it('clears project assignments on a book and all of its charts without touching other books', async () => {
+    const bookId = 'book:ireal-jazz-1460';
+    const otherBookId = 'book-rb6';
+
+    await testDb.books.bulkPut([
+      { id: bookId, title: 'Jazz 1460 (iReal)', projectIds: ['proj-1'], updatedAt: 1000 },
+      { id: otherBookId, title: 'Real Book', projectIds: ['proj-1'], updatedAt: 1000 },
+    ]);
+    await testDb.charts.bulkPut([
+      {
+        id: 'c-1',
+        songId: 's-1',
+        bookId,
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 Z' },
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-2',
+        songId: 's-2',
+        bookId,
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44F^7 Z' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'c-3',
+        songId: 's-3',
+        bookId: otherBookId,
+        pdfId: 'pdf-1',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ]);
+
+    const res = await clearBookProjectAssignments(bookId, testDb);
+    expect(res).toEqual({ updatedCharts: 1 });
+
+    const updatedBook = await testDb.books.get(bookId);
+    expect(updatedBook?.projectIds).toEqual([]);
+    expect((updatedBook?.updatedAt ?? 0) > 1000).toBe(true);
+
+    const c1 = await testDb.charts.get('c-1');
+    expect(c1?.projectIds).toEqual([]);
+    expect((c1?.updatedAt ?? 0) > 1000).toBe(true);
+
+    // Other book and its charts remain untouched
+    const otherBook = await testDb.books.get(otherBookId);
+    expect(otherBook?.projectIds).toEqual(['proj-1']);
+    const c3 = await testDb.charts.get('c-3');
+    expect(c3?.projectIds).toEqual(['proj-1']);
+  });
+
+  it('deletes a chord book and orphaned songs while preserving shared songs that also have a PDF chart', async () => {
+    const bookId = 'book:ireal-jazz-1460';
+
+    await testDb.books.put({
+      id: bookId,
+      title: 'Jazz 1460 (iReal)',
+      projectIds: [],
+      updatedAt: 1000,
+    });
+    await testDb.songs.bulkPut([
+      {
+        id: 'song-shared',
+        title: 'Autumn Leaves',
+        normalizedTitle: 'autumn leaves',
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'song-orphan',
+        title: 'Chord Only Tune',
+        normalizedTitle: 'chord only tune',
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ]);
+    await testDb.charts.bulkPut([
+      {
+        id: 'chart-shared-pdf',
+        songId: 'song-shared',
+        pdfId: 'pdf-autumn',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'chart-shared-chord',
+        songId: 'song-shared',
+        bookId,
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C-7 Z' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'chart-orphan-chord',
+        songId: 'song-orphan',
+        bookId,
+        pageCount: 1,
+        chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44D-7 Z' },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ]);
+
+    const res = await deleteChordBook(bookId, testDb);
+    expect(res).toEqual({ deletedCharts: 2, deletedOrphanSongs: 1 });
+
+    expect(await testDb.books.get(bookId)).toBeUndefined();
+    expect(await testDb.charts.get('chart-shared-chord')).toBeUndefined();
+    expect(await testDb.charts.get('chart-orphan-chord')).toBeUndefined();
+    expect(await testDb.charts.get('chart-shared-pdf')).toBeDefined();
+
+    // Shared song is preserved, orphan song is deleted
+    expect(await testDb.songs.get('song-shared')).toBeDefined();
+    expect(await testDb.songs.get('song-orphan')).toBeUndefined();
   });
 });

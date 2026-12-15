@@ -1383,3 +1383,96 @@ export async function importIrealPlaylist(
     bookTitles,
   };
 }
+
+/**
+ * Returns `true` if a book is an iReal Pro / chord-only book:
+ * either its ID starts with `'book:ireal-'`, or it has at least 1 chart and
+ * every chart in the book has `Boolean(chart.chordChart)`.
+ */
+export function isChordBook(book: Book, charts: Chart[]): boolean {
+  if (book.id.startsWith('book:ireal-')) return true;
+  let count = 0;
+  for (const chart of charts) {
+    if (chart.bookId !== book.id) continue;
+    if (!chart.chordChart) return false;
+    count++;
+  }
+  return count > 0;
+}
+
+/**
+ * Clears `projectIds` on a Book and all of its Charts in a single Dexie `rw` transaction.
+ */
+export async function clearBookProjectAssignments(
+  bookId: string,
+  db: HipFolioDb = defaultDb,
+): Promise<{ updatedCharts: number }> {
+  let updatedCharts = 0;
+  const now = Date.now();
+
+  await db.transaction('rw', [db.books, db.charts], async () => {
+    const book = await db.books.get(bookId);
+    if (book && book.projectIds.length > 0) {
+      await db.books.put({
+        ...book,
+        projectIds: [],
+        updatedAt: now,
+      });
+    }
+
+    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    const chartsToUpdate: Chart[] = [];
+    for (const chart of bookCharts) {
+      if (chart.projectIds.length > 0) {
+        chartsToUpdate.push({
+          ...chart,
+          projectIds: [],
+          updatedAt: now,
+        });
+      }
+    }
+
+    if (chartsToUpdate.length > 0) {
+      await db.charts.bulkPut(chartsToUpdate);
+    }
+    updatedCharts = chartsToUpdate.length;
+  });
+
+  return { updatedCharts };
+}
+
+/**
+ * Deletes a Chord Book, all of its Charts, and any Songs that become orphaned
+ * (preserving shared Songs that still have other charts, e.g. PDF charts).
+ */
+export async function deleteChordBook(
+  bookId: string,
+  db: HipFolioDb = defaultDb,
+): Promise<{ deletedCharts: number; deletedOrphanSongs: number }> {
+  let deletedCharts = 0;
+  let deletedOrphanSongs = 0;
+
+  await db.transaction('rw', [db.books, db.charts, db.songs], async () => {
+    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    const affectedSongIds = Array.from(new Set(bookCharts.map((c) => c.songId)));
+
+    if (bookCharts.length > 0) {
+      await db.charts.bulkDelete(bookCharts.map((c) => c.id));
+    }
+    deletedCharts = bookCharts.length;
+
+    await db.books.delete(bookId);
+
+    if (affectedSongIds.length > 0) {
+      const remainingCharts = await db.charts.where('songId').anyOf(affectedSongIds).toArray();
+      const remainingSongIds = new Set(remainingCharts.map((c) => c.songId));
+      const orphanSongIds = affectedSongIds.filter((id) => !remainingSongIds.has(id));
+      if (orphanSongIds.length > 0) {
+        await db.songs.bulkDelete(orphanSongIds);
+      }
+      deletedOrphanSongs = orphanSongIds.length;
+    }
+  });
+
+  return { deletedCharts, deletedOrphanSongs };
+}

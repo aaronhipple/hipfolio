@@ -467,7 +467,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
           if (/irealb(?:ook)?:\/\//i.test(combinedText)) {
             setImportProgress('Importing iReal Pro charts...');
             const res = await importIrealPlaylist(combinedText, {
-              projectId: activeTargetProjectId || null,
+              projectId: null,
             });
             setIrealResult(res);
             setMode('ireal');
@@ -551,7 +551,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
     setImportProgress('Importing iReal Pro charts...');
     try {
       const res = await importIrealPlaylist(trimmed, {
-        projectId: activeTargetProjectId || null,
+        projectId: null,
       });
       setIrealResult(res);
       setMode('ireal');
@@ -561,7 +561,7 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
       setImportProgress(null);
       setIsLoading(false);
     }
-  }, [irealLinkInput, activeTargetProjectId]);
+  }, [irealLinkInput]);
 
   const handleDrop = useCallback(
     (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -903,6 +903,9 @@ export function ImportModal({ open, onClose, defaultProjectId }: ImportModalProp
                   Import Link
                 </button>
               </div>
+              <p className={styles.irealPasteHint}>
+                Imported as a top-level Chord Book in the sidebar
+              </p>
             </div>
           )}
 

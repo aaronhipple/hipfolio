@@ -567,6 +567,55 @@
   border-left: 1px solid var(--border-medium);
 }
 
+.chartTypeFilter {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  min-height: var(--control-height);
+  flex-shrink: 0;
+}
+
+.chartTypeBtn {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--transition-fast);
+
+  &:hover {
+    color: var(--text-primary);
+  }
+
+  &:active {
+    transform: scale(0.98);
+  }
+
+  &.chartTypeBtnActive {
+    background-color: var(--accent-primary);
+    color: var(--text-on-accent);
+    font-weight: var(--font-weight-semibold);
+  }
+}
+
+.chartTypeBtn + .chartTypeBtn {
+  border-left: 1px solid var(--border-medium);
+}
+
 @media (pointer: fine) and (hover: hover) {
   .instrumentBtn {
     min-width: 32px;
@@ -1219,6 +1268,65 @@
   gap: var(--space-2);
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.chordBookHeaderInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chordBookSubtitle {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.chordBookActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.chordBookDeleteConfirm {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chordBookActionBtn {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+
+  @media (pointer: coarse) {
+    min-height: var(--touch-min);
+    font-size: var(--font-size-sm);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--bg-surface-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 }
 
 .bookBannerTitle {

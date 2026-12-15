@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
+import * as importService from '../services/importService';
 import * as metadataService from '../services/metadataService';
 import {
   activeView,
@@ -1147,5 +1148,213 @@ describe('LibraryView - Preferred Book Order & Multi-Edition Click Preference', 
     parentRow.click();
     expect(activeView.value).toBe('reader');
     expect(readerState.value.chartId).toBe('chart-autumn-nreal1');
+  });
+});
+
+describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter', () => {
+  let container: HTMLDivElement;
+
+  const pdfBook: Book = {
+    id: 'book-rb6',
+    title: 'Real Book Vol. 1',
+    igbBookCode: 'crealbk1',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  const chordBook: Book = {
+    id: 'book:ireal-jazz-1460',
+    title: 'Jazz 1460 (iReal)',
+    projectIds: ['proj-jazz'],
+    updatedAt: 1000,
+  };
+
+  const songPdfOnly: Song = {
+    id: 'song-pdf-only',
+    title: 'PDF Standard',
+    normalizedTitle: 'pdf standard',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const songChordOnly: Song = {
+    id: 'song-chord-only',
+    title: 'iReal Standard',
+    normalizedTitle: 'ireal standard',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartPdf: Chart = {
+    id: 'chart-pdf-1',
+    songId: 'song-pdf-only',
+    bookId: 'book-rb6',
+    pdfId: 'pdf-rb6',
+    bookPage: 10,
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartChord: Chart = {
+    id: 'chart-chord-1',
+    songId: 'song-chord-only',
+    bookId: 'book:ireal-jazz-1460',
+    pageCount: 1,
+    chordChart: {
+      sourceFormat: 'ireal',
+      rawProgression: '[*AT44C^7 |A-7 |D-7 |G7 Z',
+    },
+    supersededPdfHashes: [],
+    projectIds: ['proj-jazz'],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    setlistsSignal.value = [];
+    pdfFilesSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    booksSignal.value = [pdfBook, chordBook];
+    songsSignal.value = [songPdfOnly, songChordOnly];
+    chartsSignal.value = [chartPdf, chartChord];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('partitions Chord Books into sidebar-chord-books-section and hides them from PDF Books', () => {
+    render(<LibraryView />, container);
+
+    const pdfBookItems = container.querySelectorAll('[data-testid="book-nav-item"]');
+    expect(pdfBookItems.length).toBe(1);
+    expect(pdfBookItems[0].textContent).toContain('Real Book Vol. 1');
+    expect(pdfBookItems[0].textContent).not.toContain('Jazz 1460 (iReal)');
+
+    const chordBooksSection = container.querySelector(
+      '[data-testid="sidebar-chord-books-section"]',
+    );
+    expect(chordBooksSection).not.toBeNull();
+
+    const chordBookItems = container.querySelectorAll('[data-testid="sidebar-chord-book-item"]');
+    expect(chordBookItems.length).toBe(1);
+    expect(chordBookItems[0].textContent).toContain('Jazz 1460 (iReal)');
+    expect(chordBookItems[0].textContent).toContain('1');
+  });
+
+  it('shows All | PDFs | Chords filter only when both chart types exist and filters rows accurately', async () => {
+    // Only PDF charts -> filter hidden
+    chartsSignal.value = [chartPdf];
+    booksSignal.value = [pdfBook];
+    render(<LibraryView />, container);
+    expect(container.querySelector('[data-testid="chart-type-filter"]')).toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-chord-books-section"]')).toBeNull();
+
+    // Both PDF and Chord charts -> filter visible
+    chartsSignal.value = [chartPdf, chartChord];
+    booksSignal.value = [pdfBook, chordBook];
+    await new Promise((r) => setTimeout(r, 20));
+
+    const filter = container.querySelector('[data-testid="chart-type-filter"]');
+    expect(filter).not.toBeNull();
+    expect(container.textContent).toContain('PDF Standard');
+    expect(container.textContent).toContain('iReal Standard');
+
+    // Click PDFs
+    const pdfBtn = container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement;
+    pdfBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toContain('PDF Standard');
+    expect(container.textContent).not.toContain('iReal Standard');
+
+    // Click Chords
+    const chordsBtn = container.querySelector(
+      '[data-testid="chart-type-chords"]',
+    ) as HTMLButtonElement;
+    chordsBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).not.toContain('PDF Standard');
+    expect(container.textContent).toContain('iReal Standard');
+
+    // Click All
+    const allBtn = container.querySelector('[data-testid="chart-type-all"]') as HTMLButtonElement;
+    allBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toContain('PDF Standard');
+    expect(container.textContent).toContain('iReal Standard');
+  });
+
+  it('renders Chord Book header without PDF controls, clears project assignments, and supports two-step delete', async () => {
+    const clearSpy = vi
+      .spyOn(importService, 'clearBookProjectAssignments')
+      .mockResolvedValue({ updatedCharts: 1 });
+    const deleteSpy = vi
+      .spyOn(importService, 'deleteChordBook')
+      .mockResolvedValue({ deletedCharts: 1, deletedOrphanSongs: 1 });
+
+    render(<LibraryView />, container);
+
+    // Click Chord Book in sidebar
+    const chordBookBtn = container.querySelector(
+      '[data-testid="sidebar-chord-book-item"]',
+    ) as HTMLButtonElement;
+    chordBookBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(selectedBookId.value).toBe('book:ireal-jazz-1460');
+    // Chart type filter hidden when a book is selected
+    expect(container.querySelector('[data-testid="chart-type-filter"]')).toBeNull();
+
+    // PDF-only controls hidden
+    expect(container.querySelector('[data-testid="book-link-pdf-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="book-offset-minus"]')).toBeNull();
+    expect(container.querySelector('[data-testid="book-show-missing-toggle"]')).toBeNull();
+
+    // Subtitle & Remove from Project button visible
+    const banner = container.querySelector('[data-testid="book-view-banner"]');
+    expect(banner?.textContent).toContain('Chord Book · 1 chart');
+
+    const clearBtn = container.querySelector(
+      '[data-testid="clear-book-project-btn"]',
+    ) as HTMLButtonElement;
+    expect(clearBtn).not.toBeNull();
+    clearBtn.click();
+
+    await vi.waitFor(() => {
+      expect(clearSpy).toHaveBeenCalledWith('book:ireal-jazz-1460');
+    });
+
+    // Two-step Delete
+    const deleteBtn = container.querySelector(
+      '[data-testid="delete-chord-book-btn"]',
+    ) as HTMLButtonElement;
+    expect(deleteBtn).not.toBeNull();
+    deleteBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const confirmDeleteBtn = container.querySelector(
+      '[data-testid="confirm-delete-chord-book-btn"]',
+    ) as HTMLButtonElement;
+    expect(confirmDeleteBtn).not.toBeNull();
+    confirmDeleteBtn.click();
+
+    await vi.waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith('book:ireal-jazz-1460');
+      expect(selectedBookId.value).toBeNull();
+      expect(selectedProjectId.value).toBeNull();
+    });
   });
 });
