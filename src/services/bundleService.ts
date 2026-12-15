@@ -315,6 +315,8 @@ export function migrateBundle(raw: unknown): PortableBundleV1 {
 export interface ExportBundleParams {
   scope: BundleScope;
   targetId?: string;
+  /** Optional multi-select IDs (used by `books` scope to export a chosen subset of books). */
+  targetIds?: string[];
   includeBlobs: boolean;
   db?: HipFolioDb;
   blobStore?: BlobStore;
@@ -336,6 +338,7 @@ export interface ExportBundleResult {
 export async function exportBundle({
   scope,
   targetId,
+  targetIds,
   includeBlobs,
   db = defaultDb,
   blobStore = defaultBlobStore,
@@ -528,7 +531,15 @@ export async function exportBundle({
       books = await db.books.where('id').anyOf(Array.from(bookIds)).toArray();
     }
   } else if (scope === 'books') {
-    if (targetId) {
+    if (targetIds && targetIds.length > 0) {
+      const uniqueIds = Array.from(new Set(targetIds));
+      books = await db.books.where('id').anyOf(uniqueIds).toArray();
+      if (books.length === 1) {
+        filenameSlug = `${scope}-${books[0].title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+      } else if (books.length > 1) {
+        filenameSlug = `${scope}-${books.length}-selected`;
+      }
+    } else if (targetId) {
       const book = await db.books.get(targetId);
       if (book) {
         books = [book];

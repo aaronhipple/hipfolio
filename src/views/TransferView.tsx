@@ -48,7 +48,10 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [exportScope, setExportScope] = useState<BundleScope>('full');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [selectedSetlistId, setSelectedSetlistId] = useState<string>('');
-  const [selectedBookId, setSelectedBookId] = useState<string>('');
+  const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(
+    () => new Set(books.map((b) => b.id)),
+  );
+  const [hasCustomizedBooks, setHasCustomizedBooks] = useState(false);
   const [includeBlobs, setIncludeBlobs] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -85,6 +88,56 @@ export function TransferView({ onBack }: TransferViewProps) {
       setSelectedSetlistId(setlists[0].id);
     }
   }, [setlists, selectedSetlistId]);
+
+  // Keep all books selected by default until the user manually customizes the checklist
+  useEffect(() => {
+    if (!hasCustomizedBooks) {
+      setSelectedBookIds(new Set(books.map((b) => b.id)));
+    } else {
+      // Prune any deleted book IDs
+      const validIds = new Set(books.map((b) => b.id));
+      setSelectedBookIds((prev) => {
+        const next = new Set(Array.from(prev).filter((id) => validIds.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
+    }
+  }, [books, hasCustomizedBooks]);
+
+  const toggleBookSelection = (bookId: string) => {
+    setHasCustomizedBooks(true);
+    setSelectedBookIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(bookId)) {
+        next.delete(bookId);
+      } else {
+        next.add(bookId);
+      }
+      return next;
+    });
+  };
+
+  const selectAllBooks = () => {
+    setHasCustomizedBooks(false);
+    setSelectedBookIds(new Set(books.map((b) => b.id)));
+  };
+
+  const clearBookSelection = () => {
+    setHasCustomizedBooks(true);
+    setSelectedBookIds(new Set());
+  };
+
+  const bookPdfCountMap = new Map<string, number>();
+  for (const pdf of pdfFiles) {
+    if (pdf.bookId) {
+      bookPdfCountMap.set(pdf.bookId, (bookPdfCountMap.get(pdf.bookId) ?? 0) + 1);
+    }
+  }
+  const chordBookIds = new Set<string>();
+  for (const ch of charts) {
+    if (ch.bookId && ch.chordChart) {
+      chordBookIds.add(ch.bookId);
+    }
+  }
 
   const refreshStorageInfo = useCallback(async () => {
     if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
@@ -125,9 +178,8 @@ export function TransferView({ onBack }: TransferViewProps) {
           ? selectedProjectId
           : exportScope === 'setlist'
             ? selectedSetlistId
-            : exportScope === 'books'
-              ? selectedBookId || undefined
-              : undefined;
+            : undefined;
+      const targetIds = exportScope === 'books' ? Array.from(selectedBookIds) : undefined;
 
       if (exportScope === 'project' && !targetId) {
         throw new Error('Please select a project to export.');
@@ -135,10 +187,14 @@ export function TransferView({ onBack }: TransferViewProps) {
       if (exportScope === 'setlist' && !targetId) {
         throw new Error('Please select a setlist to export.');
       }
+      if (exportScope === 'books' && (!targetIds || targetIds.length === 0)) {
+        throw new Error('Please select at least one book to export.');
+      }
 
       const result = await exportBundle({
         scope: exportScope,
         targetId,
+        targetIds,
         includeBlobs,
       });
 
@@ -339,28 +395,73 @@ export function TransferView({ onBack }: TransferViewProps) {
               </div>
             )}
 
-            {/* Contextual Book Selector */}
+            {/* Contextual Book Multi-Select Checklist */}
             {exportScope === 'books' && (
-              <div className={styles.settingRow}>
-                <div className={styles.settingMeta}>
-                  <label htmlFor="export-book-select" className={styles.settingLabel}>
-                    Target Book
-                  </label>
+              <div className={styles.bookChecklistSection} data-testid="export-books-checklist">
+                <div className={styles.bookChecklistHeader}>
+                  <div className={styles.settingMeta}>
+                    <span className={styles.settingLabel}>
+                      Books to Export ({selectedBookIds.size} of {books.length})
+                    </span>
+                    <span className={styles.settingHelp}>
+                      Exports only selected books, their indexes, and referenced song metadata — no
+                      standalone project charts or setlists.
+                    </span>
+                  </div>
+                  {books.length > 0 && (
+                    <div className={styles.bookChecklistActions}>
+                      <button
+                        type="button"
+                        className={styles.bookQuickBtn}
+                        onClick={selectAllBooks}
+                        disabled={selectedBookIds.size === books.length}
+                      >
+                        All ({books.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.bookQuickBtn}
+                        onClick={clearBookSelection}
+                        disabled={selectedBookIds.size === 0}
+                      >
+                        None
+                      </button>
+                    </div>
+                  )}
                 </div>
+
                 {books.length > 0 ? (
-                  <select
-                    id="export-book-select"
-                    className={styles.selectInput}
-                    value={selectedBookId}
-                    onChange={(e) => setSelectedBookId((e.target as HTMLSelectElement).value)}
-                  >
-                    <option value="">All Books ({books.length})</option>
-                    {books.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.title}
-                      </option>
-                    ))}
-                  </select>
+                  <div className={styles.bookChecklist}>
+                    {[...books]
+                      .sort((a, b) => a.title.localeCompare(b.title))
+                      .map((book) => {
+                        const checked = selectedBookIds.has(book.id);
+                        const pdfCount = bookPdfCountMap.get(book.id) ?? 0;
+                        const isChordBook = chordBookIds.has(book.id);
+                        const metaLabel = isChordBook
+                          ? 'Chord Book'
+                          : pdfCount > 0
+                            ? `${pdfCount} PDF${pdfCount === 1 ? '' : 's'}`
+                            : 'Index only';
+                        return (
+                          <label
+                            key={book.id}
+                            className={`${styles.bookChecklistRow} ${
+                              checked ? styles.bookChecklistRowChecked : ''
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className={styles.bookChecklistCheckbox}
+                              checked={checked}
+                              onChange={() => toggleBookSelection(book.id)}
+                            />
+                            <span className={styles.bookChecklistTitle}>{book.title}</span>
+                            <span className={styles.bookChecklistMeta}>{metaLabel}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
                 ) : (
                   <span className={styles.settingHelp}>No books found in library.</span>
                 )}

@@ -492,4 +492,139 @@ describe('bundleService compatibility & completeness guardrails', () => {
     expect(afterOlder?.writtenFor).toBe('Bb');
     expect(new Set(afterOlder?.tags)).toEqual(new Set(['Ballad', 'Vocal']));
   });
+
+  it('exports a multi-book subset via scope: books + targetIds without leaking unselected books or standalone project charts', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+
+    const pdfA = new Uint8Array([1, 2, 3, 4]);
+    const hashA = await sha256Hex(pdfA);
+    await blobStore.put(hashA, pdfA);
+
+    const pdfC = new Uint8Array([5, 6, 7, 8]);
+    const hashC = await sha256Hex(pdfC);
+    await blobStore.put(hashC, pdfC);
+
+    await db.projects.put(ProjectSchema.parse({ id: 'proj-private', name: 'Private Band' }));
+    await db.books.bulkPut([
+      BookSchema.parse({
+        id: 'book-a',
+        title: 'Book A',
+        projectIds: ['proj-private'],
+        updatedAt: 100,
+      }),
+      BookSchema.parse({ id: 'book-b', title: 'Book B', projectIds: [], updatedAt: 100 }),
+      BookSchema.parse({
+        id: 'book-c',
+        title: 'Book C (Excluded)',
+        projectIds: ['proj-private'],
+        updatedAt: 100,
+      }),
+    ]);
+    await db.pdfFiles.bulkPut([
+      PdfFileSchema.parse({
+        id: hashA,
+        filename: 'book-a.pdf',
+        pageCount: 10,
+        byteSize: pdfA.byteLength,
+        bookId: 'book-a',
+        kind: 'fakebook',
+        projectIds: ['proj-private'],
+        createdAt: 100,
+      }),
+      PdfFileSchema.parse({
+        id: hashC,
+        filename: 'book-c.pdf',
+        pageCount: 10,
+        byteSize: pdfC.byteLength,
+        bookId: 'book-c',
+        kind: 'fakebook',
+        projectIds: ['proj-private'],
+        createdAt: 100,
+      }),
+    ]);
+    await db.songs.bulkPut([
+      SongSchema.parse({
+        id: 's-a',
+        title: 'Tune A',
+        normalizedTitle: 'tune a',
+        composer: 'Comp A',
+        updatedAt: 100,
+      }),
+      SongSchema.parse({ id: 's-b', title: 'Tune B', normalizedTitle: 'tune b', updatedAt: 100 }),
+      SongSchema.parse({ id: 's-c', title: 'Tune C', normalizedTitle: 'tune c', updatedAt: 100 }),
+      SongSchema.parse({
+        id: 's-solo',
+        title: 'Private Chart',
+        normalizedTitle: 'private chart',
+        updatedAt: 100,
+      }),
+    ]);
+    await db.charts.bulkPut([
+      ChartSchema.parse({
+        id: 'c-a',
+        songId: 's-a',
+        bookId: 'book-a',
+        pdfId: hashA,
+        bookPage: 1,
+        pageCount: 1,
+        projectIds: ['proj-private'],
+        updatedAt: 100,
+      }),
+      ChartSchema.parse({
+        id: 'c-b',
+        songId: 's-b',
+        bookId: 'book-b',
+        bookPage: 2,
+        pageCount: 1,
+        updatedAt: 100,
+      }),
+      ChartSchema.parse({
+        id: 'c-c',
+        songId: 's-c',
+        bookId: 'book-c',
+        pdfId: hashC,
+        bookPage: 3,
+        pageCount: 1,
+        updatedAt: 100,
+      }),
+      ChartSchema.parse({
+        id: 'c-solo',
+        songId: 's-solo',
+        pageCount: 1,
+        projectIds: ['proj-private'],
+        updatedAt: 100,
+      }),
+    ]);
+
+    const res = await exportBundle({
+      scope: 'books',
+      targetIds: ['book-a', 'book-b'],
+      includeBlobs: true,
+      db,
+      blobStore,
+    });
+    expect(res.filename).toContain('books-2-selected');
+
+    // Import into a clean recipient DB and verify exact isolation
+    const recipientDb = makeDb();
+    const recipientStore = new IdbBlobStore(recipientDb);
+    const importRes = await importBundle(res.blob as Blob, {
+      db: recipientDb,
+      blobStore: recipientStore,
+    });
+
+    expect(importRes.importedBlobs).toBe(1);
+    expect((await recipientDb.books.toArray()).map((b) => b.id).sort()).toEqual([
+      'book-a',
+      'book-b',
+    ]);
+    expect((await recipientDb.books.get('book-a'))?.projectIds).toEqual([]);
+    expect((await recipientDb.charts.toArray()).map((c) => c.id).sort()).toEqual(['c-a', 'c-b']);
+    expect((await recipientDb.songs.toArray()).map((s) => s.id).sort()).toEqual(['s-a', 's-b']);
+    expect((await recipientDb.songs.get('s-a'))?.composer).toBe('Comp A');
+    expect(await recipientDb.projects.count()).toBe(0);
+    expect(await recipientStore.has(hashA)).toBe(true);
+    expect(await recipientStore.has(hashC)).toBe(false);
+  });
 });
