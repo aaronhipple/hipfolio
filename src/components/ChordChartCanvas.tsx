@@ -343,6 +343,25 @@ export function ChordChartCanvas({
                     const belowTexts = cell.texts.filter((t) => t.position === 'below');
                     const isRepeatSymbol =
                       cell.chord?.kind === 'repeat-one' || cell.chord?.kind === 'repeat-two';
+                    let repeatCenterOffsetPct = 0;
+                    if (cell.chord?.kind === 'repeat-one') {
+                      let measureStartCol = colIdx;
+                      while (measureStartCol > 0) {
+                        const cur = row.cells[measureStartCol];
+                        const prev = row.cells[measureStartCol - 1];
+                        if (cur?.openBarline || prev?.closeBarline) break;
+                        measureStartCol--;
+                      }
+                      let measureEndCol = colIdx;
+                      while (measureEndCol < row.cells.length - 1) {
+                        const cur = row.cells[measureEndCol];
+                        const next = row.cells[measureEndCol + 1];
+                        if (cur?.closeBarline || next?.openBarline) break;
+                        measureEndCol++;
+                      }
+                      const measureCenter = (measureStartCol + measureEndCol + 1) / 2;
+                      repeatCenterOffsetPct = (measureCenter - (colIdx + 0.5)) * 100;
+                    }
                     const chordCharLen =
                       (cell.chord?.root?.length ?? 0) + (cell.chord?.quality?.length ?? 0);
                     const hasNearbyBoundary =
@@ -507,6 +526,13 @@ export function ChordChartCanvas({
                             className={`${styles.chordSlot} ${
                               isRepeatSymbol ? styles.chordSlotCentered : ''
                             }`}
+                            style={
+                              repeatCenterOffsetPct !== 0
+                                ? {
+                                    transform: `translateX(${repeatCenterOffsetPct.toFixed(1)}%)`,
+                                  }
+                                : undefined
+                            }
                           >
                             {cell.chord && (
                               <span
