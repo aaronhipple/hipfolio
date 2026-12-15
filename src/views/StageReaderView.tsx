@@ -2529,6 +2529,120 @@ export function StageReaderView(): JSX.Element {
     resolvePdfForChart,
   ]);
 
+  // Debounced vector-sharp post-zoom re-render (Paged mode):
+  // During live pinch/pan, CSS transform runs at 60/120fps; 180ms after zoom settles
+  // (> 1.15x), silently re-render visible page(s) at higher backing resolution (capped
+  // strictly for iPad GPU memory, ephemeral offscreen canvas immediately zeroed) while
+  // keeping CSS layout dimensions identical so there is zero jump or pan shift.
+  useEffect(() => {
+    if (
+      isHorizontalMode ||
+      isChordChart ||
+      isSectionLanding ||
+      currentItem?.kind === 'placeholder' ||
+      !currentPdfFile ||
+      zoom <= 1.15
+    ) {
+      return;
+    }
+
+    let isActive = true;
+    const zoomAbort = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const container = containerRef.current;
+          const containerW = container ? container.clientWidth : viewportSize.width;
+          const containerH = container ? container.clientHeight : viewportSize.height;
+          const availW = Math.max(100, containerW - 16);
+          const availH = Math.max(100, containerH - 16);
+          const targetPageW = isLandscapeSpread ? Math.max(100, (availW - 16) / 2) : availW;
+          const targetPageH = availH;
+          const effectiveDpr = Math.min(
+            typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+            2,
+          );
+          const zoomBoost = Math.min(zoom, 2.0);
+
+          const handle = await sharedDocCache.getOrOpenBlob(
+            currentPdfFile.id,
+            () => blobStore.getBlob(currentPdfFile.id),
+            () => blobStore.get(currentPdfFile.id),
+          );
+          if (!isActive || zoomAbort.signal.aborted) return;
+
+          const rerenderCrisp = async (pageNum: number, targetCanvas: HTMLCanvasElement) => {
+            const dims = await handle.getPageDimensions(pageNum);
+            if (!isActive || zoomAbort.signal.aborted) return;
+            const knownBounds = settings.autoCropMargins
+              ? (contentBoundsCache.get(`${currentPdfFile.id}:${pageNum}`) ?? null)
+              : null;
+            const scale = computeSafeRenderScale(
+              dims,
+              targetPageW,
+              targetPageH,
+              effectiveDpr,
+              knownBounds,
+              zoomBoost,
+            );
+            const offscreen = document.createElement('canvas');
+            try {
+              await handle.renderPage(pageNum, offscreen, {
+                scale,
+                signal: zoomAbort.signal,
+                maxDpr: 2,
+              });
+              if (!isActive || zoomAbort.signal.aborted) return;
+              const bounds = getOrDetectContentBounds(
+                currentPdfFile.id,
+                pageNum,
+                offscreen,
+                settings.autoCropMargins,
+              );
+              blitCroppedCanvas(offscreen, targetCanvas, bounds);
+              // Keep CSS layout size locked to 1x so CSS transform: scale(zoom) stays seamless
+              applyCanvasSizing(targetCanvas, targetPageW, targetPageH);
+            } finally {
+              // Immediately release ephemeral offscreen GPU backing store
+              offscreen.width = 0;
+              offscreen.height = 0;
+            }
+          };
+
+          const tasks: Promise<void>[] = [];
+          if (page1Num !== undefined && canvas1Ref.current) {
+            tasks.push(rerenderCrisp(page1Num, canvas1Ref.current));
+          }
+          if (isLandscapeSpread && page2Num !== undefined && canvas2Ref.current) {
+            tasks.push(rerenderCrisp(page2Num, canvas2Ref.current));
+          }
+          await Promise.all(tasks);
+        } catch {
+          // Non-fatal / aborted zoom re-render
+        }
+      })();
+    }, 180);
+
+    return () => {
+      isActive = false;
+      window.clearTimeout(timer);
+      zoomAbort.abort();
+    };
+  }, [
+    zoom,
+    isHorizontalMode,
+    isChordChart,
+    isSectionLanding,
+    currentItem?.kind,
+    currentPdfFile,
+    page1Num,
+    page2Num,
+    isLandscapeSpread,
+    viewportSize.width,
+    viewportSize.height,
+    settings.autoCropMargins,
+  ]);
+
   // Cleanup WebKit GPU memory on unmount
   useEffect(() => {
     return () => {
