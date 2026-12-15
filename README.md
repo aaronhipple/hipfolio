@@ -12,7 +12,7 @@
 
 Built for working sidemen, bandleaders, and doublers who prep on a laptop and perform from an iPad or phone:
 
-- **Zero Duplicate PDFs:** Every PDF is content-addressed by SHA-256 hash. Assign charts to multiple Projects (`Jazz Quartet`, `Soul Band`) without ever storing duplicate scans.
+- **One Fast Library for Every Band:** Organize charts and books into Projects (`Jazz Quartet`, `Soul Band`) with instant multi-token search across titles, composers, keys, tags, and books.
 - **Built-in Fakebook Indexes & Calibration:** Install curated fakebook indexes, link your own C / B♭ / E♭ / Bass PDF scans, and calibrate scan offsets or missing pages once per PDF.
 - **Interactive Transposing Chord Charts:** Import `irealb://` links and `.html` playlists to read crisp, live-transposing chord charts across all 12 keys and horn transpositions—and export them as vector PDFs.
 - **Effortless Setlist Assembly:** Paste messy text setlists (with keys, tempos, set breaks, and notes), auto-match against your library, swap editions in place, keep chartless tunes as Stage Cards, and export merged Setlist PDFs, 1-page Floor Setlists, or portable `.igbset` packets.
