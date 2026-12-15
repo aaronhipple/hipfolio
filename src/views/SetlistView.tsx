@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   IconChevronDown,
   IconChevronLeft,
+  IconChevronRight,
   IconChevronUp,
   IconDownload,
   IconGripVertical,
@@ -14,6 +15,7 @@ import { SetlistExportModal } from '../components/SetlistExportModal';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import {
   buildBookPdfsByBookId,
+  buildPreferredRankMap,
   type ChartPriorityOptions,
   pickPreferredChart,
   sortChartsByPreference,
@@ -54,6 +56,13 @@ import styles from './SetlistView.module.css';
 
 const MAX_VISIBLE_PICKER_CHARTS = 100;
 
+const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+
+interface PickerSongGroup {
+  song: Song;
+  charts: Chart[];
+}
+
 const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
 
 const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
@@ -91,6 +100,7 @@ export function SetlistView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
+  const [expandedPickerSongIds, setExpandedPickerSongIds] = useState<Set<string>>(() => new Set());
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -201,15 +211,27 @@ export function SetlistView() {
     [pdfFiles],
   );
   const bookPdfsByBookId = useMemo(() => buildBookPdfsByBookId(pdfFiles), [pdfFiles]);
+  const preferredRankMap = useMemo(
+    () => buildPreferredRankMap(preferredBookIds),
+    [preferredBookIds],
+  );
   const chartPriorityOptions = useMemo<ChartPriorityOptions>(
     () => ({
       preferredBookIds,
+      preferredRankMap,
       activeInstrument,
       bookTitlesById,
       pdfFilesById,
       bookPdfsByBookId,
     }),
-    [preferredBookIds, activeInstrument, bookTitlesById, pdfFilesById, bookPdfsByBookId],
+    [
+      preferredBookIds,
+      preferredRankMap,
+      activeInstrument,
+      bookTitlesById,
+      pdfFilesById,
+      bookPdfsByBookId,
+    ],
   );
   const activeBookPdfByBookId = useMemo(() => {
     const map = new Map<string, PdfFile>();
@@ -846,77 +868,110 @@ export function SetlistView() {
     });
   }, [songs, charts]);
 
-  // Filter library charts for chart picker
-  const filteredCharts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const matched = charts.filter((chart) => {
+  // Pre-group & pre-sort all playable charts by song once (independent of searchQuery / selectedTag)
+  const sortedSongGroups = useMemo<PickerSongGroup[]>(() => {
+    const bySongId = new Map<string, PickerSongGroup>();
+    for (const chart of charts) {
       if (chart.bookId && !chart.chordChart) {
         const resolvedBookPdf = activeBookPdfByBookId.get(chart.bookId);
         if (isBookPageMissingInPdf(chart.bookPage, resolvedBookPdf)) {
-          return false;
+          continue;
         }
       }
       const song = songsMap.get(chart.songId);
-      if (!song) return false;
+      if (!song) continue;
+      let group = bySongId.get(song.id);
+      if (!group) {
+        group = { song, charts: [] };
+        bySongId.set(song.id, group);
+      }
+      group.charts.push(chart);
+    }
+
+    const groups = Array.from(bySongId.values());
+    for (const group of groups) {
+      if (group.charts.length > 1) {
+        group.charts = sortChartsByPreference(group.charts, chartPriorityOptions);
+      }
+    }
+    groups.sort((a, b) => titleCollator.compare(a.song.title, b.song.title));
+    return groups;
+  }, [charts, songsMap, activeBookPdfByBookId, chartPriorityOptions]);
+
+  // Filter pre-sorted song groups in O(N) with zero per-keystroke sorting
+  const filteredSongGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!selectedTag && !q) return sortedSongGroups;
+
+    return sortedSongGroups.filter((group) => {
+      const { song, charts: groupCharts } = group;
       if (selectedTag) {
         const hasTag =
           song.tags?.some((t) => t.trim().toLowerCase() === selectedTag) ||
-          chart.tags?.some((t) => t.trim().toLowerCase() === selectedTag);
+          groupCharts.some((c) => c.tags?.some((t) => t.trim().toLowerCase() === selectedTag));
         if (!hasTag) return false;
       }
       if (!q) return true;
-      const titleMatch = song.title.toLowerCase().includes(q);
-      const composerMatch = song.composer?.toLowerCase().includes(q);
-      const aliasMatch = song.aliases?.some((a) => a.toLowerCase().includes(q));
-      const tagMatch =
-        song.tags?.some((t) => t.toLowerCase().includes(q)) ||
-        chart.tags?.some((t) => t.toLowerCase().includes(q));
-      const labelMatch = chart.label?.toLowerCase().includes(q);
-      return Boolean(titleMatch || composerMatch || aliasMatch || tagMatch || labelMatch);
+      if (song.title.toLowerCase().includes(q)) return true;
+      if (song.composer?.toLowerCase().includes(q)) return true;
+      if (song.aliases?.some((a) => a.toLowerCase().includes(q))) return true;
+      if (song.tags?.some((t) => t.toLowerCase().includes(q))) return true;
+      return groupCharts.some((chart) => {
+        if (chart.tags?.some((t) => t.toLowerCase().includes(q))) return true;
+        if (chart.label?.toLowerCase().includes(q)) return true;
+        if (chart.bookId) {
+          const bookTitle = bookTitlesById.get(chart.bookId);
+          if (bookTitle?.toLowerCase().includes(q)) return true;
+        }
+        return false;
+      });
     });
+  }, [sortedSongGroups, searchQuery, selectedTag, bookTitlesById]);
 
-    const preferredOrder = sortChartsByPreference(matched, chartPriorityOptions);
-    const rankById = new Map<string, number>();
-    for (let i = 0; i < preferredOrder.length; i++) {
-      rankById.set(preferredOrder[i].id, i);
-    }
-
-    return [...matched].sort((a, b) => {
-      const titleA = songsMap.get(a.songId)?.title ?? '';
-      const titleB = songsMap.get(b.songId)?.title ?? '';
-      const titleDiff = titleA.localeCompare(titleB);
-      if (titleDiff !== 0) return titleDiff;
-      return (rankById.get(a.id) ?? 0) - (rankById.get(b.id) ?? 0);
-    });
-  }, [searchQuery, selectedTag, charts, songsMap, activeBookPdfByBookId, chartPriorityOptions]);
-
-  // Partition charts if a project is prioritized
-  const { visiblePrioritizedCharts, visibleOtherCharts, hasTruncatedPicker } = useMemo(() => {
-    const isTruncated = filteredCharts.length > MAX_VISIBLE_PICKER_CHARTS;
+  // Partition song groups if a project is prioritized
+  const { visiblePrioritizedGroups, visibleOtherGroups, hasTruncatedPicker } = useMemo(() => {
+    const isTruncated = filteredSongGroups.length > MAX_VISIBLE_PICKER_CHARTS;
     if (!prioritizedProjectId) {
       return {
-        visiblePrioritizedCharts: filteredCharts.slice(0, MAX_VISIBLE_PICKER_CHARTS),
-        visibleOtherCharts: [],
+        visiblePrioritizedGroups: filteredSongGroups.slice(0, MAX_VISIBLE_PICKER_CHARTS),
+        visibleOtherGroups: [],
         hasTruncatedPicker: isTruncated,
       };
     }
-    const prioritized: Chart[] = [];
-    const other: Chart[] = [];
-    for (const chart of filteredCharts) {
-      if (chartBelongsToProject(chart, prioritizedProjectId, bookProjectMap)) {
-        prioritized.push(chart);
+    const prioritized: PickerSongGroup[] = [];
+    const other: PickerSongGroup[] = [];
+    for (const group of filteredSongGroups) {
+      if (
+        group.charts.some((c) => chartBelongsToProject(c, prioritizedProjectId, bookProjectMap))
+      ) {
+        prioritized.push(group);
       } else {
-        other.push(chart);
+        other.push(group);
       }
     }
     const slicedPrioritized = prioritized.slice(0, MAX_VISIBLE_PICKER_CHARTS);
     const remainingSlots = Math.max(0, MAX_VISIBLE_PICKER_CHARTS - slicedPrioritized.length);
     return {
-      visiblePrioritizedCharts: slicedPrioritized,
-      visibleOtherCharts: other.slice(0, remainingSlots),
+      visiblePrioritizedGroups: slicedPrioritized,
+      visibleOtherGroups: other.slice(0, remainingSlots),
       hasTruncatedPicker: isTruncated,
     };
-  }, [filteredCharts, prioritizedProjectId, bookProjectMap]);
+  }, [filteredSongGroups, prioritizedProjectId, bookProjectMap]);
+
+  const togglePickerSongExpand = (songId: string) => {
+    setExpandedPickerSongIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(songId)) {
+        next.delete(songId);
+      } else {
+        next.add(songId);
+      }
+      return next;
+    });
+  };
+
+  const getChartSourceTitle = (chart: Chart): string =>
+    (chart.bookId ? bookTitlesById.get(chart.bookId) : undefined) ?? chart.label ?? 'Standalone';
 
   const placeholderCount = setlist.items.filter((it) => it.kind === 'placeholder').length;
 
@@ -934,50 +989,164 @@ export function SetlistView() {
     return count;
   }, [linkingItemIndex, linkingItem, setlist.items]);
 
-  const renderChartCard = (chart: Chart) => {
-    const song = songsMap.get(chart.songId);
-    const title = song?.title ?? 'Untitled Chart';
-    const keyDisplay = chart.key?.display;
+  const renderSongGroup = (group: PickerSongGroup) => {
+    const { song, charts: groupCharts } = group;
+    const title = song.title || 'Untitled Chart';
+    const preferredChart = groupCharts[0];
     const isLinking = linkingItem !== null;
-    return (
-      <div
-        key={chart.id}
-        className={`${styles.chartCard} ${isLinking ? styles.chartCardLinking : ''}`}
-        onClick={isLinking ? () => void handleSelectLibraryChart(chart.id) : undefined}
-        onKeyDown={
-          isLinking
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  void handleSelectLibraryChart(chart.id);
+
+    if (groupCharts.length === 1) {
+      const keyDisplay = preferredChart.key?.display;
+      const sourceTitle = getChartSourceTitle(preferredChart);
+      return (
+        <div
+          key={song.id}
+          data-testid="picker-song-row"
+          className={`${styles.chartCard} ${isLinking ? styles.chartCardLinking : ''}`}
+          onClick={isLinking ? () => void handleSelectLibraryChart(preferredChart.id) : undefined}
+          onKeyDown={
+            isLinking
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void handleSelectLibraryChart(preferredChart.id);
+                  }
                 }
-              }
-            : undefined
-        }
-        role={isLinking ? 'button' : undefined}
-        tabIndex={isLinking ? 0 : undefined}
-      >
-        <div className={styles.chartInfo}>
-          <span className={styles.chartTitle}>{title}</span>
-          <div className={styles.chartMeta}>
-            {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
-            {chart.chordChart && <span className={styles.chordBadge}>Chords</span>}
-            {!chart.chordChart && chart.writtenFor && <span>{chart.writtenFor}</span>}
-            {chart.label && <span className={styles.editionLabel}>{chart.label}</span>}
-          </div>
-        </div>
-        <button
-          type="button"
-          className={styles.addChartBtn}
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleSelectLibraryChart(chart.id);
-          }}
-          aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
-          title={isLinking ? 'Link chart' : 'Add to setlist'}
+              : undefined
+          }
+          role={isLinking ? 'button' : undefined}
+          tabIndex={isLinking ? 0 : undefined}
         >
-          +
-        </button>
+          <div className={styles.chartInfo}>
+            <span className={styles.chartTitle}>{title}</span>
+            <div className={styles.chartMeta}>
+              {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
+              {preferredChart.chordChart && <span className={styles.chordBadge}>Chords</span>}
+              <span className={styles.pickerSourceLabel} title={sourceTitle}>
+                {sourceTitle}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={styles.addChartBtn}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleSelectLibraryChart(preferredChart.id);
+            }}
+            aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
+            title={isLinking ? 'Link chart' : 'Add to setlist'}
+          >
+            +
+          </button>
+        </div>
+      );
+    }
+
+    const isExpanded = expandedPickerSongIds.has(song.id);
+    const preferredKeyDisplay = preferredChart.key?.display;
+    const preferredSourceTitle = getChartSourceTitle(preferredChart);
+
+    return (
+      <div key={song.id} className={styles.songGroupContainer}>
+        <div
+          data-testid="picker-song-row"
+          className={`${styles.chartCard} ${styles.chartCardExpandable} ${isLinking ? styles.chartCardLinking : ''}`}
+          aria-expanded={isExpanded}
+          onClick={() => togglePickerSongExpand(song.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              togglePickerSongExpand(song.id);
+            }
+          }}
+          role="button"
+          tabIndex={0}
+        >
+          <div className={styles.chartInfo}>
+            <div className={styles.pickerTitleRow}>
+              <span className={styles.pickerChevron} aria-hidden="true">
+                {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+              </span>
+              <span className={styles.chartTitle}>{title}</span>
+              <span className={styles.pickerEditionCount}>({groupCharts.length})</span>
+            </div>
+            <div className={styles.chartMeta}>
+              {preferredKeyDisplay && (
+                <span className={styles.keyBadge}>{preferredKeyDisplay}</span>
+              )}
+              {preferredChart.chordChart && <span className={styles.chordBadge}>Chords</span>}
+              <span className={styles.pickerSourceLabel} title={preferredSourceTitle}>
+                {preferredSourceTitle}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={styles.addChartBtn}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleSelectLibraryChart(preferredChart.id);
+            }}
+            aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
+            title={
+              isLinking
+                ? `Link preferred edition (${preferredSourceTitle})`
+                : `Add preferred edition (${preferredSourceTitle})`
+            }
+          >
+            +
+          </button>
+        </div>
+        {isExpanded &&
+          groupCharts.map((chart) => {
+            const editionSource = getChartSourceTitle(chart);
+            const editionKey = chart.key?.display;
+            return (
+              <div
+                key={chart.id}
+                data-testid="picker-edition-row"
+                className={`${styles.editionSubRow} ${isLinking ? styles.chartCardLinking : ''}`}
+                onClick={isLinking ? () => void handleSelectLibraryChart(chart.id) : undefined}
+                onKeyDown={
+                  isLinking
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void handleSelectLibraryChart(chart.id);
+                        }
+                      }
+                    : undefined
+                }
+                role={isLinking ? 'button' : undefined}
+                tabIndex={isLinking ? 0 : undefined}
+              >
+                <div className={styles.editionSubRowInfo}>
+                  <span className={styles.editionSubRowTitle} title={editionSource}>
+                    {editionSource}
+                  </span>
+                  {editionKey && <span className={styles.keyBadge}>{editionKey}</span>}
+                  {chart.chordChart && <span className={styles.chordBadge}>Chords</span>}
+                </div>
+                <button
+                  type="button"
+                  className={styles.addChartBtn}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleSelectLibraryChart(chart.id);
+                  }}
+                  aria-label={
+                    isLinking
+                      ? `Link ${title} (${editionSource}) to placeholder`
+                      : `Add ${title} (${editionSource}) to setlist`
+                  }
+                  title={isLinking ? `Link ${editionSource}` : `Add ${editionSource}`}
+                >
+                  +
+                </button>
+              </div>
+            );
+          })}
       </div>
     );
   };
@@ -1293,12 +1462,12 @@ export function SetlistView() {
             )}
           </div>
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
-            {filteredCharts.length === 0 ? (
+            {filteredSongGroups.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
             ) : prioritizedProjectId ? (
               <>
-                {visiblePrioritizedCharts.map((chart) => renderChartCard(chart))}
-                {visibleOtherCharts.length > 0 && (
+                {visiblePrioritizedGroups.map((group) => renderSongGroup(group))}
+                {visibleOtherGroups.length > 0 && (
                   <>
                     <div
                       className={styles.otherProjectsDivider}
@@ -1306,16 +1475,16 @@ export function SetlistView() {
                     >
                       Other Projects
                     </div>
-                    {visibleOtherCharts.map((chart) => renderChartCard(chart))}
+                    {visibleOtherGroups.map((group) => renderSongGroup(group))}
                   </>
                 )}
               </>
             ) : (
-              visiblePrioritizedCharts.map((chart) => renderChartCard(chart))
+              visiblePrioritizedGroups.map((group) => renderSongGroup(group))
             )}
             {hasTruncatedPicker && (
               <div className={styles.pickerTruncatedHint} data-testid="picker-truncated-hint">
-                Showing {MAX_VISIBLE_PICKER_CHARTS} of {filteredCharts.length} — type to filter
+                Showing {MAX_VISIBLE_PICKER_CHARTS} of {filteredSongGroups.length} — type to filter
               </div>
             )}
           </div>

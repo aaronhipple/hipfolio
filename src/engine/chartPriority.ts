@@ -1,12 +1,29 @@
 import type { Chart, InstrumentTransposition, PdfFile } from '../model/types';
 import { isBookPageMissingInPdf } from './bookPageResolver';
 
+const titleCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 export interface ChartPriorityOptions {
   preferredBookIds: string[];
+  preferredRankMap?: Map<string, number>;
   activeInstrument?: InstrumentTransposition;
   bookTitlesById?: Map<string, string>;
   pdfFilesById?: Map<string, PdfFile>;
   bookPdfsByBookId?: Map<string, PdfFile[]>;
+}
+
+/**
+ * Builds an O(1) rank map from `preferredBookIds` for reuse across multiple `sortChartsByPreference` calls.
+ */
+export function buildPreferredRankMap(preferredBookIds: string[]): Map<string, number> {
+  const preferredRankMap = new Map<string, number>();
+  for (let i = 0; i < preferredBookIds.length; i++) {
+    const id = preferredBookIds[i];
+    if (!preferredRankMap.has(id)) {
+      preferredRankMap.set(id, i);
+    }
+  }
+  return preferredRankMap;
 }
 
 /**
@@ -119,13 +136,8 @@ export function sortChartsByPreference(charts: Chart[], options: ChartPriorityOp
     return [...charts];
   }
 
-  const preferredRankMap = new Map<string, number>();
-  for (let i = 0; i < options.preferredBookIds.length; i++) {
-    const id = options.preferredBookIds[i];
-    if (!preferredRankMap.has(id)) {
-      preferredRankMap.set(id, i);
-    }
-  }
+  const preferredRankMap =
+    options.preferredRankMap ?? buildPreferredRankMap(options.preferredBookIds);
 
   const hasPdfLookup = options.pdfFilesById !== undefined || options.bookPdfsByBookId !== undefined;
 
@@ -141,14 +153,14 @@ export function sortChartsByPreference(charts: Chart[], options: ChartPriorityOp
     if (a.instrumentRank !== b.instrumentRank) {
       return a.instrumentRank - b.instrumentRank;
     }
-    const titleDiff = a.titleKey.localeCompare(b.titleKey);
+    const titleDiff = titleCollator.compare(a.titleKey, b.titleKey);
     if (titleDiff !== 0) {
       return titleDiff;
     }
     if (a.pageKey !== b.pageKey) {
       return a.pageKey - b.pageKey;
     }
-    return a.chart.id.localeCompare(b.chart.id);
+    return a.chart.id < b.chart.id ? -1 : a.chart.id > b.chart.id ? 1 : 0;
   });
 
   return keys.map((k) => k.chart);

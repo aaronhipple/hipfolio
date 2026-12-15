@@ -22,7 +22,11 @@ import {
   OnboardingGuide,
 } from '../components/OnboardingGuide';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
-import { buildBookPdfsByBookId, sortChartsByPreference } from '../engine/chartPriority';
+import {
+  buildBookPdfsByBookId,
+  buildPreferredRankMap,
+  sortChartsByPreference,
+} from '../engine/chartPriority';
 import type {
   Book,
   Chart,
@@ -33,11 +37,7 @@ import type {
   Setlist,
   Song,
 } from '../model/types';
-import {
-  clearBookProjectAssignments,
-  deleteChordBook,
-  isChordBook,
-} from '../services/importService';
+import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   availableTranspositionsSignal,
@@ -404,18 +404,39 @@ export function LibraryView() {
     return map;
   }, [books]);
 
+  const bookChartStatsMap = useMemo(() => {
+    const map = new Map<string, { total: number; chordCount: number }>();
+    for (const c of charts) {
+      if (!c.bookId) continue;
+      let stats = map.get(c.bookId);
+      if (!stats) {
+        stats = { total: 0, chordCount: 0 };
+        map.set(c.bookId, stats);
+      }
+      stats.total++;
+      if (c.chordChart) {
+        stats.chordCount++;
+      }
+    }
+    return map;
+  }, [charts]);
+
   const { pdfBooks, chordBooks } = useMemo(() => {
     const pdf: Book[] = [];
     const chord: Book[] = [];
     for (const b of books) {
-      if (isChordBook(b, charts)) {
+      const stats = bookChartStatsMap.get(b.id);
+      const isChord =
+        b.id.startsWith('book:ireal-') ||
+        (stats !== undefined && stats.total > 0 && stats.chordCount === stats.total);
+      if (isChord) {
         chord.push(b);
       } else {
         pdf.push(b);
       }
     }
     return { pdfBooks: pdf, chordBooks: chord };
-  }, [books, charts]);
+  }, [books, bookChartStatsMap]);
 
   const { hasPdfCharts, hasChordCharts } = useMemo(() => {
     let pdf = false;
@@ -435,6 +456,11 @@ export function LibraryView() {
   }, [books]);
 
   const bookPdfsByBookId = useMemo(() => buildBookPdfsByBookId(pdfFiles), [pdfFiles]);
+
+  const preferredRankMap = useMemo(
+    () => buildPreferredRankMap(preferredBookIds),
+    [preferredBookIds],
+  );
 
   const bookProjectMap = useMemo(() => buildBookProjectMap(books), [books]);
 
@@ -505,10 +531,12 @@ export function LibraryView() {
 
   const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
 
-  const isSelectedBookChordBook = useMemo(
-    () => (selectedBook ? isChordBook(selectedBook, charts) : false),
-    [selectedBook, charts],
-  );
+  const isSelectedBookChordBook = useMemo(() => {
+    if (!selectedBook) return false;
+    if (selectedBook.id.startsWith('book:ireal-')) return true;
+    const stats = bookChartStatsMap.get(selectedBook.id);
+    return stats !== undefined && stats.total > 0 && stats.chordCount === stats.total;
+  }, [selectedBook, bookChartStatsMap]);
 
   const selectedBookHasProjectAssignments = useMemo(() => {
     if (!selectedBook) return false;
@@ -824,6 +852,7 @@ export function LibraryView() {
       const sorted = Array.from(map.values());
       const priorityOptions = {
         preferredBookIds,
+        preferredRankMap,
         activeInstrument,
         bookTitlesById,
         pdfFilesById: pdfMap,
@@ -870,6 +899,7 @@ export function LibraryView() {
     isChartMissingInBookPdf,
     songMap,
     preferredBookIds,
+    preferredRankMap,
     activeInstrument,
     bookTitlesById,
     pdfMap,

@@ -651,6 +651,11 @@
   border-radius: var(--radius-sm);
 }
 
+.songGroupContainer {
+  display: flex;
+  flex-direction: column;
+}
+
 .chartCard {
   display: flex;
   align-items: center;
@@ -672,6 +677,10 @@
   }
 }
 
+.chartCardExpandable {
+  cursor: pointer;
+}
+
 .chartCardLinking {
   cursor: pointer;
 
@@ -685,7 +694,30 @@
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  min-width: 0;
   overflow: hidden;
+}
+
+.pickerTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pickerChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.pickerEditionCount {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .chartTitle {
@@ -703,6 +735,53 @@
   gap: var(--space-2);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
+  min-width: 0;
+}
+
+.pickerSourceLabel {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.editionSubRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-3) 6px calc(var(--space-3) + 22px);
+  background-color: var(--bg-surface-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  min-height: 40px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background-color var(--transition-fast);
+
+  &:hover {
+    background-color: var(--bg-surface-hover);
+  }
+}
+
+.editionSubRowInfo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.editionSubRowTitle {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .addChartBtn {

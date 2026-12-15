@@ -1,7 +1,9 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  Book,
   Chart,
+  PdfFile,
   Project,
   Setlist,
   SetlistChartItem,
@@ -16,6 +18,7 @@ import {
   projectsSignal,
   selectedSetlistId,
   setlistsSignal,
+  settingsSignal,
   songsSignal,
 } from '../state/appState';
 import { renumberDefaultSections, SetlistView } from './SetlistView';
@@ -585,5 +588,232 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     });
 
     expect(searchInput.value).toBe('');
+  });
+});
+
+describe('SetlistView - Song-Grouped Chart Picker', () => {
+  let container: HTMLDivElement;
+
+  const mockBooks: Book[] = [
+    {
+      id: 'book:realbk6',
+      title: 'The Real Book Vol. 1 (6th Ed.)',
+      projectIds: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'book:nrealbk1',
+      title: 'The New Real Book Vol. 1',
+      projectIds: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'book:ireal-jazz',
+      title: 'iReal Pro Jazz 1460',
+      projectIds: [],
+      updatedAt: 1,
+    },
+  ];
+
+  const mockPdfs: PdfFile[] = [
+    {
+      id: 'pdf-real6',
+      filename: 'realbk6.pdf',
+      aliases: [],
+      pageCount: 400,
+      byteSize: 1024,
+      kind: 'fakebook',
+      bookId: 'book:realbk6',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    },
+    {
+      id: 'pdf-nreal1',
+      filename: 'nrealbk1.pdf',
+      aliases: [],
+      pageCount: 400,
+      byteSize: 1024,
+      kind: 'fakebook',
+      bookId: 'book:nrealbk1',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    },
+  ];
+
+  const mockSongs: Song[] = [
+    {
+      id: 'song-rm',
+      title: "'Round Midnight",
+      normalizedTitle: 'round midnight',
+      aliases: [],
+      tags: ['ballad'],
+      updatedAt: 1,
+    },
+    {
+      id: 'song-solo',
+      title: 'Blue Bossa',
+      normalizedTitle: 'blue bossa',
+      aliases: [],
+      tags: ['bossa'],
+      updatedAt: 1,
+    },
+  ];
+
+  const mockCharts: Chart[] = [
+    {
+      id: 'chart-rm-real6',
+      songId: 'song-rm',
+      bookId: 'book:realbk6',
+      bookPage: 342,
+      pageCount: 1,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-rm-nreal1',
+      songId: 'song-rm',
+      bookId: 'book:nrealbk1',
+      bookPage: 295,
+      pageCount: 1,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-rm-ireal',
+      songId: 'song-rm',
+      bookId: 'book:ireal-jazz',
+      pageCount: 1,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: 'T44|Eb-7 |',
+        style: 'Ballad',
+      },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-bossa-real6',
+      songId: 'song-solo',
+      bookId: 'book:realbk6',
+      bookPage: 55,
+      pageCount: 1,
+      key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+  ];
+
+  let prevSettings = settingsSignal.value;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    prevSettings = settingsSignal.value;
+
+    projectsSignal.value = [];
+    booksSignal.value = mockBooks;
+    pdfFilesSignal.value = mockPdfs;
+    songsSignal.value = mockSongs;
+    chartsSignal.value = mockCharts;
+    settingsSignal.value = {
+      ...prevSettings,
+      activeInstrument: 'C',
+      preferredBookIds: ['book:nrealbk1', 'book:realbk6'],
+    };
+
+    const setlist: Setlist = {
+      id: 'sl-grouped-picker',
+      name: 'Ballads Night',
+      items: [],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlist];
+    selectedSetlistId.value = setlist.id;
+  });
+
+  afterEach(() => {
+    settingsSignal.value = prevSettings;
+    render(null, container);
+    container.remove();
+  });
+
+  it('groups multi-edition songs into a single row showing the preferred Book title and count', () => {
+    render(<SetlistView />, container);
+
+    const songRows = container.querySelectorAll('[data-testid="picker-song-row"]');
+    expect(songRows.length).toBe(2);
+
+    // First row alphabetically: 'Round Midnight (3 editions), preferred is The New Real Book Vol. 1
+    expect(songRows[0].textContent).toContain("'Round Midnight");
+    expect(songRows[0].textContent).toContain('(3)');
+    expect(songRows[0].textContent).toContain('The New Real Book Vol. 1');
+
+    // Second row: Blue Bossa (single edition) with its book title
+    expect(songRows[1].textContent).toContain('Blue Bossa');
+    expect(songRows[1].textContent).toContain('The Real Book Vol. 1 (6th Ed.)');
+
+    // Collapsed by default: no edition sub-rows rendered
+    expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(0);
+  });
+
+  it('adds the top-ranked preferred chart when clicking + on the parent row, and expands sibling editions when clicking the parent row', async () => {
+    render(<SetlistView />, container);
+
+    const songRows = container.querySelectorAll('[data-testid="picker-song-row"]');
+    const parentRow = songRows[0] as HTMLElement;
+
+    // 1. Clicking + on the parent row immediately adds the preferred chart (chart-rm-nreal1) without expanding
+    const parentAddBtn = parentRow.querySelector(
+      `button[aria-label="Add 'Round Midnight to setlist"]`,
+    ) as HTMLButtonElement;
+    expect(parentAddBtn).not.toBeNull();
+    parentAddBtn.click();
+
+    await vi.waitFor(() => {
+      const current = setlistsSignal.value.find((s) => s.id === 'sl-grouped-picker');
+      expect(current?.items.length).toBe(1);
+      expect((current?.items[0] as SetlistChartItem | undefined)?.chartId).toBe('chart-rm-nreal1');
+    });
+    expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(0);
+
+    // 2. Clicking the parent row expands all 3 sibling editions with their real Book titles
+    parentRow.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(3);
+    });
+
+    const editionRows = Array.from(
+      container.querySelectorAll('[data-testid="picker-edition-row"]'),
+    );
+    expect(editionRows[0].textContent).toContain('The New Real Book Vol. 1');
+    expect(editionRows[1].textContent).toContain('The Real Book Vol. 1 (6th Ed.)');
+    expect(editionRows[2].textContent).toContain('iReal Pro Jazz 1460');
+    expect(editionRows[2].textContent).toContain('Chords');
+
+    // 3. Clicking + on the iReal edition adds that specific chart
+    const irealAddBtn = editionRows[2].querySelector('button') as HTMLButtonElement;
+    irealAddBtn.click();
+
+    await vi.waitFor(() => {
+      const current = setlistsSignal.value.find((s) => s.id === 'sl-grouped-picker');
+      expect(current?.items.length).toBe(2);
+      expect((current?.items[1] as SetlistChartItem | undefined)?.chartId).toBe('chart-rm-ireal');
+    });
   });
 });
