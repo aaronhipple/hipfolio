@@ -272,6 +272,131 @@ export async function deleteChartsAtomically(
 }
 
 /**
+ * Atomically deletes a Project and removes its ID from all Charts, Books, PdfFiles, and Setlists.
+ * Preserves all charts, books, PDFs, and setlists (only removes project membership).
+ */
+export async function deleteProjectAtomically(
+  projectId: string,
+  targetDb: HipFolioDb = defaultDb,
+): Promise<{
+  deleted: boolean;
+  updatedCharts: number;
+  updatedBooks: number;
+  updatedSetlists: number;
+}> {
+  let deleted = false;
+  let updatedCharts = 0;
+  let updatedBooks = 0;
+  let updatedSetlists = 0;
+
+  await targetDb.transaction(
+    'rw',
+    [
+      targetDb.projects,
+      targetDb.charts,
+      targetDb.books,
+      targetDb.pdfFiles,
+      targetDb.setlists,
+      targetDb.audioTracks,
+    ],
+    async () => {
+      const existing = await targetDb.projects.get(projectId);
+      if (!existing) return;
+
+      const now = Date.now();
+      const [allCharts, allBooks, allPdfs, allSetlists, allTracks] = await Promise.all([
+        targetDb.charts.toArray(),
+        targetDb.books.toArray(),
+        targetDb.pdfFiles.toArray(),
+        targetDb.setlists.toArray(),
+        targetDb.audioTracks.toArray(),
+      ]);
+
+      const chartsToUpdate: Chart[] = [];
+      for (const c of allCharts) {
+        if (c.projectIds.includes(projectId)) {
+          chartsToUpdate.push(
+            ChartSchema.parse({
+              ...c,
+              projectIds: c.projectIds.filter((pid) => pid !== projectId),
+              updatedAt: now,
+            }),
+          );
+        }
+      }
+      if (chartsToUpdate.length > 0) {
+        await targetDb.charts.bulkPut(chartsToUpdate);
+        updatedCharts = chartsToUpdate.length;
+      }
+
+      const booksToUpdate: Book[] = [];
+      for (const b of allBooks) {
+        if (b.projectIds.includes(projectId)) {
+          booksToUpdate.push(
+            BookSchema.parse({
+              ...b,
+              projectIds: b.projectIds.filter((pid) => pid !== projectId),
+              updatedAt: now,
+            }),
+          );
+        }
+      }
+      if (booksToUpdate.length > 0) {
+        await targetDb.books.bulkPut(booksToUpdate);
+        updatedBooks = booksToUpdate.length;
+      }
+
+      const pdfsToUpdate: PdfFile[] = [];
+      for (const p of allPdfs) {
+        if (p.projectIds.includes(projectId)) {
+          pdfsToUpdate.push(
+            PdfFileSchema.parse({
+              ...p,
+              projectIds: p.projectIds.filter((pid) => pid !== projectId),
+            }),
+          );
+        }
+      }
+      if (pdfsToUpdate.length > 0) {
+        await targetDb.pdfFiles.bulkPut(pdfsToUpdate);
+      }
+
+      const setlistsToUpdate: Setlist[] = [];
+      for (const s of allSetlists) {
+        if (s.projectId === projectId) {
+          const { projectId: _removed, ...rest } = s;
+          setlistsToUpdate.push(SetlistSchema.parse({ ...rest, updatedAt: now }));
+        }
+      }
+      if (setlistsToUpdate.length > 0) {
+        await targetDb.setlists.bulkPut(setlistsToUpdate);
+        updatedSetlists = setlistsToUpdate.length;
+      }
+
+      const tracksToUpdate: AudioTrack[] = [];
+      for (const t of allTracks) {
+        if (t.projectIds.includes(projectId)) {
+          tracksToUpdate.push(
+            AudioTrackSchema.parse({
+              ...t,
+              projectIds: t.projectIds.filter((pid) => pid !== projectId),
+            }),
+          );
+        }
+      }
+      if (tracksToUpdate.length > 0) {
+        await targetDb.audioTracks.bulkPut(tracksToUpdate);
+      }
+
+      await targetDb.projects.delete(projectId);
+      deleted = true;
+    },
+  );
+
+  return { deleted, updatedCharts, updatedBooks, updatedSetlists };
+}
+
+/**
  * Atomically deletes a setlist and optionally removes exclusive flattened-setlist PDFs
  * (or unowned standalone PDFs not referenced by any other setlist and with `projectIds.length === 0`).
  * Never silently deletes library/project-owned standalone PDFs or fakebooks.

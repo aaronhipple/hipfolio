@@ -302,6 +302,26 @@ export function SetlistView() {
     });
   }, [setlist, charts, setlists, pdfFiles]);
 
+  const handleDuplicateSetlist = async () => {
+    if (!setlist) return;
+    const now = Date.now();
+    const cloned: Setlist = {
+      ...setlist,
+      id: crypto.randomUUID(),
+      name: `${setlist.name} (Copy)`,
+      items: setlist.items.map((item) => ({
+        ...item,
+        id: crypto.randomUUID(),
+      })),
+      updatedAt: now,
+    };
+    await putSetlist(cloned);
+    if (!setlistsSignal.value.some((s) => s.id === cloned.id)) {
+      setlistsSignal.value = [...setlistsSignal.value, cloned];
+    }
+    selectedSetlistId.value = cloned.id;
+  };
+
   const handleDeleteSetlist = async (includeExclusivePdfs: boolean) => {
     if (!setlist) return;
     const idToDelete = setlist.id;
@@ -1446,6 +1466,17 @@ export function SetlistView() {
               title="Delete this setlist"
             >
               Delete
+            </button>
+          )}
+          {!confirmingDelete && (
+            <button
+              type="button"
+              className={styles.exportSetlistBtn}
+              data-testid="duplicate-setlist-btn"
+              onClick={() => void handleDuplicateSetlist()}
+              title="Duplicate this setlist as a starting point for another gig"
+            >
+              <span>Duplicate</span>
             </button>
           )}
           {!confirmingDelete && (

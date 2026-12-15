@@ -389,8 +389,15 @@
 
   @media (max-width: 640px) {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--space-2);
     padding-bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .primaryBtn {
+    grid-column: 1 / -1;
   }
 }
 

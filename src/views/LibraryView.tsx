@@ -39,7 +39,7 @@ import type {
   Song,
 } from '../model/types';
 import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
-import { deleteChartsAtomically } from '../services/integrityService';
+import { deleteChartsAtomically, deleteProjectAtomically } from '../services/integrityService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   availableTranspositionsSignal,
@@ -359,6 +359,9 @@ export function LibraryView() {
   // Inline project creator
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [editProjectName, setEditProjectName] = useState('');
+  const [editProjectColor, setEditProjectColor] = useState<string>(PALETTE[0]);
 
   // Inline setlist creator
   const [isCreatingSetlist, setIsCreatingSetlist] = useState(false);
@@ -1172,6 +1175,46 @@ export function LibraryView() {
     selectedProjectId.value = newProj.id;
     setNewProjectName('');
     setIsCreatingProject(false);
+  };
+
+  const handleOpenEditProject = (proj: Project) => {
+    setEditingProject(proj);
+    setEditProjectName(proj.name);
+    setEditProjectColor(proj.color);
+  };
+
+  const handleSaveEditProject = async () => {
+    if (!editingProject) return;
+    const trimmed = editProjectName.trim();
+    if (!trimmed) return;
+    const updated: Project = {
+      ...editingProject,
+      name: trimmed,
+      color: editProjectColor,
+      updatedAt: Date.now(),
+    };
+    await putProject(updated);
+    setEditingProject(null);
+    showToast(`Updated project "${updated.name}"`);
+  };
+
+  const handleDeleteEditProject = async () => {
+    if (!editingProject) return;
+    if (
+      !window.confirm(
+        `Delete project "${editingProject.name}"? All charts, books, PDFs, and setlists will be kept in your library.`,
+      )
+    ) {
+      return;
+    }
+    const deletedName = editingProject.name;
+    const deletedId = editingProject.id;
+    await deleteProjectAtomically(deletedId);
+    if (selectedProjectId.value === deletedId) {
+      selectedProjectId.value = null;
+    }
+    setEditingProject(null);
+    showToast(`Deleted project "${deletedName}"`);
   };
 
   const handleSaveNewSetlist = async () => {
@@ -2057,21 +2100,39 @@ export function LibraryView() {
           </div>
 
           {currentProjectId !== null && selectedBook === null && (
-            <div className={styles.scopeToggle}>
-              <button
-                type="button"
-                className={`${styles.scopeBtn} ${scopeMode === 'project' ? styles.scopeBtnActive : ''}`}
-                onClick={() => setScopeMode('project')}
-              >
-                This Project
-              </button>
-              <button
-                type="button"
-                className={`${styles.scopeBtn} ${scopeMode === 'all' ? styles.scopeBtnActive : ''}`}
-                onClick={() => setScopeMode('all')}
-              >
-                All Projects
-              </button>
+            <div className={styles.scopeToggleGroup}>
+              <div className={styles.scopeToggle}>
+                <button
+                  type="button"
+                  className={`${styles.scopeBtn} ${scopeMode === 'project' ? styles.scopeBtnActive : ''}`}
+                  onClick={() => setScopeMode('project')}
+                >
+                  This Project
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.scopeBtn} ${scopeMode === 'all' ? styles.scopeBtnActive : ''}`}
+                  onClick={() => setScopeMode('all')}
+                >
+                  All Projects
+                </button>
+              </div>
+              {(() => {
+                const activeProj = projects.find((p) => p.id === currentProjectId);
+                if (!activeProj) return null;
+                return (
+                  <button
+                    type="button"
+                    className={styles.editProjectIconBtn}
+                    data-testid="edit-project-btn"
+                    onClick={() => handleOpenEditProject(activeProj)}
+                    title={`Edit project "${activeProj.name}"`}
+                    aria-label={`Edit project ${activeProj.name}`}
+                  >
+                    <IconPencil size={14} />
+                  </button>
+                );
+              })()}
             </div>
           )}
 
@@ -2835,6 +2896,97 @@ export function LibraryView() {
                 {isMerging ? 'Merging...' : 'Merge Songs'}
               </button>
             </footer>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Project Modal */}
+      {editingProject && (
+        <div
+          className={styles.modalBackdrop}
+          data-testid="edit-project-modal"
+          onClick={() => setEditingProject(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setEditingProject(null);
+          }}
+        >
+          <div
+            className={styles.mergeDialog}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setEditingProject(null);
+            }}
+          >
+            <div className={styles.mergeHeader}>
+              <h2 className={styles.mergeTitle}>Edit Project</h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={() => setEditingProject(null)}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.mergeBody}>
+              <label className={styles.modalFieldLabel}>
+                <span>Project Name</span>
+                <input
+                  type="text"
+                  className={styles.inlineInput}
+                  data-testid="edit-project-name-input"
+                  value={editProjectName}
+                  onInput={(e) => setEditProjectName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleSaveEditProject();
+                  }}
+                />
+              </label>
+              <div className={styles.modalFieldLabel}>
+                <span>Color</span>
+                <div className={styles.colorSwatchRow}>
+                  {PALETTE.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className={`${styles.colorSwatch} ${editProjectColor === hex ? styles.colorSwatchActive : ''}`}
+                      style={{ backgroundColor: hex }}
+                      aria-label={`Select color ${hex}`}
+                      aria-pressed={editProjectColor === hex}
+                      onClick={() => setEditProjectColor(hex)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className={styles.projectModalFooter}>
+              <button
+                type="button"
+                className={styles.projectDeleteBtn}
+                data-testid="delete-project-btn"
+                onClick={() => void handleDeleteEditProject()}
+              >
+                Delete Project
+              </button>
+              <div className={styles.projectModalActions}>
+                <button
+                  type="button"
+                  className={styles.mergeCancelBtn}
+                  onClick={() => setEditingProject(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.mergeConfirmBtn}
+                  data-testid="save-project-btn"
+                  disabled={!editProjectName.trim()}
+                  onClick={() => void handleSaveEditProject()}
+                >
+                  Save
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -6,7 +6,7 @@ import {
   type SetlistExportResult,
   triggerBlobDownload,
 } from '../services/setlistExportService';
-import { chartsSignal, settingsSignal } from '../state/appState';
+import { chartsSignal, settingsSignal, songsSignal } from '../state/appState';
 import { IconCheck, IconDownload, IconX } from './Icons';
 import styles from './SetlistExportModal.module.css';
 
@@ -40,8 +40,45 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SetlistExportResult | null>(null);
+  const [copiedText, setCopiedText] = useState(false);
 
   const charts = chartsSignal.value;
+
+  const handleCopyPlainText = async () => {
+    const lines: string[] = [setlist.name, ''];
+    const chartsById = new Map(charts.map((c) => [c.id, c]));
+    const songsById = new Map(songsSignal.value.map((s) => [s.id, s]));
+    let num = 0;
+
+    for (const item of setlist.items) {
+      if (item.kind === 'section') {
+        if (lines.length > 2 && lines[lines.length - 1] !== '') lines.push('');
+        lines.push(`--- ${item.title.toUpperCase()} ---`);
+        continue;
+      }
+      num += 1;
+      if (item.kind === 'placeholder') {
+        const meta = [item.key?.display, item.tempo, item.note].filter(Boolean).join(' · ');
+        lines.push(`${num}. ${item.title}${meta ? ` (${meta})` : ''}`);
+      } else {
+        const chart = chartsById.get(item.chartId);
+        const song = chart ? songsById.get(chart.songId) : undefined;
+        const title = song?.title ?? chart?.label ?? 'Untitled';
+        const keyStr = item.targetKey?.display ?? chart?.key?.display;
+        const meta = [keyStr, item.tempo, item.note].filter(Boolean).join(' · ');
+        lines.push(`${num}. ${title}${meta ? ` (${meta})` : ''}`);
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setError(null);
+      setCopiedText(true);
+      window.setTimeout(() => setCopiedText(false), 2000);
+    } catch {
+      setError('Clipboard access was denied by the browser.');
+    }
+  };
 
   const stats = useMemo(() => {
     const chartMap = new Map(charts.map((c) => [c.id, c]));
@@ -380,6 +417,16 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                data-testid="copy-plain-text-btn"
+                onClick={() => void handleCopyPlainText()}
+                disabled={isExporting || setlist.items.length === 0}
+                title="Copy clean plain-text setlist for SMS, email, or chat"
+              >
+                {copiedText ? 'Copied Text!' : 'Copy Plain Text'}
+              </button>
               <button
                 type="button"
                 className={styles.secondaryBtn}
