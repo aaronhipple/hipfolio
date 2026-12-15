@@ -7,6 +7,7 @@ import {
   IconChevronRight,
   IconMaximize,
   IconMinimize,
+  IconMoreVertical,
   IconX,
 } from '../components/Icons';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
@@ -327,6 +328,7 @@ export function StageReaderView(): JSX.Element {
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
   const [isLabelDockOpen, setIsLabelDockOpen] = useState(Boolean(openLabelDock));
+  const [isMobileHudMenuOpen, setIsMobileHudMenuOpen] = useState(false);
   useEffect(() => {
     if (openLabelDock !== undefined) {
       setIsLabelDockOpen(Boolean(openLabelDock));
@@ -3871,9 +3873,10 @@ export function StageReaderView(): JSX.Element {
                 className={styles.hudButton}
                 onClick={closeReader}
                 data-testid="close-reader-button"
+                aria-label="Back"
               >
                 <IconChevronLeft size={18} />
-                Back
+                <span className={styles.hudBackLabel}>Back</span>
               </button>
 
               {isAudible && (
@@ -3952,9 +3955,10 @@ export function StageReaderView(): JSX.Element {
               {currentChart && (!isChordChart || chartVariants.length > 1) && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.transpositionBtn}`}
+                  className={`${styles.hudButton} ${styles.transpositionBtn} ${isChordChart ? styles.hudDesktopOnly : ''}`}
                   onClick={() => {
                     setIsChordKeyPickerOpen(false);
+                    setIsMobileHudMenuOpen(false);
                     setIsEditionPickerOpen((v) => !v);
                   }}
                   data-testid="transposition-edition-btn"
@@ -3992,7 +3996,7 @@ export function StageReaderView(): JSX.Element {
                 currentPdfFile.kind === 'fakebook' && (
                   <button
                     type="button"
-                    className={styles.hudButton}
+                    className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
                     onClick={openFixPage}
                     data-testid="fix-page-button"
                   >
@@ -4003,7 +4007,7 @@ export function StageReaderView(): JSX.Element {
               {currentChart && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
                   onClick={() => {
                     setIsEditionPickerOpen(false);
                     setIsChordKeyPickerOpen(false);
@@ -4020,7 +4024,7 @@ export function StageReaderView(): JSX.Element {
               {!isChordChart && (
                 <button
                   type="button"
-                  className={styles.hudButton}
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
                   onClick={() => {
                     const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
                     void updateSettings({ readerMode: nextMode });
@@ -4037,7 +4041,7 @@ export function StageReaderView(): JSX.Element {
               {canFullscreen && (
                 <button
                   type="button"
-                  className={styles.hudButton}
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
                   onClick={handleToggleFullscreen}
                   data-testid="fullscreen-btn"
                   title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
@@ -4056,6 +4060,112 @@ export function StageReaderView(): JSX.Element {
                   )}
                 </button>
               )}
+
+              {/* Compact overflow menu on phones (<= 640px) to keep top HUD spacious */}
+              <div className={styles.hudMobileOverflowWrap}>
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${isMobileHudMenuOpen ? styles.hudButtonActive : ''}`}
+                  data-testid="hud-mobile-more-btn"
+                  aria-label="More reader controls"
+                  aria-haspopup="menu"
+                  aria-expanded={isMobileHudMenuOpen}
+                  onClick={() => {
+                    setIsEditionPickerOpen(false);
+                    setIsChordKeyPickerOpen(false);
+                    setIsMobileHudMenuOpen((v) => !v);
+                  }}
+                >
+                  <IconMoreVertical size={18} />
+                </button>
+                {isMobileHudMenuOpen && (
+                  <>
+                    <div
+                      className={styles.hudMobileOverflowBackdrop}
+                      onClick={() => setIsMobileHudMenuOpen(false)}
+                    />
+                    <div
+                      className={styles.hudMobileOverflowMenu}
+                      role="menu"
+                      data-testid="hud-mobile-more-menu"
+                    >
+                      {isChordChart && chartVariants.length > 1 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            setIsEditionPickerOpen(true);
+                          }}
+                        >
+                          Editions ({chartVariants.length})
+                        </button>
+                      )}
+                      {!isChordChart &&
+                        currentChart &&
+                        currentPdfFile &&
+                        currentPdfFile.kind === 'fakebook' && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={styles.hudMobileOverflowItem}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              openFixPage();
+                            }}
+                          >
+                            Fix Page Offset
+                          </button>
+                        )}
+                      {currentChart && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            setIsLabelDockOpen((v) => !v);
+                          }}
+                        >
+                          {isLabelDockOpen ? 'Hide Quick Label' : 'Quick Label'}
+                        </button>
+                      )}
+                      {!isChordChart && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            const nextMode =
+                              settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
+                            void updateSettings({ readerMode: nextMode });
+                            showToast(
+                              nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode',
+                            );
+                          }}
+                        >
+                          Mode: {settings.readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+                        </button>
+                      )}
+                      {canFullscreen && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            handleToggleFullscreen();
+                          }}
+                        >
+                          {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
