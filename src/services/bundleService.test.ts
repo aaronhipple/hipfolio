@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
@@ -531,5 +532,376 @@ describe('bundleService', () => {
 
     const restoredBytes = await blobStore.get(pdfHash);
     expect(restoredBytes).toEqual(pdfBytes);
+  });
+
+  it('round-trips iReal Pro Chord Book, chordChart, and Setlist targetKey in full and setlist scopes', async () => {
+    const now = Date.now();
+    const bookId = 'book:ireal-jazz-standards';
+    const songId = 'song-ireal-1';
+    const chartId = 'chart-ireal-1';
+    const setlistId = 'setlist-ireal-1';
+
+    await testDb.books.put({
+      id: bookId,
+      title: 'Jazz Standards (iReal)',
+      projectIds: [],
+      updatedAt: now,
+    });
+    await testDb.songs.put({
+      id: songId,
+      title: 'Autumn Leaves',
+      normalizedTitle: 'autumn leaves',
+      composer: 'Joseph Kosma',
+      aliases: [],
+      tags: ['standard'],
+      updatedAt: now,
+    });
+    await testDb.charts.put({
+      id: chartId,
+      songId,
+      bookId,
+      label: 'Jazz Standards (iReal)',
+      key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '[*A{Cm7 |F7 |Bb^7 |Eb^7 |Am7b5 |D7b9 |Gm6 |Gm6 }]',
+        style: 'Medium Swing',
+        tempo: 160,
+        repeats: 3,
+      },
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: now,
+    });
+    await testDb.setlists.put({
+      id: setlistId,
+      name: 'Vocalist Gig',
+      items: [
+        {
+          id: 'slot-1',
+          kind: 'chart',
+          chartId,
+          targetKey: { pitchClass: 4, display: 'Em', quality: 'min' },
+          tempo: '148',
+          note: 'Singer key',
+        },
+      ],
+      updatedAt: now,
+    });
+
+    // 1. Full scope round-trip (.gigbundle)
+    const fullExport = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+    const fullTargetDb = createDb(`test-ireal-full-${Math.random()}`);
+    await fullTargetDb.open();
+    const fullTargetBlobs = new IdbBlobStore(fullTargetDb);
+
+    await importBundle(fullExport.blob as Blob, {
+      db: fullTargetDb,
+      blobStore: fullTargetBlobs,
+    });
+
+    const fullChart = await fullTargetDb.charts.get(chartId);
+    expect(fullChart?.chordChart).toEqual({
+      sourceFormat: 'ireal',
+      rawProgression: '[*A{Cm7 |F7 |Bb^7 |Eb^7 |Am7b5 |D7b9 |Gm6 |Gm6 }]',
+      style: 'Medium Swing',
+      tempo: 160,
+      repeats: 3,
+    });
+    const fullSetlist = await fullTargetDb.setlists.get(setlistId);
+    expect(fullSetlist?.items[0]).toMatchObject({
+      kind: 'chart',
+      chartId,
+      targetKey: { pitchClass: 4, display: 'Em', quality: 'min' },
+    });
+
+    // 2. Setlist scope round-trip (.gigbundle)
+    const setlistExport = await exportBundle({
+      scope: 'setlist',
+      targetId: setlistId,
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+    const setlistTargetDb = createDb(`test-ireal-setlist-${Math.random()}`);
+    await setlistTargetDb.open();
+    const setlistTargetBlobs = new IdbBlobStore(setlistTargetDb);
+
+    await importBundle(setlistExport.blob as Blob, {
+      db: setlistTargetDb,
+      blobStore: setlistTargetBlobs,
+    });
+
+    expect(await setlistTargetDb.books.get(bookId)).toBeDefined();
+    expect(await setlistTargetDb.songs.get(songId)).toBeDefined();
+    expect((await setlistTargetDb.charts.get(chartId))?.chordChart?.rawProgression).toContain(
+      'Cm7 |F7',
+    );
+    expect((await setlistTargetDb.setlists.get(setlistId))?.items[0]).toMatchObject({
+      kind: 'chart',
+      chartId,
+      targetKey: { pitchClass: 4, display: 'Em', quality: 'min' },
+    });
+  });
+
+  it('deduplicates cross-device Songs by normalizedTitle and iReal Charts, remaps setlists/annotations, and never exports migration marker as settings', async () => {
+    const now = Date.now();
+    const bookId = 'book:ireal-shared';
+
+    // Device A (source): has migration marker BEFORE 'app' settings + Song/Chart with Device A UUIDs
+    await testDb
+      .table<Record<string, unknown>, string>('settings')
+      .put({ id: 'migration_instrument_transpositions_v1', completedAt: now - 1000 });
+    await testDb.settings.put({
+      ...DEFAULT_APP_SETTINGS,
+      id: 'app',
+      activeInstrument: 'Bb',
+      preferredBookIds: [bookId],
+    });
+    await testDb.books.put({
+      id: bookId,
+      title: 'Shared iReal Book',
+      projectIds: ['proj-device-a'],
+      updatedAt: now,
+    });
+    await testDb.songs.put({
+      id: 'song-device-a',
+      title: 'Stella By Starlight',
+      normalizedTitle: 'stella by starlight',
+      composer: 'Victor Young',
+      aliases: [],
+      tags: ['ballad'],
+      updatedAt: now,
+    });
+    await testDb.charts.put({
+      id: 'chart-device-a',
+      songId: 'song-device-a',
+      bookId,
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '[Em7b5 |A7b9 |Cm7 |F7 ]',
+      },
+      supersededPdfHashes: [],
+      projectIds: ['proj-device-a'],
+      tags: [],
+      updatedAt: now,
+    });
+    await testDb.annotations.put({
+      id: 'ann-device-a',
+      chartId: 'chart-device-a',
+      pageIndex: 0,
+      kind: 'text',
+      data: { text: 'Rubato intro' },
+      updatedAt: now,
+    });
+    await testDb.setlists.put({
+      id: 'setlist-device-a',
+      name: 'Device A Set',
+      items: [{ id: 'slot-a', kind: 'chart', chartId: 'chart-device-a' }],
+      updatedAt: now,
+    });
+
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: false,
+      db: testDb,
+      blobStore,
+    });
+
+    const parsedExport = JSON.parse(exported.data as string);
+    // Must export 'app' settings, never the migration marker!
+    expect(parsedExport.settings).toBeDefined();
+    expect(parsedExport.settings.id).toBe('app');
+    expect(parsedExport.settings.activeInstrument).toBe('Bb');
+
+    // Device B (target): already imported the same song & iReal book with DIFFERENT UUIDs and its own projectId
+    const deviceBDb = createDb(`test-device-b-${Math.random()}`);
+    await deviceBDb.open();
+    const deviceBBlobs = new IdbBlobStore(deviceBDb);
+
+    await deviceBDb.books.put({
+      id: bookId,
+      title: 'Shared iReal Book',
+      projectIds: ['proj-device-b'],
+      updatedAt: now - 500,
+    });
+    await deviceBDb.songs.put({
+      id: 'song-device-b',
+      title: 'Stella by Starlight',
+      normalizedTitle: 'stella by starlight',
+      aliases: [],
+      tags: ['jazz'],
+      updatedAt: now - 500,
+    });
+    await deviceBDb.charts.put({
+      id: 'chart-device-b',
+      songId: 'song-device-b',
+      bookId,
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '[Em7b5 |A7b9 |Cm7 |F7 ]',
+      },
+      supersededPdfHashes: [],
+      projectIds: ['proj-device-b'],
+      tags: [],
+      updatedAt: now - 500,
+    });
+
+    await importBundle(exported.data as string, {
+      db: deviceBDb,
+      blobStore: deviceBBlobs,
+    });
+
+    // Zero duplicate songs or charts!
+    const allSongs = await deviceBDb.songs.toArray();
+    expect(allSongs).toHaveLength(1);
+    expect(allSongs[0].id).toBe('song-device-b');
+    expect(allSongs[0].composer).toBe('Victor Young');
+    expect(allSongs[0].tags).toEqual(expect.arrayContaining(['jazz', 'ballad']));
+
+    const allCharts = await deviceBDb.charts.toArray();
+    expect(allCharts).toHaveLength(1);
+    expect(allCharts[0].id).toBe('chart-device-b');
+    expect(allCharts[0].songId).toBe('song-device-b');
+    expect(allCharts[0].projectIds).toEqual(
+      expect.arrayContaining(['proj-device-a', 'proj-device-b']),
+    );
+
+    const mergedBook = await deviceBDb.books.get(bookId);
+    expect(mergedBook?.projectIds).toEqual(
+      expect.arrayContaining(['proj-device-a', 'proj-device-b']),
+    );
+
+    // Setlist & annotation remapped to Device B's surviving chartId
+    const importedSetlist = await deviceBDb.setlists.get('setlist-device-a');
+    expect(importedSetlist?.items[0]).toMatchObject({
+      kind: 'chart',
+      chartId: 'chart-device-b',
+    });
+
+    const importedAnn = await deviceBDb.annotations.get('ann-device-a');
+    expect(importedAnn?.chartId).toBe('chart-device-b');
+
+    // Settings normalized to id: 'app'
+    const importedSettings = await deviceBDb.settings.get('app');
+    expect(importedSettings?.activeInstrument).toBe('Bb');
+  });
+
+  it('closes dependency graph for project scope and strips projectIds in books scope', async () => {
+    const now = Date.now();
+    const projectId = 'proj-closure';
+    const pdfBytes = new Uint8Array([9, 8, 7]);
+    const fakebookPdfId = await sha256Hex(pdfBytes);
+    await blobStore.put(fakebookPdfId, pdfBytes);
+
+    await testDb.projects.put({ id: projectId, name: 'Quartet', color: '#222', updatedAt: now });
+    // Book B1 is assigned to project; Book B2 is NOT assigned to project, only referenced via a setlist chart
+    await testDb.books.bulkPut([
+      { id: 'book-proj', title: 'Project Book', projectIds: [projectId], updatedAt: now },
+      { id: 'book-extra', title: 'Extra Book', projectIds: [], updatedAt: now },
+    ]);
+    await testDb.pdfFiles.put({
+      id: fakebookPdfId,
+      filename: 'project-book.pdf',
+      aliases: [],
+      pageCount: 100,
+      byteSize: pdfBytes.byteLength,
+      bookId: 'book-proj',
+      kind: 'fakebook',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: now,
+    });
+    await testDb.songs.bulkPut([
+      {
+        id: 's-from-book',
+        title: 'Book Tune',
+        normalizedTitle: 'book tune',
+        aliases: [],
+        tags: [],
+        updatedAt: now,
+      },
+      {
+        id: 's-from-setlist',
+        title: 'Setlist Tune',
+        normalizedTitle: 'setlist tune',
+        aliases: [],
+        tags: [],
+        updatedAt: now,
+      },
+    ]);
+    // Neither chart directly has projectIds: [projectId], yet both belong to the project graph!
+    await testDb.charts.bulkPut([
+      {
+        id: 'c-from-book',
+        songId: 's-from-book',
+        bookId: 'book-proj',
+        bookPage: 10,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: now,
+      },
+      {
+        id: 'c-from-setlist',
+        songId: 's-from-setlist',
+        bookId: 'book-extra',
+        bookPage: 20,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: now,
+      },
+    ]);
+    await testDb.setlists.put({
+      id: 'sl-proj',
+      name: 'Quartet Set',
+      projectId,
+      items: [{ id: 'i-1', kind: 'chart', chartId: 'c-from-setlist' }],
+      updatedAt: now,
+    });
+
+    const projectExport = await exportBundle({
+      scope: 'project',
+      targetId: projectId,
+      includeBlobs: false,
+      db: testDb,
+      blobStore,
+    });
+    const projectBundle = JSON.parse(projectExport.data as string);
+    expect(projectBundle.books.map((b: { id: string }) => b.id)).toEqual(
+      expect.arrayContaining(['book-proj', 'book-extra']),
+    );
+    expect(projectBundle.charts.map((c: { id: string }) => c.id)).toEqual(
+      expect.arrayContaining(['c-from-book', 'c-from-setlist']),
+    );
+    expect(projectBundle.songs.map((s: { id: string }) => s.id)).toEqual(
+      expect.arrayContaining(['s-from-book', 's-from-setlist']),
+    );
+    expect(projectBundle.pdfFiles.map((p: { id: string }) => p.id)).toContain(fakebookPdfId);
+
+    // Books scope must strip projectIds
+    const booksExport = await exportBundle({
+      scope: 'books',
+      targetId: 'book-proj',
+      includeBlobs: false,
+      db: testDb,
+      blobStore,
+    });
+    const booksBundle = JSON.parse(booksExport.data as string);
+    expect(booksBundle.books[0].projectIds).toEqual([]);
+    expect(booksBundle.charts[0].projectIds).toEqual([]);
   });
 });

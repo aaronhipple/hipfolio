@@ -9,9 +9,11 @@ import {
 import { OnboardingGuide } from '../components/OnboardingGuide';
 import { type PwaUpdateCheckResult, usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { InstrumentTransposition } from '../model/types';
+import { type IntegrityRepairReport, repairDatabaseIntegrity } from '../services/integrityService';
 import {
   booksSignal,
   chartsSignal,
+  hydrateAppState,
   openLibrary,
   pdfFilesSignal,
   projectsSignal,
@@ -131,6 +133,35 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   // Pedal Learn Mode state
   const [learningTarget, setLearningTarget] = useState<'next' | 'prev' | null>(null);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+
+  // Library Integrity Repair state
+  const [isRepairingDb, setIsRepairingDb] = useState(false);
+  const [repairStatus, setRepairStatus] = useState<string | null>(null);
+
+  const handleRepairDatabase = async () => {
+    setIsRepairingDb(true);
+    setRepairStatus(null);
+    try {
+      const report: IntegrityRepairReport = await repairDatabaseIntegrity();
+      await hydrateAppState();
+      const totalFixed =
+        report.prunedPreferredBooks +
+        report.prunedProjectRefs +
+        report.repairedSetlistItems +
+        report.clearedDanglingRefs +
+        report.deletedOrphanAnnotations +
+        report.deletedOrphanSongs;
+      if (totalFixed === 0) {
+        setRepairStatus('No issues found');
+      } else {
+        setRepairStatus(`Repaired ${totalFixed} issue${totalFixed === 1 ? '' : 's'}`);
+      }
+    } catch (err) {
+      setRepairStatus(`Repair failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsRepairingDb(false);
+    }
+  };
 
   useEffect(() => {
     if (!learningTarget) return;
@@ -971,6 +1002,37 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 ) : (
                   <span className={styles.settingHelp}>Storage estimate unavailable</span>
                 )}
+              </div>
+            </div>
+
+            {/* Verify & Repair Library */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Verify &amp; Repair Library</span>
+                <span className={styles.settingHelp}>
+                  Cleans up orphaned songs, annotations, and stale project or setlist references.
+                </span>
+                {repairStatus && (
+                  <span
+                    className={styles.updateFeedback}
+                    role="status"
+                    aria-live="polite"
+                    data-testid="repair-db-status"
+                  >
+                    {repairStatus}
+                  </span>
+                )}
+              </div>
+              <div className={styles.rowControl}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  data-testid="repair-db-btn"
+                  disabled={isRepairingDb}
+                  onClick={() => void handleRepairDatabase()}
+                >
+                  {isRepairingDb ? 'Checking…' : 'Verify & Repair'}
+                </button>
               </div>
             </div>
 

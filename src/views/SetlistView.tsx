@@ -34,6 +34,7 @@ import type {
   SetlistSectionItem,
   Song,
 } from '../model/types';
+import { deleteSetlistAtomically } from '../services/integrityService';
 import {
   availableTranspositionsSignal,
   booksSignal,
@@ -50,8 +51,7 @@ import {
   songsSignal,
   updateSettings,
 } from '../state/appState';
-import { blobStore } from '../storage/blobStore';
-import { db, putSetlist } from '../storage/db';
+import { putSetlist } from '../storage/db';
 import styles from './SetlistView.module.css';
 
 const MAX_VISIBLE_PICKER_CHARTS = 100;
@@ -277,48 +277,27 @@ export function SetlistView() {
       }
     }
 
-    return pdfFiles.filter((p) => !p.bookId && candidatePdfIds.has(p.id));
+    return pdfFiles.filter((p) => {
+      if (p.bookId || !candidatePdfIds.has(p.id)) return false;
+      const pdfCharts = charts.filter((c) => c.pdfId === p.id);
+      if (pdfCharts.some((c) => Boolean(c.bookId))) return false;
+      if (p.kind === 'flattened-setlist') return true;
+      return (
+        p.kind === 'standalone' &&
+        p.projectIds.length === 0 &&
+        pdfCharts.every((c) => c.projectIds.length === 0)
+      );
+    });
   }, [setlist, charts, setlists, pdfFiles]);
 
   const handleDeleteSetlist = async (includeExclusivePdfs: boolean) => {
     if (!setlist) return;
     const idToDelete = setlist.id;
-    const pdfsToRemove = includeExclusivePdfs ? exclusiveStandalonePdfs : [];
     setConfirmingDelete(false);
 
-    if (pdfsToRemove.length > 0) {
-      const pdfIdSet = new Set(pdfsToRemove.map((p) => p.id));
-      const allCharts = await db.charts.toArray();
-      const chartsToDelete = allCharts.filter((c) => !c.bookId && c.pdfId && pdfIdSet.has(c.pdfId));
-      const deletedChartIds = new Set(chartsToDelete.map((c) => c.id));
-      const affectedSongIds = new Set(chartsToDelete.map((c) => c.songId));
-
-      // Prune songs that have no remaining charts after deletion
-      const songsToDelete: string[] = [];
-      for (const songId of affectedSongIds) {
-        const hasRemaining = allCharts.some(
-          (c) => c.songId === songId && !deletedChartIds.has(c.id),
-        );
-        if (!hasRemaining) songsToDelete.push(songId);
-      }
-
-      await db.transaction('rw', [db.setlists, db.charts, db.pdfFiles, db.songs], async () => {
-        await db.setlists.delete(idToDelete);
-        if (deletedChartIds.size > 0) {
-          await db.charts.bulkDelete(Array.from(deletedChartIds));
-        }
-        await db.pdfFiles.bulkDelete(Array.from(pdfIdSet));
-        if (songsToDelete.length > 0) {
-          await db.songs.bulkDelete(songsToDelete);
-        }
-      });
-
-      for (const pdf of pdfsToRemove) {
-        await blobStore.delete(pdf.id);
-      }
-    } else {
-      await db.setlists.delete(idToDelete);
-    }
+    await deleteSetlistAtomically(idToDelete, {
+      deleteExclusiveFlattenedPdfs: includeExclusivePdfs,
+    });
 
     openLibrary();
   };

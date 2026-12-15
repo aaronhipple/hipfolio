@@ -523,19 +523,41 @@ export async function importFakebookFromOutline({
     };
     await putBook(book, db);
 
-    pdfFile = {
-      id: pdfHash,
-      filename: pdfFilename,
-      aliases: [],
-      pageCount,
-      byteSize: pdfBytes.byteLength,
-      bookId: book.id,
-      kind: 'fakebook',
-      writtenFor,
-      projectIds: projectId ? [projectId] : [],
-      pageAnchors: [],
-      createdAt: Date.now(),
-    };
+    const existingPdf = await db.pdfFiles.get(pdfHash);
+    if (existingPdf) {
+      const mergedAliases = [...existingPdf.aliases];
+      if (existingPdf.filename !== pdfFilename && !mergedAliases.includes(pdfFilename)) {
+        mergedAliases.push(pdfFilename);
+      }
+      const mergedProjectIds = Array.from(
+        new Set([...existingPdf.projectIds, ...(projectId ? [projectId] : [])]),
+      );
+      pdfFile = {
+        ...existingPdf,
+        aliases: mergedAliases,
+        pageCount,
+        byteSize: pdfBytes.byteLength,
+        bookId: book.id,
+        kind: 'fakebook',
+        writtenFor,
+        projectIds: mergedProjectIds,
+        pageAnchors: existingPdf.pageAnchors,
+      };
+    } else {
+      pdfFile = {
+        id: pdfHash,
+        filename: pdfFilename,
+        aliases: [],
+        pageCount,
+        byteSize: pdfBytes.byteLength,
+        bookId: book.id,
+        kind: 'fakebook',
+        writtenFor,
+        projectIds: projectId ? [projectId] : [],
+        pageAnchors: [],
+        createdAt: Date.now(),
+      };
+    }
     await putPdfFile(pdfFile, db);
 
     const existingSongs = await db.songs.toArray();

@@ -334,6 +334,30 @@ export function getChartEffectiveProjectIds(
   return Array.from(projectIds);
 }
 
+export async function hydrateAppState(targetDb: HipFolioDb = activeDb): Promise<void> {
+  const [projects, books, pdfFiles, songs, charts, setlists, appSettings] = await Promise.all([
+    targetDb.projects.toArray(),
+    targetDb.books.toArray(),
+    targetDb.pdfFiles.toArray(),
+    targetDb.songs.toArray(),
+    targetDb.charts.toArray(),
+    targetDb.setlists.toArray(),
+    targetDb.settings.get('app'),
+  ]);
+
+  batch(() => {
+    projectsSignal.value = projects;
+    booksSignal.value = books;
+    pdfFilesSignal.value = pdfFiles;
+    songsSignal.value = songs;
+    chartsSignal.value = charts;
+    setlistsSignal.value = setlists;
+    if (appSettings) {
+      settingsSignal.value = normalizeAppSettings(appSettings);
+    }
+  });
+}
+
 const MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID = 'migration_instrument_transpositions_v1';
 
 export function startAppStateSync(targetDb: HipFolioDb = db): () => void {

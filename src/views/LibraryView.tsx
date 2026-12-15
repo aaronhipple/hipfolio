@@ -27,6 +27,7 @@ import {
   buildPreferredRankMap,
   sortChartsByPreference,
 } from '../engine/chartPriority';
+import { ChartSchema } from '../model/schemas';
 import type {
   Book,
   Chart,
@@ -38,6 +39,7 @@ import type {
   Song,
 } from '../model/types';
 import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
+import { deleteChartsAtomically } from '../services/integrityService';
 import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
 import {
   availableTranspositionsSignal,
@@ -1086,16 +1088,20 @@ export function LibraryView() {
 
   const handleAssignToProject = async (projId: string) => {
     if (!projId || selectedChartIds.size === 0) return;
+    const ids = Array.from(selectedChartIds);
     await db.transaction('rw', db.charts, async () => {
+      const freshCharts = await db.charts.bulkGet(ids);
+      const now = Date.now();
       const chartsToUpdate: Chart[] = [];
-      for (const cid of selectedChartIds) {
-        const chart = chartMap.get(cid);
+      for (const chart of freshCharts) {
         if (chart && !chart.projectIds.includes(projId)) {
-          chartsToUpdate.push({
-            ...chart,
-            projectIds: [...chart.projectIds, projId],
-            updatedAt: Date.now(),
-          });
+          chartsToUpdate.push(
+            ChartSchema.parse({
+              ...chart,
+              projectIds: [...chart.projectIds, projId],
+              updatedAt: now,
+            }),
+          );
         }
       }
       if (chartsToUpdate.length > 0) {
@@ -1113,9 +1119,7 @@ export function LibraryView() {
         `Are you sure you want to delete ${count} selected chart${count === 1 ? '' : 's'}?`,
       )
     ) {
-      await db.transaction('rw', db.charts, async () => {
-        await db.charts.bulkDelete(Array.from(selectedChartIds));
-      });
+      await deleteChartsAtomically(Array.from(selectedChartIds));
       setSelectedChartIds(new Set());
     }
   };

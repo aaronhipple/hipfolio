@@ -1,7 +1,7 @@
 import { batch } from '@preact/signals';
 import { normalizeTitle } from '../engine/titleMatch';
-import { ChartSchema, SetlistSchema, SongSchema } from '../model/schemas';
-import type { Chart, MusicalKey, Setlist, Song } from '../model/types';
+import { AudioTrackSchema, ChartSchema, SetlistSchema, SongSchema } from '../model/schemas';
+import type { AudioTrack, Chart, MusicalKey, Setlist, Song } from '../model/types';
 import { chartsSignal, setlistsSignal, songsSignal } from '../state/appState';
 import { db, type HipFolioDb, putChart, putSetlist, putSong } from '../storage/db';
 
@@ -42,21 +42,23 @@ export async function updateSongMetadata(
   },
   targetDb: HipFolioDb = db,
 ): Promise<Song> {
-  const existing = await targetDb.songs.get(songId);
-  if (!existing) {
-    throw new Error(`Song not found: ${songId}`);
-  }
+  return await targetDb.transaction('rw', [targetDb.songs], async () => {
+    const existing = await targetDb.songs.get(songId);
+    if (!existing) {
+      throw new Error(`Song not found: ${songId}`);
+    }
 
-  const updatedSong: Song = {
-    ...existing,
-    ...patch,
-    ...(patch.title !== undefined ? { normalizedTitle: normalizeTitle(patch.title) } : {}),
-    updatedAt: Date.now(),
-  };
+    const updatedSong: Song = {
+      ...existing,
+      ...patch,
+      ...(patch.title !== undefined ? { normalizedTitle: normalizeTitle(patch.title) } : {}),
+      updatedAt: Date.now(),
+    };
 
-  const validated = SongSchema.parse(updatedSong);
-  await putSong(validated, targetDb);
-  return validated;
+    const validated = SongSchema.parse(updatedSong);
+    await putSong(validated, targetDb);
+    return validated;
+  });
 }
 
 /**
@@ -75,20 +77,22 @@ export async function updateChartMetadata(
   },
   targetDb: HipFolioDb = db,
 ): Promise<Chart> {
-  const existing = await targetDb.charts.get(chartId);
-  if (!existing) {
-    throw new Error(`Chart not found: ${chartId}`);
-  }
+  return await targetDb.transaction('rw', [targetDb.charts], async () => {
+    const existing = await targetDb.charts.get(chartId);
+    if (!existing) {
+      throw new Error(`Chart not found: ${chartId}`);
+    }
 
-  const updatedChart: Chart = {
-    ...existing,
-    ...patch,
-    updatedAt: Date.now(),
-  };
+    const updatedChart: Chart = {
+      ...existing,
+      ...patch,
+      updatedAt: Date.now(),
+    };
 
-  const validated = ChartSchema.parse(updatedChart);
-  await putChart(validated, targetDb);
-  return validated;
+    const validated = ChartSchema.parse(updatedChart);
+    await putChart(validated, targetDb);
+    return validated;
+  });
 }
 
 function isKnownCopyrightStatus(
@@ -113,7 +117,7 @@ export async function mergeSongs(
 ): Promise<{ survivingSong: Song; movedChartsCount: number; deletedSongsCount: number }> {
   const result = await targetDb.transaction(
     'rw',
-    [targetDb.songs, targetDb.charts, targetDb.setlists],
+    [targetDb.songs, targetDb.charts, targetDb.setlists, targetDb.audioTracks],
     async () => {
       const targetSong = await targetDb.songs.get(targetSongId);
       if (!targetSong) {
@@ -290,6 +294,23 @@ export async function mergeSongs(
             await putSetlist(validatedSetlist, targetDb);
             updatedSetlistsMap.set(validatedSetlist.id, validatedSetlist);
           }
+        }
+      }
+
+      // 3b. Re-point any AudioTrack whose songId was in sourceSongIds
+      if (uniqueSourceIds.length > 0) {
+        const tracksToMove = await targetDb.audioTracks
+          .where('songId')
+          .anyOf(uniqueSourceIds)
+          .toArray();
+        if (tracksToMove.length > 0) {
+          const updatedTracks: AudioTrack[] = tracksToMove.map((track) =>
+            AudioTrackSchema.parse({
+              ...track,
+              songId: targetSongId,
+            }),
+          );
+          await targetDb.audioTracks.bulkPut(updatedTracks);
         }
       }
 

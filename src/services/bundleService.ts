@@ -8,6 +8,7 @@ import {
   ZipDeflate,
   ZipPassThrough,
 } from 'fflate';
+import { normalizeTitle } from '../engine/titleMatch';
 import {
   AppSettingsSchema,
   AudioTrackSchema,
@@ -363,7 +364,7 @@ export async function exportBundle({
         db.audioTracks.toArray(),
         db.annotations.toArray(),
       ]);
-    settings = (await db.settings.toArray())[0];
+    settings = await db.settings.get('app');
   } else if (scope === 'project') {
     if (!targetId) {
       throw new Error("targetId is required when scope is 'project'");
@@ -376,16 +377,44 @@ export async function exportBundle({
 
     setlists = await db.setlists.filter((s) => s.projectId === targetId).toArray();
     books = await db.books.filter((b) => b.projectIds.includes(targetId)).toArray();
-    charts = await db.charts.filter((c) => c.projectIds.includes(targetId)).toArray();
 
-    const chartIds = new Set(charts.map((c) => c.id));
-    const songIds = new Set(charts.map((c) => c.songId));
+    const bookIdSet = new Set(books.map((b) => b.id));
+    const setlistChartIdSet = new Set<string>();
+    const songIds = new Set<string>();
 
     for (const s of setlists) {
       for (const item of s.items) {
-        if (item.kind === 'placeholder' && item.songId) {
+        if (item.kind === 'chart') {
+          setlistChartIdSet.add(item.chartId);
+        } else if (item.kind === 'placeholder' && item.songId) {
           songIds.add(item.songId);
         }
+      }
+    }
+
+    // Collect charts from: projectIds ∪ exported books ∪ exported setlists
+    charts = await db.charts
+      .filter(
+        (c) =>
+          c.projectIds.includes(targetId) ||
+          (c.bookId != null && bookIdSet.has(c.bookId)) ||
+          setlistChartIdSet.has(c.id),
+      )
+      .toArray();
+
+    // Ensure every bookId referenced by exported charts is included in books
+    const missingBookIds = new Set<string>();
+    for (const c of charts) {
+      if (c.bookId && !bookIdSet.has(c.bookId)) {
+        missingBookIds.add(c.bookId);
+      }
+      songIds.add(c.songId);
+    }
+    if (missingBookIds.size > 0) {
+      const extraBooks = await db.books.where('id').anyOf(Array.from(missingBookIds)).toArray();
+      books = [...books, ...extraBooks];
+      for (const b of extraBooks) {
+        bookIdSet.add(b.id);
       }
     }
 
@@ -393,13 +422,19 @@ export async function exportBundle({
       songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
     }
 
+    const chartIds = new Set(charts.map((c) => c.id));
     const pdfIds = new Set<string>();
     for (const c of charts) {
       if (c.pdfId) pdfIds.add(c.pdfId);
     }
 
     pdfFiles = await db.pdfFiles
-      .filter((p) => p.projectIds.includes(targetId) || pdfIds.has(p.id))
+      .filter(
+        (p) =>
+          p.projectIds.includes(targetId) ||
+          pdfIds.has(p.id) ||
+          (p.bookId != null && bookIdSet.has(p.bookId)),
+      )
       .toArray();
 
     if (chartIds.size > 0) {
@@ -480,10 +515,12 @@ export async function exportBundle({
     }
 
     const bookIds = new Set(books.map((b) => b.id));
+    // Books scope strips source-device projectIds so recipients keep clean local projects
+    books = books.map((b) => ({ ...b, projectIds: [] }));
     charts = await db.charts.filter((c) => c.bookId != null && bookIds.has(c.bookId)).toArray();
 
-    // Books scope contains book indexes only: strip pdfId so recipients link their own local scans
-    charts = charts.map((c) => ({ ...c, pdfId: undefined }));
+    // Books scope contains book indexes only: strip pdfId and projectIds
+    charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
 
     const songIds = new Set(charts.map((c) => c.songId));
     if (songIds.size > 0) {
@@ -676,11 +713,31 @@ export async function importBundle(
       const booksToPut: Book[] = [];
       for (const book of bundle.books) {
         const existing = bookMap.get(book.id);
-        if (!existing || book.updatedAt >= existing.updatedAt) {
+        if (!existing) {
           const validated = BookSchema.parse(book);
           bookMap.set(validated.id, validated);
           booksToPut.push(validated);
           mergedEntities++;
+        } else {
+          const mergedProjectIds = Array.from(
+            new Set([...(existing.projectIds ?? []), ...(book.projectIds ?? [])]),
+          );
+          if (book.updatedAt >= existing.updatedAt) {
+            const validated = BookSchema.parse({
+              ...book,
+              projectIds: mergedProjectIds,
+            });
+            bookMap.set(validated.id, validated);
+            booksToPut.push(validated);
+            mergedEntities++;
+          } else if (mergedProjectIds.length > (existing.projectIds ?? []).length) {
+            const validated = BookSchema.parse({
+              ...existing,
+              projectIds: mergedProjectIds,
+            });
+            bookMap.set(validated.id, validated);
+            booksToPut.push(validated);
+          }
         }
       }
       if (booksToPut.length > 0) {
@@ -717,63 +774,209 @@ export async function importBundle(
         await targetDb.pdfFiles.bulkPut(pdfFilesToPut);
       }
 
+      // Cross-device Song dedup: match by id first, then fall back to normalizedTitle
       const songMap = new Map(existingSongs.map((s) => [s.id, s]));
-      const songsToPut: Song[] = [];
-      for (const song of bundle.songs) {
-        const existing = songMap.get(song.id);
-        if (!existing || song.updatedAt >= existing.updatedAt) {
-          const validated = SongSchema.parse(song);
-          songMap.set(validated.id, validated);
-          songsToPut.push(validated);
-          mergedEntities++;
+      const songByNormTitle = new Map<string, Song>();
+      for (const s of existingSongs) {
+        const norm = s.normalizedTitle || normalizeTitle(s.title);
+        if (norm && !songByNormTitle.has(norm)) {
+          songByNormTitle.set(norm, s);
         }
       }
-      if (songsToPut.length > 0) {
-        await targetDb.songs.bulkPut(songsToPut);
+      const songIdRemap = new Map<string, string>();
+      const songsToPutMap = new Map<string, Song>();
+
+      for (const song of bundle.songs) {
+        const norm = song.normalizedTitle || normalizeTitle(song.title);
+        let existing = songMap.get(song.id);
+        let matchedByTitle = false;
+
+        if (!existing && norm) {
+          const byTitle = songByNormTitle.get(norm);
+          if (byTitle) {
+            existing = byTitle;
+            matchedByTitle = true;
+            songIdRemap.set(song.id, byTitle.id);
+          }
+        }
+
+        if (!existing) {
+          const validated = SongSchema.parse(song);
+          songMap.set(validated.id, validated);
+          if (norm) {
+            songByNormTitle.set(norm, validated);
+          }
+          songsToPutMap.set(validated.id, validated);
+          mergedEntities++;
+        } else {
+          const mergedAliases = Array.from(
+            new Set([
+              ...(existing.aliases ?? []),
+              ...(song.aliases ?? []),
+              ...(matchedByTitle && song.title !== existing.title ? [song.title] : []),
+            ]),
+          );
+          const mergedTags = Array.from(new Set([...(existing.tags ?? []), ...(song.tags ?? [])]));
+          if (song.updatedAt >= existing.updatedAt) {
+            const validated = SongSchema.parse({
+              ...existing,
+              ...song,
+              id: existing.id,
+              composer: song.composer || existing.composer,
+              lyricist: song.lyricist || existing.lyricist,
+              year: song.year ?? existing.year,
+              copyrightStatus: song.copyrightStatus ?? existing.copyrightStatus,
+              aliases: mergedAliases,
+              tags: mergedTags,
+            });
+            songMap.set(validated.id, validated);
+            if (norm) {
+              songByNormTitle.set(norm, validated);
+            }
+            songsToPutMap.set(validated.id, validated);
+            mergedEntities++;
+          } else {
+            const needsMetadataBackfill =
+              mergedAliases.length > (existing.aliases ?? []).length ||
+              mergedTags.length > (existing.tags ?? []).length ||
+              (!existing.composer && Boolean(song.composer)) ||
+              (!existing.lyricist && Boolean(song.lyricist)) ||
+              (existing.year === undefined && song.year !== undefined);
+            if (needsMetadataBackfill) {
+              const validated = SongSchema.parse({
+                ...existing,
+                composer: existing.composer || song.composer,
+                lyricist: existing.lyricist || song.lyricist,
+                year: existing.year ?? song.year,
+                copyrightStatus: existing.copyrightStatus ?? song.copyrightStatus,
+                aliases: mergedAliases,
+                tags: mergedTags,
+              });
+              songMap.set(validated.id, validated);
+              if (norm) {
+                songByNormTitle.set(norm, validated);
+              }
+              songsToPutMap.set(validated.id, validated);
+            }
+          }
+        }
+      }
+      if (songsToPutMap.size > 0) {
+        await targetDb.songs.bulkPut(Array.from(songsToPutMap.values()));
       }
 
+      // Cross-device Book/iReal Chart dedup + projectIds union
       const chartMap = new Map(existingCharts.map((c) => [c.id, c]));
-      const chartsToPut: Chart[] = [];
+      const bookChartKeyMap = new Map<string, Chart>();
+      const makeBookChartKey = (c: {
+        bookId: string;
+        songId: string;
+        bookPage?: number;
+        chordChart?: { sourceFormat: string };
+      }) => `${c.bookId}::${c.songId}::${c.bookPage ?? 0}::${c.chordChart?.sourceFormat ?? 'pdf'}`;
+
+      for (const c of existingCharts) {
+        if (c.bookId) {
+          bookChartKeyMap.set(
+            makeBookChartKey({
+              bookId: c.bookId,
+              songId: c.songId,
+              bookPage: c.bookPage,
+              chordChart: c.chordChart,
+            }),
+            c,
+          );
+        }
+      }
+
+      const chartIdRemap = new Map<string, string>();
+      const chartsToPutMap = new Map<string, Chart>();
+
       for (const chart of bundle.charts) {
-        const existing = chartMap.get(chart.id);
+        const remappedSongId = songIdRemap.get(chart.songId) ?? chart.songId;
+        let existing = chartMap.get(chart.id);
+
+        if (!existing && chart.bookId) {
+          const key = makeBookChartKey({
+            bookId: chart.bookId,
+            songId: remappedSongId,
+            bookPage: chart.bookPage,
+            chordChart: chart.chordChart,
+          });
+          const byBookKey = bookChartKeyMap.get(key);
+          if (byBookKey) {
+            existing = byBookKey;
+            chartIdRemap.set(chart.id, byBookKey.id);
+          }
+        }
+
         if (!existing) {
-          const validated = ChartSchema.parse(chart);
+          const validated = ChartSchema.parse({
+            ...chart,
+            songId: remappedSongId,
+          });
           chartMap.set(validated.id, validated);
-          chartsToPut.push(validated);
+          if (validated.bookId) {
+            bookChartKeyMap.set(
+              makeBookChartKey({
+                bookId: validated.bookId,
+                songId: validated.songId,
+                bookPage: validated.bookPage,
+                chordChart: validated.chordChart,
+              }),
+              validated,
+            );
+          }
+          chartsToPutMap.set(validated.id, validated);
           mergedEntities++;
-        } else if (chart.updatedAt >= existing.updatedAt) {
+        } else {
+          const mergedProjectIds = Array.from(
+            new Set([...(existing.projectIds ?? []), ...(chart.projectIds ?? [])]),
+          );
           const supersededPdfHashes = Array.from(
             new Set([
               ...(existing.supersededPdfHashes ?? []),
               ...(chart.supersededPdfHashes ?? []),
             ]),
           );
-          const updated: Chart = ChartSchema.parse({
-            ...chart,
-            supersededPdfHashes,
-          });
-          chartMap.set(updated.id, updated);
-          chartsToPut.push(updated);
-          mergedEntities++;
-        } else {
-          const combined = Array.from(
-            new Set([
-              ...(existing.supersededPdfHashes ?? []),
-              ...(chart.supersededPdfHashes ?? []),
-            ]),
-          );
-          if (combined.length > (existing.supersededPdfHashes ?? []).length) {
+          if (chart.updatedAt >= existing.updatedAt) {
             const updated: Chart = ChartSchema.parse({
-              ...existing,
-              supersededPdfHashes: combined,
+              ...chart,
+              id: existing.id,
+              songId: remappedSongId,
+              projectIds: mergedProjectIds,
+              supersededPdfHashes,
             });
             chartMap.set(updated.id, updated);
-            chartsToPut.push(updated);
+            if (updated.bookId) {
+              bookChartKeyMap.set(
+                makeBookChartKey({
+                  bookId: updated.bookId,
+                  songId: updated.songId,
+                  bookPage: updated.bookPage,
+                  chordChart: updated.chordChart,
+                }),
+                updated,
+              );
+            }
+            chartsToPutMap.set(updated.id, updated);
+            mergedEntities++;
+          } else if (
+            mergedProjectIds.length > (existing.projectIds ?? []).length ||
+            supersededPdfHashes.length > (existing.supersededPdfHashes ?? []).length
+          ) {
+            const updated: Chart = ChartSchema.parse({
+              ...existing,
+              projectIds: mergedProjectIds,
+              supersededPdfHashes,
+            });
+            chartMap.set(updated.id, updated);
+            chartsToPutMap.set(updated.id, updated);
           }
         }
       }
-      if (chartsToPut.length > 0) {
-        await targetDb.charts.bulkPut(chartsToPut);
+      if (chartsToPutMap.size > 0) {
+        await targetDb.charts.bulkPut(Array.from(chartsToPutMap.values()));
       }
 
       const setlistMap = new Map(existingSetlists.map((s) => [s.id, s]));
@@ -781,7 +984,23 @@ export async function importBundle(
       for (const setlist of bundle.setlists) {
         const existing = setlistMap.get(setlist.id);
         if (!existing || setlist.updatedAt >= existing.updatedAt) {
-          const validated = SetlistSchema.parse(setlist);
+          const remappedItems = setlist.items.map((item) => {
+            if (item.kind === 'chart') {
+              const remappedChartId = chartIdRemap.get(item.chartId) ?? item.chartId;
+              return remappedChartId === item.chartId
+                ? item
+                : { ...item, chartId: remappedChartId };
+            }
+            if (item.kind === 'placeholder' && item.songId) {
+              const remappedSongId = songIdRemap.get(item.songId) ?? item.songId;
+              return remappedSongId === item.songId ? item : { ...item, songId: remappedSongId };
+            }
+            return item;
+          });
+          const validated = SetlistSchema.parse({
+            ...setlist,
+            items: remappedItems,
+          });
           setlistMap.set(validated.id, validated);
           setlistsToPut.push(validated);
           mergedEntities++;
@@ -796,7 +1015,17 @@ export async function importBundle(
       for (const track of bundle.audioTracks) {
         const existing = audioTrackMap.get(track.id);
         if (!existing) {
-          const validated = AudioTrackSchema.parse(track);
+          const remappedSongId = track.songId
+            ? (songIdRemap.get(track.songId) ?? track.songId)
+            : undefined;
+          const remappedChartId = track.chartId
+            ? (chartIdRemap.get(track.chartId) ?? track.chartId)
+            : undefined;
+          const validated = AudioTrackSchema.parse({
+            ...track,
+            ...(remappedSongId !== undefined ? { songId: remappedSongId } : {}),
+            ...(remappedChartId !== undefined ? { chartId: remappedChartId } : {}),
+          });
           audioTrackMap.set(validated.id, validated);
           audioTracksToPut.push(validated);
           mergedEntities++;
@@ -811,7 +1040,11 @@ export async function importBundle(
       for (const annotation of bundle.annotations) {
         const existing = annotationMap.get(annotation.id);
         if (!existing || annotation.updatedAt >= existing.updatedAt) {
-          const validated = PageAnnotationSchema.parse(annotation);
+          const remappedChartId = chartIdRemap.get(annotation.chartId) ?? annotation.chartId;
+          const validated = PageAnnotationSchema.parse({
+            ...annotation,
+            chartId: remappedChartId,
+          });
           annotationMap.set(validated.id, validated);
           annotationsToPut.push(validated);
           mergedEntities++;
@@ -822,7 +1055,12 @@ export async function importBundle(
       }
 
       if (bundle.settings) {
-        await targetDb.settings.put(AppSettingsSchema.parse(bundle.settings));
+        await targetDb.settings.put(
+          AppSettingsSchema.parse({
+            ...bundle.settings,
+            id: 'app',
+          }),
+        );
         mergedEntities++;
       }
     },
