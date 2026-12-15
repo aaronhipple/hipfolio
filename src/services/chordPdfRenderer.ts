@@ -777,63 +777,134 @@ export function renderIrealChordChartPage(
 
         // Main chord
         if (cell.chord) {
-          const chordText = formatChordForPdf(cell.chord);
-          const spanCols = computeCellChordSpan(row, colIdx);
-          const openPad =
-            effectiveOpenBarline === '{'
-              ? 14.5
-              : effectiveOpenBarline === '['
-                ? 6.5
-                : effectiveOpenBarline === '|'
-                  ? 4
-                  : 3;
-          const leftPad = openPad + midRowTimeSigPad;
-          const rightPad =
-            cell.closeBarline === '}'
-              ? 12
-              : cell.closeBarline === 'Z' || cell.closeBarline === ']'
-                ? 6
-                : cell.closeBarline
-                  ? 4
-                  : 2;
-          const maxChordWidth = Math.max(14, spanCols * colWidth - leftPad - rightPad);
-
           const isRepeatSign = cell.chord.kind === 'repeat-one' || cell.chord.kind === 'repeat-two';
-          const targetChordSize = isRepeatSign
-            ? repeatSignSize
-            : cell.chord.small
-              ? baseSmallChordSize
-              : baseNormalChordSize;
-          const chordFontSize = fitFontSize(
-            chordText,
-            fontBold,
-            targetChordSize,
-            11,
-            maxChordWidth,
-          );
 
-          const chordColor =
-            cell.chord.kind === 'no-chord' || isRepeatSign
-              ? colors.secondary
-              : cell.chord.kind === 'slash'
-                ? colors.muted
-                : colors.ink;
+          if (isRepeatSign) {
+            // Compute true measure bounds so 1-bar repeat centers cleanly between its barlines
+            let measureStartCol = colIdx;
+            if (cell.chord.kind === 'repeat-one') {
+              while (measureStartCol > 0) {
+                const cur = row.cells[measureStartCol];
+                const prev = row.cells[measureStartCol - 1];
+                if (cur?.openBarline || prev?.closeBarline) break;
+                measureStartCol--;
+              }
+            }
+            let measureEndCol = colIdx;
+            if (cell.chord.kind === 'repeat-one') {
+              while (measureEndCol < GRID_COLUMNS - 1) {
+                const cur = row.cells[measureEndCol];
+                const next = row.cells[measureEndCol + 1];
+                if (cur?.closeBarline || next?.openBarline) break;
+                measureEndCol++;
+              }
+            }
 
-          let chordX = cellLeft + leftPad;
-          if (isRepeatSign && spanCols >= 2) {
-            const w = fontBold.widthOfTextAtSize(chordText, chordFontSize);
-            chordX = cellLeft + (spanCols * colWidth - w) / 2;
+            const cx =
+              cell.chord.kind === 'repeat-one'
+                ? gridLeft + ((measureStartCol + measureEndCol + 1) / 2) * colWidth
+                : cellLeft + colWidth * 0.5;
+            const cy = barMidY;
+            const glyphH = clamp(repeatSignSize * 0.95, 13, 21);
+            const halfH = glyphH / 2;
+            const dotR = clamp(glyphH * 0.115, 1.5, 2.3);
+            const strokeW = clamp(glyphH * 0.135, 1.8, 2.7);
+
+            if (cell.chord.kind === 'repeat-one') {
+              const halfW = glyphH * 0.34;
+              page.drawLine({
+                start: { x: cx - halfW, y: cy - halfH },
+                end: { x: cx + halfW, y: cy + halfH },
+                thickness: strokeW,
+                color: colors.ink,
+              });
+              page.drawCircle({
+                x: cx - halfW * 0.72,
+                y: cy + halfH * 0.36,
+                size: dotR,
+                color: colors.ink,
+              });
+              page.drawCircle({
+                x: cx + halfW * 0.72,
+                y: cy - halfH * 0.36,
+                size: dotR,
+                color: colors.ink,
+              });
+            } else {
+              // 2-bar repeat: double diagonal slash + two solid dots
+              const halfW = glyphH * 0.32;
+              const gap = glyphH * 0.16;
+              page.drawLine({
+                start: { x: cx - halfW - gap, y: cy - halfH },
+                end: { x: cx + halfW - gap, y: cy + halfH },
+                thickness: strokeW * 0.92,
+                color: colors.ink,
+              });
+              page.drawLine({
+                start: { x: cx - halfW + gap, y: cy - halfH },
+                end: { x: cx + halfW + gap, y: cy + halfH },
+                thickness: strokeW * 0.92,
+                color: colors.ink,
+              });
+              page.drawCircle({
+                x: cx - halfW - gap * 0.85,
+                y: cy + halfH * 0.36,
+                size: dotR,
+                color: colors.ink,
+              });
+              page.drawCircle({
+                x: cx + halfW + gap * 0.85,
+                y: cy - halfH * 0.36,
+                size: dotR,
+                color: colors.ink,
+              });
+            }
+          } else {
+            const chordText = formatChordForPdf(cell.chord);
+            const spanCols = computeCellChordSpan(row, colIdx);
+            const openPad =
+              effectiveOpenBarline === '{'
+                ? 14.5
+                : effectiveOpenBarline === '['
+                  ? 6.5
+                  : effectiveOpenBarline === '|'
+                    ? 4
+                    : 3;
+            const leftPad = openPad + midRowTimeSigPad;
+            const rightPad =
+              cell.closeBarline === '}'
+                ? 12
+                : cell.closeBarline === 'Z' || cell.closeBarline === ']'
+                  ? 6
+                  : cell.closeBarline
+                    ? 4
+                    : 2;
+            const maxChordWidth = Math.max(14, spanCols * colWidth - leftPad - rightPad);
+
+            const targetChordSize = cell.chord.small ? baseSmallChordSize : baseNormalChordSize;
+            const chordFontSize = fitFontSize(
+              chordText,
+              fontBold,
+              targetChordSize,
+              11,
+              maxChordWidth,
+            );
+
+            const chordColor =
+              cell.chord.kind === 'no-chord'
+                ? colors.secondary
+                : cell.chord.kind === 'slash'
+                  ? colors.muted
+                  : colors.ink;
+
+            page.drawText(chordText, {
+              x: cellLeft + leftPad,
+              y: chordBaselineY,
+              size: chordFontSize,
+              font: fontBold,
+              color: chordColor,
+            });
           }
-
-          const baselineY = isRepeatSign ? barMidY - chordFontSize * 0.36 : chordBaselineY;
-
-          page.drawText(chordText, {
-            x: chordX,
-            y: baselineY,
-            size: chordFontSize,
-            font: fontBold,
-            color: chordColor,
-          });
         }
 
         // Below texts

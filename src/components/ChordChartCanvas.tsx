@@ -152,9 +152,50 @@ function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Ele
     case 'slash':
       return <span className={styles.slashChord}>/</span>;
     case 'repeat-one':
-      return <span className={styles.repeatSymbol}>%</span>;
+      return (
+        <span className={styles.repeatSymbol} role="img" aria-label="Repeat previous measure">
+          <svg viewBox="0 0 24 24" className={styles.repeatGlyphSvg} aria-hidden="true">
+            <line
+              x1="5.5"
+              y1="19.5"
+              x2="18.5"
+              y2="4.5"
+              stroke="currentColor"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <circle cx="7.2" cy="8.2" r="2.3" fill="currentColor" />
+            <circle cx="16.8" cy="15.8" r="2.3" fill="currentColor" />
+          </svg>
+        </span>
+      );
     case 'repeat-two':
-      return <span className={styles.repeatSymbol}>%%</span>;
+      return (
+        <span className={styles.repeatSymbol} role="img" aria-label="Repeat previous two measures">
+          <svg viewBox="0 0 28 24" className={styles.repeatGlyphSvgWide} aria-hidden="true">
+            <line
+              x1="5"
+              y1="19.5"
+              x2="16.5"
+              y2="4.5"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
+            <line
+              x1="11.5"
+              y1="19.5"
+              x2="23"
+              y2="4.5"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+            />
+            <circle cx="6.2" cy="8" r="2.1" fill="currentColor" />
+            <circle cx="21.8" cy="16" r="2.1" fill="currentColor" />
+          </svg>
+        </span>
+      );
     case 'chord': {
       const formattedQuality = formatIrealQuality(chord.quality);
       // Invisible-root slash chord like `W/E`

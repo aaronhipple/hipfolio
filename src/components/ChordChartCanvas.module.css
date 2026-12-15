@@ -482,9 +482,23 @@
 }
 
 .repeatSymbol {
-  font-size: 0.95em;
-  font-weight: var(--font-weight-bold);
-  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  opacity: 0.85;
+}
+
+.repeatGlyphSvg {
+  width: 0.85em;
+  height: 0.85em;
+  display: block;
+}
+
+.repeatGlyphSvgWide {
+  width: 1.05em;
+  height: 0.85em;
+  display: block;
 }
 
 /* Bottom Track: Below-staff text annotations */
