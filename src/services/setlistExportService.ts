@@ -910,18 +910,36 @@ export async function exportSetlistPacket(
       continue;
     }
 
-    // For standalone PDFs, prefer a sibling standalone chart matching effectiveInstrument if available
+    // For standalone PDFs, prefer a sibling standalone chart matching effectiveInstrument if available.
+    // Scope to the active project (setlist.projectId or shared chart.projectIds) so exporting one band's
+    // setlist never silently pulls an unrelated band's arrangement.
     let effectiveChart = chart;
     if (!chart.bookId) {
       const basePdf = chart.pdfId ? pdfFilesMap.get(chart.pdfId) : undefined;
       const baseHorn = chart.writtenFor ?? basePdf?.writtenFor;
       if (baseHorn !== effectiveInstrument) {
-        const siblingMatch = charts.find((c) => {
+        const candidateSiblings = charts.filter((c) => {
           if (c.songId !== chart.songId || c.bookId || c.chordChart || !c.pdfId) return false;
           const sibPdf = pdfFilesMap.get(c.pdfId);
           if (!sibPdf) return false;
           return (c.writtenFor ?? sibPdf.writtenFor) === effectiveInstrument;
         });
+
+        let siblingMatch: Chart | undefined;
+        if (setlist.projectId) {
+          siblingMatch = candidateSiblings.find((c) =>
+            c.projectIds.includes(setlist.projectId as string),
+          );
+        }
+        if (!siblingMatch && chart.projectIds.length > 0) {
+          siblingMatch = candidateSiblings.find((c) =>
+            c.projectIds.some((pid) => chart.projectIds.includes(pid)),
+          );
+        }
+        if (!siblingMatch && !setlist.projectId && chart.projectIds.length === 0) {
+          siblingMatch = candidateSiblings[0];
+        }
+
         if (siblingMatch) {
           effectiveChart = siblingMatch;
         }

@@ -104,7 +104,9 @@ export function SetlistView() {
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>('');
+  const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>(
+    () => setlist?.projectId ?? '',
+  );
   const [expandedPickerSongIds, setExpandedPickerSongIds] = useState<Set<string>>(() => new Set());
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -1011,7 +1013,26 @@ export function SetlistView() {
     });
   }, [songs, charts]);
 
-  // Pre-group & pre-sort all playable charts by song once (independent of searchQuery / selectedTag)
+  // Keep prioritizedProjectId synced when switching to another setlist
+  useEffect(() => {
+    setPrioritizedProjectId(setlist?.projectId ?? '');
+  }, [setlist?.id, setlist?.projectId]);
+
+  const handleSelectPrioritizedProject = (nextProjectId: string) => {
+    setPrioritizedProjectId(nextProjectId);
+    if (!setlist) return;
+    const normalized = nextProjectId || undefined;
+    if (setlist.projectId !== normalized) {
+      void saveSetlist({
+        ...setlist,
+        projectId: normalized,
+        updatedAt: Date.now(),
+      });
+    }
+  };
+
+  // Pre-group & pre-sort all playable charts by song once (prioritizing active project charts first)
+  const activePriorityProjectId = prioritizedProjectId || setlist?.projectId || '';
   const sortedSongGroups = useMemo<PickerSongGroup[]>(() => {
     const bySongId = new Map<string, PickerSongGroup>();
     for (const chart of charts) {
@@ -1034,12 +1055,33 @@ export function SetlistView() {
     const groups = Array.from(bySongId.values());
     for (const group of groups) {
       if (group.charts.length > 1) {
-        group.charts = sortChartsByPreference(group.charts, chartPriorityOptions);
+        const prefSorted = sortChartsByPreference(group.charts, chartPriorityOptions);
+        if (activePriorityProjectId) {
+          const inProject: Chart[] = [];
+          const outsideProject: Chart[] = [];
+          for (const c of prefSorted) {
+            if (chartBelongsToProject(c, activePriorityProjectId, bookProjectMap)) {
+              inProject.push(c);
+            } else {
+              outsideProject.push(c);
+            }
+          }
+          group.charts = [...inProject, ...outsideProject];
+        } else {
+          group.charts = prefSorted;
+        }
       }
     }
     groups.sort((a, b) => titleCollator.compare(a.song.title, b.song.title));
     return groups;
-  }, [charts, songsMap, activeBookPdfByBookId, chartPriorityOptions]);
+  }, [
+    charts,
+    songsMap,
+    activeBookPdfByBookId,
+    chartPriorityOptions,
+    activePriorityProjectId,
+    bookProjectMap,
+  ]);
 
   const projectNamesById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1759,7 +1801,7 @@ export function SetlistView() {
               <select
                 className={styles.prioritizeSelect}
                 value={prioritizedProjectId}
-                onChange={(e) => setPrioritizedProjectId(e.currentTarget.value)}
+                onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
                 aria-label="Prioritize project"
               >
                 <option value="">All Projects</option>
@@ -2338,7 +2380,7 @@ export function SetlistView() {
                   id="paste-prioritize-project"
                   className={styles.prioritizeSelect}
                   value={prioritizedProjectId}
-                  onChange={(e) => setPrioritizedProjectId(e.currentTarget.value)}
+                  onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
                   data-testid="paste-prioritize-project"
                 >
                   <option value="">All Projects</option>

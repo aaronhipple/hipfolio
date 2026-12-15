@@ -493,13 +493,16 @@ export async function exportBundle({
     }
 
     // Include sibling standalone horn charts for standalone tunes in the setlist
-    // (book charts already bring all C/Bb/Eb/Bass scans for that book via bookId below,
-    // without pulling unrelated fakebooks into the bundle).
+    // (scoped to setlist.projectId when set, so exporting one band's setlist doesn't pull another band's chart).
     if (standaloneSongIds.size > 0) {
       const siblingCharts = await db.charts
         .where('songId')
         .anyOf(Array.from(standaloneSongIds))
-        .filter((sib) => !sib.bookId && !sib.chordChart && sib.pdfId != null)
+        .filter((sib) => {
+          if (sib.bookId || sib.chordChart || sib.pdfId == null) return false;
+          if (setlist.projectId && !sib.projectIds.includes(setlist.projectId)) return false;
+          return true;
+        })
         .toArray();
       const chartById = new Map(charts.map((c) => [c.id, c]));
       for (const sib of siblingCharts) {

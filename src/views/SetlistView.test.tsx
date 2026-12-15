@@ -820,4 +820,90 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
       expect((current?.items[1] as SetlistChartItem | undefined)?.chartId).toBe('chart-rm-ireal');
     });
   });
+
+  it('prioritizes the selected Project chart as the + default in the picker over preferred fakebooks', async () => {
+    const setlist: Setlist = {
+      id: 'sl-proj-priority',
+      name: 'Quartet Set',
+      items: [],
+      updatedAt: Date.now(),
+    };
+    const project = { id: 'proj-quartet', name: 'Jazz Quartet', color: '#10b981' };
+    const book = {
+      id: 'book-nrb1',
+      title: 'The New Real Book Vol. 1',
+      projectIds: [],
+      updatedAt: 1,
+    };
+    const song: Song = {
+      id: 'song-al',
+      title: 'Autumn Leaves',
+      normalizedTitle: 'autumn leaves',
+      aliases: [],
+      tags: [],
+      updatedAt: 1,
+    };
+    const bookChart: Chart = {
+      id: 'chart-al-book',
+      songId: 'song-al',
+      bookId: 'book-nrb1',
+      bookPage: 10,
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1,
+    };
+    const projectChart: Chart = {
+      id: 'chart-al-quartet',
+      songId: 'song-al',
+      pdfId: 'pdf-quartet-al',
+      label: 'Quartet Arr',
+      pageCount: 2,
+      supersededPdfHashes: [],
+      projectIds: ['proj-quartet'],
+      tags: [],
+      updatedAt: 2,
+    };
+
+    projectsSignal.value = [project];
+    booksSignal.value = [book];
+    songsSignal.value = [song];
+    chartsSignal.value = [bookChart, projectChart];
+    setlistsSignal.value = [setlist];
+    selectedSetlistId.value = setlist.id;
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      preferredBookIds: ['book-nrb1'],
+    };
+
+    render(<SetlistView />, container);
+
+    // Select "Jazz Quartet" in the Prioritize Project dropdown
+    const select = container.querySelector(
+      'select[aria-label="Prioritize project"]',
+    ) as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    select.value = 'proj-quartet';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Clicking + on Autumn Leaves MUST add chart-al-quartet (the project chart), NOT chart-al-book!
+    await vi.waitFor(() => {
+      const addBtn = container.querySelector(
+        'button[aria-label="Add Autumn Leaves to setlist"]',
+      ) as HTMLButtonElement;
+      expect(addBtn).not.toBeNull();
+    });
+    const addBtn = container.querySelector(
+      'button[aria-label="Add Autumn Leaves to setlist"]',
+    ) as HTMLButtonElement;
+    addBtn.click();
+
+    await vi.waitFor(() => {
+      const current = setlistsSignal.value.find((s) => s.id === 'sl-proj-priority');
+      expect(current?.projectId).toBe('proj-quartet');
+      expect(current?.items.length).toBe(1);
+      expect((current?.items[0] as SetlistChartItem | undefined)?.chartId).toBe('chart-al-quartet');
+    });
+  });
 });
