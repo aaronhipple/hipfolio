@@ -42,7 +42,12 @@ export class DocHandleCache {
   async getOrOpen(
     pdfId: string,
     loadBytesOrBlob: () => Promise<Blob | Uint8Array | null | undefined>,
+    signal?: AbortSignal,
   ): Promise<PdfDocumentHandle> {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('PDF document open aborted', 'AbortError');
+    }
+
     const cached = this.get(pdfId);
     if (cached) {
       return cached;
@@ -58,6 +63,9 @@ export class DocHandleCache {
 
     const openPromise = (async () => {
       const data = await loadBytesOrBlob();
+      if (signal?.aborted) {
+        throw signal.reason ?? new DOMException('PDF document open aborted', 'AbortError');
+      }
       if (!data) {
         throw new Error(`PDF scan file not found in storage: ${pdfId}`);
       }
@@ -76,9 +84,15 @@ export class DocHandleCache {
         handle = await this.renderer.openDocument(data);
       }
 
-      if (this.generation !== clearGen || (this.keyGeneration.get(pdfId) ?? 0) !== keyGen) {
+      if (
+        signal?.aborted ||
+        this.generation !== clearGen ||
+        (this.keyGeneration.get(pdfId) ?? 0) !== keyGen
+      ) {
         void handle.dispose().catch(() => {});
-        throw new Error(`PDF document open was invalidated before completion: ${pdfId}`);
+        throw signal?.aborted
+          ? (signal.reason ?? new DOMException('PDF document open aborted', 'AbortError'))
+          : new Error(`PDF document open was invalidated before completion: ${pdfId}`);
       }
 
       this.set(pdfId, handle);
@@ -99,17 +113,22 @@ export class DocHandleCache {
     pdfId: string,
     loadBlob: () => Promise<Blob | null | undefined>,
     fallbackLoadBytes?: () => Promise<Uint8Array | null | undefined>,
+    signal?: AbortSignal,
   ): Promise<PdfDocumentHandle> {
-    return this.getOrOpen(pdfId, async () => {
-      const blob = await loadBlob();
-      if (blob) {
-        return blob;
-      }
-      if (fallbackLoadBytes) {
-        return fallbackLoadBytes();
-      }
-      return null;
-    });
+    return this.getOrOpen(
+      pdfId,
+      async () => {
+        const blob = await loadBlob();
+        if (blob) {
+          return blob;
+        }
+        if (fallbackLoadBytes) {
+          return fallbackLoadBytes();
+        }
+        return null;
+      },
+      signal,
+    );
   }
 
   set(pdfId: string, handle: PdfDocumentHandle): void {

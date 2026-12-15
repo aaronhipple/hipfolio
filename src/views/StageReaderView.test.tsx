@@ -432,6 +432,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
         'pdf-c',
         expect.any(Function),
         expect.any(Function),
+        expect.any(AbortSignal),
       );
     });
 
@@ -473,6 +474,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
         'pdf-bb',
         expect.any(Function),
         expect.any(Function),
+        expect.any(AbortSignal),
       );
     });
   });
@@ -589,6 +591,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
         'pdf-rb-c',
         expect.any(Function),
         expect.any(Function),
+        expect.any(AbortSignal),
       );
     });
 
@@ -628,6 +631,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
         'pdf-rb-bb',
         expect.any(Function),
         expect.any(Function),
+        expect.any(AbortSignal),
       );
     });
 

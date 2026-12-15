@@ -62,7 +62,9 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
         width: viewport.width,
         height: viewport.height,
       };
-      this.pageDimensionsCache.set(pageNumber, dims);
+      if (!this.isDisposed) {
+        this.pageDimensionsCache.set(pageNumber, dims);
+      }
       return dims;
     } finally {
       page.cleanup();

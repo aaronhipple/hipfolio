@@ -138,17 +138,31 @@ export class PageCache {
 }
 
 /**
+ * Detect genuine non-touch desktop browsers (excluding iPads with Magic Keyboard / trackpad,
+ * which match `(pointer: fine) and (hover: hover)` while still enforcing Safari's strict
+ * iPadOS GPU canvas backing-store ceiling).
+ */
+export function isDesktopNonTouch(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  const hasFinePrimary = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
+  if (!hasFinePrimary) {
+    return false;
+  }
+  const hasAnyCoarsePointer = window.matchMedia('(any-pointer: coarse)').matches;
+  const maxTouchPoints = typeof navigator !== 'undefined' ? (navigator.maxTouchPoints ?? 0) : 0;
+  return !hasAnyCoarsePointer && maxTouchPoints === 0;
+}
+
+/**
  * Choose an iPad-safe LRU capacity:
- * - Coarse-pointer / touch devices (iPadOS Safari, Android): 6 pages (prev + current + next 2-page spread),
+ * - Touch devices (including iPad with Magic Keyboard / trackpad): 6 pages (prev + current + next 2-page spread),
  *   staying well under iPadOS Safari's GPU canvas backing store ceiling.
- * - Fine-pointer desktop browsers: 12 pages to eliminate re-render thrash while scrubbing.
+ * - Non-touch desktop browsers: 12 pages to eliminate re-render thrash while scrubbing.
  */
 function resolveSharedPageCacheCapacity(): number {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    const isDesktopFinePointer = window.matchMedia('(pointer: fine) and (hover: hover)').matches;
-    return isDesktopFinePointer ? 12 : 6;
-  }
-  return 6;
+  return isDesktopNonTouch() ? 12 : 6;
 }
 
 /**
