@@ -1772,15 +1772,9 @@ export function StageReaderV2(): JSX.Element {
       !isChordChart &&
       chartPageIndex < resolvedPages.length - 1);
 
-  return (
-    <main
-      ref={stageContainerRef}
-      className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
-      data-testid="stage-reader-container"
-      data-reader-engine="v2"
-    >
-      {/* 1. Primary Viewport: Horizontal Ribbon OR Classic Paged */}
-      {isHorizontalMode ? (
+  const memoizedRibbonViewport = useMemo(
+    () =>
+      isHorizontalMode ? (
         <StageRibbonViewport
           slides={reelSlides}
           activeSlideIndex={clampedActiveSlideIndex}
@@ -1797,6 +1791,36 @@ export function StageReaderV2(): JSX.Element {
           onRegisterHandle={handleRegisterRibbon}
           onContainerClick={handleViewportClick}
         />
+      ) : null,
+    [
+      isHorizontalMode,
+      reelSlides,
+      clampedActiveSlideIndex,
+      isLandscape,
+      settings.autoCropMargins,
+      charts,
+      songs,
+      currentSetlist,
+      zoom,
+      pan,
+      handleRibbonActiveSlideChange,
+      goToPrevPage,
+      goToNextPage,
+      handleRegisterRibbon,
+      handleViewportClick,
+    ],
+  );
+
+  return (
+    <main
+      ref={stageContainerRef}
+      className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
+      data-testid="stage-reader-container"
+      data-reader-engine="v2"
+    >
+      {/* 1. Primary Viewport: Horizontal Ribbon OR Classic Paged */}
+      {isHorizontalMode ? (
+        memoizedRibbonViewport
       ) : (
         <StagePagedViewport
           currentItem={currentItem}
