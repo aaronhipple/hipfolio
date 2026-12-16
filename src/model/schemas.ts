@@ -192,6 +192,7 @@ export const AppSettingsSchema = z.object({
   activeInstrument: InstrumentTranspositionSchema.default('C'),
   cueRotateForMultiPage: z.boolean().default(true),
   landscapeSpreadStep: z.union([z.literal(1), z.literal(2)]).default(2),
+  landscapeTurnStep: z.union([z.literal(1), z.literal(2)]).default(1),
   autoCropMargins: z.boolean().default(false),
   readerMode: z
     .preprocess((v) => (v === 'continuous' ? 'horizontal' : v), z.enum(['horizontal', 'paged']))

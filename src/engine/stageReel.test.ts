@@ -131,12 +131,11 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: false,
       });
       expect(slides).toEqual([]);
     });
 
-    it('flattens a mixed setlist in Portrait mode (1 page per slide)', () => {
+    it('flattens a mixed setlist into individual single-page ribbon tiles', () => {
       const items: SetlistItem[] = [
         { id: 's1', kind: 'section', title: 'Set 1' },
         { id: 'c1', kind: 'chart', chartId: 'chart-4p' },
@@ -158,7 +157,6 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: false,
       });
 
       expect(slides.map((s) => s.kind)).toEqual([
@@ -224,7 +222,7 @@ describe('stageReel engine', () => {
       });
     });
 
-    it('groups multi-page PDF charts into 2-page spreads in Landscape mode, keeping odd trailing pages and 1-page charts as single-page slides', () => {
+    it('emits 1 PDF page per ribbon tile across consecutive multi-page and 1-page charts', () => {
       const items: SetlistItem[] = [
         { id: 'c1', kind: 'chart', chartId: 'chart-4p' },
         { id: 'c2', kind: 'chart', chartId: 'chart-3p' },
@@ -237,38 +235,40 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: true,
       });
 
-      expect(slides).toHaveLength(5);
+      // 4 + 3 + 1 = 8 individual single-page ribbon tiles
+      expect(slides).toHaveLength(8);
+      for (const slide of slides) {
+        expect(slide.kind).toBe('pdf-pages');
+        if (slide.kind === 'pdf-pages') {
+          expect(slide.pdfPages).toHaveLength(1);
+        }
+      }
 
-      // 4-page chart -> [2, 3], [4, 5]
+      // 4-page chart -> [2], [3], [4], [5]
       expect(slides[0]).toMatchObject({
-        kind: 'pdf-pages',
         setlistItemIndex: 0,
-        pdfPages: [2, 3],
+        pdfPages: [2],
         pageOffset: 0,
         totalChartPages: 4,
       });
-      expect(slides[1]).toMatchObject({
-        kind: 'pdf-pages',
+      expect(slides[3]).toMatchObject({
         setlistItemIndex: 0,
-        pdfPages: [4, 5],
-        pageOffset: 2,
+        pdfPages: [5],
+        pageOffset: 3,
         totalChartPages: 4,
       });
 
-      // 3-page chart -> [40, 41], [42]
-      expect(slides[2]).toMatchObject({
-        kind: 'pdf-pages',
+      // 3-page chart -> [40], [41], [42]
+      expect(slides[4]).toMatchObject({
         setlistItemIndex: 1,
         pdfId: 'pdf-rb-c',
-        pdfPages: [40, 41],
+        pdfPages: [40],
         pageOffset: 0,
         totalChartPages: 3,
       });
-      expect(slides[3]).toMatchObject({
-        kind: 'pdf-pages',
+      expect(slides[6]).toMatchObject({
         setlistItemIndex: 1,
         pdfId: 'pdf-rb-c',
         pdfPages: [42],
@@ -277,8 +277,7 @@ describe('stageReel engine', () => {
       });
 
       // 1-page chart -> [1]
-      expect(slides[4]).toMatchObject({
-        kind: 'pdf-pages',
+      expect(slides[7]).toMatchObject({
         setlistItemIndex: 2,
         pdfPages: [1],
         pageOffset: 0,
@@ -292,17 +291,16 @@ describe('stageReel engine', () => {
         { id: 'c2', kind: 'chart', chartId: 'chart-3p' },
       ];
 
-      // Default activeInstrument = 'C': item 0 uses Eb, item 1 uses C
+      // Default activeInstrument = 'C': item 0 (3 tiles: 0..2) uses Eb, item 1 (3 tiles: 3..5) uses C
       const baseSlides = buildStageReel({
         setlistItems: items,
         charts: allCharts,
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: true,
       });
       expect(baseSlides[0]).toMatchObject({ kind: 'pdf-pages', pdfId: 'pdf-rb-eb' });
-      expect(baseSlides[2]).toMatchObject({ kind: 'pdf-pages', pdfId: 'pdf-rb-c' });
+      expect(baseSlides[3]).toMatchObject({ kind: 'pdf-pages', pdfId: 'pdf-rb-c' });
 
       // sessionInstrumentOverride on item 0 overrides item.instrumentOverride
       const sessionInstSlides = buildStageReel({
@@ -311,7 +309,6 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: true,
         sessionInstrumentOverride: { itemIndex: 0, instrument: 'Bb' },
       });
       expect(sessionInstSlides[0]).toMatchObject({ kind: 'pdf-pages', pdfId: 'pdf-rb-bb' });
@@ -323,7 +320,6 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: true,
         sessionInstrumentOverride: { itemIndex: 0, instrument: 'Bb' },
         selectedBookPdfOverride: { itemIndex: 0, pdfId: 'pdf-rb-c' },
       });
@@ -356,7 +352,6 @@ describe('stageReel engine', () => {
         songs: [song1],
         pdfFiles: [pdfC, pdfBb],
         activeInstrument: 'C',
-        isLandscapeSpread: false,
       });
 
       expect(slides).toHaveLength(1);
@@ -374,7 +369,6 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'Bb',
-        isLandscapeSpread: false,
       });
 
       expect(slides).toHaveLength(1);
@@ -393,46 +387,22 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: true,
         fixPageOverride: { itemIndex: 0, delta: 2 },
       });
 
-      expect(slides).toHaveLength(2);
+      expect(slides).toHaveLength(4);
       expect(slides[0]).toMatchObject({
         kind: 'pdf-pages',
         setlistItemIndex: 0,
-        pdfPages: [4, 5],
+        pdfPages: [4],
         pageOffset: 0,
       });
-      expect(slides[1]).toMatchObject({
+      expect(slides[3]).toMatchObject({
         kind: 'pdf-pages',
         setlistItemIndex: 0,
-        pdfPages: [6, 7],
-        pageOffset: 2,
+        pdfPages: [7],
+        pageOffset: 3,
       });
-    });
-
-    it('encodes spread arity (-1p vs -2p) in ReelSlidePdfPages.id so Portrait ↔ Landscape remounts cleanly', () => {
-      const portrait = buildStageReel({
-        standaloneChartId: 'chart-4p',
-        charts: allCharts,
-        songs: allSongs,
-        pdfFiles: allPdfs,
-        activeInstrument: 'C',
-        isLandscapeSpread: false,
-      });
-      const landscape = buildStageReel({
-        standaloneChartId: 'chart-4p',
-        charts: allCharts,
-        songs: allSongs,
-        pdfFiles: allPdfs,
-        activeInstrument: 'C',
-        isLandscapeSpread: true,
-      });
-
-      expect(portrait[0].id).toMatch(/-0-1p$/);
-      expect(landscape[0].id).toMatch(/-0-2p$/);
-      expect(portrait[0].id).not.toBe(landscape[0].id);
     });
 
     it('supports ephemeral sessionVariant override on a specific setlist item', () => {
@@ -442,7 +412,6 @@ describe('stageReel engine', () => {
         songs: allSongs,
         pdfFiles: allPdfs,
         activeInstrument: 'C',
-        isLandscapeSpread: false,
         sessionVariant: { itemIndex: 0, chartId: 'chart-chord' },
       });
 
@@ -463,64 +432,55 @@ describe('stageReel engine', () => {
       { id: 'p1', kind: 'placeholder', title: 'Encore' },
     ];
 
-    const portraitSlides = buildStageReel({
+    const slides = buildStageReel({
       setlistItems: items,
       charts: allCharts,
       songs: allSongs,
       pdfFiles: allPdfs,
       activeInstrument: 'C',
-      isLandscapeSpread: false,
     });
 
-    const landscapeSlides = buildStageReel({
-      setlistItems: items,
-      charts: allCharts,
-      songs: allSongs,
-      pdfFiles: allPdfs,
-      activeInstrument: 'C',
-      isLandscapeSpread: true,
-    });
-
-    it('maps Portrait pageOffset 1 to the Landscape [0, 1] spread slide', () => {
-      // Portrait: item 1 has slides at indices 1 (off 0), 2 (off 1), 3 (off 2), 4 (off 3)
-      expect(findSlideIndexForPosition(portraitSlides, 1, 1)).toBe(2);
-      // Landscape: item 1 has slides at indices 1 (off 0, [2,3]) and 2 (off 2, [4,5])
-      expect(findSlideIndexForPosition(landscapeSlides, 1, 1)).toBe(1);
-      expect(findSlideIndexForPosition(landscapeSlides, 1, 2)).toBe(2);
-      expect(findSlideIndexForPosition(landscapeSlides, 1, 3)).toBe(2);
-    });
-
-    it('maps Landscape spread pageOffset 2 back to Portrait pageOffset 2', () => {
-      expect(findSlideIndexForPosition(portraitSlides, 1, 2)).toBe(3);
-    });
-
-    it('finds section and placeholder slides accurately', () => {
-      expect(findSlideIndexForPosition(landscapeSlides, 0, 0)).toBe(0);
-      expect(findSlideIndexForPosition(landscapeSlides, 3, 0)).toBe(5);
+    it('maps (setlistItemIndex, pageOffset) directly to the exact single-page ribbon tile', () => {
+      // Index 0: section
+      // Indices 1..4: chart-4p (offsets 0..3)
+      // Indices 5..7: chart-3p (offsets 0..2)
+      // Index 8: placeholder
+      expect(findSlideIndexForPosition(slides, 0, 0)).toBe(0);
+      expect(findSlideIndexForPosition(slides, 1, 0)).toBe(1);
+      expect(findSlideIndexForPosition(slides, 1, 1)).toBe(2);
+      expect(findSlideIndexForPosition(slides, 1, 2)).toBe(3);
+      expect(findSlideIndexForPosition(slides, 1, 3)).toBe(4);
+      expect(findSlideIndexForPosition(slides, 2, 0)).toBe(5);
+      expect(findSlideIndexForPosition(slides, 2, 2)).toBe(7);
+      expect(findSlideIndexForPosition(slides, 3, 0)).toBe(8);
     });
 
     it('clamps out-of-range offsets and falls back safely to 0 on empty or missing item', () => {
       expect(findSlideIndexForPosition([], 0, 0)).toBe(0);
-      expect(findSlideIndexForPosition(landscapeSlides, 99, 0)).toBe(0);
-      expect(findSlideIndexForPosition(landscapeSlides, 1, -2)).toBe(1);
-      expect(findSlideIndexForPosition(landscapeSlides, 1, 99)).toBe(2);
+      expect(findSlideIndexForPosition(slides, 99, 0)).toBe(0);
+      expect(findSlideIndexForPosition(slides, 1, -2)).toBe(1);
+      expect(findSlideIndexForPosition(slides, 1, 99)).toBe(4);
     });
   });
 
   describe('isSlideInRenderWindow', () => {
-    it('enforces the default 3-slide window [active - 1, active, active + 1]', () => {
-      expect(isSlideInRenderWindow(3, 5)).toBe(false);
-      expect(isSlideInRenderWindow(4, 5)).toBe(true);
-      expect(isSlideInRenderWindow(5, 5)).toBe(true);
-      expect(isSlideInRenderWindow(6, 5)).toBe(true);
+    it('enforces the 3-tile window [active - 1, active, active + 1] in Portrait mode', () => {
+      expect(isSlideInRenderWindow(3, 5, false)).toBe(false);
+      expect(isSlideInRenderWindow(4, 5, false)).toBe(true);
+      expect(isSlideInRenderWindow(5, 5, false)).toBe(true);
+      expect(isSlideInRenderWindow(6, 5, false)).toBe(true);
+      expect(isSlideInRenderWindow(7, 5, false)).toBe(false);
+      // Default parameter is Portrait (false)
       expect(isSlideInRenderWindow(7, 5)).toBe(false);
     });
 
-    it('supports custom radius values', () => {
-      expect(isSlideInRenderWindow(4, 5, 0)).toBe(false);
-      expect(isSlideInRenderWindow(5, 5, 0)).toBe(true);
-      expect(isSlideInRenderWindow(3, 5, 2)).toBe(true);
-      expect(isSlideInRenderWindow(2, 5, 2)).toBe(false);
+    it('enforces the 4-tile window [active - 1, active, active + 1, active + 2] in Landscape mode', () => {
+      expect(isSlideInRenderWindow(3, 5, true)).toBe(false);
+      expect(isSlideInRenderWindow(4, 5, true)).toBe(true);
+      expect(isSlideInRenderWindow(5, 5, true)).toBe(true);
+      expect(isSlideInRenderWindow(6, 5, true)).toBe(true);
+      expect(isSlideInRenderWindow(7, 5, true)).toBe(true);
+      expect(isSlideInRenderWindow(8, 5, true)).toBe(false);
     });
   });
 });

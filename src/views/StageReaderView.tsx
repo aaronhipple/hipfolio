@@ -348,44 +348,55 @@ function getNextTunePreviewForIndex(
   return null;
 }
 
+const RIBBON_GAP_PX = 8;
+const RIBBON_PADDING_PX = 8;
+
+function getRibbonStepPx(container: HTMLElement, isTwoUp: boolean): number {
+  const firstSlide = container.querySelector<HTMLElement>('[data-reel-slide-index]');
+  if (firstSlide) {
+    const rectWidth = firstSlide.getBoundingClientRect().width;
+    const slideWidth = rectWidth > 0 ? rectWidth : firstSlide.offsetWidth;
+    if (slideWidth > 0) {
+      return slideWidth + RIBBON_GAP_PX;
+    }
+  }
+  const clientWidth = container.clientWidth;
+  if (clientWidth <= 0) return 0;
+  if (isTwoUp) {
+    return Math.max(1, (clientWidth - RIBBON_PADDING_PX * 2 - RIBBON_GAP_PX) / 2 + RIBBON_GAP_PX);
+  }
+  return Math.max(1, clientWidth - RIBBON_PADDING_PX * 2 + RIBBON_GAP_PX);
+}
+
 interface ReelPdfSlideProps {
   slide: ReelSlidePdfPages;
-  containerWidth: number;
-  containerHeight: number;
+  tileWidth: number;
+  tileHeight: number;
   autoCropMargins: boolean;
 }
 
 function ReelPdfSlide({
   slide,
-  containerWidth,
-  containerHeight,
+  tileWidth,
+  tileHeight,
   autoCropMargins,
 }: ReelPdfSlideProps): JSX.Element {
-  const canvas1Ref = useRef<HTMLCanvasElement | null>(null);
-  const canvas2Ref = useRef<HTMLCanvasElement | null>(null);
-  const [ready1, setReady1] = useState(false);
-  const [ready2, setReady2] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [ready, setReady] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
 
-  const page1 = slide.pdfPages[0];
-  const page2 = slide.pdfPages[1];
-  const isTwoPage = page2 !== undefined;
+  const pageNum = slide.pdfPages[0];
 
-  // Strict iPadOS GPU memory cleanup on unmount or spread arity change
+  // Strict iPadOS GPU memory cleanup on unmount (and after renderError recovery)
   useEffect(() => {
-    const c1 = canvas1Ref.current;
-    const c2 = canvas2Ref.current;
+    const canvas = canvasRef.current;
     return () => {
-      if (c1) {
-        c1.width = 0;
-        c1.height = 0;
-      }
-      if (c2) {
-        c2.width = 0;
-        c2.height = 0;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     };
-  }, [isTwoPage]);
+  }, [renderError]);
 
   useEffect(() => {
     const abortController = new AbortController();
@@ -393,21 +404,23 @@ function ReelPdfSlide({
     let isActive = true;
     setRenderError(null);
 
-    const availW = Math.max(100, containerWidth - 16);
-    const availH = Math.max(100, containerHeight - 16);
-    const targetPageW = isTwoPage ? Math.max(100, (availW - 16) / 2) : availW;
-    const targetPageH = availH;
+    if (pageNum === undefined) {
+      return () => {
+        isActive = false;
+        abortController.abort();
+      };
+    }
+
+    const targetPageW = Math.max(100, tileWidth);
+    const targetPageH = Math.max(100, tileHeight);
     const effectiveDpr = Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       2,
     );
     const bucket = makeQuantizedBucket(targetPageW, targetPageH, effectiveDpr);
 
-    const paintFromCache = (
-      pageNum: number,
-      canvas: HTMLCanvasElement | null,
-      setReady: (v: boolean) => void,
-    ): boolean => {
+    const paintFromCache = (): boolean => {
+      const canvas = canvasRef.current;
       if (!canvas) return false;
       const cacheKey = PageCache.createKey(slide.pdfId, pageNum, bucket);
       const cached = sharedPageCache.get(cacheKey);
@@ -421,21 +434,14 @@ function ReelPdfSlide({
       return false;
     };
 
-    const hit1 = page1 !== undefined ? paintFromCache(page1, canvas1Ref.current, setReady1) : true;
-    const hit2 =
-      isTwoPage && page2 !== undefined
-        ? paintFromCache(page2, canvas2Ref.current, setReady2)
-        : true;
-
-    if (hit1 && hit2) {
+    if (paintFromCache()) {
       return () => {
         isActive = false;
         abortController.abort();
       };
     }
 
-    if (!hit1) setReady1(false);
-    if (isTwoPage && !hit2) setReady2(false);
+    setReady(false);
 
     const renderMissing = async (attempt = 0): Promise<void> => {
       try {
@@ -447,58 +453,45 @@ function ReelPdfSlide({
         );
         if (!isActive || signal.aborted) return;
 
-        const renderOne = async (
-          pageNum: number,
-          canvas: HTMLCanvasElement | null,
-          setReady: (v: boolean) => void,
-        ) => {
-          if (!canvas || signal.aborted) return;
-          const cacheKey = PageCache.createKey(slide.pdfId, pageNum, bucket);
-          const cached = sharedPageCache.get(cacheKey);
-          if (cached && cached.width > 0 && cached.height > 0) {
-            const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, cached, autoCropMargins);
-            blitCroppedCanvas(cached, canvas, bounds);
-            applyCanvasSizing(canvas, targetPageW, targetPageH);
-            setReady(true);
-            return;
-          }
+        const canvas = canvasRef.current;
+        if (!canvas || signal.aborted) return;
 
-          const dims = await handle.getPageDimensions(pageNum);
-          if (!isActive || signal.aborted) return;
-
-          const knownBounds = autoCropMargins
-            ? (contentBoundsCache.get(`${slide.pdfId}:${pageNum}`) ?? null)
-            : null;
-          const scale = computeSafeRenderScale(
-            dims,
-            targetPageW,
-            targetPageH,
-            effectiveDpr,
-            knownBounds,
-          );
-          const offscreen = await renderPageToOffscreenAndCache(
-            handle,
-            pageNum,
-            scale,
-            signal,
-            cacheKey,
-          );
-          if (!offscreen || !isActive || signal.aborted) return;
-
-          const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, offscreen, autoCropMargins);
-          blitCroppedCanvas(offscreen, canvas, bounds);
+        const cacheKey = PageCache.createKey(slide.pdfId, pageNum, bucket);
+        const cached = sharedPageCache.get(cacheKey);
+        if (cached && cached.width > 0 && cached.height > 0) {
+          const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, cached, autoCropMargins);
+          blitCroppedCanvas(cached, canvas, bounds);
           applyCanvasSizing(canvas, targetPageW, targetPageH);
           setReady(true);
-        };
+          return;
+        }
 
-        const tasks: Promise<void>[] = [];
-        if (!hit1 && page1 !== undefined) {
-          tasks.push(renderOne(page1, canvas1Ref.current, setReady1));
-        }
-        if (isTwoPage && !hit2 && page2 !== undefined) {
-          tasks.push(renderOne(page2, canvas2Ref.current, setReady2));
-        }
-        await Promise.all(tasks);
+        const dims = await handle.getPageDimensions(pageNum);
+        if (!isActive || signal.aborted) return;
+
+        const knownBounds = autoCropMargins
+          ? (contentBoundsCache.get(`${slide.pdfId}:${pageNum}`) ?? null)
+          : null;
+        const scale = computeSafeRenderScale(
+          dims,
+          targetPageW,
+          targetPageH,
+          effectiveDpr,
+          knownBounds,
+        );
+        const offscreen = await renderPageToOffscreenAndCache(
+          handle,
+          pageNum,
+          scale,
+          signal,
+          cacheKey,
+        );
+        if (!offscreen || !isActive || signal.aborted) return;
+
+        const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, offscreen, autoCropMargins);
+        blitCroppedCanvas(offscreen, canvas, bounds);
+        applyCanvasSizing(canvas, targetPageW, targetPageH);
+        setReady(true);
       } catch (err) {
         if (!isActive || signal.aborted) return;
         const isExternalCancel =
@@ -512,13 +505,9 @@ function ReelPdfSlide({
           if (!isActive || signal.aborted) return;
           return renderMissing(1);
         }
-        if (canvas1Ref.current) {
-          canvas1Ref.current.width = 0;
-          canvas1Ref.current.height = 0;
-        }
-        if (canvas2Ref.current) {
-          canvas2Ref.current.width = 0;
-          canvas2Ref.current.height = 0;
+        if (canvasRef.current) {
+          canvasRef.current.width = 0;
+          canvasRef.current.height = 0;
         }
         const message =
           err instanceof Error && err.message ? err.message : 'Unable to render PDF page.';
@@ -532,7 +521,7 @@ function ReelPdfSlide({
       isActive = false;
       abortController.abort();
     };
-  }, [slide.pdfId, page1, page2, isTwoPage, containerWidth, containerHeight, autoCropMargins]);
+  }, [slide.pdfId, pageNum, tileWidth, tileHeight, autoCropMargins]);
 
   if (renderError) {
     return (
@@ -545,33 +534,12 @@ function ReelPdfSlide({
     );
   }
 
-  if (isTwoPage) {
-    return (
-      <div className={styles.landscapeSpread} data-testid="landscape-spread">
-        <canvas
-          ref={canvas1Ref}
-          data-testid="pdf-page-canvas"
-          className={`${styles.horizontalCanvas} ${styles.reelSpreadCanvas} ${
-            ready1 ? styles.horizontalCanvasReady : ''
-          }`}
-        />
-        <canvas
-          ref={canvas2Ref}
-          data-testid="pdf-page-canvas"
-          className={`${styles.horizontalCanvas} ${styles.reelSpreadCanvas} ${
-            ready2 ? styles.horizontalCanvasReady : ''
-          }`}
-        />
-      </div>
-    );
-  }
-
   return (
-    <div className={styles.singlePageContainer}>
+    <div className={styles.reelPdfTile}>
       <canvas
-        ref={canvas1Ref}
+        ref={canvasRef}
         data-testid="pdf-page-canvas"
-        className={`${styles.horizontalCanvas} ${ready1 ? styles.horizontalCanvasReady : ''}`}
+        className={`${styles.horizontalCanvas} ${ready ? styles.horizontalCanvasReady : ''}`}
       />
     </div>
   );
@@ -1173,7 +1141,6 @@ export function StageReaderView(): JSX.Element {
       songs,
       pdfFiles,
       activeInstrument: settings.activeInstrument,
-      isLandscapeSpread: isLandscape,
       sessionVariant: !isAudible ? sessionVariant : null,
       selectedBookPdfOverride: selectedBookPdfId
         ? { itemIndex: activeReelItemIndex, pdfId: selectedBookPdfId }
@@ -1196,7 +1163,6 @@ export function StageReaderView(): JSX.Element {
     songs,
     pdfFiles,
     settings.activeInstrument,
-    isLandscape,
     sessionVariant,
     selectedBookPdfId,
     sessionInstrumentOverride,
@@ -1204,6 +1170,8 @@ export function StageReaderView(): JSX.Element {
     isFixPageOpen,
     fixPageDelta,
   ]);
+
+  const isTwoUpRibbon = isLandscape && reelSlides.length > 1;
 
   const [activeSlideIndex, setActiveSlideIndex] = useState<number>(() =>
     findSlideIndexForPosition(reelSlides, activeReelItemIndex, chartPageIndex),
@@ -1249,13 +1217,13 @@ export function StageReaderView(): JSX.Element {
     const container = horizontalContainerRef.current;
     if (!container || !isHorizontalMode || reelSlides.length === 0) return;
 
-    const slotWidth = container.clientWidth;
-    if (slotWidth <= 0) return;
+    const containerWidth = container.clientWidth;
+    if (containerWidth <= 0) return;
 
     // Guard against mid-rotation / resize `onScroll` races before re-anchor `useLayoutEffect` runs
     if (
       lastAnchoredWidthRef.current > 0 &&
-      Math.abs(slotWidth - lastAnchoredWidthRef.current) > 2
+      Math.abs(containerWidth - lastAnchoredWidthRef.current) > 2
     ) {
       return;
     }
@@ -1268,9 +1236,12 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
+    const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
+    if (stepPx <= 0) return;
+
     const nextSlideIdx = Math.max(
       0,
-      Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / slotWidth)),
+      Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
     );
 
     const progTarget = programmaticScrollTargetRef.current;
@@ -1290,7 +1261,7 @@ export function StageReaderView(): JSX.Element {
         syncReaderStateToSlide(slide);
       }
     }
-  }, [isHorizontalMode, isLandscape, reelSlides, syncReaderStateToSlide]);
+  }, [isHorizontalMode, isLandscape, isTwoUpRibbon, reelSlides, syncReaderStateToSlide]);
 
   const scrollToReelSlide = useCallback(
     (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -1305,7 +1276,8 @@ export function StageReaderView(): JSX.Element {
 
       const container = horizontalContainerRef.current;
       if (container) {
-        const left = clampedIdx * container.clientWidth;
+        const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
+        const left = clampedIdx * stepPx;
         if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
           programmaticScrollTargetRef.current = { idx: clampedIdx, until: Date.now() + 450 };
           container.scrollTo({ left, behavior: 'smooth' });
@@ -1318,7 +1290,7 @@ export function StageReaderView(): JSX.Element {
         }
       }
     },
-    [reelSlides, syncReaderStateToSlide],
+    [isTwoUpRibbon, reelSlides, syncReaderStateToSlide],
   );
 
   const resetZoom = useCallback(() => {
@@ -1462,11 +1434,12 @@ export function StageReaderView(): JSX.Element {
       if (container.clientWidth > 0) {
         lastAnchoredWidthRef.current = container.clientWidth;
       }
-      container.scrollLeft = targetSlideIdx * container.clientWidth;
+      container.scrollLeft = targetSlideIdx * getRibbonStepPx(container, isTwoUpRibbon);
     }
   }, [
     isHorizontalMode,
     isLandscape,
+    isTwoUpRibbon,
     viewportSize.width,
     isAudible,
     currentSetlist?.id,
@@ -1519,8 +1492,10 @@ export function StageReaderView(): JSX.Element {
     setIsEditionPickerOpen(false);
 
     if (isHorizontalMode) {
+      const turnStep = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
       if (reelSlides.length > 0 && activeSlideIndexRef.current < reelSlides.length - 1) {
-        scrollToReelSlide(activeSlideIndexRef.current + 1, 'smooth');
+        const nextIdx = Math.min(reelSlides.length - 1, activeSlideIndexRef.current + turnStep);
+        scrollToReelSlide(nextIdx, 'smooth');
         return;
       }
       if (currentSetlist && !isAudible) {
@@ -1623,11 +1598,13 @@ export function StageReaderView(): JSX.Element {
     }
   }, [
     isHorizontalMode,
+    isLandscape,
     reelSlides.length,
     scrollToReelSlide,
     resolvedPages.length,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
+    settings.landscapeTurnStep,
     chartPageIndex,
     isAudible,
     currentSetlist,
@@ -1651,8 +1628,10 @@ export function StageReaderView(): JSX.Element {
     setIsEditionPickerOpen(false);
 
     if (isHorizontalMode) {
+      const turnStep = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
       if (reelSlides.length > 0 && activeSlideIndexRef.current > 0) {
-        scrollToReelSlide(activeSlideIndexRef.current - 1, 'smooth');
+        const prevIdx = Math.max(0, activeSlideIndexRef.current - turnStep);
+        scrollToReelSlide(prevIdx, 'smooth');
         return;
       }
       if (currentSetlist && !isAudible) {
@@ -1755,11 +1734,13 @@ export function StageReaderView(): JSX.Element {
     }
   }, [
     isHorizontalMode,
+    isLandscape,
     reelSlides.length,
     scrollToReelSlide,
     resolvedPages.length,
     isLandscapeSpread,
     settings.landscapeSpreadStep,
+    settings.landscapeTurnStep,
     chartPageIndex,
     isAudible,
     currentSetlist,
@@ -1948,6 +1929,7 @@ export function StageReaderView(): JSX.Element {
     ? reelSlides[activeSlideIndex]?.kind === 'pdf-pages'
     : !isChordChart && !isSectionLanding && currentItem?.kind !== 'placeholder';
   const isHorizontalModeRef = useRef(isHorizontalMode);
+  const isTwoUpRibbonRef = useRef(isTwoUpRibbon);
   const isBookModeRef = useRef(isBookMode);
   const isChordChartRef = useRef(isChordChart);
   const isZoomableSlideRef = useRef(isZoomableSlide);
@@ -1957,6 +1939,7 @@ export function StageReaderView(): JSX.Element {
 
   useLayoutEffect(() => {
     isHorizontalModeRef.current = isHorizontalMode;
+    isTwoUpRibbonRef.current = isTwoUpRibbon;
     isBookModeRef.current = isBookMode;
     isChordChartRef.current = isChordChart;
     isZoomableSlideRef.current = isZoomableSlide;
@@ -2127,7 +2110,8 @@ export function StageReaderView(): JSX.Element {
         if (isHorizontalModeRef.current && prevZoom <= 1.05 && clampedZoom > 1.05) {
           const scrollEl = horizontalContainerRef.current;
           if (scrollEl && scrollEl.clientWidth > 0) {
-            scrollEl.scrollLeft = activeSlideIndexRef.current * scrollEl.clientWidth;
+            scrollEl.scrollLeft =
+              activeSlideIndexRef.current * getRibbonStepPx(scrollEl, isTwoUpRibbonRef.current);
           }
         }
       }
@@ -2292,7 +2276,8 @@ export function StageReaderView(): JSX.Element {
     if (isHorizontalModeRef.current && currentZoom <= 1.05 && newZoom > 1.05) {
       const scrollEl = horizontalContainerRef.current;
       if (scrollEl && scrollEl.clientWidth > 0) {
-        scrollEl.scrollLeft = activeSlideIndexRef.current * scrollEl.clientWidth;
+        scrollEl.scrollLeft =
+          activeSlideIndexRef.current * getRibbonStepPx(scrollEl, isTwoUpRibbonRef.current);
       }
     }
   };
@@ -2478,10 +2463,10 @@ export function StageReaderView(): JSX.Element {
     }
   };
 
-  // 4a. Horizontal Reel Cross-Song Prefetch Effect
-  // Because `isSlideInRenderWindow` (radius = 1) already mounts and renders `activeSlideIndex + 1`,
-  // look ahead starting at `activeSlideIndex + 2` (and up to `+ 3` if `+ 2` is a non-PDF card)
-  // into `sharedPageCache` so we pre-warm across songs without duplicating `+ 1`'s render.
+  // 4a. Horizontal Ribbon Cross-Song Prefetch Effect
+  // Because `isSlideInRenderWindow` already mounts `[active - 1 .. active + 1]` in Portrait
+  // and `[active - 1 .. active + 2]` in Landscape, look ahead starting at `active + (isLandscape ? 3 : 2)`
+  // (and 1 tile past that if it is a non-PDF card) so we pre-warm across songs without duplicating renders.
   useEffect(() => {
     if (!isHorizontalMode || reelSlides.length === 0) return;
 
@@ -2491,12 +2476,10 @@ export function StageReaderView(): JSX.Element {
 
     const prefetchNextSlide = async () => {
       try {
+        const lookStart = activeSlideIndex + (isLandscape ? 3 : 2);
+        const lookEnd = Math.min(reelSlides.length - 1, lookStart + 1);
         let candidateSlide: ReelSlidePdfPages | null = null;
-        for (
-          let lookIdx = activeSlideIndex + 2;
-          lookIdx <= Math.min(reelSlides.length - 1, activeSlideIndex + 3);
-          lookIdx++
-        ) {
+        for (let lookIdx = lookStart; lookIdx <= lookEnd; lookIdx++) {
           const s = reelSlides[lookIdx];
           if (s && s.kind === 'pdf-pages') {
             candidateSlide = s;
@@ -2511,10 +2494,9 @@ export function StageReaderView(): JSX.Element {
           container && container.clientWidth > 0 ? container.clientWidth : viewportSize.width;
         const containerH =
           container && container.clientHeight > 0 ? container.clientHeight : viewportSize.height;
-        const isTwoPage = candidateSlide.pdfPages.length >= 2;
-        const availW = Math.max(100, containerW - 16);
-        const availH = Math.max(100, containerH - 16);
-        const targetPageW = isTwoPage ? Math.max(100, (availW - 16) / 2) : availW;
+        const availW = Math.max(100, containerW - RIBBON_PADDING_PX * 2);
+        const availH = Math.max(100, containerH - RIBBON_PADDING_PX * 2);
+        const targetPageW = isLandscape ? Math.max(100, (availW - RIBBON_GAP_PX) / 2) : availW;
         const targetPageH = availH;
         const effectiveDpr = Math.min(
           typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
@@ -2569,6 +2551,7 @@ export function StageReaderView(): JSX.Element {
     };
   }, [
     isHorizontalMode,
+    isLandscape,
     reelSlides,
     activeSlideIndex,
     viewportSize.width,
@@ -3817,176 +3800,195 @@ export function StageReaderView(): JSX.Element {
               zoom > 1.05 ? styles.horizontalScrollContainerZoomed : ''
             }`}
             data-testid="horizontal-scroll-container"
+            data-landscape={isLandscape ? 'true' : 'false'}
           >
-            {reelSlides.map((slide, idx) => {
-              const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, 1);
-              const isActiveSlide = idx === activeSlideIndex;
-              const zoomStyle =
-                isActiveSlide && (zoom !== 1 || pan.x !== 0 || pan.y !== 0)
-                  ? {
-                      transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                      transformOrigin: 'center center',
-                    }
-                  : undefined;
+            {(() => {
+              const containerW =
+                stageCanvasAreaRef.current?.clientWidth || viewportSize.width || 1024;
+              const containerH =
+                stageCanvasAreaRef.current?.clientHeight || viewportSize.height || 768;
+              const availW = Math.max(100, containerW - RIBBON_PADDING_PX * 2);
+              const tileWidth = isTwoUpRibbon
+                ? Math.max(100, (availW - RIBBON_GAP_PX) / 2)
+                : availW;
+              const tileHeight = Math.max(100, containerH - RIBBON_PADDING_PX * 2);
 
-              return (
-                <div
-                  key={slide.id}
-                  data-reel-slide-index={idx}
-                  data-reel-slide-kind={slide.kind}
-                  data-page-slot-index={idx}
-                  className={styles.reelSlide}
-                >
-                  {!inWindow ? (
-                    <div className={styles.reelSlidePlaceholder} aria-hidden="true" />
-                  ) : slide.kind === 'pdf-pages' ? (
-                    <div className={styles.zoomPanWrapper} style={zoomStyle}>
-                      <ReelPdfSlide
-                        slide={slide}
-                        containerWidth={
-                          stageCanvasAreaRef.current?.clientWidth || viewportSize.width || 1024
-                        }
-                        containerHeight={
-                          stageCanvasAreaRef.current?.clientHeight || viewportSize.height || 768
-                        }
-                        autoCropMargins={settings.autoCropMargins}
-                      />
-                    </div>
-                  ) : slide.kind === 'chord' ? (
-                    (() => {
-                      const slideChart = charts.find((c) => c.id === slide.chartId);
-                      if (!slideChart?.chordChart) {
-                        return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+              return reelSlides.map((slide, idx) => {
+                const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, isLandscape);
+                const isActiveSlide = idx === activeSlideIndex;
+                const zoomStyle =
+                  isActiveSlide && (zoom !== 1 || pan.x !== 0 || pan.y !== 0)
+                    ? {
+                        transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                        transformOrigin: 'center center',
                       }
-                      const slideSong = songs.find((s) => s.id === slideChart.songId);
-                      const slideItem = !isAudible
-                        ? currentSetlist?.items[slide.setlistItemIndex]
-                        : undefined;
-                      const slideConcertKey: MusicalKey = isActiveSlide
-                        ? effectiveChordConcertKey
-                        : ((slideItem?.kind === 'chart' ? slideItem.targetKey : undefined) ??
-                          slideChart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
-                      const slideInstrument: InstrumentTransposition = isActiveSlide
-                        ? activeChordInstrument
-                        : ((slideItem?.kind === 'chart'
-                            ? slideItem.instrumentOverride
-                            : undefined) ?? settings.activeInstrument);
-                      return (
-                        <div
-                          className={styles.chordChartStageWrapper}
-                          data-testid="stage-chord-chart-view"
-                        >
-                          <ChordChartCanvas
-                            title={slideSong?.title ?? slideChart.label ?? 'Chord Chart'}
-                            composer={slideSong?.composer}
-                            chordChart={slideChart.chordChart}
-                            originalKey={slideChart.key}
-                            targetConcertKey={slideConcertKey}
-                            activeInstrument={slideInstrument}
-                            note={slideItem?.kind === 'chart' ? slideItem.note : undefined}
-                            tempo={slideItem?.kind === 'chart' ? slideItem.tempo : undefined}
-                          />
-                        </div>
-                      );
-                    })()
-                  ) : slide.kind === 'section' ? (
-                    (() => {
-                      const preview = getNextTunePreviewForIndex(
-                        currentSetlist,
-                        slide.setlistItemIndex,
-                        charts,
-                        songs,
-                      );
-                      return (
-                        <div className={styles.reelCardFrame}>
-                          <div className={styles.intermissionCard} data-testid="intermission-card">
-                            <div className={styles.intermissionBadge}>Set Section</div>
-                            <h1 className={styles.intermissionTitle}>{slide.title}</h1>
+                    : undefined;
 
-                            {preview && (
-                              <div
-                                className={styles.nextTunePreview}
-                                data-testid="next-tune-preview"
-                              >
-                                <span className={styles.nextTuneLabel}>Up Next</span>
-                                <span className={styles.nextTuneTitle}>{preview.title}</span>
-                                {preview.key && (
-                                  <span className={styles.nextTuneKey}>Key: {preview.key}</span>
-                                )}
+                return (
+                  <div
+                    key={slide.id}
+                    data-reel-slide-index={idx}
+                    data-reel-slide-kind={slide.kind}
+                    data-page-slot-index={idx}
+                    className={`${styles.reelSlide} ${isTwoUpRibbon ? styles.reelSlideLandscape : ''}`}
+                  >
+                    {!inWindow ? (
+                      <div className={styles.reelSlidePlaceholder} aria-hidden="true" />
+                    ) : slide.kind === 'pdf-pages' ? (
+                      <div className={styles.zoomPanWrapper} style={zoomStyle}>
+                        <ReelPdfSlide
+                          slide={slide}
+                          tileWidth={tileWidth}
+                          tileHeight={tileHeight}
+                          autoCropMargins={settings.autoCropMargins}
+                        />
+                      </div>
+                    ) : slide.kind === 'chord' ? (
+                      (() => {
+                        const slideChart = charts.find((c) => c.id === slide.chartId);
+                        if (!slideChart?.chordChart) {
+                          return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+                        }
+                        const slideSong = songs.find((s) => s.id === slideChart.songId);
+                        const slideItem = !isAudible
+                          ? currentSetlist?.items[slide.setlistItemIndex]
+                          : undefined;
+                        const slideConcertKey: MusicalKey = isActiveSlide
+                          ? effectiveChordConcertKey
+                          : ((slideItem?.kind === 'chart' ? slideItem.targetKey : undefined) ??
+                            slideChart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
+                        const slideInstrument: InstrumentTransposition = isActiveSlide
+                          ? activeChordInstrument
+                          : ((slideItem?.kind === 'chart'
+                              ? slideItem.instrumentOverride
+                              : undefined) ?? settings.activeInstrument);
+                        return (
+                          <div
+                            className={styles.chordChartStageWrapper}
+                            data-testid="stage-chord-chart-view"
+                          >
+                            <ChordChartCanvas
+                              title={slideSong?.title ?? slideChart.label ?? 'Chord Chart'}
+                              composer={slideSong?.composer}
+                              chordChart={slideChart.chordChart}
+                              originalKey={slideChart.key}
+                              targetConcertKey={slideConcertKey}
+                              activeInstrument={slideInstrument}
+                              note={slideItem?.kind === 'chart' ? slideItem.note : undefined}
+                              tempo={slideItem?.kind === 'chart' ? slideItem.tempo : undefined}
+                            />
+                          </div>
+                        );
+                      })()
+                    ) : slide.kind === 'section' ? (
+                      (() => {
+                        const preview = getNextTunePreviewForIndex(
+                          currentSetlist,
+                          slide.setlistItemIndex,
+                          charts,
+                          songs,
+                        );
+                        return (
+                          <div className={styles.reelCardFrame}>
+                            <div
+                              className={styles.intermissionCard}
+                              data-testid="intermission-card"
+                            >
+                              <div className={styles.intermissionBadge}>Set Section</div>
+                              <h1 className={styles.intermissionTitle}>{slide.title}</h1>
+
+                              {preview && (
+                                <div
+                                  className={styles.nextTunePreview}
+                                  data-testid="next-tune-preview"
+                                >
+                                  <span className={styles.nextTuneLabel}>Up Next</span>
+                                  <span className={styles.nextTuneTitle}>{preview.title}</span>
+                                  {preview.key && (
+                                    <span className={styles.nextTuneKey}>Key: {preview.key}</span>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className={styles.intermissionActions}>
+                                <button
+                                  type="button"
+                                  className={styles.intermissionPrevButton}
+                                  onClick={goToPrev}
+                                  disabled={idx <= 0}
+                                  data-testid="intermission-prev"
+                                  aria-label="Previous item"
+                                >
+                                  <IconChevronLeft size={18} />
+                                  Previous
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.continueButton}
+                                  onClick={goToNext}
+                                  disabled={idx >= reelSlides.length - 1}
+                                  data-testid="intermission-continue"
+                                  aria-label="Continue to next item"
+                                >
+                                  Continue
+                                  <IconChevronRight size={18} />
+                                </button>
                               </div>
-                            )}
-
-                            <div className={styles.intermissionActions}>
-                              <button
-                                type="button"
-                                className={styles.intermissionPrevButton}
-                                onClick={goToPrev}
-                                disabled={idx <= 0}
-                                data-testid="intermission-prev"
-                                aria-label="Previous item"
-                              >
-                                <IconChevronLeft size={18} />
-                                Previous
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.continueButton}
-                                onClick={goToNext}
-                                disabled={idx >= reelSlides.length - 1}
-                                data-testid="intermission-continue"
-                                aria-label="Continue to next item"
-                              >
-                                Continue
-                                <IconChevronRight size={18} />
-                              </button>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })()
-                  ) : slide.kind === 'placeholder' ? (
-                    <div className={styles.reelCardFrame}>
-                      <div
-                        className={styles.placeholderStageCard}
-                        data-testid="placeholder-stage-card"
-                      >
-                        <div className={styles.placeholderHeader}>
-                          <span className={styles.placeholderBadge}>Chartless / By Ear</span>
-                          {slide.overrideKey && (
-                            <span className={styles.metaPill}>Key: {slide.overrideKey}</span>
-                          )}
-                          {(slide.tempoLabel || slide.tempoBpm !== undefined) && (
-                            <span className={styles.metaPill}>
-                              Tempo: {slide.tempoLabel ?? `${slide.tempoBpm} bpm`}
-                            </span>
-                          )}
-                        </div>
-                        <h1 className={styles.placeholderTitle}>{slide.title}</h1>
-                        {slide.notes && (
-                          <div className={styles.stageNotes}>
-                            <div className={styles.stageNotesLabel}>Stage Notes</div>
-                            <p className={styles.stageNotesText}>{slide.notes}</p>
+                        );
+                      })()
+                    ) : slide.kind === 'placeholder' ? (
+                      <div className={styles.reelCardFrame}>
+                        <div
+                          className={styles.placeholderStageCard}
+                          data-testid="placeholder-stage-card"
+                        >
+                          <div className={styles.placeholderHeader}>
+                            <span className={styles.placeholderBadge}>Chartless / By Ear</span>
+                            {slide.overrideKey && (
+                              <span className={styles.metaPill}>Key: {slide.overrideKey}</span>
+                            )}
+                            {(slide.tempoLabel || slide.tempoBpm !== undefined) && (
+                              <span className={styles.metaPill}>
+                                Tempo: {slide.tempoLabel ?? `${slide.tempoBpm} bpm`}
+                              </span>
+                            )}
                           </div>
-                        )}
+                          <h1 className={styles.placeholderTitle}>{slide.title}</h1>
+                          {slide.notes && (
+                            <div className={styles.stageNotes}>
+                              <div className={styles.stageNotesLabel}>Stage Notes</div>
+                              <p className={styles.stageNotesText}>{slide.notes}</p>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className={styles.reelCardFrame}>
-                      <div className={styles.missingPdfCard} data-testid="missing-pdf-card">
-                        <div className={styles.missingPdfBadge}>Missing PDF</div>
-                        <h1 className={styles.missingPdfTitle}>{slide.title}</h1>
-                        {slide.filename && (
-                          <div className={styles.missingPdfFilename}>{slide.filename}</div>
-                        )}
-                        <p className={styles.missingPdfHint}>
-                          This chart&apos;s PDF scan is not available on this device.
-                        </p>
+                    ) : (
+                      <div className={styles.reelCardFrame}>
+                        <div className={styles.missingPdfCard} data-testid="missing-pdf-card">
+                          <div className={styles.missingPdfBadge}>Missing PDF</div>
+                          <h1 className={styles.missingPdfTitle}>{slide.title}</h1>
+                          {slide.filename && (
+                            <div className={styles.missingPdfFilename}>{slide.filename}</div>
+                          )}
+                          <p className={styles.missingPdfHint}>
+                            This chart&apos;s PDF scan is not available on this device.
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              });
+            })()}
+            {isTwoUpRibbon && (
+              <div
+                className={styles.reelTrailingSpacer}
+                data-testid="reel-trailing-spacer"
+                aria-hidden="true"
+              />
+            )}
           </div>
         ) : (
           <>
@@ -4388,6 +4390,23 @@ export function StageReaderView(): JSX.Element {
                 </button>
               )}
 
+              {isHorizontalMode && isLandscape && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  onClick={() => {
+                    const nextStep: 1 | 2 = (settings.landscapeTurnStep ?? 1) === 1 ? 2 : 1;
+                    void updateSettings({ landscapeTurnStep: nextStep });
+                    showToast(nextStep === 1 ? '1-Page Continuous Turn' : '2-Page Spread Turn');
+                  }}
+                  data-testid="hud-landscape-turn-step-toggle"
+                  aria-label={`Landscape turn step: ${settings.landscapeTurnStep ?? 1} page${(settings.landscapeTurnStep ?? 1) === 2 ? 's' : ''}. Tap to switch.`}
+                  title="Switch Landscape Turn Step (1p / 2p)"
+                >
+                  {(settings.landscapeTurnStep ?? 1) === 1 ? '1p' : '2p'}
+                </button>
+              )}
+
               {!isChordChart && (
                 <button
                   type="button"
@@ -4496,6 +4515,27 @@ export function StageReaderView(): JSX.Element {
                           }}
                         >
                           {isLabelDockOpen ? 'Hide Quick Label' : 'Quick Label'}
+                        </button>
+                      )}
+                      {isHorizontalMode && isLandscape && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          data-testid="hud-mobile-landscape-turn-step-toggle"
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            const nextStep: 1 | 2 = (settings.landscapeTurnStep ?? 1) === 1 ? 2 : 1;
+                            void updateSettings({ landscapeTurnStep: nextStep });
+                            showToast(
+                              nextStep === 1 ? '1-Page Continuous Turn' : '2-Page Spread Turn',
+                            );
+                          }}
+                        >
+                          Turn Step:{' '}
+                          {(settings.landscapeTurnStep ?? 1) === 1
+                            ? '1p (Continuous)'
+                            : '2p (Spread)'}
                         </button>
                       )}
                       {!isChordChart && (

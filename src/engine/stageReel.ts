@@ -74,8 +74,6 @@ export interface BuildStageReelParams {
   songs: readonly Song[];
   pdfFiles: readonly PdfFile[];
   activeInstrument: InstrumentTransposition;
-  /** True when viewport is landscape and 2-page spreads should be paired per slide. */
-  isLandscapeSpread: boolean;
   /** Ephemeral stage edition/variant override for a specific setlist item. */
   sessionVariant?: { itemIndex: number; chartId: string } | null;
   /** Ephemeral stage book PDF scan override for a specific setlist item. */
@@ -163,7 +161,7 @@ function resolvePdfForChartItem(
 
 /**
  * Flatten either a setlist's items or a single standalone chart into an ordered
- * array of `ReelSlide`s for the Continuous Setlist Reel.
+ * array of single-page ribbon `ReelSlide`s for the Continuous Page Ribbon.
  */
 export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
   const {
@@ -173,7 +171,6 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
     songs,
     pdfFiles,
     activeInstrument,
-    isLandscapeSpread,
     sessionVariant,
     selectedBookPdfOverride,
     sessionInstrumentOverride,
@@ -366,20 +363,14 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
       continue;
     }
 
-    const useTwoPageSpread = isLandscapeSpread && pages.length >= 2;
-    const step = useTwoPageSpread ? 2 : 1;
-
-    for (let pageOffset = 0; pageOffset < pages.length; pageOffset += step) {
-      const pdfPages = useTwoPageSpread
-        ? pages.slice(pageOffset, pageOffset + 2)
-        : [pages[pageOffset]];
+    for (let pageOffset = 0; pageOffset < pages.length; pageOffset++) {
       slides.push({
         kind: 'pdf-pages',
-        id: `slide-${idx}-pdf-${chart.id}-${pdfFile.id}-${pageOffset}-${pdfPages.length}p`,
+        id: `slide-${idx}-pdf-${chart.id}-${pdfFile.id}-${pageOffset}-1p`,
         setlistItemIndex: idx,
         chartId: chart.id,
         pdfId: pdfFile.id,
-        pdfPages,
+        pdfPages: [pages[pageOffset]],
         pageOffset,
         totalChartPages: pages.length,
       });
@@ -391,8 +382,6 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
 
 /**
  * Locate the slide index corresponding to `(setlistItemIndex, pageOffset)`.
- * Handles Portrait ↔ Landscape transitions cleanly (e.g., pageOffset 1 in a 2-page
- * spread `[p1, p2]` with `pageOffset: 0` resolves to that spread).
  */
 export function findSlideIndexForPosition(
   slides: readonly ReelSlide[],
@@ -433,13 +422,19 @@ export function findSlideIndexForPosition(
 }
 
 /**
- * Enforce the strict GPU canvas window `[active - radius, active + radius]`.
- * Default `radius = 1` keeps at most 3 slides mounted on iPadOS WebKit.
+ * Enforce the strict GPU canvas window on iPadOS WebKit:
+ * - Portrait (`isLandscape = false`): `[active - 1, active, active + 1]` (3 canvases max)
+ * - Landscape (`isLandscape = true`): `[active - 1, active, active + 1, active + 2]` (4 canvases max:
+ *   1 behind, left visible, right visible, 1 ahead)
  */
 export function isSlideInRenderWindow(
   slideIndex: number,
   activeSlideIndex: number,
-  radius = 1,
+  isLandscape = false,
 ): boolean {
-  return Math.abs(slideIndex - activeSlideIndex) <= Math.max(0, radius);
+  const beforeRadius = 1;
+  const afterRadius = isLandscape ? 2 : 1;
+  return (
+    slideIndex >= activeSlideIndex - beforeRadius && slideIndex <= activeSlideIndex + afterRadius
+  );
 }

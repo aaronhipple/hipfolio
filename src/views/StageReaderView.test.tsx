@@ -1598,6 +1598,7 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     settingsSignal.value = {
       ...settingsSignal.value,
       readerMode: 'horizontal',
+      landscapeTurnStep: 1,
       pedalNextKeys: ['ArrowRight', 'ArrowDown', 'PageDown', ' '],
       pedalPrevKeys: ['ArrowLeft', 'ArrowUp', 'PageUp'],
     };
@@ -1615,31 +1616,37 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders continuous setlist reel with landscape 2-page spreads and trailing placeholder slide', () => {
+  it('renders continuous page ribbon with single-page tiles, 4-tile landscape render window, and trailing spacer', () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     expect(filmstrip).not.toBeNull();
+    expect(filmstrip.dataset.landscape).toBe('true');
 
-    // 4-page chart in landscape -> 2 spreads ([1,2], [3,4]) + 1 placeholder slide = 3 total slides
+    // 4-page chart + 1 placeholder = 5 single-page ribbon tiles
     const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
-    expect(slides.length).toBe(3);
+    expect(slides.length).toBe(5);
     expect((slides[0] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
     expect((slides[1] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
-    expect((slides[2] as HTMLElement).dataset.reelSlideKind).toBe('placeholder');
+    expect((slides[2] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
+    expect((slides[3] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
+    expect((slides[4] as HTMLElement).dataset.reelSlideKind).toBe('placeholder');
 
-    // Slide 0 is active -> mounts a 2-page landscape spread
-    const slide0Spread = slides[0].querySelector('[data-testid="landscape-spread"]');
-    expect(slide0Spread).not.toBeNull();
-    expect(slide0Spread?.querySelectorAll('canvas').length).toBe(2);
+    // Landscape 4-tile window [active - 1, active, active + 1, active + 2] -> at active=0, slides 0, 1, 2 mount 1 canvas each
+    expect(slides[0].querySelectorAll('canvas').length).toBe(1);
+    expect(slides[1].querySelectorAll('canvas').length).toBe(1);
+    expect(slides[2].querySelectorAll('canvas').length).toBe(1);
+    // Slides 3 and 4 are outside [0..2] -> lightweight placeholders only
+    expect(slides[3].querySelectorAll('canvas').length).toBe(0);
+    expect(slides[4].querySelector('[data-testid="placeholder-stage-card"]')).toBeNull();
 
-    // Slide 2 is outside [active - 1, active, active + 1] (idx=2 vs active=0) -> lightweight placeholder only
-    expect(slides[2].querySelector('[data-testid="placeholder-stage-card"]')).toBeNull();
+    // Trailing spacer is rendered in Landscape when reelSlides.length > 1
+    expect(filmstrip.querySelector('[data-testid="reel-trailing-spacer"]')).not.toBeNull();
   });
 
-  it('steps smoothly across spreads and seamlessly into the next setlist item, then steps back cleanly', async () => {
+  it('steps smoothly by 1 page in Landscape 1p (Continuous) mode across pages and into the next setlist item', async () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
@@ -1649,34 +1656,93 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     const scrollToSpy = vi.fn();
     filmstrip.scrollTo = scrollToSpy;
 
-    // Allow Preact effects (keydown listener) to flush before dispatching keyboard events
+    // In Landscape at clientWidth=1000, stepPx = (1000 - 16 - 8) / 2 + 8 = 496
+    const stepPx = 496;
     const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
     await flush();
 
-    // Slide 0 ([1,2]) -> Slide 1 ([3,4], left = 1000)
+    // Slide 0 -> Slide 1 (left = 496)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx, behavior: 'smooth' });
     });
     await flush();
 
-    // Slide 1 ([3,4]) -> Slide 2 (placeholder itemIndex = 1, left = 2000)
+    // Slide 1 -> Slide 2 (left = 992)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 2000, behavior: 'smooth' });
-      expect(readerState.value.itemIndex).toBe(1);
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 2, behavior: 'smooth' });
     });
     await flush();
 
-    // Step back -> Slide 1 ([3,4], itemIndex = 0, left = 1000)
+    // Step back -> Slide 1 (left = 496)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx, behavior: 'smooth' });
       expect(readerState.value.itemIndex).toBe(0);
     });
   });
 
-  it('syncs active setlist item on horizontal scroll and mounts slides strictly within the 3-slide GPU window', async () => {
+  it('steps by 2 pages in Landscape 2p (Full Spread) mode and flips via HUD 1p/2p toggle', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+    const scrollToSpy = vi.fn();
+    filmstrip.scrollTo = scrollToSpy;
+
+    // Reveal HUD and flip 1p -> 2p
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="hud-landscape-turn-step-toggle"]'),
+      ).not.toBeNull();
+    });
+
+    const stepBtn = container.querySelector(
+      '[data-testid="hud-landscape-turn-step-toggle"]',
+    ) as HTMLButtonElement;
+    expect(stepBtn.textContent?.trim()).toBe('1p');
+
+    stepBtn.click();
+
+    await vi.waitFor(() => {
+      expect(settingsSignal.value.landscapeTurnStep).toBe(2);
+      expect(stepBtn.textContent?.trim()).toBe('2p');
+    });
+
+    const stepPx = 496;
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+    await flush();
+
+    // Slide 0 -> Slide 2 (left = 2 * 496 = 992)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 2, behavior: 'smooth' });
+    });
+    await flush();
+
+    // Slide 2 -> Slide 4 (placeholder itemIndex = 1, left = 4 * 496 = 1984)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 4, behavior: 'smooth' });
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+    await flush();
+
+    // Step back by 2 -> Slide 2 (itemIndex = 0, left = 2 * 496 = 992)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 2, behavior: 'smooth' });
+      expect(readerState.value.itemIndex).toBe(0);
+    });
+  });
+
+  it('syncs active setlist item on horizontal scroll and enforces the 4-tile Landscape GPU window', async () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
@@ -1684,18 +1750,23 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     ) as HTMLElement;
     Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
 
-    // Scroll directly to slide 2 (placeholder itemIndex 1)
-    filmstrip.scrollLeft = 2000;
+    // In Landscape at clientWidth=1000, stepPx = 496 -> slide 4 (placeholder) is at scrollLeft = 4 * 496 = 1984
+    filmstrip.scrollLeft = 4 * 496;
     filmstrip.dispatchEvent(new Event('scroll'));
 
     await vi.waitFor(() => {
       expect(readerState.value.itemIndex).toBe(1);
     });
 
-    // Slide 2 (active) should now mount its placeholder stage card, while Slide 0 (idx=0, active=2) unmounted its canvases
+    // At active=4 in Landscape, window is [3, 4, 5, 6]:
+    // Slide 4 mounts its placeholder stage card, Slide 3 stays mounted (1 canvas behind),
+    // and Slides 0, 1, 2 unmounted their canvases.
     const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
-    expect(slides[2].querySelector('[data-testid="placeholder-stage-card"]')).not.toBeNull();
+    expect(slides[4].querySelector('[data-testid="placeholder-stage-card"]')).not.toBeNull();
+    expect(slides[3].querySelectorAll('canvas').length).toBe(1);
     expect(slides[0].querySelectorAll('canvas').length).toBe(0);
+    expect(slides[1].querySelectorAll('canvas').length).toBe(0);
+    expect(slides[2].querySelectorAll('canvas').length).toBe(0);
   });
 
   it('toggles between Horizontal and Paged modes from the Stage Reader HUD', async () => {
@@ -1995,7 +2066,7 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
     expect(putSettingsSpy).not.toHaveBeenCalled();
   });
 
-  it('renders a 2-page landscape spread inside the horizontal reel for 2+ page charts', () => {
+  it('renders consecutive single-page ribbon tiles side-by-side in Landscape mode', () => {
     Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true });
 
@@ -2005,9 +2076,15 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     expect(filmstrip).not.toBeNull();
-    const spread = filmstrip.querySelector('[data-testid="landscape-spread"]');
-    expect(spread).not.toBeNull();
-    expect(spread?.querySelectorAll('canvas').length).toBe(2);
+    expect(filmstrip.dataset.landscape).toBe('true');
+
+    // 2 items × 2 pages = 4 ribbon tiles; at active=0 in Landscape, tiles 0, 1, 2 mount 1 canvas each
+    const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
+    expect(slides.length).toBe(4);
+    expect(slides[0].querySelectorAll('canvas').length).toBe(1);
+    expect(slides[1].querySelectorAll('canvas').length).toBe(1);
+    expect(slides[2].querySelectorAll('canvas').length).toBe(1);
+    expect(slides[3].querySelectorAll('canvas').length).toBe(0);
   });
 });
 

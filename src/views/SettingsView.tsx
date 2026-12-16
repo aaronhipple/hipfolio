@@ -570,12 +570,58 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </div>
             </div>
 
+            {/* Landscape Turn Step (Continuous Ribbon) */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Landscape Turn Step (Horizontal Ribbon)</span>
+                <span className={styles.settingHelp}>
+                  Pages to advance per tap or foot pedal in Horizontal Scroll ribbon mode.
+                </span>
+              </div>
+              <div
+                className={styles.segmentedGroup}
+                aria-label="Landscape Turn Step (Horizontal Ribbon)"
+                data-testid="landscape-turn-step-setting"
+              >
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    (settings.landscapeTurnStep ?? 1) === 1 ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ landscapeTurnStep: 1 })}
+                  aria-pressed={(settings.landscapeTurnStep ?? 1) === 1}
+                  data-testid="landscape-turn-step-1"
+                >
+                  1 page (Continuous)
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.landscapeTurnStep === 2 ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ landscapeTurnStep: 2 })}
+                  aria-pressed={settings.landscapeTurnStep === 2}
+                  data-testid="landscape-turn-step-2"
+                >
+                  2 pages (Full Spread)
+                </button>
+              </div>
+            </div>
+
             {/* Landscape 2-page spread step selector */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Landscape 2-page spread step</span>
+                <span className={styles.settingLabel}>
+                  Landscape 2-page spread step (Paged mode)
+                </span>
+                <span className={styles.settingHelp}>
+                  Pages to advance per turn when using classic Paged mode in landscape.
+                </span>
               </div>
-              <div className={styles.segmentedGroup} aria-label="Landscape 2-page spread step">
+              <div
+                className={styles.segmentedGroup}
+                aria-label="Landscape 2-page spread step (Paged mode)"
+              >
                 <button
                   type="button"
                   className={`${styles.segmentedBtn} ${
