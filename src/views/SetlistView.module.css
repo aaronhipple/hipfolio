@@ -884,6 +884,7 @@
 }
 
 .itemRow {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -965,7 +966,18 @@
 /* Section styling */
 .sectionRow {
   background-color: var(--bg-surface-elevated);
-  border-left: 5px solid var(--accent-primary);
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 2px;
+    background-color: var(--accent-primary);
+    pointer-events: none;
+  }
 }
 
 .sectionTitleInput {
@@ -1091,8 +1103,19 @@
 /* Placeholder styling */
 .placeholderRow {
   background-color: var(--stage-card-bg);
-  border: 1px dashed var(--border-medium);
-  border-left: 5px dashed var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 35%, var(--border-subtle));
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 2px;
+    background-color: var(--color-warning);
+    pointer-events: none;
+  }
 }
 
 .chartlessBadgeBtn {
@@ -1102,18 +1125,18 @@
   border-radius: var(--radius-xs);
   background-color: rgba(245, 158, 11, 0.15);
   color: var(--color-warning);
-  border: 1px dashed var(--color-warning);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
-    border-style var(--transition-fast);
+    border-color var(--transition-fast);
 
   &:hover {
     background-color: rgba(245, 158, 11, 0.3);
-    border-style: solid;
+    border-color: var(--color-warning);
   }
 
   &:active {
