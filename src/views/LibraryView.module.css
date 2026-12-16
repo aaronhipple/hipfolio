@@ -1134,7 +1134,7 @@
 }
 
 .subRow {
-  background-color: var(--bg-surface-elevated);
+  background-color: color-mix(in srgb, var(--bg-surface-elevated) 40%, var(--bg-surface));
   border-bottom: 1px solid var(--border-subtle);
 
   &:last-child {
