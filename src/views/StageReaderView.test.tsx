@@ -1653,7 +1653,11 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
-    const scrollToSpy = vi.fn();
+    const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+      if (opts && typeof opts === 'object' && typeof opts.left === 'number') {
+        filmstrip.scrollLeft = opts.left;
+      }
+    });
     filmstrip.scrollTo = scrollToSpy;
 
     // In Landscape at clientWidth=1000, stepPx = (1000 - 16 - 8) / 2 + 8 = 496
@@ -1690,7 +1694,11 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
-    const scrollToSpy = vi.fn();
+    const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+      if (opts && typeof opts === 'object' && typeof opts.left === 'number') {
+        filmstrip.scrollLeft = opts.left;
+      }
+    });
     filmstrip.scrollTo = scrollToSpy;
 
     // Reveal HUD and flip 1p -> 2p
@@ -1897,6 +1905,83 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       const errorCard = container.querySelector('[data-testid="reel-pdf-error"]');
       expect(errorCard).not.toBeNull();
       expect(errorCard?.textContent).toContain('Blob missing');
+    });
+  });
+
+  it('never overwrites container.scrollLeft during one-way horizontal scroll across song boundaries', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+
+    let currentScrollLeft = 0;
+    const scrollLeftSetter = vi.fn((val: number) => {
+      currentScrollLeft = val;
+    });
+    Object.defineProperty(filmstrip, 'scrollLeft', {
+      get: () => currentScrollLeft,
+      set: scrollLeftSetter,
+      configurable: true,
+    });
+
+    // Simulate user scrolling mid-gesture past slide 4 (into placeholder itemIndex=1)
+    // with a non-snapped sub-slide offset (e.g. momentum glide at 4 * 496 + 37 = 2021)
+    currentScrollLeft = 4 * 496 + 37;
+    filmstrip.dispatchEvent(new Event('scroll'));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+
+    // React must NEVER write back to container.scrollLeft during scroll or song transitions
+    expect(scrollLeftSetter).not.toHaveBeenCalled();
+    expect(currentScrollLeft).toBe(4 * 496 + 37);
+
+    // Scrolling back into page 2 (slide index 1, pageOffset=1) of the 4-page chart
+    // must also preserve scrollLeft and must NOT reset chartPageIndex to 0
+    currentScrollLeft = 496 + 15;
+    filmstrip.dispatchEvent(new Event('scroll'));
+
+    await vi.waitFor(() => {
+      expect(readerState.value.itemIndex).toBe(0);
+    });
+
+    expect(scrollLeftSetter).not.toHaveBeenCalled();
+    expect(currentScrollLeft).toBe(496 + 15);
+  });
+
+  it('reads live container.scrollLeft in goToNext / goToPrev so pedal and tap-to-advance step from the visible page', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+    const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+      if (opts && typeof opts === 'object' && typeof opts.left === 'number') {
+        filmstrip.scrollLeft = opts.left;
+      }
+    });
+    filmstrip.scrollTo = scrollToSpy;
+
+    const stepPx = 496;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Move scrollLeft directly to slide 2 WITHOUT firing an onScroll event first
+    filmstrip.scrollLeft = stepPx * 2;
+
+    // Foot pedal Next should read live scrollLeft (slide 2) and step to slide 3 (left = 3 * 496)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 3, behavior: 'smooth' });
+    });
+
+    // Move scrollLeft directly to slide 4 WITHOUT firing onScroll, then step Prev -> slide 3
+    filmstrip.scrollLeft = stepPx * 4;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 3, behavior: 'smooth' });
     });
   });
 });

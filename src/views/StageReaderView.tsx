@@ -742,11 +742,6 @@ export function StageReaderView(): JSX.Element {
   const canvas1Ref = useRef<HTMLCanvasElement | null>(null);
   const canvas2Ref = useRef<HTMLCanvasElement | null>(null);
   const horizontalContainerRef = useRef<HTMLDivElement | null>(null);
-  const programmaticScrollTargetRef = useRef<{ idx: number; until: number } | null>(null);
-  const scrollSyncRef = useRef<{ itemIndex: number; pageOffset: number } | null>(null);
-  const isUserTouchingReelRef = useRef<boolean>(false);
-  const lastScrollEventAtRef = useRef<number>(0);
-  const scrollSettleTimerRef = useRef<number | null>(null);
   const lastAnchoredWidthRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastPaintedChartKeyRef = useRef<string | null>(null);
@@ -1114,6 +1109,8 @@ export function StageReaderView(): JSX.Element {
   ]);
 
   const isHorizontalMode = settings.readerMode === 'horizontal';
+  const isHorizontalModeRef = useRef(isHorizontalMode);
+  isHorizontalModeRef.current = isHorizontalMode;
 
   const isLandscapeSpread = isLandscape && displayPages.length >= 2;
   const page1Num =
@@ -1133,35 +1130,40 @@ export function StageReaderView(): JSX.Element {
   }, [isQueueMode, queueChartIds]);
 
   const activeReelItemIndex = isAudible ? 0 : itemIndex;
+  const hasActiveItemOverride =
+    Boolean(selectedBookPdfId) ||
+    Boolean(sessionInstrumentOverride) ||
+    (isFixPageOpen && fixPageDelta !== 0);
+  const overrideItemIndex = hasActiveItemOverride ? activeReelItemIndex : -1;
+  const setlistItemsForReel = !isAudible ? (currentSetlist?.items ?? queueSetlistItems) : undefined;
+  const standaloneChartIdForReel = setlistItemsForReel ? null : effectiveChartId;
 
   const reelSlides = useMemo(() => {
     if (!isHorizontalMode) return [];
-    const setlistItems = !isAudible ? (currentSetlist?.items ?? queueSetlistItems) : undefined;
     return buildStageReel({
-      setlistItems,
-      standaloneChartId: setlistItems ? null : effectiveChartId,
+      setlistItems: setlistItemsForReel,
+      standaloneChartId: standaloneChartIdForReel,
       charts,
       songs,
       pdfFiles,
       activeInstrument: settings.activeInstrument,
       sessionVariant: !isAudible ? sessionVariant : null,
       selectedBookPdfOverride: selectedBookPdfId
-        ? { itemIndex: activeReelItemIndex, pdfId: selectedBookPdfId }
+        ? { itemIndex: overrideItemIndex, pdfId: selectedBookPdfId }
         : null,
       sessionInstrumentOverride: sessionInstrumentOverride
-        ? { itemIndex: activeReelItemIndex, instrument: sessionInstrumentOverride }
+        ? { itemIndex: overrideItemIndex, instrument: sessionInstrumentOverride }
         : null,
       fixPageOverride:
         isFixPageOpen && fixPageDelta !== 0
-          ? { itemIndex: activeReelItemIndex, delta: fixPageDelta }
+          ? { itemIndex: overrideItemIndex, delta: fixPageDelta }
           : null,
     });
   }, [
     isHorizontalMode,
     isAudible,
-    currentSetlist?.items,
-    queueSetlistItems,
-    effectiveChartId,
+    setlistItemsForReel,
+    standaloneChartIdForReel,
     charts,
     songs,
     pdfFiles,
@@ -1169,7 +1171,7 @@ export function StageReaderView(): JSX.Element {
     sessionVariant,
     selectedBookPdfId,
     sessionInstrumentOverride,
-    activeReelItemIndex,
+    overrideItemIndex,
     isFixPageOpen,
     fixPageDelta,
   ]);
@@ -1180,16 +1182,17 @@ export function StageReaderView(): JSX.Element {
     findSlideIndexForPosition(reelSlides, activeReelItemIndex, chartPageIndex),
   );
   const activeSlideIndexRef = useRef<number>(activeSlideIndex);
-  if (scrollSettleTimerRef.current === null) {
-    activeSlideIndexRef.current = activeSlideIndex;
-  }
+  activeSlideIndexRef.current = activeSlideIndex;
+
+  const reelSlidesRef = useRef(reelSlides);
+  reelSlidesRef.current = reelSlides;
+  const activeReelItemIndexRef = useRef(activeReelItemIndex);
+  activeReelItemIndexRef.current = activeReelItemIndex;
+  const chartPageIndexRef = useRef(chartPageIndex);
+  chartPageIndexRef.current = chartPageIndex;
 
   const syncReaderStateToSlide = useCallback(
     (slide: (typeof reelSlides)[number]) => {
-      scrollSyncRef.current = {
-        itemIndex: slide.setlistItemIndex,
-        pageOffset: slide.pageOffset,
-      };
       setChartPageIndex((prev) => (prev === slide.pageOffset ? prev : slide.pageOffset));
 
       if (!isAudible && currentSetlist && slide.setlistItemIndex !== readerState.value.itemIndex) {
@@ -1218,6 +1221,7 @@ export function StageReaderView(): JSX.Element {
     [isAudible, currentSetlist, isQueueMode, queueChartIds],
   );
 
+  // Strictly one-way scroll -> state flow (ZERO write-back to container.scrollLeft, ZERO timers)
   const handleHorizontalScroll = useCallback(() => {
     const container = horizontalContainerRef.current;
     if (!container || !isHorizontalMode || reelSlides.length === 0) return;
@@ -1244,61 +1248,20 @@ export function StageReaderView(): JSX.Element {
     const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
     if (stepPx <= 0) return;
 
-    lastScrollEventAtRef.current = Date.now();
-
     const nextSlideIdx = Math.max(
       0,
       Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
     );
 
-    const progTarget = programmaticScrollTargetRef.current;
-    if (progTarget && Date.now() < progTarget.until) {
-      if (nextSlideIdx === progTarget.idx) {
-        programmaticScrollTargetRef.current = null;
-      }
-      return;
-    }
-    programmaticScrollTargetRef.current = null;
-
     if (nextSlideIdx !== activeSlideIndexRef.current) {
       activeSlideIndexRef.current = nextSlideIdx;
-      // Defer React state + offscreen <canvas> mount/unmount until scroll pauses (~140ms)
-      // so zero <canvas> DOM mutations occur mid-gesture. Read the live `el.scrollLeft`
-      // when settling so a mid-scroll re-render can never yank the user back to an old slide.
-      if (scrollSettleTimerRef.current !== null) {
-        window.clearTimeout(scrollSettleTimerRef.current);
+      setActiveSlideIndex(nextSlideIdx);
+      const slide = reelSlides[nextSlideIdx];
+      if (slide) {
+        syncReaderStateToSlide(slide);
       }
-      scrollSettleTimerRef.current = window.setTimeout(() => {
-        scrollSettleTimerRef.current = null;
-        const el = horizontalContainerRef.current;
-        const liveIdx =
-          el && el.clientWidth > 0
-            ? Math.max(
-                0,
-                Math.min(
-                  reelSlides.length - 1,
-                  Math.round(el.scrollLeft / getRibbonStepPx(el, isTwoUpRibbon)),
-                ),
-              )
-            : activeSlideIndexRef.current;
-        activeSlideIndexRef.current = liveIdx;
-        setActiveSlideIndex(liveIdx);
-        const slide = reelSlides[liveIdx];
-        if (slide) {
-          syncReaderStateToSlide(slide);
-        }
-      }, 140);
     }
   }, [isHorizontalMode, isLandscape, isTwoUpRibbon, reelSlides, syncReaderStateToSlide]);
-
-  useEffect(() => {
-    return () => {
-      if (scrollSettleTimerRef.current !== null) {
-        window.clearTimeout(scrollSettleTimerRef.current);
-        scrollSettleTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const scrollToReelSlide = useCallback(
     (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -1316,18 +1279,32 @@ export function StageReaderView(): JSX.Element {
         const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
         const left = clampedIdx * stepPx;
         if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
-          programmaticScrollTargetRef.current = { idx: clampedIdx, until: Date.now() + 450 };
           container.scrollTo({ left, behavior: 'smooth' });
         } else if (typeof container.scrollTo === 'function') {
-          programmaticScrollTargetRef.current = null;
           container.scrollTo({ left, behavior: 'auto' });
         } else {
-          programmaticScrollTargetRef.current = null;
           container.scrollLeft = left;
         }
       }
     },
     [isTwoUpRibbon, reelSlides, syncReaderStateToSlide],
+  );
+
+  const jumpToSetlistItem = useCallback(
+    (targetItemIndex: number, targetChartId: string | null) => {
+      if (isHorizontalMode && !isAudible) {
+        scrollToReelSlide(findSlideIndexForPosition(reelSlides, targetItemIndex, 0), 'auto');
+      } else {
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: targetItemIndex,
+          chartId: targetChartId,
+          audibleChartId: null,
+        };
+        setChartPageIndex(0);
+      }
+    },
+    [isHorizontalMode, isAudible, reelSlides, scrollToReelSlide],
   );
 
   const resetZoom = useCallback(() => {
@@ -1391,19 +1368,14 @@ export function StageReaderView(): JSX.Element {
     setDismissedCalledKey(false);
   }, [currentSongId, itemIndex]);
 
-  // Reset page index and UI dock state on external chart switch (preserving scroll-driven pageOffset)
+  // Reset page index and UI dock state on external chart switch (preserving scroll-driven pageOffset in Horizontal mode)
   useLayoutEffect(() => {
-    if (effectiveChartId) {
-      // Trigger reset on chart change
-    }
-    const scrollSynced = scrollSyncRef.current;
-    if (scrollSynced && scrollSynced.itemIndex === itemIndex) {
-      setChartPageIndex(scrollSynced.pageOffset);
-    } else {
+    void effectiveChartId;
+    void itemIndex;
+    if (!isHorizontalModeRef.current || pendingStartPageIndexRef.current !== null) {
       const initialPageIndex = pendingStartPageIndexRef.current ?? 0;
       pendingStartPageIndexRef.current = null;
       setChartPageIndex(initialPageIndex);
-      programmaticScrollTargetRef.current = null;
     }
     setIsFixPageOpen(false);
     setIsChordKeyPickerOpen(false);
@@ -1412,76 +1384,27 @@ export function StageReaderView(): JSX.Element {
     setRotateCueDismissed(false);
   }, [effectiveChartId, itemIndex]);
 
-  // Re-anchor horizontal reel scrollLeft on initial open, orientation flips, drawer jumps,
-  // mode toggles, and Audible open/return (synchronous before paint -> zero jump).
-  const prevAnchorLayoutRef = useRef({
-    isLandscape,
-    width: viewportSize.width,
-    isHorizontalMode,
-    isAudible,
-    setlistId: currentSetlist?.id ?? null,
-  });
-
+  // Layout-only re-anchor for horizontal reel scrollLeft on initial open, orientation flips,
+  // mode toggles, Audible open/return, and setlist changes (NEVER runs on scroll or song transitions).
   useLayoutEffect(() => {
-    const prevLayout = prevAnchorLayoutRef.current;
-    const layoutChanged =
-      prevLayout.isLandscape !== isLandscape ||
-      prevLayout.width !== viewportSize.width ||
-      prevLayout.isHorizontalMode !== isHorizontalMode ||
-      prevLayout.isAudible !== isAudible ||
-      prevLayout.setlistId !== (currentSetlist?.id ?? null);
+    void isLandscape;
+    void viewportSize.width;
+    void isAudible;
+    void currentSetlist?.id;
 
-    prevAnchorLayoutRef.current = {
-      isLandscape,
-      width: viewportSize.width,
-      isHorizontalMode,
-      isAudible,
-      setlistId: currentSetlist?.id ?? null,
-    };
-
-    if (!isHorizontalMode || reelSlides.length === 0) {
-      scrollSyncRef.current = null;
+    const slides = reelSlidesRef.current;
+    if (!isHorizontalMode || slides.length === 0) {
       lastAnchoredWidthRef.current = 0;
       return;
     }
 
-    const synced = scrollSyncRef.current;
-    if (
-      !layoutChanged &&
-      synced &&
-      synced.itemIndex === activeReelItemIndex &&
-      synced.pageOffset === chartPageIndex
-    ) {
-      scrollSyncRef.current = null;
-      return;
-    }
-
-    // Never hijack container.scrollLeft while the user is actively dragging/scrolling
-    // or while iPadOS Safari's post-lift momentum inertia is still gliding,
-    // unless a real layout/orientation/setlist change requires re-anchoring.
-    if (
-      !layoutChanged &&
-      (isUserTouchingReelRef.current || Date.now() - lastScrollEventAtRef.current < 800)
-    ) {
-      return;
-    }
-
-    scrollSyncRef.current = null;
     const targetSlideIdx = findSlideIndexForPosition(
-      reelSlides,
-      activeReelItemIndex,
-      chartPageIndex,
+      slides,
+      activeReelItemIndexRef.current,
+      chartPageIndexRef.current,
     );
-
-    // If the ribbon is already positioned on this exact slide and layout didn't change,
-    // do NOT overwrite container.scrollLeft (setting scrollLeft kills iPadOS momentum!).
-    if (!layoutChanged && activeSlideIndexRef.current === targetSlideIdx) {
-      return;
-    }
-
     activeSlideIndexRef.current = targetSlideIdx;
     setActiveSlideIndex(targetSlideIdx);
-    programmaticScrollTargetRef.current = null;
 
     const container = horizontalContainerRef.current;
     if (container) {
@@ -1497,10 +1420,6 @@ export function StageReaderView(): JSX.Element {
     viewportSize.width,
     isAudible,
     currentSetlist?.id,
-    activeReelItemIndex,
-    chartPageIndex,
-    effectiveChartId,
-    reelSlides,
   ]);
 
   const switchToBookChart = useCallback(
@@ -1547,8 +1466,15 @@ export function StageReaderView(): JSX.Element {
 
     if (isHorizontalMode) {
       const turnStep = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
-      if (reelSlides.length > 0 && activeSlideIndexRef.current < reelSlides.length - 1) {
-        const nextIdx = Math.min(reelSlides.length - 1, activeSlideIndexRef.current + turnStep);
+      const container = horizontalContainerRef.current;
+      const stepPx =
+        container && container.clientWidth > 0 ? getRibbonStepPx(container, isTwoUpRibbon) : 0;
+      const liveIdx =
+        container && container.clientWidth > 0 && stepPx > 0
+          ? Math.max(0, Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / stepPx)))
+          : activeSlideIndexRef.current;
+      if (reelSlides.length > 0 && liveIdx < reelSlides.length - 1) {
+        const nextIdx = Math.min(reelSlides.length - 1, liveIdx + turnStep);
         scrollToReelSlide(nextIdx, 'smooth');
         return;
       }
@@ -1653,6 +1579,7 @@ export function StageReaderView(): JSX.Element {
   }, [
     isHorizontalMode,
     isLandscape,
+    isTwoUpRibbon,
     reelSlides.length,
     scrollToReelSlide,
     resolvedPages.length,
@@ -1683,8 +1610,15 @@ export function StageReaderView(): JSX.Element {
 
     if (isHorizontalMode) {
       const turnStep = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
-      if (reelSlides.length > 0 && activeSlideIndexRef.current > 0) {
-        const prevIdx = Math.max(0, activeSlideIndexRef.current - turnStep);
+      const container = horizontalContainerRef.current;
+      const stepPx =
+        container && container.clientWidth > 0 ? getRibbonStepPx(container, isTwoUpRibbon) : 0;
+      const liveIdx =
+        container && container.clientWidth > 0 && stepPx > 0
+          ? Math.max(0, Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / stepPx)))
+          : activeSlideIndexRef.current;
+      if (reelSlides.length > 0 && liveIdx > 0) {
+        const prevIdx = Math.max(0, liveIdx - turnStep);
         scrollToReelSlide(prevIdx, 'smooth');
         return;
       }
@@ -1789,6 +1723,7 @@ export function StageReaderView(): JSX.Element {
   }, [
     isHorizontalMode,
     isLandscape,
+    isTwoUpRibbon,
     reelSlides.length,
     scrollToReelSlide,
     resolvedPages.length,
@@ -1840,13 +1775,17 @@ export function StageReaderView(): JSX.Element {
           toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
         }
         showToast(toastTitle, toastSub);
-        setChartPageIndex(0);
         setSelectedBookPdfId(null);
-        readerState.value = {
-          ...readerState.value,
-          itemIndex: nextIdx,
-          chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
-        };
+        if (isHorizontalMode) {
+          scrollToReelSlide(findSlideIndexForPosition(reelSlides, nextIdx, 0), 'auto');
+        } else {
+          setChartPageIndex(0);
+          readerState.value = {
+            ...readerState.value,
+            itemIndex: nextIdx,
+            chartId: nextItem.kind === 'chart' ? nextItem.chartId : null,
+          };
+        }
       } else {
         showToast('End of Setlist');
       }
@@ -1869,18 +1808,25 @@ export function StageReaderView(): JSX.Element {
         const c = charts.find((chart) => chart.id === nextChartId);
         const s = songs.find((song) => song.id === c?.songId);
         showToast(s?.title ?? c?.label ?? 'Chart', `${nextIdx + 1} / ${queueChartIds.length}`);
-        setChartPageIndex(0);
         setSelectedBookPdfId(null);
-        readerState.value = {
-          ...readerState.value,
-          itemIndex: nextIdx,
-          chartId: nextChartId,
-        };
+        if (isHorizontalMode) {
+          scrollToReelSlide(findSlideIndexForPosition(reelSlides, nextIdx, 0), 'auto');
+        } else {
+          setChartPageIndex(0);
+          readerState.value = {
+            ...readerState.value,
+            itemIndex: nextIdx,
+            chartId: nextChartId,
+          };
+        }
       } else {
         showToast('End of Queue');
       }
     }
   }, [
+    isHorizontalMode,
+    reelSlides,
+    scrollToReelSlide,
     isAudible,
     currentSetlist,
     queueChartIds,
@@ -1924,13 +1870,17 @@ export function StageReaderView(): JSX.Element {
           toastSub = keyDisplay ? `Key: ${keyDisplay}` : '';
         }
         showToast(toastTitle, toastSub);
-        setChartPageIndex(0);
         setSelectedBookPdfId(null);
-        readerState.value = {
-          ...readerState.value,
-          itemIndex: prevIdx,
-          chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
-        };
+        if (isHorizontalMode) {
+          scrollToReelSlide(findSlideIndexForPosition(reelSlides, prevIdx, 0), 'auto');
+        } else {
+          setChartPageIndex(0);
+          readerState.value = {
+            ...readerState.value,
+            itemIndex: prevIdx,
+            chartId: prevItem.kind === 'chart' ? prevItem.chartId : null,
+          };
+        }
       } else {
         showToast('Start of Setlist');
       }
@@ -1953,18 +1903,25 @@ export function StageReaderView(): JSX.Element {
         const c = charts.find((chart) => chart.id === prevChartId);
         const s = songs.find((song) => song.id === c?.songId);
         showToast(s?.title ?? c?.label ?? 'Chart', `${prevIdx + 1} / ${queueChartIds.length}`);
-        setChartPageIndex(0);
         setSelectedBookPdfId(null);
-        readerState.value = {
-          ...readerState.value,
-          itemIndex: prevIdx,
-          chartId: prevChartId,
-        };
+        if (isHorizontalMode) {
+          scrollToReelSlide(findSlideIndexForPosition(reelSlides, prevIdx, 0), 'auto');
+        } else {
+          setChartPageIndex(0);
+          readerState.value = {
+            ...readerState.value,
+            itemIndex: prevIdx,
+            chartId: prevChartId,
+          };
+        }
       } else {
         showToast('Start of Queue');
       }
     }
   }, [
+    isHorizontalMode,
+    reelSlides,
+    scrollToReelSlide,
     isAudible,
     currentSetlist,
     queueChartIds,
@@ -1982,7 +1939,6 @@ export function StageReaderView(): JSX.Element {
   const isZoomableSlide = isHorizontalMode
     ? reelSlides[activeSlideIndex]?.kind === 'pdf-pages'
     : !isChordChart && !isSectionLanding && currentItem?.kind !== 'placeholder';
-  const isHorizontalModeRef = useRef(isHorizontalMode);
   const isTwoUpRibbonRef = useRef(isTwoUpRibbon);
   const isBookModeRef = useRef(isBookMode);
   const isChordChartRef = useRef(isChordChart);
@@ -1992,7 +1948,6 @@ export function StageReaderView(): JSX.Element {
   const isHudVisibleRef = useRef(isHudVisible);
 
   useLayoutEffect(() => {
-    isHorizontalModeRef.current = isHorizontalMode;
     isTwoUpRibbonRef.current = isTwoUpRibbon;
     isBookModeRef.current = isBookMode;
     isChordChartRef.current = isChordChart;
@@ -2099,7 +2054,6 @@ export function StageReaderView(): JSX.Element {
       panStartRef.current = { ...panRef.current };
       isPanningRef.current = false;
       didPanRef.current = false;
-      isUserTouchingReelRef.current = isHorizontalModeRef.current;
     }
   };
 
@@ -2228,7 +2182,6 @@ export function StageReaderView(): JSX.Element {
     }
 
     if (isHorizontalModeRef.current) {
-      isUserTouchingReelRef.current = false;
       if (isPanningRef.current || zoomRef.current > 1.05) {
         isPanningRef.current = false;
         touchStartRef.current = null;
@@ -2288,7 +2241,6 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleTouchCancel = () => {
-    isUserTouchingReelRef.current = false;
     touchStartRef.current = null;
     pinchStartRef.current = null;
     isPinchingRef.current = false;
@@ -3653,9 +3605,13 @@ export function StageReaderView(): JSX.Element {
         for (let idx = itemIndex + 1; idx < queueChartIds.length; idx++) {
           const c = charts.find((ch) => ch.id === queueChartIds[idx]);
           if (c && !c.key) {
-            setChartPageIndex(0);
             setSelectedBookPdfId(null);
-            readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+            if (isHorizontalMode) {
+              scrollToReelSlide(findSlideIndexForPosition(reelSlides, idx, 0), 'auto');
+            } else {
+              setChartPageIndex(0);
+              readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+            }
             return;
           }
         }
@@ -3669,9 +3625,13 @@ export function StageReaderView(): JSX.Element {
           if (it.kind === 'chart') {
             const c = charts.find((ch) => ch.id === it.chartId);
             if (c && !c.key) {
-              setChartPageIndex(0);
               setSelectedBookPdfId(null);
-              readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+              if (isHorizontalMode) {
+                scrollToReelSlide(findSlideIndexForPosition(reelSlides, idx, 0), 'auto');
+              } else {
+                setChartPageIndex(0);
+                readerState.value = { ...readerState.value, itemIndex: idx, chartId: c.id };
+              }
               return;
             }
           }
@@ -3695,6 +3655,9 @@ export function StageReaderView(): JSX.Element {
       labelSkipWithKey,
       goToNextTune,
       goToPrevTune,
+      isHorizontalMode,
+      reelSlides,
+      scrollToReelSlide,
       isQueueMode,
       queueChartIds,
       itemIndex,
@@ -5119,13 +5082,7 @@ export function StageReaderView(): JSX.Element {
                           type="button"
                           className={`${styles.drawerItem} ${styles.drawerItemSetlist}`}
                           onClick={() => {
-                            readerState.value = {
-                              ...readerState.value,
-                              itemIndex: match.itemIndex,
-                              chartId: match.chart ? match.chart.id : null,
-                              audibleChartId: null,
-                            };
-                            setChartPageIndex(0);
+                            jumpToSetlistItem(match.itemIndex, match.chart ? match.chart.id : null);
                             setIsDrawerOpen(false);
                             setSearchQuery('');
                           }}
@@ -5160,6 +5117,7 @@ export function StageReaderView(): JSX.Element {
                                 type="button"
                                 className={`${styles.drawerItem} ${styles.drawerItemLibrary}`}
                                 onClick={() => {
+                                  setChartPageIndex(0);
                                   openAudibleInReader(chart.id);
                                   setIsDrawerOpen(false);
                                   setSearchQuery('');
@@ -5195,6 +5153,7 @@ export function StageReaderView(): JSX.Element {
                             type="button"
                             className={`${styles.drawerItem} ${styles.drawerItemLibrary}`}
                             onClick={() => {
+                              setChartPageIndex(0);
                               openAudibleInReader(chart.id);
                               setIsDrawerOpen(false);
                               setSearchQuery('');
@@ -5232,13 +5191,7 @@ export function StageReaderView(): JSX.Element {
                         type="button"
                         className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
                         onClick={() => {
-                          readerState.value = {
-                            ...readerState.value,
-                            itemIndex: idx,
-                            chartId: null,
-                            audibleChartId: null,
-                          };
-                          setChartPageIndex(0);
+                          jumpToSetlistItem(idx, null);
                           setIsDrawerOpen(false);
                         }}
                       >
@@ -5264,13 +5217,7 @@ export function StageReaderView(): JSX.Element {
                       type="button"
                       className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
                       onClick={() => {
-                        readerState.value = {
-                          ...readerState.value,
-                          itemIndex: idx,
-                          chartId: item.chartId,
-                          audibleChartId: null,
-                        };
-                        setChartPageIndex(0);
+                        jumpToSetlistItem(idx, item.chartId);
                         setIsDrawerOpen(false);
                       }}
                     >
