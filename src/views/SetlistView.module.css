@@ -788,6 +788,7 @@
 .songGroupContainer {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 
 .chartCard {
@@ -801,6 +802,8 @@
   border-bottom: 1px solid var(--border-subtle);
   border-radius: 0;
   min-height: var(--row-height);
+  flex-shrink: 0;
+  box-sizing: border-box;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -1042,7 +1045,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--row-pad-y) var(--space-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   height: auto;
@@ -1118,19 +1121,8 @@
 
 /* Section styling */
 .sectionRow {
-  background-color: var(--bg-surface-elevated);
-
-  &::before {
-    content: "";
-    position: absolute;
-    left: 4px;
-    top: 6px;
-    bottom: 6px;
-    width: 3px;
-    border-radius: 2px;
-    background-color: var(--accent-primary);
-    pointer-events: none;
-  }
+  background-color: color-mix(in srgb, var(--accent-primary) 6%, var(--bg-surface-elevated));
+  border-color: color-mix(in srgb, var(--accent-primary) 22%, var(--border-subtle));
 }
 
 .sectionTitleInput {
@@ -1266,18 +1258,6 @@
 .placeholderRow {
   background-color: var(--stage-card-bg);
   border: 1px solid var(--border-subtle);
-
-  &::before {
-    content: "";
-    position: absolute;
-    left: 4px;
-    top: 6px;
-    bottom: 6px;
-    width: 3px;
-    border-radius: 2px;
-    background-color: var(--color-warning);
-    pointer-events: none;
-  }
 }
 
 .chartlessBadgeBtn {
