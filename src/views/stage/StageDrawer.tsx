@@ -109,7 +109,7 @@ export function StageDrawer({
 
           if (matchesQueryTokens(fullHaystack, queryTokens)) {
             matchedChartIds.add(item.chartId);
-            const chartKey = item.targetKey ?? chart?.key;
+            const chartKey = item.targetKey ?? chart?.chordChart?.preferredKey ?? chart?.key;
             const sub = [
               chartKey ? `Key: ${chartKey.display}` : '',
               book?.title ?? chart?.label ?? '',
@@ -194,7 +194,8 @@ export function StageDrawer({
       const sourceLabel =
         book?.title ??
         (projectNames.length > 0 ? projectNames.join(', ') : (bestChart.label ?? ''));
-      const baseSub = [bestChart.key ? `Key: ${bestChart.key.display}` : '', sourceLabel]
+      const bestChartKey = bestChart.chordChart?.preferredKey ?? bestChart.key;
+      const baseSub = [bestChartKey ? `Key: ${bestChartKey.display}` : '', sourceLabel]
         .filter(Boolean)
         .join(' · ');
 
@@ -401,7 +402,7 @@ export function StageDrawer({
 
               const c = chartsById.get(item.chartId);
               const s = c ? songsById.get(c.songId) : undefined;
-              const chartKey = item.targetKey ?? c?.key;
+              const chartKey = item.targetKey ?? c?.chordChart?.preferredKey ?? c?.key;
 
               return (
                 <button

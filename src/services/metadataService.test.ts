@@ -103,6 +103,50 @@ describe('metadataService', () => {
     it('throws error if chart is not found', async () => {
       await expect(updateChartMetadata('nonexistent', { pageCount: 1 }, db)).rejects.toThrow();
     });
+
+    it('sets and clears chordChart.preferredKey without modifying chart.key', async () => {
+      const chartId = 'chart-chord-1';
+      await db.charts.put({
+        id: chartId,
+        songId: 'song-1',
+        key: { pitchClass: 0, display: 'C', quality: 'maj' },
+        pageCount: 1,
+        chordChart: {
+          sourceFormat: 'ireal',
+          rawProgression: '{*AT44C^7 |D-7 G7 Z',
+        },
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: Date.now(),
+      });
+
+      const withPreferred = await updateChartMetadata(
+        chartId,
+        {
+          chordPreferredKey: { pitchClass: 3, display: 'Eb', quality: 'maj' },
+        },
+        db,
+      );
+
+      expect(withPreferred.key).toEqual({ pitchClass: 0, display: 'C', quality: 'maj' });
+      expect(withPreferred.chordChart?.preferredKey).toEqual({
+        pitchClass: 3,
+        display: 'Eb',
+        quality: 'maj',
+      });
+
+      const cleared = await updateChartMetadata(
+        chartId,
+        {
+          chordPreferredKey: null,
+        },
+        db,
+      );
+
+      expect(cleared.key).toEqual({ pitchClass: 0, display: 'C', quality: 'maj' });
+      expect(cleared.chordChart?.preferredKey).toBeUndefined();
+    });
   });
 
   describe('mergeSongs', () => {

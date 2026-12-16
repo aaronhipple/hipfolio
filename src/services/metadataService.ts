@@ -70,6 +70,7 @@ export async function updateChartMetadata(
   patch: {
     label?: string;
     key?: MusicalKey | undefined;
+    chordPreferredKey?: MusicalKey | null;
     tags?: string[];
     bookPage?: number | undefined;
     pdfStartPage?: number | undefined;
@@ -83,9 +84,24 @@ export async function updateChartMetadata(
       throw new Error(`Chart not found: ${chartId}`);
     }
 
+    const { chordPreferredKey, ...chartPatch } = patch;
+    let nextChordChart = existing.chordChart;
+    if (chordPreferredKey !== undefined && existing.chordChart) {
+      if (chordPreferredKey === null) {
+        const { preferredKey: _cleared, ...restChordChart } = existing.chordChart;
+        nextChordChart = restChordChart;
+      } else {
+        nextChordChart = {
+          ...existing.chordChart,
+          preferredKey: chordPreferredKey,
+        };
+      }
+    }
+
     const updatedChart: Chart = {
       ...existing,
-      ...patch,
+      ...chartPatch,
+      ...(nextChordChart !== undefined ? { chordChart: nextChordChart } : {}),
       updatedAt: Date.now(),
     };
 

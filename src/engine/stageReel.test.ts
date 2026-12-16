@@ -612,4 +612,75 @@ describe('stageReel engine', () => {
       expect(isSlideInRenderWindow(8, 5, true)).toBe(false);
     });
   });
+
+  describe('chordChart.preferredKey precedence', () => {
+    const chordWithPreferred = makeChart({
+      id: 'chart-chord-pref',
+      songId: 'song-3',
+      key: { pitchClass: 0, display: 'C', quality: 'maj' },
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '{*AT44C^7 |D-7 G7 Z',
+        preferredKey: { pitchClass: 3, display: 'Eb', quality: 'maj' },
+      },
+    });
+
+    it('uses chordChart.preferredKey over chart.key for standalone and setlist items without targetKey', () => {
+      const standaloneSlides = buildStageReel({
+        standaloneChartId: chordWithPreferred.id,
+        charts: [chordWithPreferred],
+        songs: allSongs,
+        pdfFiles: allPdfs,
+        activeInstrument: 'C',
+      });
+      expect(standaloneSlides).toHaveLength(1);
+      expect(standaloneSlides[0].kind).toBe('chord');
+      if (standaloneSlides[0].kind === 'chord') {
+        expect(standaloneSlides[0].concertKey.display).toBe('Eb');
+      }
+
+      const setlistSlides = buildStageReel({
+        setlistItems: [{ id: 'item-1', kind: 'chart', chartId: chordWithPreferred.id }],
+        charts: [chordWithPreferred],
+        songs: allSongs,
+        pdfFiles: allPdfs,
+        activeInstrument: 'C',
+      });
+      expect(setlistSlides).toHaveLength(1);
+      if (setlistSlides[0].kind === 'chord') {
+        expect(setlistSlides[0].concertKey.display).toBe('Eb');
+      }
+    });
+
+    it('lets setlist item.targetKey override chordChart.preferredKey, and liveConcertKeyOverride override both', () => {
+      const targetKey = { pitchClass: 5 as const, display: 'F', quality: 'maj' as const };
+      const liveKey = { pitchClass: 10 as const, display: 'Bb', quality: 'maj' as const };
+
+      const withTarget = buildStageReel({
+        setlistItems: [{ id: 'item-1', kind: 'chart', chartId: chordWithPreferred.id, targetKey }],
+        charts: [chordWithPreferred],
+        songs: allSongs,
+        pdfFiles: allPdfs,
+        activeInstrument: 'C',
+      });
+      expect(withTarget[0].kind).toBe('chord');
+      if (withTarget[0].kind === 'chord') {
+        expect(withTarget[0].concertKey.display).toBe('F');
+      }
+
+      const withLive = buildStageReel({
+        setlistItems: [{ id: 'item-1', kind: 'chart', chartId: chordWithPreferred.id, targetKey }],
+        charts: [chordWithPreferred],
+        songs: allSongs,
+        pdfFiles: allPdfs,
+        activeInstrument: 'C',
+        liveConcertKeyOverride: { itemIndex: 0, key: liveKey },
+      });
+      expect(withLive[0].kind).toBe('chord');
+      if (withLive[0].kind === 'chord') {
+        expect(withLive[0].concertKey.display).toBe('Bb');
+      }
+    });
+  });
 });

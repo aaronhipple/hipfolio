@@ -907,7 +907,8 @@ export async function exportSetlistPacket(
           setlistName: setlist.name,
           rawProgression: chart.chordChart.rawProgression,
           originalKey: chart.key?.display,
-          targetKey: item.targetKey?.display,
+          targetKey:
+            item.targetKey?.display ?? chart.chordChart.preferredKey?.display ?? chart.key?.display,
           instrument: effectiveInstrument,
           fontRegular: cReg,
           fontBold: cBold,
@@ -1126,7 +1127,11 @@ export async function exportSetlistPacket(
         const chart = chartsMap.get(item.chartId);
         const song = chart ? songsMap.get(chart.songId) : undefined;
         rawTitle = song?.title ?? chart?.label ?? 'Untitled';
-        rawKey = item.targetKey?.display ?? chart?.key?.display ?? '';
+        rawKey =
+          item.targetKey?.display ??
+          chart?.chordChart?.preferredKey?.display ??
+          chart?.key?.display ??
+          '';
         rawCue = [item.tempo, item.note].filter(Boolean).join(' · ');
       }
 
@@ -1372,7 +1377,8 @@ export async function exportSetlistPacket(
         setlistName: setlist.name,
         rawProgression: chart.chordChart.rawProgression,
         originalKey: chart.key?.display,
-        targetKey: item.targetKey?.display,
+        targetKey:
+          item.targetKey?.display ?? chart.chordChart.preferredKey?.display ?? chart.key?.display,
         instrument: effectiveInstrument,
         fontRegular: chordFontRegular,
         fontBold: chordFontBold,
@@ -1393,7 +1399,11 @@ export async function exportSetlistPacket(
         orderNumber: tocOrderNumber,
         title: displayTitle,
         subtitle: book?.title ?? 'Chord Chart',
-        key: effectiveKey ?? item.targetKey?.display ?? chart.key?.display,
+        key:
+          effectiveKey ??
+          item.targetKey?.display ??
+          chart.chordChart.preferredKey?.display ??
+          chart.key?.display,
         startPage,
         pageCount: 1,
       });

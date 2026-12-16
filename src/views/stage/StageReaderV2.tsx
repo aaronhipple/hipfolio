@@ -489,16 +489,28 @@ export function StageReaderV2(): JSX.Element {
     settings.activeInstrument,
   ]);
 
+  // Chord Chart live override (declared before activeKey so precedence stays unified)
+  const activeLiveConcertKey =
+    liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === effectiveItemIndex
+      ? liveConcertKeyOverride.key
+      : null;
+
   // Active key & writtenFor
   const activeKey = useMemo<MusicalKey | null>(() => {
-    if (currentItem?.kind === 'chart' && currentItem.targetKey) {
+    if (isChordChart && activeLiveConcertKey) {
+      return activeLiveConcertKey;
+    }
+    if (!isAudible && currentItem?.kind === 'chart' && currentItem.targetKey) {
       return currentItem.targetKey;
     }
-    if (currentItem?.kind === 'placeholder' && currentItem.key) {
+    if (!isAudible && currentItem?.kind === 'placeholder' && currentItem.key) {
       return currentItem.key;
     }
+    if (currentChart?.chordChart?.preferredKey) {
+      return currentChart.chordChart.preferredKey;
+    }
     return currentChart?.key ?? null;
-  }, [currentItem, currentChart]);
+  }, [isChordChart, activeLiveConcertKey, isAudible, currentItem, currentChart]);
 
   const activeWrittenFor: InstrumentTransposition = useMemo(() => {
     if (isChordChart) {
@@ -550,21 +562,27 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   // Chord Chart effective key & instrument
-  const activeLiveConcertKey =
-    liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === effectiveItemIndex
-      ? liveConcertKeyOverride.key
-      : null;
-
   const effectiveChordConcertKey: MusicalKey = useMemo(() => {
     if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
       return activeReelSlide.concertKey;
     }
     if (activeLiveConcertKey) return activeLiveConcertKey;
-    if (currentItem?.kind === 'chart' && currentItem.targetKey) {
+    if (!isAudible && currentItem?.kind === 'chart' && currentItem.targetKey) {
       return currentItem.targetKey;
     }
-    return currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' };
-  }, [isHorizontalMode, activeReelSlide, activeLiveConcertKey, currentItem, currentChart?.key]);
+    return (
+      currentChart?.chordChart?.preferredKey ??
+      currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' }
+    );
+  }, [
+    isHorizontalMode,
+    activeReelSlide,
+    activeLiveConcertKey,
+    isAudible,
+    currentItem,
+    currentChart?.chordChart?.preferredKey,
+    currentChart?.key,
+  ]);
 
   const activeChordInstrument: InstrumentTransposition = useMemo(() => {
     if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
@@ -667,7 +685,7 @@ export function StageReaderV2(): JSX.Element {
           isChordChart: true,
           title,
           writtenFor: settings.activeInstrument,
-          keyDisplay: c.key?.display,
+          keyDisplay: c.chordChart.preferredKey?.display ?? c.key?.display,
           pageCount: c.pageCount,
           isActive: c.id === currentChart?.id,
         });
@@ -799,7 +817,7 @@ export function StageReaderV2(): JSX.Element {
         const s = c ? songs.find((sg) => sg.id === c.songId) : undefined;
         return {
           title: s?.title ?? c?.label ?? 'Chart',
-          key: it.targetKey?.display ?? c?.key?.display,
+          key: it.targetKey?.display ?? c?.chordChart?.preferredKey?.display ?? c?.key?.display,
         };
       }
       if (it.kind === 'placeholder') {
@@ -2033,6 +2051,18 @@ export function StageReaderV2(): JSX.Element {
           subtitle={currentSong?.title || currentChart?.label || 'Chord Chart'}
           effectiveConcertKey={effectiveChordConcertKey}
           activeInstrument={activeChordInstrument}
+          canSetAsDefault={Boolean(
+            currentChart?.chordChart &&
+              activeLiveConcertKey !== null &&
+              (() => {
+                const defaultKey = currentChart.chordChart.preferredKey ?? currentChart.key;
+                return (
+                  !defaultKey ||
+                  activeLiveConcertKey.pitchClass !== defaultKey.pitchClass ||
+                  activeLiveConcertKey.quality !== defaultKey.quality
+                );
+              })(),
+          )}
           canSaveToSetlist={Boolean(
             currentSetlist &&
               !isAudible &&
@@ -2050,12 +2080,44 @@ export function StageReaderV2(): JSX.Element {
             };
             const setlistTarget =
               !isAudible && currentItem?.kind === 'chart' ? currentItem.targetKey : undefined;
-            if (setlistTarget && setlistTarget.pitchClass !== original.pitchClass) {
+            const fallbackKey = setlistTarget ?? currentChart?.chordChart?.preferredKey;
+            if (
+              fallbackKey &&
+              (fallbackKey.pitchClass !== original.pitchClass ||
+                fallbackKey.quality !== original.quality)
+            ) {
               setLiveConcertKeyOverride({ itemIndex: effectiveItemIndex, key: original });
             } else {
               setLiveConcertKeyOverride(null);
             }
             showToast(`Reset to original key (${original.display})`);
+          }}
+          onSetAsDefault={() => {
+            if (!currentChart?.chordChart || !activeLiveConcertKey) {
+              return;
+            }
+            const updatedChart: Chart = {
+              ...currentChart,
+              chordChart: {
+                ...currentChart.chordChart,
+                preferredKey: activeLiveConcertKey,
+              },
+              updatedAt: Date.now(),
+            };
+            chartsSignal.value = chartsSignal.value.map((c) =>
+              c.id === updatedChart.id ? updatedChart : c,
+            );
+            void putChart(updatedChart);
+            const hasSetlistTarget = Boolean(
+              currentSetlist &&
+                !isAudible &&
+                currentItem?.kind === 'chart' &&
+                currentItem.targetKey,
+            );
+            if (!hasSetlistTarget) {
+              setLiveConcertKeyOverride(null);
+            }
+            showToast(`Saved default key: ${activeLiveConcertKey.display}`);
           }}
           onSaveKeyToSetlist={() => {
             if (

@@ -963,5 +963,70 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
       expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).not.toBeNull();
     });
+
+    it('opens a chord chart in chordChart.preferredKey and persists a new default via Set as Default', async () => {
+      const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-3-chord');
+
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === 'chart-3-chord' && c.chordChart
+          ? {
+              ...c,
+              key: { pitchClass: 0, display: 'C', quality: 'maj' },
+              chordChart: {
+                ...c.chordChart,
+                preferredKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+              },
+            }
+          : c,
+      );
+
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-3-chord',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD by clicking center of stage
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      const keyBtn = container.querySelector('[data-testid="chord-key-btn"]') as HTMLButtonElement;
+      expect(keyBtn).not.toBeNull();
+      expect(keyBtn.textContent).toContain('F');
+
+      // Open key popover -> Set as Default should not be visible yet (matches preferredKey)
+      keyBtn.click();
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="chord-key-set-default-btn"]')).toBeNull();
+
+      // Transpose live to Eb -> Set as Default appears
+      const ebBtn = container.querySelector(
+        '[data-testid="chord-key-option-Eb"]',
+      ) as HTMLButtonElement;
+      ebBtn.click();
+      await flushMicrotasks();
+
+      const setDefaultBtn = container.querySelector(
+        '[data-testid="chord-key-set-default-btn"]',
+      ) as HTMLButtonElement;
+      expect(setDefaultBtn).not.toBeNull();
+
+      // Click Set as Default -> persists chordChart.preferredKey while keeping chart.key untouched
+      setDefaultBtn.click();
+      await flushMicrotasks();
+
+      expect(putChartSpy).toHaveBeenCalledTimes(1);
+      const savedChart = chartsSignal.value.find((c) => c.id === 'chart-3-chord');
+      expect(savedChart?.key?.display).toBe('C');
+      expect(savedChart?.chordChart?.preferredKey?.display).toBe('Eb');
+      expect(container.textContent).toContain('Saved default key: Eb');
+    });
   });
 });

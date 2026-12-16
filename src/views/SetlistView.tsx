@@ -1380,7 +1380,8 @@ export function SetlistView() {
     const inSetCount = songCountInSetlist.get(song.id) ?? 0;
 
     if (groupCharts.length === 1) {
-      const keyDisplay = preferredChart.key?.display;
+      const keyDisplay =
+        preferredChart.chordChart?.preferredKey?.display ?? preferredChart.key?.display;
       const sourceTitle = getChartSourceTitle(preferredChart);
       return (
         <div
@@ -1433,7 +1434,8 @@ export function SetlistView() {
     }
 
     const isExpanded = expandedPickerSongIds.has(song.id);
-    const preferredKeyDisplay = preferredChart.key?.display;
+    const preferredKeyDisplay =
+      preferredChart.chordChart?.preferredKey?.display ?? preferredChart.key?.display;
     const preferredSourceTitle = getChartSourceTitle(preferredChart);
 
     return (
@@ -1495,7 +1497,7 @@ export function SetlistView() {
         {isExpanded &&
           groupCharts.map((chart) => {
             const editionSource = getChartSourceTitle(chart);
-            const editionKey = chart.key?.display;
+            const editionKey = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
             return (
               <div
                 key={chart.id}
@@ -1920,7 +1922,9 @@ export function SetlistView() {
                     ? (songsMap.get(chartObj?.songId ?? '')?.title ?? 'Unknown Chart')
                     : '';
                   const chartKeyDisplay = isChart
-                    ? item.targetKey?.display || chartObj?.key?.display
+                    ? item.targetKey?.display ||
+                      chartObj?.chordChart?.preferredKey?.display ||
+                      chartObj?.key?.display
                     : undefined;
                   const summaryParts = isChart
                     ? [
@@ -2514,7 +2518,7 @@ export function SetlistView() {
               ) : (
                 linkModalCandidates.map(({ chart, song, sourceTitle }) => {
                   const isCurrent = linkingItem.currentChartId === chart.id;
-                  const keyDisplay = chart.key?.display;
+                  const keyDisplay = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
                   return (
                     <button
                       key={chart.id}

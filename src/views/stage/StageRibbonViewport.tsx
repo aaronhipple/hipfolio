@@ -80,7 +80,7 @@ function getNextTunePreview(
       const s = c ? songsById.get(c.songId) : undefined;
       return {
         title: s?.title ?? c?.label ?? 'Chart',
-        key: it.targetKey?.display ?? c?.key?.display,
+        key: it.targetKey?.display ?? c?.chordChart?.preferredKey?.display ?? c?.key?.display,
       };
     }
     if (it.kind === 'placeholder') {

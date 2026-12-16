@@ -83,6 +83,7 @@ export const SongSchema = z.object({
 export const ChordChartSchema = z.object({
   sourceFormat: z.literal('ireal'),
   rawProgression: z.string(),
+  preferredKey: MusicalKeySchema.optional(),
   style: z.string().optional(),
   tempo: z.number().int().positive().optional(),
   repeats: z.number().int().positive().optional(),

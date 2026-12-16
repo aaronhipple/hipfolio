@@ -57,9 +57,15 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
   >(currentSong?.copyrightStatus ?? 'auto');
   const [tags, setTags] = useState((currentSong?.tags ?? []).join(', '));
 
+  const isChordChart = Boolean(currentChart?.chordChart);
+
   // Chart form state
   const [chartLabel, setChartLabel] = useState(currentChart?.label ?? '');
-  const [chartKey, setChartKey] = useState(currentChart?.key?.display ?? '');
+  const [chartKey, setChartKey] = useState(
+    isChordChart
+      ? (currentChart?.chordChart?.preferredKey?.display ?? '')
+      : (currentChart?.key?.display ?? ''),
+  );
   const [chartPageCount, setChartPageCount] = useState(String(currentChart?.pageCount ?? 1));
 
   // UI state
@@ -102,6 +108,11 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
       return;
     }
 
+    if (isChordChart && hasKeyInput && !parsedKey) {
+      setError('Key not recognized');
+      return;
+    }
+
     try {
       setIsSaving(true);
 
@@ -129,11 +140,19 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
 
       if (chartId && currentChart) {
         const pages = Math.max(1, parseInt(chartPageCount.trim(), 10) || 1);
-        await updateChartMetadata(chartId, {
-          label: chartLabel.trim() || undefined,
-          key: parsedKey ?? undefined,
-          pageCount: pages,
-        });
+        if (isChordChart) {
+          await updateChartMetadata(chartId, {
+            label: chartLabel.trim() || undefined,
+            chordPreferredKey: parsedKey ?? null,
+            pageCount: pages,
+          });
+        } else {
+          await updateChartMetadata(chartId, {
+            label: chartLabel.trim() || undefined,
+            key: parsedKey ?? undefined,
+            pageCount: pages,
+          });
+        }
       }
 
       onClose();
@@ -308,14 +327,16 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
               <div className={styles.fieldRow}>
                 <div className={styles.field}>
                   <label htmlFor="meta-chart-key" className={styles.label}>
-                    Musical Key
+                    {isChordChart ? 'Default Key (Concert)' : 'Musical Key'}
                   </label>
                   <input
                     id="meta-chart-key"
                     data-testid="metadata-chart-key-input"
                     type="text"
                     className={styles.input}
-                    placeholder="e.g. Eb, C#m, F"
+                    placeholder={
+                      isChordChart ? (currentChart.key?.display ?? 'Original') : 'e.g. Eb, C#m, F'
+                    }
                     value={chartKey}
                     onInput={(e) => setChartKey((e.target as HTMLInputElement).value)}
                     onChange={(e) => setChartKey((e.target as HTMLInputElement).value)}
@@ -327,6 +348,13 @@ function MetadataDialog({ songId, chartId, onClose }: MetadataDialogProps) {
                       {parsedKey
                         ? `Parsed: ${parsedKey.display} (${parsedKey.quality})`
                         : 'Key not recognized'}
+                    </span>
+                  )}
+                  {isChordChart && (
+                    <span className={styles.hint} data-testid="metadata-chord-original-key-hint">
+                      {currentChart.key?.display
+                        ? `Original imported key: ${currentChart.key.display}. Leave blank to use original.`
+                        : 'Leave blank to use original imported key.'}
                     </span>
                   )}
                 </div>

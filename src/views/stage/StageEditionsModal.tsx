@@ -112,9 +112,11 @@ export interface StageChordKeyPopoverProps {
   subtitle: string;
   effectiveConcertKey: MusicalKey;
   activeInstrument: InstrumentTransposition;
+  canSetAsDefault?: boolean;
   canSaveToSetlist: boolean;
   onSelectConcertKey: (key: MusicalKey) => void;
   onResetToOriginal: () => void;
+  onSetAsDefault?: () => void;
   onSaveKeyToSetlist: () => void;
   onSelectInstrument: (inst: InstrumentTransposition) => void;
   onClose: () => void;
@@ -124,9 +126,11 @@ export function StageChordKeyPopover({
   subtitle,
   effectiveConcertKey,
   activeInstrument,
+  canSetAsDefault = false,
   canSaveToSetlist,
   onSelectConcertKey,
   onResetToOriginal,
+  onSetAsDefault,
   onSaveKeyToSetlist,
   onSelectInstrument,
   onClose,
@@ -201,6 +205,17 @@ export function StageChordKeyPopover({
               >
                 Reset to Original
               </button>
+
+              {canSetAsDefault && onSetAsDefault && (
+                <button
+                  type="button"
+                  className={styles.chordKeySaveBtn}
+                  data-testid="chord-key-set-default-btn"
+                  onClick={onSetAsDefault}
+                >
+                  Set as Default
+                </button>
+              )}
 
               {canSaveToSetlist && (
                 <button

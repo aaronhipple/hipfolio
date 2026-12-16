@@ -299,7 +299,9 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
       const concertKey: MusicalKey =
         liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === idx
           ? liveConcertKeyOverride.key
-          : (item.targetKey ?? chart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
+          : (item.targetKey ??
+            chart.chordChart.preferredKey ??
+            chart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
       const chordSlide: ReelSlideChord = {
         kind: 'chord',
         id: `slide-${idx}-chord-${chart.id}`,

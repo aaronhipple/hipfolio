@@ -1706,9 +1706,10 @@ export function LibraryView() {
           isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
       );
 
+      const chartKeyDisplay = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
       const mobileSubText = [
         composerPart,
-        chart.key?.display,
+        chartKeyDisplay,
         chart.chordChart ? 'Chords' : source && source !== '—' ? source : '',
       ]
         .filter(Boolean)
@@ -1763,8 +1764,8 @@ export function LibraryView() {
             {mobileSubText && <span className={styles.mobileMetaLine}>{mobileSubText}</span>}
           </div>
           <div className={styles.keyCell}>
-            {chart.key ? (
-              <span className={styles.keyBadge}>{chart.key.display}</span>
+            {chartKeyDisplay ? (
+              <span className={styles.keyBadge}>{chartKeyDisplay}</span>
             ) : (
               <span className={styles.emptyDash}>—</span>
             )}
@@ -2021,8 +2022,10 @@ export function LibraryView() {
           )}
         </div>
         <div className={styles.keyCell}>
-          {chart.key ? (
-            <span className={styles.keyBadge}>{chart.key.display}</span>
+          {(chart.chordChart?.preferredKey?.display ?? chart.key?.display) ? (
+            <span className={styles.keyBadge}>
+              {chart.chordChart?.preferredKey?.display ?? chart.key?.display}
+            </span>
           ) : (
             <span className={styles.emptyDash}>—</span>
           )}

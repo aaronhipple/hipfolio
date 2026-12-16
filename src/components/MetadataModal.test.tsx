@@ -227,4 +227,92 @@ describe('MetadataModal', () => {
 
     expect(container.querySelector('[data-testid="split-chart-btn"]')).toBeNull();
   });
+
+  it('binds Default Key (Concert) to chordChart.preferredKey and preserves chart.key on save/clear', async () => {
+    const chordChart: Chart = {
+      id: 'chart-chord',
+      songId: 'song-1',
+      label: 'iReal',
+      key: { pitchClass: 0, display: 'C', quality: 'maj' },
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: '{*AT44C^7 |D-7 G7 Z',
+        preferredKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+      },
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    chartsSignal.value = [chordChart];
+
+    const updateSongSpy = vi
+      .spyOn(metadataService, 'updateSongMetadata')
+      .mockResolvedValue({} as Song);
+    const updateChartSpy = vi
+      .spyOn(metadataService, 'updateChartMetadata')
+      .mockResolvedValue({} as Chart);
+    const onClose = vi.fn();
+
+    render(
+      <MetadataModal open={true} songId="song-1" chartId="chart-chord" onClose={onClose} />,
+      container,
+    );
+
+    const keyLabel = container.querySelector('label[for="meta-chart-key"]');
+    expect(keyLabel?.textContent).toBe('Default Key (Concert)');
+
+    const keyInput = container.querySelector(
+      '[data-testid="metadata-chart-key-input"]',
+    ) as HTMLInputElement;
+    expect(keyInput.value).toBe('F');
+    expect(keyInput.placeholder).toBe('C');
+
+    const originalHint = container.querySelector(
+      '[data-testid="metadata-chord-original-key-hint"]',
+    );
+    expect(originalHint?.textContent).toContain('Original imported key: C');
+
+    // Update to Eb
+    keyInput.value = 'Eb';
+    keyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const form = container.querySelector('form') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => {
+      expect(updateSongSpy).toHaveBeenCalled();
+      expect(updateChartSpy).toHaveBeenCalledWith(
+        'chart-chord',
+        expect.objectContaining({
+          chordPreferredKey: expect.objectContaining({
+            pitchClass: 3,
+            display: 'Eb',
+            quality: 'maj',
+          }),
+        }),
+      );
+      const patchArg = updateChartSpy.mock.calls[0][1];
+      expect(patchArg).not.toHaveProperty('key');
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    // Clearing the field sends chordPreferredKey: null
+    updateChartSpy.mockClear();
+    keyInput.value = '';
+    keyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => {
+      expect(updateChartSpy).toHaveBeenCalledWith(
+        'chart-chord',
+        expect.objectContaining({
+          chordPreferredKey: null,
+        }),
+      );
+    });
+  });
 });
