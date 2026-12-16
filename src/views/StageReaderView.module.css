@@ -1627,7 +1627,7 @@
 .drawerSearchInput {
   width: 100%;
   min-height: var(--touch-min);
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-input);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
   color: var(--text-primary);
@@ -2170,7 +2170,7 @@
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-medium);
-  background: var(--bg-app);
+  background: var(--bg-input);
   color: var(--text-primary);
   font-size: var(--font-size-xs);
   box-sizing: border-box;
