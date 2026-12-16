@@ -512,54 +512,77 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
     ];
   };
 
-  void targetDb
-    .transaction(
-      'r',
-      [
-        targetDb.projects,
-        targetDb.books,
-        targetDb.pdfFiles,
-        targetDb.songs,
-        targetDb.charts,
-        targetDb.setlists,
-        targetDb.settings,
-      ],
-      () =>
-        Promise.all([
-          targetDb.projects.toArray(),
-          targetDb.books.toArray(),
-          targetDb.pdfFiles.toArray(),
-          targetDb.songs.toArray(),
-          targetDb.charts.toArray(),
-          targetDb.setlists.toArray(),
-          targetDb.settings.get('app'),
-        ]),
-    )
-    .then(([projects, books, pdfFiles, songs, charts, setlists, appSettings]) => {
+  const hydrateWithReconnect = async () => {
+    const maxRetries = 3;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (disposed) return;
-      batch(() => {
-        projectsSignal.value = projects;
-        booksSignal.value = books;
-        pdfFilesSignal.value = pdfFiles;
-        songsSignal.value = songs;
-        chartsSignal.value = charts;
-        setlistsSignal.value = setlists;
-        if (appSettings) {
-          const normalized = normalizeAppSettings(appSettings);
-          settingsSignal.value = normalized;
-          cacheThemePreference(normalized.theme);
+      try {
+        const [projects, books, pdfFiles, songs, charts, setlists, appSettings] =
+          await targetDb.transaction(
+            'r',
+            [
+              targetDb.projects,
+              targetDb.books,
+              targetDb.pdfFiles,
+              targetDb.songs,
+              targetDb.charts,
+              targetDb.setlists,
+              targetDb.settings,
+            ],
+            () =>
+              Promise.all([
+                targetDb.projects.toArray(),
+                targetDb.books.toArray(),
+                targetDb.pdfFiles.toArray(),
+                targetDb.songs.toArray(),
+                targetDb.charts.toArray(),
+                targetDb.setlists.toArray(),
+                targetDb.settings.get('app'),
+              ]),
+          );
+        if (disposed) return;
+        batch(() => {
+          projectsSignal.value = projects;
+          booksSignal.value = books;
+          pdfFilesSignal.value = pdfFiles;
+          songsSignal.value = songs;
+          chartsSignal.value = charts;
+          setlistsSignal.value = setlists;
+          if (appSettings) {
+            const normalized = normalizeAppSettings(appSettings);
+            settingsSignal.value = normalized;
+            cacheThemePreference(normalized.theme);
+          }
+          isHydratedSignal.value = true;
+        });
+        attachSubscriptions();
+        return;
+      } catch (err) {
+        console.error(`Initial Dexie hydration error (attempt ${attempt + 1}):`, err);
+        if (attempt < maxRetries && !disposed) {
+          try {
+            targetDb.close();
+          } catch {
+            // ignore close errors on an already-dead IDB handle
+          }
+          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+          if (disposed) return;
+          try {
+            await targetDb.open();
+          } catch {
+            // next iteration will retry or fall through
+          }
+          continue;
         }
-        isHydratedSignal.value = true;
-      });
-      attachSubscriptions();
-    })
-    .catch((err) => {
-      console.error('Initial Dexie hydration error:', err);
-      if (!disposed) {
-        isHydratedSignal.value = true;
+        if (!disposed) {
+          isHydratedSignal.value = true;
+          attachSubscriptions();
+        }
       }
-      attachSubscriptions();
-    });
+    }
+  };
+
+  void hydrateWithReconnect();
 
   dbReadySignal.value = true;
 
