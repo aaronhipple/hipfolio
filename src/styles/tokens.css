@@ -5,6 +5,7 @@
 
   /* Typography */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: "Oswald", "Arial Narrow", var(--font-sans);
   --font-mono:
     ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --font-music: "Bravura", "Petaluma", var(--font-sans);
@@ -63,36 +64,42 @@
   --transition-normal: 220ms var(--ease-standard);
   --transition-slow: 320ms var(--ease-emphasized-decelerate);
 
-  /* Stage Dark Mode Colors (Default) */
-  --bg-app: #0b0d11;
-  --bg-surface: #141820;
-  --bg-surface-elevated: #1e2430;
-  --bg-surface-hover: #262e3d;
-  --bg-hud: rgba(11, 13, 17, 0.92);
-  --bg-overlay: rgba(0, 0, 0, 0.75);
+  /* Stage Dark Mode Colors — Blue Note Archival (Vinyl Obsidian) */
+  --bg-app: #0c0d0f;
+  --bg-surface: #141619;
+  --bg-surface-elevated: #1c1f24;
+  --bg-surface-hover: #252930;
+  --bg-input: #171a1f;
+  --bg-hud: rgba(12, 13, 15, 0.92);
+  --bg-overlay: rgba(8, 9, 11, 0.78);
 
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --text-on-accent: #0b0d11;
+  --text-primary: #f5f3ee;
+  --text-secondary: #a1a6b2;
+  --text-muted: #6e7482;
+  --text-on-accent: #ffffff;
 
-  --border-subtle: #1e293b;
-  --border-medium: #334155;
-  --border-strong: #475569;
+  --border-subtle: #23262d;
+  --border-medium: #343944;
+  --border-strong: #4a5160;
 
-  --accent-primary: #38bdf8;
-  --accent-hover: #0284c7;
-  --accent-subtle: rgba(56, 189, 248, 0.15);
-  --focus-ring: rgba(56, 189, 248, 0.6);
+  --accent-primary: #4c8dff;
+  --accent-hover: #3576eb;
+  --accent-subtle: rgba(76, 141, 255, 0.16);
+  --accent-border: rgba(76, 141, 255, 0.38);
+  --focus-ring: rgba(76, 141, 255, 0.55);
 
   --color-success: #22c55e;
-  --color-warning: #f59e0b;
+  --color-success-subtle: rgba(34, 197, 94, 0.14);
+  --color-warning: #f0a830;
+  --color-warning-subtle: rgba(240, 168, 48, 0.15);
   --color-danger: #ef4444;
-  --color-info: #06b6d4;
+  --color-danger-subtle: rgba(239, 68, 68, 0.15);
+  --color-info: #4c8dff;
+  --color-info-subtle: rgba(76, 141, 255, 0.15);
 
-  --stage-card-bg: #11151c;
-  --stage-card-border: #222d3d;
-  --stage-cue-bg: rgba(56, 189, 248, 0.2);
+  --stage-card-bg: #121417;
+  --stage-card-border: #262a33;
+  --stage-cue-bg: rgba(76, 141, 255, 0.2);
 
   /* Pointer-adaptive density tokens (touch/coarse defaults) */
   --row-height: 52px;
@@ -110,35 +117,43 @@
   }
 }
 
-/* Light / Daylight Mode */
+/* Light / Daylight Mode — Archival Paper & Cobalt */
 [data-theme="light"] {
-  --bg-app: #f8fafc;
+  --bg-app: #f7f6f2;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #f1f5f9;
-  --bg-surface-hover: #e2e8f0;
-  --bg-hud: rgba(255, 255, 255, 0.94);
-  --bg-overlay: rgba(15, 23, 42, 0.4);
+  --bg-surface-elevated: #f5f4f0;
+  --bg-surface-hover: #eeece6;
+  --bg-input: #ffffff;
+  --bg-hud: rgba(247, 246, 242, 0.94);
+  --bg-overlay: rgba(15, 17, 21, 0.45);
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-primary: #141517;
+  --text-secondary: #4a4e57;
+  --text-muted: #6e737f;
   --text-on-accent: #ffffff;
 
-  --border-subtle: #e2e8f0;
-  --border-medium: #cbd5e1;
-  --border-strong: #94a3b8;
+  --border-subtle: #e7e5df;
+  --border-medium: #d6d3cb;
+  --border-strong: #a8a398;
 
-  --accent-primary: #0284c7;
-  --accent-hover: #0369a1;
-  --accent-subtle: rgba(2, 132, 199, 0.1);
+  --accent-primary: #1a56db;
+  --accent-hover: #1545b3;
+  --accent-subtle: rgba(26, 86, 219, 0.1);
+  --accent-border: rgba(26, 86, 219, 0.3);
+  --focus-ring: rgba(26, 86, 219, 0.45);
 
   --color-warning: #b45309;
-  --color-danger: #dc2626;
+  --color-warning-subtle: rgba(180, 83, 9, 0.12);
+  --color-danger: #c81e1e;
+  --color-danger-subtle: rgba(200, 30, 30, 0.12);
   --color-success: #15803d;
+  --color-success-subtle: rgba(21, 128, 61, 0.12);
+  --color-info: #1a56db;
+  --color-info-subtle: rgba(26, 86, 219, 0.1);
 
-  --stage-card-bg: #ffffff;
-  --stage-card-border: #e2e8f0;
-  --stage-cue-bg: rgba(2, 132, 199, 0.15);
+  --stage-card-bg: #fdfcf9;
+  --stage-card-border: #ded9cc;
+  --stage-cue-bg: rgba(26, 86, 219, 0.14);
 }
 
 @media (prefers-reduced-motion: reduce) {

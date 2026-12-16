@@ -141,7 +141,7 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     const themeColor =
-      currentView === 'reader' ? '#000000' : resolvedTheme === 'light' ? '#f8fafc' : '#0b0d11';
+      currentView === 'reader' ? '#000000' : resolvedTheme === 'light' ? '#f5f2eb' : '#0c0d0f';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   }, [currentView, resolvedTheme]);
 

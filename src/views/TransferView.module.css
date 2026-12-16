@@ -567,13 +567,13 @@
 }
 
 .calloutSuccess {
-  background-color: rgba(34, 197, 94, 0.12);
+  background-color: var(--color-success-subtle);
   border-color: var(--color-success);
   color: var(--color-success);
 }
 
 .calloutError {
-  background-color: rgba(239, 68, 68, 0.12);
+  background-color: var(--color-danger-subtle);
   border-color: var(--color-danger);
   color: var(--color-danger);
 }
@@ -691,7 +691,7 @@
 
 /* Danger Zone */
 .dangerSection {
-  border-color: rgba(239, 68, 68, 0.45);
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
 }
 
 .dangerTitle {
@@ -699,8 +699,8 @@
 }
 
 .dangerConfirmBox {
-  background-color: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background-color: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 40%, transparent);
   border-radius: var(--radius-md);
   padding: var(--space-4);
   margin-top: var(--space-4);
@@ -734,7 +734,7 @@
   user-select: none;
 
   &:hover:not(:disabled) {
-    background-color: rgba(239, 68, 68, 0.14);
+    background-color: var(--color-danger-subtle);
   }
 
   &:active:not(:disabled) {

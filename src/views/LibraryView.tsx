@@ -2110,7 +2110,30 @@ export function LibraryView() {
       {/* Sidebar */}
       <aside className={`${styles.sidebar} ${isDrawerOpen ? styles.sidebarOpen : ''}`}>
         <header className={styles.sidebarHeader}>
-          <h2 className={styles.sidebarTitle}>HipFolio</h2>
+          <h2 className={styles.sidebarTitle}>
+            <svg
+              className={styles.brandMark}
+              viewBox="0 0 32 32"
+              width="22"
+              height="22"
+              fill="none"
+              aria-hidden="true"
+            >
+              <rect width="32" height="32" rx="7" fill="#0c0d0f" />
+              <rect x="4" y="4" width="11" height="24" rx="2" fill="#1a56db" />
+              <path
+                d="M4 6C4 4.89543 4.89543 4 6 4H13C14.1046 4 15 4.89543 15 6V11H4V6Z"
+                fill="#4c8dff"
+              />
+              <rect x="7" y="15" width="5" height="2" rx="1" fill="#f5f2eb" />
+              <rect x="17" y="4" width="11" height="24" rx="2" fill="#f5f2eb" />
+              <rect x="19.5" y="8" width="6" height="2.2" rx="0.8" fill="#1a56db" />
+              <rect x="19.5" y="12.5" width="6" height="1.5" rx="0.75" fill="#0c0d0f" />
+              <rect x="19.5" y="16" width="6" height="1.5" rx="0.75" fill="#0c0d0f" />
+              <rect x="19.5" y="19.5" width="4.2" height="1.5" rx="0.75" fill="#0c0d0f" />
+            </svg>
+            <span className={styles.brandWordmark}>HipFolio</span>
+          </h2>
           <button
             type="button"
             className={styles.closeDrawerBtn}

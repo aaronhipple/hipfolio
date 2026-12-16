@@ -408,29 +408,29 @@
 }
 
 .statusSuccess {
-  background-color: rgba(34, 197, 94, 0.15);
+  background-color: var(--color-success-subtle);
   color: var(--color-success);
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-success) 32%, transparent);
 }
 
 .statusWarning {
-  background-color: rgba(245, 158, 11, 0.15);
+  background-color: var(--color-warning-subtle);
   color: var(--color-warning);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
 }
 
 .statusInfo {
   background-color: var(--accent-subtle);
   color: var(--accent-primary);
-  border: 1px solid currentColor;
+  border: 1px solid var(--accent-border);
 }
 
 .warningCallout {
   margin-top: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
-  background-color: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background-color: var(--color-warning-subtle);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
   color: var(--color-warning);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
@@ -483,7 +483,11 @@
 
 /* PWA Update Banner */
 .updateCard {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.12), rgba(14, 165, 233, 0.05));
+  background: linear-gradient(
+    135deg,
+    var(--accent-subtle),
+    color-mix(in srgb, var(--accent-primary) 5%, transparent)
+  );
   border: 2px solid var(--accent-primary);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
@@ -597,7 +601,7 @@
 
   &:hover {
     color: var(--color-danger);
-    background-color: rgba(239, 68, 68, 0.15);
+    background-color: var(--color-danger-subtle);
   }
 }
 
@@ -659,15 +663,19 @@
 @keyframes pulseLearn {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.4);
+    box-shadow: 0 0 0 0 var(--accent-border);
   }
   50% {
-    box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.1);
+    box-shadow: 0 0 0 6px var(--accent-subtle);
   }
 }
 
 .learnBanner {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.15), rgba(14, 165, 233, 0.08));
+  background: linear-gradient(
+    135deg,
+    var(--accent-subtle),
+    color-mix(in srgb, var(--accent-primary) 7%, transparent)
+  );
   border: 2px solid var(--accent-primary);
   border-radius: var(--radius-md);
   padding: var(--space-4);

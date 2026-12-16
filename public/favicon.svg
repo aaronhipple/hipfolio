@@ -1,12 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="8" fill="#0b0d11"/>
-  <!-- Music stand / open book -->
-  <path d="M7 8C7 7.44772 7.44772 7 8 7H15V22H8C7.44772 22 7 21.5523 7 21V8Z" fill="#38bdf8" fill-opacity="0.85"/>
-  <path d="M17 7H24C24.5523 7 25 7.44772 25 8V21C25 21.5523 24.5523 22 24 22H17V7Z" fill="#38bdf8"/>
-  <line x1="16" y1="6" x2="16" y2="23" stroke="#0b0d11" stroke-width="1.5" stroke-linecap="round"/>
-  <!-- Stand stem and base -->
-  <path d="M16 23V27M12 27H20" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
-  <!-- Sheet notation hints -->
-  <path d="M9.5 11H13M9.5 14H13M9.5 17H12" stroke="#0b0d11" stroke-width="1.2" stroke-linecap="round"/>
-  <path d="M19 11H22.5M19 14H22.5M19 17H21.5" stroke="#0b0d11" stroke-width="1.2" stroke-linecap="round"/>
+  <!-- Vinyl Obsidian base -->
+  <rect width="32" height="32" rx="7" fill="#0c0d0f"/>
+  <!-- Reid Miles asymmetric cobalt sleeve block -->
+  <rect x="4" y="4" width="11" height="24" rx="2" fill="#1a56db"/>
+  <path d="M4 6C4 4.89543 4.89543 4 6 4H13C14.1046 4 15 4.89543 15 6V11H4V6Z" fill="#4c8dff"/>
+  <!-- Minimalist geometric spine notch -->
+  <rect x="7" y="15" width="5" height="2" rx="1" fill="#f5f2eb"/>
+  <rect x="7" y="19" width="3.5" height="2" rx="1" fill="#f5f2eb" fill-opacity="0.72"/>
+  <!-- Warm archival cream sheet-music folio page -->
+  <rect x="17" y="4" width="11" height="24" rx="2" fill="#f5f2eb"/>
+  <!-- Crisp sheet-music / barline geometry -->
+  <rect x="19.5" y="8" width="6" height="2.2" rx="0.8" fill="#1a56db"/>
+  <rect x="19.5" y="12.5" width="6" height="1.5" rx="0.75" fill="#0c0d0f"/>
+  <rect x="19.5" y="16" width="6" height="1.5" rx="0.75" fill="#0c0d0f"/>
+  <rect x="19.5" y="19.5" width="4.2" height="1.5" rx="0.75" fill="#0c0d0f"/>
+  <circle cx="24.6" cy="23.4" r="1.4" fill="#1a56db"/>
 </svg>

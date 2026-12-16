@@ -142,8 +142,8 @@
 
 .errorBanner {
   padding: var(--space-2) var(--space-4);
-  background-color: rgba(239, 68, 68, 0.12);
-  border-bottom: 1px solid rgba(239, 68, 68, 0.35);
+  background-color: var(--color-danger-subtle);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
   color: var(--color-danger);
   font-size: var(--font-size-xs);
   flex-shrink: 0;

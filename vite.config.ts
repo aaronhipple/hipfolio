@@ -50,8 +50,8 @@ export default defineConfig({
         scope: base,
         display: 'standalone',
         orientation: 'any',
-        background_color: '#0b0d11',
-        theme_color: '#0b0d11',
+        background_color: '#0c0d0f',
+        theme_color: '#0c0d0f',
         icons: [
           {
             src: 'pwa-192x192.png',

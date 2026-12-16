@@ -267,10 +267,10 @@
 
 .errorMessage {
   padding: var(--space-3);
-  background-color: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background-color: var(--color-danger-subtle);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
   border-radius: var(--radius-md);
-  color: #fca5a5;
+  color: var(--color-danger);
   font-size: var(--font-size-sm);
 }
 
