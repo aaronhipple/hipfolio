@@ -84,7 +84,6 @@
   width: 100%;
   gap: 8px;
   padding: 8px;
-  -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
   scroll-padding-inline: 8px;

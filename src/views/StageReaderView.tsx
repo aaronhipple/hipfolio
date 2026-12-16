@@ -746,6 +746,7 @@ export function StageReaderView(): JSX.Element {
   const scrollSyncRef = useRef<{ itemIndex: number; pageOffset: number } | null>(null);
   const isUserTouchingReelRef = useRef<boolean>(false);
   const lastScrollEventAtRef = useRef<number>(0);
+  const scrollSettleTimerRef = useRef<number | null>(null);
   const lastAnchoredWidthRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastPaintedChartKeyRef = useRef<string | null>(null);
@@ -1259,13 +1260,34 @@ export function StageReaderView(): JSX.Element {
 
     if (nextSlideIdx !== activeSlideIndexRef.current) {
       activeSlideIndexRef.current = nextSlideIdx;
-      setActiveSlideIndex(nextSlideIdx);
-      const slide = reelSlides[nextSlideIdx];
-      if (slide) {
-        syncReaderStateToSlide(slide);
+      // Defer React state + offscreen <canvas> mount/unmount until iPadOS Safari's
+      // scroll gesture/momentum pauses (~120ms) so zero <canvas> DOM mutations occur
+      // mid-gesture (prevents WebKit UIScrollView scroll-snap wedging on consecutive PDFs).
+      if (scrollSettleTimerRef.current !== null) {
+        window.clearTimeout(scrollSettleTimerRef.current);
       }
+      const pendingIdx = nextSlideIdx;
+      scrollSettleTimerRef.current = window.setTimeout(() => {
+        scrollSettleTimerRef.current = null;
+        const settledIdx = activeSlideIndexRef.current;
+        const idxToCommit = settledIdx === pendingIdx ? pendingIdx : settledIdx;
+        setActiveSlideIndex(idxToCommit);
+        const slide = reelSlides[idxToCommit];
+        if (slide) {
+          syncReaderStateToSlide(slide);
+        }
+      }, 120);
     }
   }, [isHorizontalMode, isLandscape, isTwoUpRibbon, reelSlides, syncReaderStateToSlide]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollSettleTimerRef.current !== null) {
+        window.clearTimeout(scrollSettleTimerRef.current);
+        scrollSettleTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const scrollToReelSlide = useCallback(
     (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -2317,8 +2339,9 @@ export function StageReaderView(): JSX.Element {
     const onTouchCancel = () => handleTouchCancel();
     const onWheel = (e: WheelEvent) => handleWheel(e);
 
+    const needsNonPassiveTouchMove = !isHorizontalMode || zoom > 1.05;
     el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: !needsNonPassiveTouchMove });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -2330,7 +2353,7 @@ export function StageReaderView(): JSX.Element {
       el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
     };
-  }, []);
+  }, [isHorizontalMode, zoom > 1.05]);
 
   const handleContainerClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement | null;
