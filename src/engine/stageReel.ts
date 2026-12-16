@@ -1,6 +1,7 @@
 import type {
   Chart,
   InstrumentTransposition,
+  MusicalKey,
   PdfFile,
   SetlistChartItem,
   SetlistItem,
@@ -18,6 +19,10 @@ export type ReelSlidePdfPages = {
   pdfPages: number[];
   pageOffset: number;
   totalChartPages: number;
+  /** Resolved chart/song display title for direct HUD reads without a secondary pipeline. */
+  title?: string;
+  /** Precomputed "PLAY IN X (chart in Y)" mismatch pill text, or null when matching/unset. */
+  calledKeyMismatchLabel?: string | null;
 };
 
 export type ReelSlideChord = {
@@ -26,6 +31,13 @@ export type ReelSlideChord = {
   setlistItemIndex: number;
   chartId: string;
   pageOffset: 0;
+  /** Self-contained resolved display metadata so ribbon tiles never flicker on scroll. */
+  title: string;
+  composer?: string;
+  concertKey: MusicalKey;
+  instrument: InstrumentTransposition;
+  note?: string;
+  tempo?: string;
 };
 
 export type ReelSlideSection = {
@@ -85,6 +97,8 @@ export interface BuildStageReelParams {
   } | null;
   /** Live Fix Page preview delta for a specific setlist item. */
   fixPageOverride?: { itemIndex: number; delta: number } | null;
+  /** Ephemeral stage concert key override for a specific chord chart item (prevents key flicker on scroll). */
+  liveConcertKeyOverride?: { itemIndex: number; key: MusicalKey } | null;
 }
 
 function parseTempoBpm(tempo?: string): number | undefined {
@@ -175,6 +189,7 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
     selectedBookPdfOverride,
     sessionInstrumentOverride,
     fixPageOverride,
+    liveConcertKeyOverride,
   } = params;
 
   const items: readonly SetlistItem[] = setlistItems
@@ -274,27 +289,39 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
       continue;
     }
 
+    const song = songsById.get(chart.songId);
+    const desiredInstrument: InstrumentTransposition =
+      sessionInstrumentOverride && sessionInstrumentOverride.itemIndex === idx
+        ? sessionInstrumentOverride.instrument
+        : (item.instrumentOverride ?? activeInstrument);
+
     if (chart.chordChart) {
-      slides.push({
+      const concertKey: MusicalKey =
+        liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === idx
+          ? liveConcertKeyOverride.key
+          : (item.targetKey ?? chart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
+      const chordSlide: ReelSlideChord = {
         kind: 'chord',
         id: `slide-${idx}-chord-${chart.id}`,
         setlistItemIndex: idx,
         chartId: chart.id,
         pageOffset: 0,
-      });
+        title: song?.title ?? chart.label ?? 'Chord Chart',
+        concertKey,
+        instrument: desiredInstrument,
+      };
+      if (song?.composer) chordSlide.composer = song.composer;
+      if (item.note) chordSlide.note = item.note;
+      if (item.tempo) chordSlide.tempo = item.tempo;
+      slides.push(chordSlide);
       continue;
     }
 
-    const song = songsById.get(chart.songId);
     const title = song?.title ?? chart.label ?? 'Chart';
     const bookPdfOverrideId =
       selectedBookPdfOverride && selectedBookPdfOverride.itemIndex === idx
         ? selectedBookPdfOverride.pdfId
         : null;
-    const desiredInstrument: InstrumentTransposition =
-      sessionInstrumentOverride && sessionInstrumentOverride.itemIndex === idx
-        ? sessionInstrumentOverride.instrument
-        : (item.instrumentOverride ?? activeInstrument);
 
     const pdfFile = resolvePdfForChartItem(
       chart,
@@ -363,6 +390,19 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
       continue;
     }
 
+    const calledKeyMismatchLabel: string | null = (() => {
+      const target = item.targetKey;
+      const printed = chart.key;
+      if (!target) return null;
+      if (!printed) {
+        return `PLAY IN ${target.display}`;
+      }
+      if (target.pitchClass !== printed.pitchClass || target.quality !== printed.quality) {
+        return `PLAY IN ${target.display} (chart in ${printed.display})`;
+      }
+      return null;
+    })();
+
     for (let pageOffset = 0; pageOffset < pages.length; pageOffset++) {
       slides.push({
         kind: 'pdf-pages',
@@ -373,6 +413,8 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
         pdfPages: [pages[pageOffset]],
         pageOffset,
         totalChartPages: pages.length,
+        title,
+        calledKeyMismatchLabel,
       });
     }
   }

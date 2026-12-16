@@ -420,6 +420,135 @@ describe('stageReel engine', () => {
         kind: 'chord',
         setlistItemIndex: 0,
         chartId: 'chart-chord',
+        title: 'All The Things You Are',
+        concertKey: { pitchClass: 0, display: 'C', quality: 'maj' },
+        instrument: 'C',
+      });
+    });
+
+    it('populates self-contained chord slide metadata and scopes liveConcertKeyOverride to the targeted item', () => {
+      const songWithComposer: Song = {
+        ...song3,
+        composer: 'Jerome Kern',
+      };
+      const chordWithKey = makeChart({
+        id: 'chart-chord-ab',
+        songId: 'song-3',
+        key: { pitchClass: 8, display: 'Ab', quality: 'maj' },
+        pageCount: 1,
+        chordChart: {
+          sourceFormat: 'ireal',
+          rawProgression: '{*AT44F-7 |Bb-7 Eb7 Z',
+        },
+      });
+      const items: SetlistItem[] = [
+        {
+          id: 'c1',
+          kind: 'chart',
+          chartId: 'chart-chord-ab',
+          note: 'Vocal intro',
+          tempo: '132 bpm',
+          instrumentOverride: 'Bb',
+        },
+        {
+          id: 'c2',
+          kind: 'chart',
+          chartId: 'chart-chord',
+          targetKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+        },
+      ];
+
+      const slides = buildStageReel({
+        setlistItems: items,
+        charts: [...allCharts, chordWithKey],
+        songs: [song1, song2, songWithComposer],
+        pdfFiles: allPdfs,
+        activeInstrument: 'Eb',
+        liveConcertKeyOverride: {
+          itemIndex: 0,
+          key: { pitchClass: 10, display: 'Bb', quality: 'maj' },
+        },
+      });
+
+      expect(slides).toHaveLength(2);
+      expect(slides[0]).toMatchObject({
+        kind: 'chord',
+        setlistItemIndex: 0,
+        chartId: 'chart-chord-ab',
+        title: 'All The Things You Are',
+        composer: 'Jerome Kern',
+        concertKey: { pitchClass: 10, display: 'Bb', quality: 'maj' },
+        instrument: 'Bb',
+        note: 'Vocal intro',
+        tempo: '132 bpm',
+      });
+      // Second chord slide must NOT receive item 0's liveConcertKeyOverride
+      expect(slides[1]).toMatchObject({
+        kind: 'chord',
+        setlistItemIndex: 1,
+        chartId: 'chart-chord',
+        title: 'All The Things You Are',
+        concertKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+        instrument: 'Eb',
+      });
+    });
+
+    it('populates title and calledKeyMismatchLabel on pdf-pages slides', () => {
+      const chartInG = makeChart({
+        id: 'chart-g',
+        songId: 'song-1',
+        pdfId: 'pdf-1',
+        pdfStartPage: 1,
+        pageCount: 1,
+        key: { pitchClass: 7, display: 'G', quality: 'min' },
+      });
+      const items: SetlistItem[] = [
+        // Mismatched called key vs printed key
+        {
+          id: 'i1',
+          kind: 'chart',
+          chartId: 'chart-g',
+          targetKey: { pitchClass: 5, display: 'F', quality: 'min' },
+        },
+        // Matching called key vs printed key
+        {
+          id: 'i2',
+          kind: 'chart',
+          chartId: 'chart-g',
+          targetKey: { pitchClass: 7, display: 'G', quality: 'min' },
+        },
+        // Called key on chart with unknown printed key
+        {
+          id: 'i3',
+          kind: 'chart',
+          chartId: 'chart-1p',
+          targetKey: { pitchClass: 10, display: 'Bb', quality: 'maj' },
+        },
+      ];
+
+      const slides = buildStageReel({
+        setlistItems: items,
+        charts: [...allCharts, chartInG],
+        songs: allSongs,
+        pdfFiles: allPdfs,
+        activeInstrument: 'C',
+      });
+
+      expect(slides).toHaveLength(3);
+      expect(slides[0]).toMatchObject({
+        kind: 'pdf-pages',
+        title: 'Autumn Leaves',
+        calledKeyMismatchLabel: 'PLAY IN F (chart in G)',
+      });
+      expect(slides[1]).toMatchObject({
+        kind: 'pdf-pages',
+        title: 'Autumn Leaves',
+        calledKeyMismatchLabel: null,
+      });
+      expect(slides[2]).toMatchObject({
+        kind: 'pdf-pages',
+        title: 'Autumn Leaves',
+        calledKeyMismatchLabel: 'PLAY IN Bb',
       });
     });
   });

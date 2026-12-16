@@ -1,0 +1,2015 @@
+import type { JSX } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { formatChordChartKeyLabels } from '../../components/ChordChartCanvas';
+import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../../engine/bookPageResolver';
+import { buildBookPdfsByBookId, sortChartsByPreference } from '../../engine/chartPriority';
+import { resolveChartPdfPages, upsertPageAnchor } from '../../engine/pageResolver';
+import { buildStageReel, findSlideIndexForPosition } from '../../engine/stageReel';
+import { useWakeLock } from '../../hooks/useWakeLock';
+import type {
+  Chart,
+  InstrumentTransposition,
+  MusicalKey,
+  PdfFile,
+  SetlistItem,
+} from '../../model/types';
+import {
+  booksSignal,
+  chartsSignal,
+  closeReader,
+  openAudibleInReader,
+  pdfFilesSignal,
+  readerState,
+  returnToSetlist,
+  setlistsSignal,
+  settingsSignal,
+  songsSignal,
+  switchChartInReader,
+  updateSettings,
+} from '../../state/appState';
+import { putChart, putPdfFile, putSetlist } from '../../storage/db';
+import styles from '../StageReaderView.module.css';
+import { StageDrawer } from './StageDrawer';
+import { StageChordKeyPopover, StageEditionsModal } from './StageEditionsModal';
+import { StageFixPageDock } from './StageFixPageDock';
+import { StageHud } from './StageHud';
+import { StageLabelDock } from './StageLabelDock';
+import { StagePagedViewport } from './StagePagedViewport';
+import { type RibbonViewportHandle, StageRibbonViewport } from './StageRibbonViewport';
+import {
+  type ChartVariantOption,
+  type ToastMessage,
+  TRANSPOSITION_LABELS,
+  TRANSPOSITION_ORDER,
+} from './stageTypes';
+
+const clampPan = (
+  newPan: { x: number; y: number },
+  currentZoom: number,
+  containerWidth: number,
+  containerHeight: number,
+): { x: number; y: number } => {
+  if (currentZoom <= 1.0) {
+    return { x: 0, y: 0 };
+  }
+  const maxX = (containerWidth * (currentZoom - 0.7)) / 2 + 50;
+  const maxY = (containerHeight * (currentZoom - 0.7)) / 2 + 50;
+  return {
+    x: Math.max(-maxX, Math.min(maxX, newPan.x)),
+    y: Math.max(-maxY, Math.min(maxY, newPan.y)),
+  };
+};
+
+const getTouchDistance = (t1: Touch, t2: Touch): number =>
+  Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+const getTouchMidpoint = (t1: Touch, t2: Touch): { x: number; y: number } => ({
+  x: (t1.clientX + t2.clientX) / 2,
+  y: (t1.clientY + t2.clientY) / 2,
+});
+
+export function StageReaderV2(): JSX.Element {
+  useWakeLock(true);
+
+  const reader = readerState.value;
+  const setlists = setlistsSignal.value;
+  const charts = chartsSignal.value;
+  const songs = songsSignal.value;
+  const pdfFiles = pdfFilesSignal.value;
+  const books = booksSignal.value;
+  const settings = settingsSignal.value;
+
+  const isHorizontalMode = settings.readerMode === 'horizontal';
+  const isAudible = Boolean(reader.audibleChartId);
+  const currentSetlist = reader.setlistId
+    ? setlists.find((s) => s.id === reader.setlistId)
+    : undefined;
+  const queueChartIds = reader.queueChartIds;
+  const isQueueMode = Boolean(
+    !currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 0,
+  );
+
+  // Viewport orientation
+  const [isLandscape, setIsLandscape] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= window.innerHeight : true,
+  );
+
+  useEffect(() => {
+    const syncOrientation = () => {
+      setIsLandscape(window.innerWidth >= window.innerHeight);
+    };
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+    };
+  }, []);
+
+  // Fullscreen state
+  const canFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (typeof document === 'undefined' || !document.fullscreenEnabled) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Non-fatal browser restriction
+    }
+  }, []);
+
+  // Overlay & ephemeral stage state
+  const [isHudVisible, setIsHudVisible] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
+  const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
+  const [isFixPageOpen, setIsFixPageOpen] = useState(false);
+  const [isLabelDockOpen, setIsLabelDockOpen] = useState(false);
+  const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
+  const [dismissedCalledKey, setDismissedCalledKey] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((title: string, subtitle?: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ title, subtitle });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Ephemeral item-scoped stage overrides (itemIndex-tagged so scrolling never leaks across tunes!)
+  const [sessionVariant, setSessionVariant] = useState<{
+    itemIndex: number;
+    chartId: string;
+  } | null>(null);
+  const [selectedBookPdfOverride, setSelectedBookPdfOverride] = useState<{
+    itemIndex: number;
+    pdfId: string;
+  } | null>(null);
+  const [sessionInstrumentOverride, setSessionInstrumentOverride] = useState<{
+    itemIndex: number;
+    instrument: InstrumentTransposition;
+  } | null>(null);
+  const [liveConcertKeyOverride, setLiveConcertKeyOverride] = useState<{
+    itemIndex: number;
+    key: MusicalKey;
+  } | null>(null);
+  const [fixPageDelta, setFixPageDelta] = useState(0);
+
+  // Paged mode page offset within the active chart
+  const [chartPageIndex, setChartPageIndex] = useState(0);
+  const pendingStartPageIndexRef = useRef<number | null>(null);
+  const preAudiblePageOffsetRef = useRef<number>(0);
+
+  // Zoom & Pan state
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef(pan);
+  panRef.current = pan;
+
+  const resetZoom = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  // Build the Stage Reel (single source of truth for Horizontal Ribbon mode)
+  const reelSetlistItems = useMemo<readonly SetlistItem[] | undefined>(() => {
+    if (isAudible) return undefined;
+    if (currentSetlist) return currentSetlist.items;
+    if (isQueueMode && queueChartIds) {
+      return queueChartIds.map((cid, idx) => ({
+        id: `queue-${idx}-${cid}`,
+        kind: 'chart' as const,
+        chartId: cid,
+      }));
+    }
+    return undefined;
+  }, [isAudible, currentSetlist, isQueueMode, queueChartIds]);
+
+  const reelStandaloneChartId = isAudible
+    ? reader.audibleChartId
+    : reelSetlistItems
+      ? null
+      : reader.chartId;
+
+  // Track active slide index in Horizontal Ribbon mode
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+  const activeSlideIndexRef = useRef(activeSlideIndex);
+  activeSlideIndexRef.current = activeSlideIndex;
+
+  // Determine the item index that Fix Page is currently previewing
+  const [fixPageItemIndex, setFixPageItemIndex] = useState<number>(0);
+
+  const reelSlides = useMemo(
+    () =>
+      buildStageReel({
+        setlistItems: reelSetlistItems,
+        standaloneChartId: reelStandaloneChartId,
+        charts,
+        songs,
+        pdfFiles,
+        activeInstrument: settings.activeInstrument,
+        sessionVariant,
+        selectedBookPdfOverride,
+        sessionInstrumentOverride,
+        fixPageOverride:
+          isFixPageOpen && fixPageDelta !== 0
+            ? { itemIndex: fixPageItemIndex, delta: fixPageDelta }
+            : null,
+        liveConcertKeyOverride,
+      }),
+    [
+      reelSetlistItems,
+      reelStandaloneChartId,
+      charts,
+      songs,
+      pdfFiles,
+      settings.activeInstrument,
+      sessionVariant,
+      selectedBookPdfOverride,
+      sessionInstrumentOverride,
+      isFixPageOpen,
+      fixPageItemIndex,
+      fixPageDelta,
+      liveConcertKeyOverride,
+    ],
+  );
+
+  // Clamp activeSlideIndex if reel shrinks
+  const clampedActiveSlideIndex =
+    reelSlides.length === 0 ? 0 : Math.min(activeSlideIndex, reelSlides.length - 1);
+  const activeReelSlide =
+    isHorizontalMode && reelSlides.length > 0 ? reelSlides[clampedActiveSlideIndex] : undefined;
+
+  // Imperative handle registered by StageRibbonViewport
+  const ribbonHandleRef = useRef<RibbonViewportHandle | null>(null);
+  const handleRegisterRibbon = useCallback((handle: RibbonViewportHandle | null) => {
+    ribbonHandleRef.current = handle;
+  }, []);
+
+  // Re-anchor ribbon when opening a new setlist / audible / standalone chart / queue
+  const reelSourceKey = `${reader.setlistId ?? ''}|${reader.audibleChartId ?? ''}|${
+    reelSetlistItems ? '' : (reader.chartId ?? '')
+  }|${isQueueMode ? (queueChartIds?.join(',') ?? '') : ''}`;
+  const lastReelSourceKeyRef = useRef<string | null>(null);
+
+  // Reset ephemeral per-item overrides whenever the reel source changes (e.g., Audible / Book Mode / new setlist)
+  useLayoutEffect(() => {
+    void reelSourceKey;
+    setSessionVariant(null);
+    setSelectedBookPdfOverride(null);
+    setSessionInstrumentOverride(null);
+    setLiveConcertKeyOverride(null);
+  }, [reelSourceKey]);
+
+  useLayoutEffect(() => {
+    if (!isHorizontalMode) {
+      lastReelSourceKeyRef.current = reelSourceKey;
+      return;
+    }
+    if (lastReelSourceKeyRef.current !== reelSourceKey) {
+      lastReelSourceKeyRef.current = reelSourceKey;
+      const startPage =
+        pendingStartPageIndexRef.current !== null ? pendingStartPageIndexRef.current : 0;
+      pendingStartPageIndexRef.current = null;
+      const targetItemIdx = isAudible ? 0 : reader.itemIndex;
+      const targetIdx =
+        startPage < 0
+          ? Math.max(0, reelSlides.length - 1)
+          : findSlideIndexForPosition(reelSlides, targetItemIdx, startPage);
+      setActiveSlideIndex(targetIdx);
+      activeSlideIndexRef.current = targetIdx;
+      ribbonHandleRef.current?.snapToSlide(targetIdx);
+    }
+  }, [isHorizontalMode, reelSourceKey, isAudible, reader.itemIndex, reelSlides]);
+
+  // Strict one-way scroll callback from StageRibbonViewport (ZERO write-back to scrollLeft)
+  const handleRibbonActiveSlideChange = useCallback((nextIdx: number) => {
+    setActiveSlideIndex(nextIdx);
+    activeSlideIndexRef.current = nextIdx;
+    if (zoomRef.current > 1.05) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, []);
+
+  const scrollToSlideAndSync = useCallback(
+    (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
+      if (reelSlides.length === 0) return;
+      const clamped = Math.max(0, Math.min(reelSlides.length - 1, targetIdx));
+      setActiveSlideIndex(clamped);
+      activeSlideIndexRef.current = clamped;
+      if (zoomRef.current > 1.05) {
+        resetZoom();
+      }
+      ribbonHandleRef.current?.scrollToSlide(clamped, behavior);
+    },
+    [reelSlides.length, resetZoom],
+  );
+
+  // Derive single-source-of-truth itemIndex & active metadata
+  const effectiveItemIndex =
+    isHorizontalMode && activeReelSlide ? activeReelSlide.setlistItemIndex : reader.itemIndex;
+
+  const currentItem: SetlistItem | undefined = useMemo(() => {
+    if (isAudible) return undefined;
+    if (currentSetlist) return currentSetlist.items[effectiveItemIndex];
+    if (isQueueMode && queueChartIds?.[effectiveItemIndex]) {
+      const cid = queueChartIds[effectiveItemIndex];
+      return { id: `queue-${effectiveItemIndex}-${cid}`, kind: 'chart', chartId: cid };
+    }
+    return undefined;
+  }, [isAudible, currentSetlist, isQueueMode, queueChartIds, effectiveItemIndex]);
+
+  const isSectionLanding = !isAudible && currentItem?.kind === 'section';
+  const isPlaceholder = !isAudible && currentItem?.kind === 'placeholder';
+
+  const effectiveChartId = useMemo<string | null>(() => {
+    if (
+      isHorizontalMode &&
+      activeReelSlide &&
+      (activeReelSlide.kind === 'pdf-pages' ||
+        activeReelSlide.kind === 'chord' ||
+        activeReelSlide.kind === 'missing-pdf')
+    ) {
+      return activeReelSlide.chartId;
+    }
+    if (isAudible) return reader.audibleChartId ?? null;
+    if (currentItem?.kind === 'chart') {
+      if (sessionVariant && sessionVariant.itemIndex === effectiveItemIndex) {
+        return sessionVariant.chartId;
+      }
+      return currentItem.chartId;
+    }
+    if (currentItem?.kind === 'section' || currentItem?.kind === 'placeholder') {
+      return null;
+    }
+    return reader.chartId ?? null;
+  }, [
+    isHorizontalMode,
+    activeReelSlide,
+    isAudible,
+    reader.audibleChartId,
+    reader.chartId,
+    currentItem,
+    sessionVariant,
+    effectiveItemIndex,
+  ]);
+
+  const currentChart = useMemo(
+    () => (effectiveChartId ? (charts.find((c) => c.id === effectiveChartId) ?? null) : null),
+    [effectiveChartId, charts],
+  );
+
+  const currentSong = useMemo(
+    () => (currentChart ? (songs.find((s) => s.id === currentChart.songId) ?? null) : null),
+    [currentChart, songs],
+  );
+
+  const isChordChart = Boolean(currentChart?.chordChart);
+
+  const isChartMissingInBookPdf = useCallback(
+    (chart: Chart): boolean => {
+      if (!chart.bookId) return false;
+      const pdf = resolveActiveBookPdf(chart.bookId, pdfFiles, settings.activeInstrument);
+      if (!pdf) return false;
+      return isBookPageMissingInPdf(chart.bookPage, pdf);
+    },
+    [pdfFiles, settings.activeInstrument],
+  );
+
+  const activeBookPdfOverrideId =
+    selectedBookPdfOverride && selectedBookPdfOverride.itemIndex === effectiveItemIndex
+      ? selectedBookPdfOverride.pdfId
+      : null;
+
+  const activeInstrumentOverride =
+    sessionInstrumentOverride && sessionInstrumentOverride.itemIndex === effectiveItemIndex
+      ? sessionInstrumentOverride.instrument
+      : currentItem?.kind === 'chart'
+        ? currentItem.instrumentOverride
+        : undefined;
+
+  const currentPdfFile = useMemo<PdfFile | null>(() => {
+    if (!currentChart || isChordChart) return null;
+    if (isHorizontalMode && activeReelSlide?.kind === 'pdf-pages') {
+      return pdfFiles.find((p) => p.id === activeReelSlide.pdfId) ?? null;
+    }
+    if (currentChart.bookId) {
+      const bookPdfs = pdfFiles.filter((p) => p.bookId === currentChart.bookId);
+      if (bookPdfs.length > 0) {
+        if (activeBookPdfOverrideId) {
+          const explicit = bookPdfs.find((p) => p.id === activeBookPdfOverrideId);
+          if (explicit) return explicit;
+        }
+        if (activeInstrumentOverride) {
+          const instOverride = bookPdfs.find((p) => p.writtenFor === activeInstrumentOverride);
+          if (instOverride) return instOverride;
+        }
+        const preferred = resolveActiveBookPdf(
+          currentChart.bookId,
+          pdfFiles,
+          settings.activeInstrument,
+        );
+        if (preferred) return preferred;
+      }
+    }
+    if (currentChart.pdfId) {
+      return pdfFiles.find((p) => p.id === currentChart.pdfId) ?? null;
+    }
+    return null;
+  }, [
+    currentChart,
+    isChordChart,
+    isHorizontalMode,
+    activeReelSlide,
+    pdfFiles,
+    activeBookPdfOverrideId,
+    activeInstrumentOverride,
+    settings.activeInstrument,
+  ]);
+
+  // Active key & writtenFor
+  const activeKey = useMemo<MusicalKey | null>(() => {
+    if (currentItem?.kind === 'chart' && currentItem.targetKey) {
+      return currentItem.targetKey;
+    }
+    if (currentItem?.kind === 'placeholder' && currentItem.key) {
+      return currentItem.key;
+    }
+    return currentChart?.key ?? null;
+  }, [currentItem, currentChart]);
+
+  const activeWrittenFor: InstrumentTransposition = useMemo(() => {
+    if (isChordChart) {
+      return activeInstrumentOverride ?? settings.activeInstrument;
+    }
+    return currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
+  }, [
+    isChordChart,
+    activeInstrumentOverride,
+    settings.activeInstrument,
+    currentPdfFile?.writtenFor,
+    currentChart?.writtenFor,
+  ]);
+
+  // Resolved PDF pages (for Paged mode, rotate cue, and Fix Page calibration)
+  const baseResolvedPages = useMemo<number[]>(() => {
+    if (!currentChart || isChordChart || !currentPdfFile) return [];
+    if (currentChart.bookId && isBookPageMissingInPdf(currentChart.bookPage, currentPdfFile)) {
+      return [];
+    }
+    return resolveChartPdfPages(currentChart, currentPdfFile, {
+      targetKey: activeKey ?? undefined,
+      activeInstrument: activeWrittenFor,
+    });
+  }, [currentChart, isChordChart, currentPdfFile, activeKey, activeWrittenFor]);
+
+  const resolvedStartPage = baseResolvedPages[0] ?? 1;
+  const fixPageMaxPdfPage = Math.max(1, currentPdfFile?.pageCount || resolvedStartPage);
+  const previewStartPage = Math.max(
+    1,
+    Math.min(fixPageMaxPdfPage, resolvedStartPage + fixPageDelta),
+  );
+
+  const resolvedPages = useMemo<number[]>(() => {
+    if (!isFixPageOpen || fixPageDelta === 0 || baseResolvedPages.length === 0) {
+      return baseResolvedPages;
+    }
+    const effectiveDelta = previewStartPage - resolvedStartPage;
+    return baseResolvedPages.map((p) =>
+      Math.max(1, Math.min(fixPageMaxPdfPage, p + effectiveDelta)),
+    );
+  }, [
+    isFixPageOpen,
+    fixPageDelta,
+    baseResolvedPages,
+    previewStartPage,
+    resolvedStartPage,
+    fixPageMaxPdfPage,
+  ]);
+
+  // Chord Chart effective key & instrument
+  const activeLiveConcertKey =
+    liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === effectiveItemIndex
+      ? liveConcertKeyOverride.key
+      : null;
+
+  const effectiveChordConcertKey: MusicalKey = useMemo(() => {
+    if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
+      return activeReelSlide.concertKey;
+    }
+    if (activeLiveConcertKey) return activeLiveConcertKey;
+    if (currentItem?.kind === 'chart' && currentItem.targetKey) {
+      return currentItem.targetKey;
+    }
+    return currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' };
+  }, [isHorizontalMode, activeReelSlide, activeLiveConcertKey, currentItem, currentChart?.key]);
+
+  const activeChordInstrument: InstrumentTransposition = useMemo(() => {
+    if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
+      return activeReelSlide.instrument;
+    }
+    return activeInstrumentOverride ?? settings.activeInstrument;
+  }, [isHorizontalMode, activeReelSlide, activeInstrumentOverride, settings.activeInstrument]);
+
+  const chordKeyHudLabel = useMemo(() => {
+    if (!isChordChart) return '';
+    const { concertDisplay, writtenDisplay, instrumentLabel } = formatChordChartKeyLabels(
+      effectiveChordConcertKey,
+      activeChordInstrument,
+    );
+    if (activeChordInstrument === 'Bb' || activeChordInstrument === 'Eb') {
+      return `${writtenDisplay} (${instrumentLabel})`;
+    }
+    return concertDisplay;
+  }, [isChordChart, effectiveChordConcertKey, activeChordInstrument]);
+
+  // Called key mismatch pill
+  const calledKeyMismatchLabel = useMemo<string | null>(() => {
+    if (isHorizontalMode && activeReelSlide?.kind === 'pdf-pages') {
+      return activeReelSlide.calledKeyMismatchLabel ?? null;
+    }
+    if (isChordChart || !currentItem || currentItem.kind !== 'chart') return null;
+    const target = currentItem.targetKey;
+    const printed = currentChart?.key;
+    if (!target) return null;
+    if (!printed) return `PLAY IN ${target.display}`;
+    if (target.pitchClass !== printed.pitchClass || target.quality !== printed.quality) {
+      return `PLAY IN ${target.display} (chart in ${printed.display})`;
+    }
+    return null;
+  }, [isHorizontalMode, activeReelSlide, isChordChart, currentItem, currentChart?.key]);
+
+  // Reset per-tune dismissed states when tune changes
+  const prevTuneKeyRef = useRef<string>('');
+  const currentTuneKey = `${effectiveItemIndex}|${effectiveChartId ?? ''}`;
+  useEffect(() => {
+    if (prevTuneKeyRef.current !== currentTuneKey) {
+      prevTuneKeyRef.current = currentTuneKey;
+      setDismissedCalledKey(false);
+      setRotateCueDismissed(false);
+    }
+  }, [currentTuneKey]);
+
+  // Top bar title
+  const topBarTitle = useMemo(() => {
+    if (isHorizontalMode && activeReelSlide) {
+      if (activeReelSlide.kind === 'section' || activeReelSlide.kind === 'placeholder') {
+        return activeReelSlide.title;
+      }
+      if (activeReelSlide.kind === 'chord' || activeReelSlide.kind === 'missing-pdf') {
+        return activeReelSlide.title;
+      }
+      if (activeReelSlide.kind === 'pdf-pages' && activeReelSlide.title) {
+        return activeReelSlide.title;
+      }
+    }
+    if (isSectionLanding && currentItem?.kind === 'section') return currentItem.title;
+    if (isPlaceholder && currentItem?.kind === 'placeholder') return currentItem.title;
+    return currentSong?.title ?? currentChart?.label ?? 'Stage Reader';
+  }, [
+    isHorizontalMode,
+    activeReelSlide,
+    isSectionLanding,
+    isPlaceholder,
+    currentItem,
+    currentSong?.title,
+    currentChart?.label,
+  ]);
+
+  // Unified Chart Variants (for Editions Modal)
+  const chartVariants = useMemo<ChartVariantOption[]>(() => {
+    if (!currentSong) return [];
+    const bookTitlesById = new Map(books.map((b) => [b.id, b.title]));
+    const pdfFilesById = new Map(pdfFiles.map((p) => [p.id, p]));
+    const bookPdfsByBookId = buildBookPdfsByBookId(pdfFiles);
+    const songCharts = sortChartsByPreference(
+      charts.filter((c) => c.songId === currentSong.id),
+      {
+        preferredBookIds: settings.preferredBookIds,
+        activeInstrument: settings.activeInstrument,
+        bookTitlesById,
+        pdfFilesById,
+        bookPdfsByBookId,
+      },
+    );
+    const variants: ChartVariantOption[] = [];
+
+    for (const c of songCharts) {
+      if (c.chordChart) {
+        const book = c.bookId ? books.find((b) => b.id === c.bookId) : undefined;
+        const title = book?.title || c.label || 'Chord Chart';
+        variants.push({
+          id: c.id,
+          chart: c,
+          isFakebookScan: false,
+          isChordChart: true,
+          title,
+          writtenFor: settings.activeInstrument,
+          keyDisplay: c.key?.display,
+          pageCount: c.pageCount,
+          isActive: c.id === currentChart?.id,
+        });
+        continue;
+      }
+
+      if (c.bookId) {
+        const book = books.find((b) => b.id === c.bookId);
+        const bookPdfs = pdfFiles
+          .filter((p) => p.bookId === c.bookId)
+          .sort(
+            (a, b) =>
+              (TRANSPOSITION_ORDER[a.writtenFor] ?? 99) -
+                (TRANSPOSITION_ORDER[b.writtenFor] ?? 99) || a.filename.localeCompare(b.filename),
+          );
+
+        for (const pdfFile of bookPdfs) {
+          if (isBookPageMissingInPdf(c.bookPage, pdfFile)) continue;
+          const baseTitle = book?.title || c.label || pdfFile.filename.replace(/\.pdf$/i, '');
+          variants.push({
+            id: `${c.id}::${pdfFile.id}`,
+            chart: c,
+            pdfFile,
+            isFakebookScan: true,
+            title: `${baseTitle} · ${pdfFile.writtenFor}`,
+            writtenFor: pdfFile.writtenFor,
+            keyDisplay: c.key?.display,
+            pageCount: c.pageCount,
+            isActive: c.id === currentChart?.id && currentPdfFile?.id === pdfFile.id,
+          });
+        }
+      } else {
+        const pdfFile = c.pdfId ? pdfFiles.find((p) => p.id === c.pdfId) : undefined;
+        const writtenFor: InstrumentTransposition = c.writtenFor ?? pdfFile?.writtenFor ?? 'C';
+        const title = c.label || pdfFile?.filename?.replace(/\.pdf$/i, '') || 'Standalone Chart';
+        variants.push({
+          id: c.id,
+          chart: c,
+          pdfFile,
+          isFakebookScan: false,
+          title,
+          writtenFor,
+          keyDisplay: c.key?.display,
+          pageCount: c.pageCount,
+          isActive: c.id === currentChart?.id,
+        });
+      }
+    }
+
+    return variants;
+  }, [
+    currentSong,
+    charts,
+    books,
+    pdfFiles,
+    currentChart?.id,
+    currentPdfFile?.id,
+    settings.preferredBookIds,
+    settings.activeInstrument,
+  ]);
+
+  // Book Mode adjacent charts
+  const isBookMode = Boolean(
+    !isQueueMode && currentChart?.bookId && (!currentSetlist || isAudible),
+  );
+
+  const bookCharts = useMemo(() => {
+    if (!isBookMode || !currentChart?.bookId) return [];
+    const bookId = currentChart.bookId;
+    return charts
+      .filter((c) => c.bookId === bookId && !isChartMissingInBookPdf(c))
+      .sort((a, b) => {
+        const pageA = a.bookPage ?? a.pdfStartPage ?? 0;
+        const pageB = b.bookPage ?? b.pdfStartPage ?? 0;
+        if (pageA !== pageB) return pageA - pageB;
+        return a.id.localeCompare(b.id);
+      });
+  }, [isBookMode, currentChart?.bookId, charts, isChartMissingInBookPdf]);
+
+  const currentBookChartIdx = useMemo(() => {
+    if (!currentChart || bookCharts.length === 0) return -1;
+    return bookCharts.findIndex((c) => c.id === currentChart.id);
+  }, [currentChart, bookCharts]);
+
+  const switchToBookChart = useCallback(
+    (targetChart: Chart, landOnLastPage: boolean) => {
+      pendingStartPageIndexRef.current = landOnLastPage ? -1 : 0;
+      setChartPageIndex(0);
+      setSelectedBookPdfOverride(null);
+      setLiveConcertKeyOverride(null);
+      setSessionInstrumentOverride(null);
+      resetZoom();
+      switchChartInReader(targetChart.id);
+      const targetSong = songs.find((s) => s.id === targetChart.songId);
+      showToast(targetSong?.title ?? targetChart.label ?? 'Chart');
+    },
+    [resetZoom, songs, showToast],
+  );
+
+  // Sync Paged mode start page when landing on last page of previous chart
+  useEffect(() => {
+    if (isHorizontalMode) return;
+    if (pendingStartPageIndexRef.current === -1) {
+      pendingStartPageIndexRef.current = null;
+      const maxIdx = Math.max(0, resolvedPages.length - 1);
+      const isSpread = isLandscape && resolvedPages.length >= 2;
+      setChartPageIndex(isSpread ? Math.max(0, resolvedPages.length - 2) : maxIdx);
+    } else if (pendingStartPageIndexRef.current !== null) {
+      const target = pendingStartPageIndexRef.current;
+      pendingStartPageIndexRef.current = null;
+      setChartPageIndex(Math.max(0, Math.min(Math.max(0, resolvedPages.length - 1), target)));
+    }
+  }, [isHorizontalMode, currentChart?.id, resolvedPages.length, isLandscape]);
+
+  // Next tune preview (for Paged mode section cards)
+  const nextTunePreview = useMemo(() => {
+    if (!currentSetlist || !isSectionLanding) return null;
+    for (let i = effectiveItemIndex + 1; i < currentSetlist.items.length; i++) {
+      const it = currentSetlist.items[i];
+      if (it.kind === 'chart') {
+        const c = charts.find((ch) => ch.id === it.chartId);
+        const s = c ? songs.find((sg) => sg.id === c.songId) : undefined;
+        return {
+          title: s?.title ?? c?.label ?? 'Chart',
+          key: it.targetKey?.display ?? c?.key?.display,
+        };
+      }
+      if (it.kind === 'placeholder') {
+        return { title: it.title, key: it.key?.display };
+      }
+      if (it.kind === 'section') {
+        return { title: it.title };
+      }
+    }
+    return null;
+  }, [currentSetlist, isSectionLanding, effectiveItemIndex, charts, songs]);
+
+  // Next chart prefetch hint for Paged mode
+  const nextChartPrefetch = useMemo<{ pdfId: string; pages: number[] } | null>(() => {
+    if (isHorizontalMode || !currentSetlist || isAudible) return null;
+    for (let i = effectiveItemIndex + 1; i < currentSetlist.items.length; i++) {
+      const it = currentSetlist.items[i];
+      if (it.kind !== 'chart') continue;
+      const c = charts.find((ch) => ch.id === it.chartId);
+      if (!c || c.chordChart) return null;
+      const pdf = c.bookId
+        ? resolveActiveBookPdf(c.bookId, pdfFiles, settings.activeInstrument)
+        : c.pdfId
+          ? pdfFiles.find((p) => p.id === c.pdfId)
+          : undefined;
+      if (!pdf) return null;
+      const pages = resolveChartPdfPages(c, pdf, {
+        targetKey: it.targetKey ?? c.key,
+        activeInstrument: pdf.writtenFor ?? c.writtenFor ?? settings.activeInstrument,
+      });
+      return pages.length > 0 ? { pdfId: pdf.id, pages } : null;
+    }
+    return null;
+  }, [
+    isHorizontalMode,
+    currentSetlist,
+    isAudible,
+    effectiveItemIndex,
+    charts,
+    pdfFiles,
+    settings.activeInstrument,
+  ]);
+
+  // Navigation: Next / Prev Page & Tune
+  const totalItemsCount =
+    currentSetlist && !isAudible
+      ? currentSetlist.items.length
+      : isQueueMode && queueChartIds
+        ? queueChartIds.length
+        : 0;
+
+  const canGoPrevTune =
+    totalItemsCount > 0
+      ? effectiveItemIndex > 0
+      : isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0;
+
+  const canGoNextTune =
+    totalItemsCount > 0
+      ? effectiveItemIndex < totalItemsCount - 1
+      : isBookMode &&
+        bookCharts.length > 1 &&
+        currentBookChartIdx >= 0 &&
+        currentBookChartIdx < bookCharts.length - 1;
+
+  const jumpToSetlistItem = useCallback(
+    (targetIdx: number, chartId: string | null) => {
+      resetZoom();
+      if (isAudible) {
+        returnToSetlist();
+      }
+      if (isHorizontalMode) {
+        const slideIdx = findSlideIndexForPosition(reelSlides, targetIdx, 0);
+        scrollToSlideAndSync(slideIdx, 'auto');
+      } else {
+        setChartPageIndex(0);
+        readerState.value = {
+          ...readerState.value,
+          audibleChartId: null,
+          itemIndex: targetIdx,
+          ...(chartId ? { chartId } : {}),
+        };
+      }
+    },
+    [isAudible, isHorizontalMode, reelSlides, resetZoom, scrollToSlideAndSync],
+  );
+
+  const goToNextTune = useCallback(() => {
+    if (totalItemsCount > 0) {
+      if (effectiveItemIndex < totalItemsCount - 1) {
+        const nextItemIdx = effectiveItemIndex + 1;
+        const nextItem = currentSetlist?.items[nextItemIdx];
+        const nextChartId =
+          nextItem?.kind === 'chart'
+            ? nextItem.chartId
+            : isQueueMode && queueChartIds
+              ? (queueChartIds[nextItemIdx] ?? null)
+              : null;
+        jumpToSetlistItem(nextItemIdx, nextChartId);
+      }
+      return;
+    }
+    if (
+      isBookMode &&
+      bookCharts.length > 1 &&
+      currentBookChartIdx >= 0 &&
+      currentBookChartIdx < bookCharts.length - 1
+    ) {
+      switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+    }
+  }, [
+    totalItemsCount,
+    effectiveItemIndex,
+    currentSetlist,
+    isQueueMode,
+    queueChartIds,
+    jumpToSetlistItem,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+  ]);
+
+  const goToPrevTune = useCallback(() => {
+    if (totalItemsCount > 0) {
+      if (effectiveItemIndex > 0) {
+        const prevItemIdx = effectiveItemIndex - 1;
+        const prevItem = currentSetlist?.items[prevItemIdx];
+        const prevChartId =
+          prevItem?.kind === 'chart'
+            ? prevItem.chartId
+            : isQueueMode && queueChartIds
+              ? (queueChartIds[prevItemIdx] ?? null)
+              : null;
+        jumpToSetlistItem(prevItemIdx, prevChartId);
+      }
+      return;
+    }
+    if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
+      switchToBookChart(bookCharts[currentBookChartIdx - 1], false);
+    }
+  }, [
+    totalItemsCount,
+    effectiveItemIndex,
+    currentSetlist,
+    isQueueMode,
+    queueChartIds,
+    jumpToSetlistItem,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+  ]);
+
+  const goToNextPage = useCallback(() => {
+    if (isHorizontalMode) {
+      const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
+      const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
+      if (liveIdx < reelSlides.length - 1) {
+        const targetIdx = Math.min(reelSlides.length - 1, liveIdx + step);
+        scrollToSlideAndSync(targetIdx, 'smooth');
+        return;
+      }
+      if (
+        isBookMode &&
+        bookCharts.length > 1 &&
+        currentBookChartIdx >= 0 &&
+        currentBookChartIdx < bookCharts.length - 1
+      ) {
+        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      }
+      return;
+    }
+
+    // Paged mode
+    const isSpread = isLandscape && resolvedPages.length >= 2;
+    const step = isSpread ? (settings.landscapeSpreadStep ?? 2) : 1;
+    const visibleEnd = isSpread ? chartPageIndex + 1 : chartPageIndex;
+
+    if (
+      !isSectionLanding &&
+      !isPlaceholder &&
+      !isChordChart &&
+      visibleEnd < resolvedPages.length - 1
+    ) {
+      const nextIdx = Math.min(
+        isSpread ? Math.max(0, resolvedPages.length - 2) : resolvedPages.length - 1,
+        chartPageIndex + step,
+      );
+      setChartPageIndex(nextIdx);
+      resetZoom();
+      return;
+    }
+
+    // At end of current chart/card -> advance to next tune
+    goToNextTune();
+  }, [
+    isHorizontalMode,
+    isLandscape,
+    settings.landscapeTurnStep,
+    settings.landscapeSpreadStep,
+    reelSlides.length,
+    scrollToSlideAndSync,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+    resolvedPages.length,
+    chartPageIndex,
+    isSectionLanding,
+    isPlaceholder,
+    isChordChart,
+    resetZoom,
+    goToNextTune,
+  ]);
+
+  const goToPrevPage = useCallback(() => {
+    if (isHorizontalMode) {
+      const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
+      const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
+      if (liveIdx > 0) {
+        const targetIdx = Math.max(0, liveIdx - step);
+        scrollToSlideAndSync(targetIdx, 'smooth');
+        return;
+      }
+      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
+        switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+      }
+      return;
+    }
+
+    // Paged mode
+    const isSpread = isLandscape && resolvedPages.length >= 2;
+    const step = isSpread ? (settings.landscapeSpreadStep ?? 2) : 1;
+
+    if (!isSectionLanding && !isPlaceholder && !isChordChart && chartPageIndex > 0) {
+      setChartPageIndex(Math.max(0, chartPageIndex - step));
+      resetZoom();
+      return;
+    }
+
+    // At start of current chart/card -> move to previous tune (last page)
+    if (totalItemsCount > 0 && effectiveItemIndex > 0) {
+      const prevItemIdx = effectiveItemIndex - 1;
+      const prevItem = currentSetlist?.items[prevItemIdx];
+      const prevChartId =
+        prevItem?.kind === 'chart'
+          ? prevItem.chartId
+          : isQueueMode && queueChartIds
+            ? (queueChartIds[prevItemIdx] ?? null)
+            : null;
+      pendingStartPageIndexRef.current = -1;
+      resetZoom();
+      readerState.value = {
+        ...readerState.value,
+        audibleChartId: null,
+        itemIndex: prevItemIdx,
+        ...(prevChartId ? { chartId: prevChartId } : {}),
+      };
+      return;
+    }
+
+    if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
+      switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+    }
+  }, [
+    isHorizontalMode,
+    isLandscape,
+    settings.landscapeTurnStep,
+    settings.landscapeSpreadStep,
+    scrollToSlideAndSync,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+    resolvedPages.length,
+    chartPageIndex,
+    isSectionLanding,
+    isPlaceholder,
+    isChordChart,
+    resetZoom,
+    totalItemsCount,
+    effectiveItemIndex,
+    currentSetlist,
+    isQueueMode,
+    queueChartIds,
+  ]);
+
+  // Audible open / return
+  const handleOpenAudible = useCallback(
+    (chartId: string) => {
+      if (!isAudible) {
+        preAudiblePageOffsetRef.current = activeReelSlide?.pageOffset ?? chartPageIndex;
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: effectiveItemIndex,
+        };
+      }
+      setChartPageIndex(0);
+      resetZoom();
+      openAudibleInReader(chartId);
+    },
+    [isAudible, activeReelSlide?.pageOffset, chartPageIndex, effectiveItemIndex, resetZoom],
+  );
+
+  const handleReturnToSetlist = useCallback(() => {
+    pendingStartPageIndexRef.current = preAudiblePageOffsetRef.current;
+    setChartPageIndex(0);
+    resetZoom();
+    returnToSetlist();
+  }, [resetZoom]);
+
+  // Toggle reading mode while preserving current tune & page
+  const handleToggleReaderMode = useCallback(() => {
+    const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
+    if (nextMode === 'paged' && isHorizontalMode && activeReelSlide) {
+      const nextItemIdx = activeReelSlide.setlistItemIndex;
+      const nextPageOffset = activeReelSlide.pageOffset;
+      setChartPageIndex(nextPageOffset);
+      if (currentSetlist && !isAudible) {
+        const it = currentSetlist.items[nextItemIdx];
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: nextItemIdx,
+          ...(it?.kind === 'chart' ? { chartId: it.chartId } : {}),
+        };
+      }
+    } else if (nextMode === 'horizontal' && !isHorizontalMode) {
+      const targetIdx = findSlideIndexForPosition(reelSlides, effectiveItemIndex, chartPageIndex);
+      setActiveSlideIndex(targetIdx);
+      activeSlideIndexRef.current = targetIdx;
+    }
+    void updateSettings({ readerMode: nextMode });
+    showToast(nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode');
+  }, [
+    settings.readerMode,
+    isHorizontalMode,
+    activeReelSlide,
+    currentSetlist,
+    isAudible,
+    reelSlides,
+    effectiveItemIndex,
+    chartPageIndex,
+    showToast,
+  ]);
+
+  // Editions selection
+  const handleSelectVariant = useCallback(
+    (variant: ChartVariantOption) => {
+      if (currentSetlist && !isAudible) {
+        setSessionVariant({ itemIndex: effectiveItemIndex, chartId: variant.chart.id });
+      } else if (isAudible) {
+        readerState.value = { ...readerState.value, audibleChartId: variant.chart.id };
+      } else {
+        readerState.value = { ...readerState.value, chartId: variant.chart.id };
+      }
+
+      if (variant.isFakebookScan && variant.pdfFile) {
+        setSelectedBookPdfOverride({ itemIndex: effectiveItemIndex, pdfId: variant.pdfFile.id });
+      } else {
+        setSelectedBookPdfOverride(null);
+      }
+
+      setChartPageIndex(0);
+      setIsEditionPickerOpen(false);
+      showToast(`Switched to ${variant.title}`);
+    },
+    [currentSetlist, isAudible, effectiveItemIndex, showToast],
+  );
+
+  // Fix Page calibration handlers
+  const handleOpenFixPage = useCallback(() => {
+    setFixPageDelta(0);
+    setFixPageItemIndex(effectiveItemIndex);
+    setChartPageIndex(0);
+    setIsHudVisible(false);
+    setIsFixPageOpen(true);
+  }, [effectiveItemIndex]);
+
+  const handleCancelFixPage = useCallback(() => {
+    setFixPageDelta(0);
+    setIsFixPageOpen(false);
+  }, []);
+
+  const handleNudgeFixPage = useCallback(
+    (step: number) => {
+      if (!currentPdfFile) return;
+      setFixPageDelta((prevDelta) => {
+        const currentPreview = Math.max(
+          1,
+          Math.min(fixPageMaxPdfPage, resolvedStartPage + prevDelta),
+        );
+        const nextPreview = Math.max(1, Math.min(fixPageMaxPdfPage, currentPreview + step));
+        return nextPreview - resolvedStartPage;
+      });
+    },
+    [currentPdfFile, fixPageMaxPdfPage, resolvedStartPage],
+  );
+
+  const handleFixEntireBook = useCallback(async () => {
+    if (!currentChart || !currentPdfFile) return;
+    const bookPage = currentChart.bookPage ?? 1;
+    const offset = previewStartPage - bookPage;
+    const globalAnchor = {
+      bookPage: Math.max(1, 1 - offset),
+      pdfPage: Math.max(1, 1 + offset),
+    };
+    const updatedPdf: PdfFile = {
+      ...currentPdfFile,
+      pageAnchors: [globalAnchor],
+      updatedAt: Date.now(),
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    if (currentChart.pdfStartPage !== undefined) {
+      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
+      const updatedChart: Chart = { ...chartWithoutPin, updatedAt: Date.now() };
+      await putChart(updatedChart);
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === updatedChart.id ? updatedChart : c,
+      );
+    }
+
+    const formattedOffset = `${offset >= 0 ? '+' : ''}${offset}`;
+    showToast(`Entire book offset set to ${formattedOffset}`);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
+  }, [currentChart, currentPdfFile, previewStartPage, showToast]);
+
+  const handleFixFromHere = useCallback(async () => {
+    if (!currentChart || !currentPdfFile) return;
+    const bookPage = currentChart.bookPage ?? 1;
+    const updatedAnchors = upsertPageAnchor(
+      currentPdfFile.pageAnchors ?? [],
+      bookPage,
+      previewStartPage,
+    );
+    const updatedPdf: PdfFile = {
+      ...currentPdfFile,
+      pageAnchors: updatedAnchors,
+      updatedAt: Date.now(),
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    if (currentChart.pdfStartPage !== undefined) {
+      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
+      const updatedChart: Chart = { ...chartWithoutPin, updatedAt: Date.now() };
+      await putChart(updatedChart);
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === updatedChart.id ? updatedChart : c,
+      );
+    }
+
+    showToast(`Book p. ${bookPage} & after → PDF p. ${previewStartPage}`);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
+  }, [currentChart, currentPdfFile, previewStartPage, showToast]);
+
+  const handleFixSongOnly = useCallback(async () => {
+    if (!currentChart) return;
+    const updatedChart: Chart = {
+      ...currentChart,
+      pdfStartPage: previewStartPage,
+      updatedAt: Date.now(),
+    };
+    await putChart(updatedChart);
+    chartsSignal.value = chartsSignal.value.map((c) =>
+      c.id === updatedChart.id ? updatedChart : c,
+    );
+    showToast(`This song pinned to PDF p. ${previewStartPage}`);
+    setIsFixPageOpen(false);
+    setFixPageDelta(0);
+  }, [currentChart, previewStartPage, showToast]);
+
+  const handleMarkCurrentPageMissing = useCallback(async () => {
+    if (!currentChart || !currentPdfFile || currentChart.bookPage === undefined) return;
+    const bookPage = currentChart.bookPage;
+    const existing = currentPdfFile.missingBookPages ?? [];
+    const nextMissing = Array.from(new Set([...existing, bookPage])).sort((a, b) => a - b);
+    const updatedPdf: PdfFile = {
+      ...currentPdfFile,
+      missingBookPages: nextMissing,
+      updatedAt: Date.now(),
+    };
+    await putPdfFile(updatedPdf);
+    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+      p.id === updatedPdf.id ? updatedPdf : p,
+    );
+
+    setFixPageDelta(0);
+    setIsFixPageOpen(false);
+
+    if (isBookMode) {
+      const nextChart = bookCharts
+        .slice(currentBookChartIdx + 1)
+        .find((c) => !isBookPageMissingInPdf(c.bookPage, updatedPdf));
+      const prevChart =
+        currentBookChartIdx > 0
+          ? [...bookCharts.slice(0, currentBookChartIdx)]
+              .reverse()
+              .find((c) => !isBookPageMissingInPdf(c.bookPage, updatedPdf))
+          : undefined;
+      const targetChart = nextChart ?? prevChart;
+      if (targetChart) {
+        switchToBookChart(targetChart, false);
+        showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+      } else {
+        showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+        closeReader();
+      }
+    } else {
+      showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
+    }
+  }, [
+    currentChart,
+    currentPdfFile,
+    isBookMode,
+    bookCharts,
+    currentBookChartIdx,
+    switchToBookChart,
+    showToast,
+  ]);
+
+  // Quick-Label Dock step handler
+  const handleLabelStepTune = useCallback(
+    (dir: 1 | -1, skipWithKey: boolean) => {
+      if (dir === -1 || !skipWithKey) {
+        if (dir === 1) goToNextTune();
+        else goToPrevTune();
+        return;
+      }
+
+      if (isQueueMode && queueChartIds && queueChartIds.length > 1) {
+        for (let idx = effectiveItemIndex + 1; idx < queueChartIds.length; idx++) {
+          const c = charts.find((ch) => ch.id === queueChartIds[idx]);
+          if (c && !c.key) {
+            setSelectedBookPdfOverride(null);
+            jumpToSetlistItem(idx, c.id);
+            return;
+          }
+        }
+        showToast('No more unlabeled charts in queue');
+        return;
+      }
+
+      if (currentSetlist && !isAudible) {
+        for (let idx = effectiveItemIndex + 1; idx < currentSetlist.items.length; idx++) {
+          const it = currentSetlist.items[idx];
+          if (it.kind === 'chart') {
+            const c = charts.find((ch) => ch.id === it.chartId);
+            if (c && !c.key) {
+              setSelectedBookPdfOverride(null);
+              jumpToSetlistItem(idx, c.id);
+              return;
+            }
+          }
+        }
+        showToast('No more unlabeled charts in setlist');
+        return;
+      }
+
+      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx >= 0) {
+        for (let idx = currentBookChartIdx + 1; idx < bookCharts.length; idx++) {
+          if (!bookCharts[idx].key) {
+            switchToBookChart(bookCharts[idx], false);
+            return;
+          }
+        }
+        showToast('No more unlabeled charts in book');
+      }
+    },
+    [
+      goToNextTune,
+      goToPrevTune,
+      isQueueMode,
+      queueChartIds,
+      effectiveItemIndex,
+      charts,
+      jumpToSetlistItem,
+      showToast,
+      currentSetlist,
+      isAudible,
+      isBookMode,
+      bookCharts,
+      currentBookChartIdx,
+      switchToBookChart,
+    ],
+  );
+
+  const labelProgressText = useMemo(() => {
+    if (isQueueMode && queueChartIds) {
+      return `${effectiveItemIndex + 1} / ${queueChartIds.length}`;
+    }
+    if (currentSetlist && !isAudible) {
+      return `${effectiveItemIndex + 1} / ${currentSetlist.items.length}`;
+    }
+    if (isBookMode && bookCharts.length > 0 && currentBookChartIdx >= 0) {
+      return `${currentBookChartIdx + 1} / ${bookCharts.length}`;
+    }
+    return null;
+  }, [
+    isQueueMode,
+    queueChartIds,
+    effectiveItemIndex,
+    currentSetlist,
+    isAudible,
+    isBookMode,
+    bookCharts.length,
+    currentBookChartIdx,
+  ]);
+
+  // Keyboard & Bluetooth foot-pedal support
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (isFixPageOpen) {
+          handleCancelFixPage();
+        } else if (isLabelDockOpen) {
+          setIsLabelDockOpen(false);
+        } else if (isEditionPickerOpen) {
+          setIsEditionPickerOpen(false);
+        } else if (isChordKeyPickerOpen) {
+          setIsChordKeyPickerOpen(false);
+        } else if (isDrawerOpen) {
+          setIsDrawerOpen(false);
+        } else if (isFullscreen && typeof document !== 'undefined' && document.fullscreenElement) {
+          void document.exitFullscreen();
+        } else {
+          closeReader();
+        }
+        return;
+      }
+
+      if (
+        (e.key === 'l' || e.key === 'L') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        currentChart
+      ) {
+        e.preventDefault();
+        setIsEditionPickerOpen(false);
+        setIsChordKeyPickerOpen(false);
+        setIsLabelDockOpen((v) => !v);
+        return;
+      }
+
+      if (isDrawerOpen || isEditionPickerOpen || isChordKeyPickerOpen || isFixPageOpen) {
+        return;
+      }
+
+      if (settings.pedalNextKeys.includes(e.key)) {
+        e.preventDefault();
+        goToNextPage();
+      } else if (settings.pedalPrevKeys.includes(e.key)) {
+        e.preventDefault();
+        goToPrevPage();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isFixPageOpen,
+    handleCancelFixPage,
+    isLabelDockOpen,
+    isEditionPickerOpen,
+    isChordKeyPickerOpen,
+    isDrawerOpen,
+    isFullscreen,
+    currentChart,
+    settings.pedalNextKeys,
+    settings.pedalPrevKeys,
+    goToNextPage,
+    goToPrevPage,
+  ]);
+
+  // Gestures: STRICT iPadOS Safari discipline!
+  // - In Horizontal Ribbon mode at 1x zoom: ZERO 1-finger touch listeners (native scroll only!).
+  // - Pinch-zoom (2 fingers) & Ctrl+wheel zoom on PDF slides (`isZoomableSlide`).
+  // - Custom 1-finger swipe / pan / double-tap ONLY in Paged mode or when zoomed > 1.05.
+  const stageContainerRef = useRef<HTMLElement | null>(null);
+  const justDraggedRef = useRef(false);
+  const lastTapTimeRef = useRef(0);
+  const lastTapPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const isZoomableSlide = Boolean(
+    !isSectionLanding &&
+      !isPlaceholder &&
+      !isChordChart &&
+      (isHorizontalMode ? activeReelSlide?.kind === 'pdf-pages' : Boolean(currentPdfFile)),
+  );
+  const isZoomableSlideRef = useRef(isZoomableSlide);
+  isZoomableSlideRef.current = isZoomableSlide;
+
+  // 1) Ctrl+wheel zoom (desktop trackpad pinch / wheel zoom on PDF slides)
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el || !isZoomableSlide) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = -e.deltaY * 0.005;
+      const nextZoom = Math.max(1, Math.min(3, zoomRef.current + delta));
+      if (nextZoom <= 1.02) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      } else {
+        setZoom(nextZoom);
+        setPan((prev) => clampPan(prev, nextZoom, el.clientWidth, el.clientHeight));
+      }
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [isZoomableSlide]);
+
+  // 2) Touch gestures:
+  //    - When `isHorizontalMode && zoom <= 1.05`: ZERO permanent `{ passive: false }` touchmove!
+  //      Only passive touchstart/touchend/touchcancel, dynamically attaching touchmove during a 2-finger pinch.
+  //    - When `!isHorizontalMode || zoom > 1.05`: permanent `{ passive: false }` touchmove for pinch + 1-finger pan/swipe + double-tap.
+  const isCustomSingleTouchMode = !isHorizontalMode || zoom > 1.05;
+
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el) return;
+
+    let isPinching = false;
+    let hasDynamicTouchMove = false;
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    let pinchStartPan = { x: 0, y: 0 };
+    let pinchStartMid = { x: 0, y: 0 };
+
+    let isSingleTouch = false;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let panStartX = 0;
+    let panStartY = 0;
+    let hasMoved = false;
+
+    const isInteractiveTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(
+        target.closest('[data-interactive="true"], button, a, input, select, textarea'),
+      );
+    };
+
+    const attachDynamicTouchMove = () => {
+      if (!isCustomSingleTouchMode && !hasDynamicTouchMove) {
+        el.addEventListener('touchmove', handleTouchMove, { passive: false });
+        hasDynamicTouchMove = true;
+      }
+    };
+
+    const detachDynamicTouchMove = () => {
+      if (hasDynamicTouchMove) {
+        el.removeEventListener('touchmove', handleTouchMove);
+        hasDynamicTouchMove = false;
+      }
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (isInteractiveTarget(e.target)) return;
+
+      if (e.touches.length === 2 && isZoomableSlideRef.current) {
+        isPinching = true;
+        isSingleTouch = false;
+        pinchStartDist = getTouchDistance(e.touches[0], e.touches[1]);
+        pinchStartZoom = zoomRef.current;
+        pinchStartPan = { ...panRef.current };
+        pinchStartMid = getTouchMidpoint(e.touches[0], e.touches[1]);
+        attachDynamicTouchMove();
+        return;
+      }
+
+      if (!isCustomSingleTouchMode) {
+        // Horizontal Ribbon at 1x zoom: NEVER touch 1-finger gestures!
+        return;
+      }
+
+      if (e.touches.length === 1) {
+        isSingleTouch = true;
+        hasMoved = false;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        panStartX = panRef.current.x;
+        panStartY = panRef.current.y;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (isPinching && e.touches.length === 2 && isZoomableSlideRef.current) {
+        e.preventDefault();
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        if (pinchStartDist > 0) {
+          const ratio = dist / pinchStartDist;
+          const nextZoom = Math.max(1, Math.min(3, pinchStartZoom * ratio));
+          const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
+          const dx = mid.x - pinchStartMid.x;
+          const dy = mid.y - pinchStartMid.y;
+          if (nextZoom <= 1.02) {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+          } else {
+            setZoom(nextZoom);
+            setPan(
+              clampPan(
+                { x: pinchStartPan.x + dx, y: pinchStartPan.y + dy },
+                nextZoom,
+                el.clientWidth,
+                el.clientHeight,
+              ),
+            );
+          }
+          justDraggedRef.current = true;
+        }
+        return;
+      }
+
+      if (!isCustomSingleTouchMode || !isSingleTouch || e.touches.length !== 1) return;
+
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+        hasMoved = true;
+      }
+
+      if (zoomRef.current > 1.05) {
+        e.preventDefault();
+        justDraggedRef.current = true;
+        setPan(
+          clampPan(
+            { x: panStartX + dx, y: panStartY + dy },
+            zoomRef.current,
+            el.clientWidth,
+            el.clientHeight,
+          ),
+        );
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (isPinching) {
+        if (e.touches.length < 2) {
+          isPinching = false;
+          detachDynamicTouchMove();
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 80);
+        }
+        return;
+      }
+
+      if (!isCustomSingleTouchMode || !isSingleTouch) return;
+      isSingleTouch = false;
+
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - touchStartX;
+      const dy = touch.clientY - touchStartY;
+
+      // Paged mode 1-finger swipe at 1x zoom
+      if (
+        !isHorizontalMode &&
+        zoomRef.current <= 1.05 &&
+        Math.abs(dx) > 48 &&
+        Math.abs(dx) > Math.abs(dy) * 1.2
+      ) {
+        justDraggedRef.current = true;
+        if (dx < 0) goToNextPage();
+        else goToPrevPage();
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 80);
+        return;
+      }
+
+      // Double-tap zoom toggle (Paged mode or while zoomed)
+      if (!hasMoved && isZoomableSlideRef.current) {
+        const now = Date.now();
+        const dt = now - lastTapTimeRef.current;
+        const dist = Math.hypot(
+          touch.clientX - lastTapPosRef.current.x,
+          touch.clientY - lastTapPosRef.current.y,
+        );
+        if (dt > 0 && dt < 300 && dist < 40) {
+          lastTapTimeRef.current = 0;
+          justDraggedRef.current = true;
+          if (zoomRef.current > 1.05) {
+            resetZoom();
+          } else {
+            setZoom(2);
+            setPan({ x: 0, y: 0 });
+          }
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 120);
+          return;
+        }
+        lastTapTimeRef.current = now;
+        lastTapPosRef.current = { x: touch.clientX, y: touch.clientY };
+      }
+
+      if (justDraggedRef.current) {
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 80);
+      }
+    };
+
+    const handleTouchCancel = () => {
+      if (isPinching) {
+        isPinching = false;
+        detachDynamicTouchMove();
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 80);
+      }
+      isSingleTouch = false;
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, { passive: true });
+    if (isCustomSingleTouchMode) {
+      el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    }
+    el.addEventListener('touchend', handleTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      if (isCustomSingleTouchMode) {
+        el.removeEventListener('touchmove', handleTouchMove);
+      } else {
+        detachDynamicTouchMove();
+      }
+      el.removeEventListener('touchend', handleTouchEnd);
+      el.removeEventListener('touchcancel', handleTouchCancel);
+    };
+  }, [isCustomSingleTouchMode, isHorizontalMode, goToNextPage, goToPrevPage, resetZoom]);
+
+  // Tap zones (left 25% = Prev, right 25% = Next, center 50% = Toggle HUD)
+  const handleViewportClick = useCallback(
+    (e: MouseEvent) => {
+      if (justDraggedRef.current) return;
+      const target = e.target as Element | null;
+      if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
+        return;
+      }
+      if (zoomRef.current > 1.05) {
+        setIsHudVisible((v) => !v);
+        return;
+      }
+
+      const rect = stageContainerRef.current?.getBoundingClientRect();
+      const width = rect && rect.width > 0 ? rect.width : window.innerWidth;
+      const x = rect ? e.clientX - rect.left : e.clientX;
+      const ratio = width > 0 ? x / width : 0.5;
+
+      if (ratio < 0.25) {
+        goToPrevPage();
+      } else if (ratio > 0.75) {
+        goToNextPage();
+      } else {
+        setIsHudVisible((v) => !v);
+      }
+    },
+    [goToPrevPage, goToNextPage],
+  );
+
+  // Derived HUD flags
+  const canFixPage = Boolean(
+    !isChordChart && currentChart && currentPdfFile && currentPdfFile.kind === 'fakebook',
+  );
+  const showRotateCue = Boolean(
+    !isChordChart &&
+      !isLandscape &&
+      resolvedPages.length >= 2 &&
+      settings.cueRotateForMultiPage &&
+      !rotateCueDismissed,
+  );
+  const setlistButtonLabel = currentSetlist
+    ? `Setlist (${effectiveItemIndex + 1}/${currentSetlist.items.length})`
+    : 'Setlist / Library';
+
+  const canGoPrevPaged = canGoPrevTune || chartPageIndex > 0;
+  const canGoNextPaged =
+    canGoNextTune ||
+    (!isSectionLanding &&
+      !isPlaceholder &&
+      !isChordChart &&
+      chartPageIndex < resolvedPages.length - 1);
+
+  return (
+    <main
+      ref={stageContainerRef}
+      className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
+      data-testid="stage-reader-container"
+      data-reader-engine="v2"
+    >
+      {/* 1. Primary Viewport: Horizontal Ribbon OR Classic Paged */}
+      {isHorizontalMode ? (
+        <StageRibbonViewport
+          slides={reelSlides}
+          activeSlideIndex={clampedActiveSlideIndex}
+          isLandscape={isLandscape}
+          autoCropMargins={settings.autoCropMargins}
+          charts={charts}
+          songs={songs}
+          setlist={currentSetlist}
+          zoom={zoom}
+          pan={pan}
+          onActiveSlideChange={handleRibbonActiveSlideChange}
+          onGoToPrev={goToPrevPage}
+          onGoToNext={goToNextPage}
+          onRegisterHandle={handleRegisterRibbon}
+          onContainerClick={handleViewportClick}
+        />
+      ) : (
+        <StagePagedViewport
+          currentItem={currentItem}
+          isSectionLanding={isSectionLanding}
+          currentChart={currentChart}
+          currentSong={currentSong}
+          currentPdfFile={currentPdfFile}
+          missingPdfFilename={currentPdfFile?.filename}
+          resolvedPages={resolvedPages}
+          chartPageIndex={chartPageIndex}
+          isLandscape={isLandscape}
+          landscapeSpreadStep={settings.landscapeSpreadStep}
+          autoCropMargins={settings.autoCropMargins}
+          chordConcertKey={effectiveChordConcertKey}
+          chordInstrument={activeChordInstrument}
+          chordNote={currentItem?.kind === 'chart' ? currentItem.note : undefined}
+          chordTempo={currentItem?.kind === 'chart' ? currentItem.tempo : undefined}
+          nextTunePreview={nextTunePreview}
+          canGoPrev={canGoPrevPaged}
+          canGoNext={canGoNextPaged}
+          onGoToPrev={goToPrevPage}
+          onGoToNext={goToNextPage}
+          zoom={zoom}
+          pan={pan}
+          onContainerClick={handleViewportClick}
+          nextChartPrefetch={nextChartPrefetch}
+        />
+      )}
+
+      {/* 2. Stage HUD + Persistent Alert Bar + Reset Zoom Pill + Rotate Cue + Toast */}
+      <StageHud
+        isHudVisible={isHudVisible}
+        zoom={zoom}
+        onResetZoom={resetZoom}
+        showRotateCue={showRotateCue}
+        resolvedPageCount={resolvedPages.length}
+        onDismissRotateCue={() => setRotateCueDismissed(true)}
+        isAudible={isAudible}
+        audibleTitle={currentSong?.title ?? currentChart?.label ?? 'Chart'}
+        onReturnToSetlist={handleReturnToSetlist}
+        calledKeyMismatchLabel={calledKeyMismatchLabel}
+        dismissedCalledKey={dismissedCalledKey}
+        onDismissCalledKey={() => setDismissedCalledKey(true)}
+        toast={toast}
+        topBarTitle={topBarTitle}
+        onCloseReader={closeReader}
+        chartVariantsCount={chartVariants.length}
+        hasCurrentChart={Boolean(currentChart)}
+        isChordChart={isChordChart}
+        chordKeyHudLabel={chordKeyHudLabel}
+        activeKey={activeKey}
+        activeWrittenFor={activeWrittenFor}
+        canFixPage={canFixPage}
+        isLabelDockOpen={isLabelDockOpen}
+        isHorizontalMode={isHorizontalMode}
+        isLandscape={isLandscape}
+        landscapeTurnStep={settings.landscapeTurnStep ?? 1}
+        readerMode={settings.readerMode}
+        canFullscreen={canFullscreen}
+        isFullscreen={isFullscreen}
+        onToggleEditionPicker={() => {
+          setIsChordKeyPickerOpen(false);
+          setIsEditionPickerOpen((v) => !v);
+        }}
+        onOpenDrawer={() => setIsDrawerOpen(true)}
+        onToggleChordKeyPicker={() => {
+          setIsEditionPickerOpen(false);
+          setIsChordKeyPickerOpen((v) => !v);
+        }}
+        onOpenFixPage={handleOpenFixPage}
+        onToggleLabelDock={() => {
+          setIsEditionPickerOpen(false);
+          setIsChordKeyPickerOpen(false);
+          setIsLabelDockOpen((v) => !v);
+        }}
+        onToggleLandscapeTurnStep={() => {
+          const nextStep: 1 | 2 = (settings.landscapeTurnStep ?? 1) === 1 ? 2 : 1;
+          void updateSettings({ landscapeTurnStep: nextStep });
+          showToast(nextStep === 1 ? '1-Page Continuous Turn' : '2-Page Spread Turn');
+        }}
+        onToggleReaderMode={handleToggleReaderMode}
+        onToggleFullscreen={() => void handleToggleFullscreen()}
+        canGoPrevTune={canGoPrevTune}
+        canGoNextTune={canGoNextTune}
+        onGoToPrevTune={goToPrevTune}
+        onGoToNextTune={goToNextTune}
+        setlistButtonLabel={setlistButtonLabel}
+      />
+
+      {/* 3. Editions / Variant Picker Modal (only mounted when open) */}
+      {isEditionPickerOpen && (
+        <StageEditionsModal
+          subtitle={currentSong?.title || currentChart?.label || 'Chart Options'}
+          variants={chartVariants}
+          onSelectVariant={handleSelectVariant}
+          onClose={() => setIsEditionPickerOpen(false)}
+        />
+      )}
+
+      {/* 4. 12-Key Live Transposition & Instrument Popover (only mounted when open) */}
+      {isChordChart && isChordKeyPickerOpen && (
+        <StageChordKeyPopover
+          subtitle={currentSong?.title || currentChart?.label || 'Chord Chart'}
+          effectiveConcertKey={effectiveChordConcertKey}
+          activeInstrument={activeChordInstrument}
+          canSaveToSetlist={Boolean(
+            currentSetlist &&
+              !isAudible &&
+              currentItem?.kind === 'chart' &&
+              activeLiveConcertKey !== null,
+          )}
+          onSelectConcertKey={(key) => {
+            setLiveConcertKeyOverride({ itemIndex: effectiveItemIndex, key });
+          }}
+          onResetToOriginal={() => {
+            const original = currentChart?.key ?? {
+              pitchClass: 0,
+              display: 'C',
+              quality: 'maj' as const,
+            };
+            const setlistTarget =
+              !isAudible && currentItem?.kind === 'chart' ? currentItem.targetKey : undefined;
+            if (setlistTarget && setlistTarget.pitchClass !== original.pitchClass) {
+              setLiveConcertKeyOverride({ itemIndex: effectiveItemIndex, key: original });
+            } else {
+              setLiveConcertKeyOverride(null);
+            }
+            showToast(`Reset to original key (${original.display})`);
+          }}
+          onSaveKeyToSetlist={() => {
+            if (
+              !currentSetlist ||
+              isAudible ||
+              currentItem?.kind !== 'chart' ||
+              !activeLiveConcertKey
+            ) {
+              return;
+            }
+            const updatedItems = [...currentSetlist.items];
+            updatedItems[effectiveItemIndex] = {
+              ...currentItem,
+              targetKey: activeLiveConcertKey,
+            };
+            const updatedSetlist = {
+              ...currentSetlist,
+              items: updatedItems,
+              updatedAt: Date.now(),
+            };
+            setlistsSignal.value = setlistsSignal.value.map((s) =>
+              s.id === updatedSetlist.id ? updatedSetlist : s,
+            );
+            void putSetlist(updatedSetlist);
+            showToast(`Saved key ${activeLiveConcertKey.display} to setlist`);
+          }}
+          onSelectInstrument={(inst) => {
+            setSessionInstrumentOverride({ itemIndex: effectiveItemIndex, instrument: inst });
+            showToast(`Tune instrument: ${TRANSPOSITION_LABELS[inst]}`);
+          }}
+          onClose={() => setIsChordKeyPickerOpen(false)}
+        />
+      )}
+
+      {/* 5. Fix Page Floating Bottom Dock (only mounted when open) */}
+      {isFixPageOpen && currentChart && currentPdfFile && (
+        <StageFixPageDock
+          songTitle={currentSong?.title || currentChart.label || 'Chart'}
+          bookPage={currentChart.bookPage ?? 1}
+          hasBookPage={currentChart.bookPage !== undefined}
+          previewStartPage={previewStartPage}
+          maxPdfPage={fixPageMaxPdfPage}
+          onNudge={handleNudgeFixPage}
+          onFixEntireBook={() => void handleFixEntireBook()}
+          onFixFromHere={() => void handleFixFromHere()}
+          onFixSongOnly={() => void handleFixSongOnly()}
+          onMarkMissing={() => void handleMarkCurrentPageMissing()}
+          onCancel={handleCancelFixPage}
+        />
+      )}
+
+      {/* 6. Setlist & Audible Library Drawer (only mounted when open) */}
+      {isDrawerOpen && (
+        <StageDrawer
+          currentSetlist={currentSetlist}
+          itemIndex={effectiveItemIndex}
+          isAudible={isAudible}
+          charts={charts}
+          songs={songs}
+          books={books}
+          activeInstrument={settings.activeInstrument}
+          isChartMissingInBookPdf={isChartMissingInBookPdf}
+          onJumpToSetlistItem={jumpToSetlistItem}
+          onOpenAudible={handleOpenAudible}
+          onClose={() => setIsDrawerOpen(false)}
+        />
+      )}
+
+      {/* 7. Quick-Label Dock (only mounted when open) */}
+      {isLabelDockOpen && currentChart && (
+        <StageLabelDock
+          topBarTitle={topBarTitle}
+          labelProgressText={labelProgressText}
+          currentChart={currentChart}
+          currentSong={currentSong}
+          allSongs={songs}
+          isChordChart={isChordChart}
+          activeWrittenFor={activeWrittenFor}
+          canGoPrevTune={canGoPrevTune}
+          canGoNextTune={canGoNextTune}
+          onStepTune={handleLabelStepTune}
+          onShowToast={showToast}
+          onClose={() => setIsLabelDockOpen(false)}
+        />
+      )}
+    </main>
+  );
+}

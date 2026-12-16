@@ -197,6 +197,7 @@ export const AppSettingsSchema = z.object({
   readerMode: z
     .preprocess((v) => (v === 'continuous' ? 'horizontal' : v), z.enum(['horizontal', 'paged']))
     .default('horizontal'),
+  readerEngine: z.enum(['v1', 'v2']).default('v1'),
   pedalNextKeys: z.array(z.string()).default(['ArrowRight', 'ArrowDown', 'PageDown', ' ']),
   pedalPrevKeys: z.array(z.string()).default(['ArrowLeft', 'ArrowUp', 'PageUp']),
   preferredBookIds: z.array(z.string()).default([]),

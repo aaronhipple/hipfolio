@@ -1,0 +1,700 @@
+import type { JSX } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { ChordChartCanvas } from '../../components/ChordChartCanvas';
+import { IconChevronLeft, IconChevronRight } from '../../components/Icons';
+import {
+  isSlideInRenderWindow,
+  type ReelSlide,
+  type ReelSlidePdfPages,
+} from '../../engine/stageReel';
+import type { Chart, Setlist, Song } from '../../model/types';
+import { sharedDocCache, sharedPageCache } from '../../pdf/docCache';
+import { PageCache } from '../../pdf/pageCache';
+import { blobStore } from '../../storage/blobStore';
+import styles from '../StageReaderView.module.css';
+import {
+  applyCanvasSizing,
+  blitCroppedCanvas,
+  computeSafeRenderScale,
+  contentBoundsCache,
+  delayWithAbort,
+  getOrDetectContentBounds,
+  isExternalPdfCancelError,
+  makeQuantizedBucket,
+  renderPageToOffscreenAndCache,
+} from './pdfCanvasHelpers';
+
+const RIBBON_GAP_PX = 8;
+const RIBBON_PADDING_PX = 8;
+
+export interface RibbonViewportHandle {
+  scrollToSlide(idx: number, behavior?: 'smooth' | 'auto'): void;
+  getLiveSlideIndex(): number;
+  getContainer(): HTMLDivElement | null;
+  snapToSlide(idx: number): void;
+}
+
+export interface StageRibbonViewportProps {
+  slides: ReelSlide[];
+  activeSlideIndex: number;
+  isLandscape: boolean;
+  autoCropMargins: boolean;
+  charts: Chart[];
+  songs: Song[];
+  setlist?: Setlist;
+  zoom: number;
+  pan: { x: number; y: number };
+  onActiveSlideChange: (idx: number) => void;
+  onGoToPrev: () => void;
+  onGoToNext: () => void;
+  onRegisterHandle: (handle: RibbonViewportHandle | null) => void;
+  onContainerClick?: (e: MouseEvent) => void;
+}
+
+function getRibbonStepPx(container: HTMLElement, isTwoUp: boolean): number {
+  const firstSlide = container.querySelector<HTMLElement>('[data-reel-slide-index]');
+  if (firstSlide) {
+    const rectWidth = firstSlide.getBoundingClientRect().width;
+    const slideWidth = rectWidth > 0 ? rectWidth : firstSlide.offsetWidth;
+    if (slideWidth > 0) return slideWidth + RIBBON_GAP_PX;
+  }
+  const clientWidth = container.clientWidth;
+  if (clientWidth <= 0) return 0;
+  if (isTwoUp) {
+    return Math.max(1, (clientWidth - RIBBON_PADDING_PX * 2 - RIBBON_GAP_PX) / 2 + RIBBON_GAP_PX);
+  }
+  return Math.max(1, clientWidth - RIBBON_PADDING_PX * 2 + RIBBON_GAP_PX);
+}
+
+function getNextTunePreview(
+  setlist: Setlist | undefined,
+  fromIndex: number,
+  chartsById: Map<string, Chart>,
+  songsById: Map<string, Song>,
+): { title: string; key?: string } | null {
+  if (!setlist) return null;
+  for (let i = fromIndex + 1; i < setlist.items.length; i++) {
+    const it = setlist.items[i];
+    if (it.kind === 'chart') {
+      const c = chartsById.get(it.chartId);
+      const s = c ? songsById.get(c.songId) : undefined;
+      return {
+        title: s?.title ?? c?.label ?? 'Chart',
+        key: it.targetKey?.display ?? c?.key?.display,
+      };
+    }
+    if (it.kind === 'placeholder') {
+      return { title: it.title, key: it.key?.display };
+    }
+    if (it.kind === 'section') {
+      return { title: it.title };
+    }
+  }
+  return null;
+}
+
+interface ReelPdfSlideProps {
+  slide: ReelSlidePdfPages;
+  tileWidth: number;
+  tileHeight: number;
+  autoCropMargins: boolean;
+}
+
+function ReelPdfSlide({
+  slide,
+  tileWidth,
+  tileHeight,
+  autoCropMargins,
+}: ReelPdfSlideProps): JSX.Element {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [ready, setReady] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const pageNum = slide.pdfPages[0];
+
+  // Strict iPadOS GPU memory cleanup on unmount and error recovery
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, [renderError]);
+
+  useEffect(() => {
+    const abortController = new AbortController();
+    const signal = abortController.signal;
+    let isActive = true;
+    setRenderError(null);
+
+    if (pageNum === undefined) {
+      return () => {
+        isActive = false;
+        abortController.abort();
+      };
+    }
+
+    const targetPageW = Math.max(100, tileWidth);
+    const targetPageH = Math.max(100, tileHeight);
+    const effectiveDpr = Math.min(
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      2,
+    );
+    const bucket = makeQuantizedBucket(targetPageW, targetPageH, effectiveDpr);
+    const cacheKey = PageCache.createKey(slide.pdfId, pageNum, bucket);
+
+    const paintFromCache = (): boolean => {
+      const canvas = canvasRef.current;
+      if (!canvas) return false;
+      const cached = sharedPageCache.get(cacheKey);
+      if (cached && cached.width > 0 && cached.height > 0) {
+        const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, cached, autoCropMargins);
+        blitCroppedCanvas(cached, canvas, bounds);
+        applyCanvasSizing(canvas, targetPageW, targetPageH);
+        setReady(true);
+        return true;
+      }
+      return false;
+    };
+
+    if (paintFromCache()) {
+      return () => {
+        isActive = false;
+        abortController.abort();
+      };
+    }
+
+    setReady(false);
+
+    const renderMissing = async (attempt = 0): Promise<void> => {
+      try {
+        const handle = await sharedDocCache.getOrOpenBlob(
+          slide.pdfId,
+          () => blobStore.getBlob(slide.pdfId),
+          () => blobStore.get(slide.pdfId),
+          signal,
+        );
+        if (!isActive || signal.aborted) return;
+
+        const canvas = canvasRef.current;
+        if (!canvas || signal.aborted) return;
+        if (paintFromCache()) return;
+
+        const dims = await handle.getPageDimensions(pageNum);
+        if (!isActive || signal.aborted) return;
+
+        const knownBounds = autoCropMargins
+          ? (contentBoundsCache.get(`${slide.pdfId}:${pageNum}`) ?? null)
+          : null;
+        const scale = computeSafeRenderScale(
+          dims,
+          targetPageW,
+          targetPageH,
+          effectiveDpr,
+          knownBounds,
+        );
+        const offscreen = await renderPageToOffscreenAndCache(
+          handle,
+          pageNum,
+          scale,
+          signal,
+          cacheKey,
+        );
+        if (!offscreen || !isActive || signal.aborted) return;
+
+        const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, offscreen, autoCropMargins);
+        blitCroppedCanvas(offscreen, canvas, bounds);
+        applyCanvasSizing(canvas, targetPageW, targetPageH);
+        setReady(true);
+      } catch (err) {
+        if (!isActive || signal.aborted) return;
+        if (isExternalPdfCancelError(err) && attempt === 0) {
+          await sharedDocCache.evict(slide.pdfId);
+          if (!isActive || signal.aborted) return;
+          return renderMissing(1);
+        }
+        if (canvasRef.current) {
+          canvasRef.current.width = 0;
+          canvasRef.current.height = 0;
+        }
+        setRenderError(
+          err instanceof Error && err.message ? err.message : 'Unable to render PDF page.',
+        );
+      }
+    };
+
+    void renderMissing();
+
+    return () => {
+      isActive = false;
+      abortController.abort();
+    };
+  }, [slide.pdfId, pageNum, tileWidth, tileHeight, autoCropMargins]);
+
+  if (renderError) {
+    return (
+      <div className={styles.reelCardFrame}>
+        <div className={styles.missingPdfCard} data-testid="reel-pdf-error">
+          <div className={styles.missingPdfBadge}>PDF Render Error</div>
+          <p className={styles.missingPdfHint}>{renderError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.reelPdfTile}>
+      <canvas
+        ref={canvasRef}
+        data-testid="pdf-page-canvas"
+        className={`${styles.horizontalCanvas} ${ready ? styles.horizontalCanvasReady : ''}`}
+      />
+    </div>
+  );
+}
+
+export function StageRibbonViewport({
+  slides,
+  activeSlideIndex,
+  isLandscape,
+  autoCropMargins,
+  charts,
+  songs,
+  setlist,
+  zoom,
+  pan,
+  onActiveSlideChange,
+  onGoToPrev,
+  onGoToNext,
+  onRegisterHandle,
+  onContainerClick,
+}: StageRibbonViewportProps): JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const lastAnchoredWidthRef = useRef<number>(0);
+
+  const isTwoUpRibbon = isLandscape && slides.length > 1;
+
+  const slidesRef = useRef(slides);
+  slidesRef.current = slides;
+  const activeSlideIndexRef = useRef(activeSlideIndex);
+  activeSlideIndexRef.current = activeSlideIndex;
+  const isTwoUpRibbonRef = useRef(isTwoUpRibbon);
+  isTwoUpRibbonRef.current = isTwoUpRibbon;
+  const onActiveSlideChangeRef = useRef(onActiveSlideChange);
+  onActiveSlideChangeRef.current = onActiveSlideChange;
+
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    height: typeof window !== 'undefined' ? window.innerHeight : 768,
+  }));
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const w = el.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+      const h = el.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 768);
+      setContainerSize((prev) =>
+        prev.width === w && prev.height === h ? prev : { width: w, height: h },
+      );
+    };
+    syncSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncSize);
+    return () => window.removeEventListener('resize', syncSize);
+  }, []);
+
+  // Register imperative RibbonViewportHandle once on mount; clean up on unmount
+  useEffect(() => {
+    const handle: RibbonViewportHandle = {
+      scrollToSlide(idx: number, behavior: 'smooth' | 'auto' = 'smooth') {
+        const currentSlides = slidesRef.current;
+        if (currentSlides.length === 0) return;
+        const clampedIdx = Math.max(0, Math.min(currentSlides.length - 1, idx));
+        activeSlideIndexRef.current = clampedIdx;
+        const container = containerRef.current;
+        if (!container) return;
+        const left = clampedIdx * getRibbonStepPx(container, isTwoUpRibbonRef.current);
+        if (typeof container.scrollTo === 'function') {
+          container.scrollTo({ left, behavior });
+        } else {
+          container.scrollLeft = left;
+        }
+      },
+      snapToSlide(idx: number) {
+        const currentSlides = slidesRef.current;
+        if (currentSlides.length === 0) return;
+        const clampedIdx = Math.max(0, Math.min(currentSlides.length - 1, idx));
+        activeSlideIndexRef.current = clampedIdx;
+        const container = containerRef.current;
+        if (!container) return;
+        if (container.clientWidth > 0) {
+          lastAnchoredWidthRef.current = container.clientWidth;
+        }
+        container.scrollLeft = clampedIdx * getRibbonStepPx(container, isTwoUpRibbonRef.current);
+      },
+      getLiveSlideIndex(): number {
+        const currentSlides = slidesRef.current;
+        if (currentSlides.length === 0) return 0;
+        const container = containerRef.current;
+        if (container && container.clientWidth > 0) {
+          const stepPx = getRibbonStepPx(container, isTwoUpRibbonRef.current);
+          if (stepPx > 0) {
+            return Math.max(
+              0,
+              Math.min(currentSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
+            );
+          }
+        }
+        return activeSlideIndexRef.current;
+      },
+      getContainer() {
+        return containerRef.current;
+      },
+    };
+    onRegisterHandle(handle);
+    return () => onRegisterHandle(null);
+  }, [onRegisterHandle]);
+
+  // Layout-only re-anchor on initial mount, orientation flip, or width resize
+  // (NEVER runs in response to user scroll / activeSlideIndex updates)
+  useLayoutEffect(() => {
+    void isLandscape;
+    void containerSize.width;
+    const container = containerRef.current;
+    if (!container || slidesRef.current.length === 0) {
+      lastAnchoredWidthRef.current = 0;
+      return;
+    }
+    if (container.clientWidth > 0) {
+      lastAnchoredWidthRef.current = container.clientWidth;
+    }
+    const clampedIdx = Math.max(
+      0,
+      Math.min(slidesRef.current.length - 1, activeSlideIndexRef.current),
+    );
+    container.scrollLeft = clampedIdx * getRibbonStepPx(container, isTwoUpRibbon);
+  }, [isLandscape, isTwoUpRibbon, containerSize.width]);
+
+  // Strictly one-way scroll -> onActiveSlideChange (ZERO write-back to container.scrollLeft)
+  const handleScroll = useCallback(() => {
+    const container = containerRef.current;
+    const currentSlides = slidesRef.current;
+    if (!container || currentSlides.length === 0) return;
+
+    const containerWidth = container.clientWidth;
+    if (containerWidth <= 0) return;
+
+    // Guard against mid-rotation / resize onScroll races before layout re-anchor runs
+    if (
+      lastAnchoredWidthRef.current > 0 &&
+      Math.abs(containerWidth - lastAnchoredWidthRef.current) > 2
+    ) {
+      return;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0 &&
+      window.innerHeight > 0 &&
+      window.innerWidth >= window.innerHeight !== isLandscape
+    ) {
+      return;
+    }
+
+    const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
+    if (stepPx <= 0) return;
+
+    const nextIdx = Math.max(
+      0,
+      Math.min(currentSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
+    );
+    if (nextIdx !== activeSlideIndexRef.current) {
+      activeSlideIndexRef.current = nextIdx;
+      onActiveSlideChangeRef.current(nextIdx);
+    }
+  }, [isLandscape, isTwoUpRibbon]);
+
+  // Cross-song +2/+3 lookahead prefetch into sharedPageCache
+  useEffect(() => {
+    if (slides.length === 0) return;
+    const abortController = new AbortController();
+    const signal = abortController.signal;
+    let isEffectActive = true;
+
+    const prefetchAhead = async () => {
+      try {
+        const lookStart = activeSlideIndex + (isLandscape ? 3 : 2);
+        const lookEnd = Math.min(slides.length - 1, lookStart + 1);
+        let candidateSlide: ReelSlidePdfPages | null = null;
+        for (let idx = lookStart; idx <= lookEnd; idx++) {
+          const s = slides[idx];
+          if (s && s.kind === 'pdf-pages') {
+            candidateSlide = s;
+            break;
+          }
+        }
+        if (!candidateSlide || candidateSlide.pdfPages.length === 0) return;
+
+        const availW = Math.max(100, containerSize.width - RIBBON_PADDING_PX * 2);
+        const availH = Math.max(100, containerSize.height - RIBBON_PADDING_PX * 2);
+        const targetPageW = isTwoUpRibbon ? Math.max(100, (availW - RIBBON_GAP_PX) / 2) : availW;
+        const targetPageH = availH;
+        const effectiveDpr = Math.min(
+          typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+          2,
+        );
+        const bucket = makeQuantizedBucket(targetPageW, targetPageH, effectiveDpr);
+
+        const missingPages = candidateSlide.pdfPages.filter(
+          (p) => !sharedPageCache.has(PageCache.createKey(candidateSlide.pdfId, p, bucket)),
+        );
+        if (missingPages.length === 0) return;
+
+        const shouldContinue = await delayWithAbort(180, signal);
+        if (!shouldContinue || !isEffectActive || signal.aborted) return;
+
+        const handle = await sharedDocCache.getOrOpenBlob(
+          candidateSlide.pdfId,
+          () => blobStore.getBlob(candidateSlide.pdfId),
+          () => blobStore.get(candidateSlide.pdfId),
+          signal,
+        );
+        if (!isEffectActive || signal.aborted) return;
+
+        for (const p of missingPages) {
+          if (!isEffectActive || signal.aborted) break;
+          const pKey = PageCache.createKey(candidateSlide.pdfId, p, bucket);
+          if (sharedPageCache.has(pKey)) continue;
+          const dims = await handle.getPageDimensions(p);
+          if (!isEffectActive || signal.aborted) break;
+          const knownBounds = autoCropMargins
+            ? (contentBoundsCache.get(`${candidateSlide.pdfId}:${p}`) ?? null)
+            : null;
+          const scale = computeSafeRenderScale(
+            dims,
+            targetPageW,
+            targetPageH,
+            effectiveDpr,
+            knownBounds,
+          );
+          await renderPageToOffscreenAndCache(handle, p, scale, signal, pKey);
+        }
+      } catch {
+        // Non-fatal lookahead prefetch error
+      }
+    };
+
+    void prefetchAhead();
+    return () => {
+      isEffectActive = false;
+      abortController.abort();
+    };
+  }, [
+    slides,
+    activeSlideIndex,
+    isLandscape,
+    isTwoUpRibbon,
+    containerSize.width,
+    containerSize.height,
+    autoCropMargins,
+  ]);
+
+  const chartsById = useMemo(() => new Map(charts.map((c) => [c.id, c])), [charts]);
+  const songsById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
+
+  const availW = Math.max(100, containerSize.width - RIBBON_PADDING_PX * 2);
+  const tileWidth = isTwoUpRibbon ? Math.max(100, (availW - RIBBON_GAP_PX) / 2) : availW;
+  const tileHeight = Math.max(100, containerSize.height - RIBBON_PADDING_PX * 2);
+
+  const renderedSlides = useMemo(
+    () =>
+      slides.map((slide, idx) => {
+        const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, isLandscape);
+        const isActiveSlide = idx === activeSlideIndex;
+        const zoomStyle =
+          isActiveSlide && (zoom !== 1 || pan.x !== 0 || pan.y !== 0)
+            ? {
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: 'center center',
+              }
+            : undefined;
+
+        return (
+          <div
+            key={slide.id}
+            data-reel-slide-index={idx}
+            data-reel-slide-kind={slide.kind}
+            data-page-slot-index={idx}
+            className={`${styles.reelSlide} ${isTwoUpRibbon ? styles.reelSlideLandscape : ''}`}
+          >
+            {!inWindow ? (
+              <div className={styles.reelSlidePlaceholder} aria-hidden="true" />
+            ) : slide.kind === 'pdf-pages' ? (
+              <div className={styles.zoomPanWrapper} style={zoomStyle}>
+                <ReelPdfSlide
+                  slide={slide}
+                  tileWidth={tileWidth}
+                  tileHeight={tileHeight}
+                  autoCropMargins={autoCropMargins}
+                />
+              </div>
+            ) : slide.kind === 'chord' ? (
+              (() => {
+                const slideChart = chartsById.get(slide.chartId);
+                if (!slideChart?.chordChart) {
+                  return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+                }
+                return (
+                  <div
+                    className={styles.chordChartStageWrapper}
+                    data-testid="stage-chord-chart-view"
+                  >
+                    <ChordChartCanvas
+                      title={slide.title}
+                      composer={slide.composer}
+                      chordChart={slideChart.chordChart}
+                      originalKey={slideChart.key}
+                      targetConcertKey={slide.concertKey}
+                      activeInstrument={slide.instrument}
+                      note={slide.note}
+                      tempo={slide.tempo}
+                    />
+                  </div>
+                );
+              })()
+            ) : slide.kind === 'section' ? (
+              (() => {
+                const preview = getNextTunePreview(
+                  setlist,
+                  slide.setlistItemIndex,
+                  chartsById,
+                  songsById,
+                );
+                return (
+                  <div className={styles.reelCardFrame}>
+                    <div className={styles.intermissionCard} data-testid="intermission-card">
+                      <div className={styles.intermissionBadge}>Set Section</div>
+                      <h1 className={styles.intermissionTitle}>{slide.title}</h1>
+                      {preview && (
+                        <div className={styles.nextTunePreview} data-testid="next-tune-preview">
+                          <span className={styles.nextTuneLabel}>Up Next</span>
+                          <span className={styles.nextTuneTitle}>{preview.title}</span>
+                          {preview.key && (
+                            <span className={styles.nextTuneKey}>Key: {preview.key}</span>
+                          )}
+                        </div>
+                      )}
+                      <div className={styles.intermissionActions}>
+                        <button
+                          type="button"
+                          className={styles.intermissionPrevButton}
+                          onClick={onGoToPrev}
+                          disabled={idx <= 0}
+                          data-testid="intermission-prev"
+                          aria-label="Previous item"
+                        >
+                          <IconChevronLeft size={18} />
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.continueButton}
+                          onClick={onGoToNext}
+                          disabled={idx >= slides.length - 1}
+                          data-testid="intermission-continue"
+                          aria-label="Continue to next item"
+                        >
+                          Continue
+                          <IconChevronRight size={18} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : slide.kind === 'placeholder' ? (
+              <div className={styles.reelCardFrame}>
+                <div className={styles.placeholderStageCard} data-testid="placeholder-stage-card">
+                  <div className={styles.placeholderHeader}>
+                    <span className={styles.placeholderBadge}>Chartless / By Ear</span>
+                    {slide.overrideKey && (
+                      <span className={styles.metaPill}>Key: {slide.overrideKey}</span>
+                    )}
+                    {(slide.tempoLabel || slide.tempoBpm !== undefined) && (
+                      <span className={styles.metaPill}>
+                        Tempo: {slide.tempoLabel ?? `${slide.tempoBpm} bpm`}
+                      </span>
+                    )}
+                  </div>
+                  <h1 className={styles.placeholderTitle}>{slide.title}</h1>
+                  {slide.notes && (
+                    <div className={styles.stageNotes}>
+                      <div className={styles.stageNotesLabel}>Stage Notes</div>
+                      <p className={styles.stageNotesText}>{slide.notes}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className={styles.reelCardFrame}>
+                <div className={styles.missingPdfCard} data-testid="missing-pdf-card">
+                  <div className={styles.missingPdfBadge}>Missing PDF</div>
+                  <h1 className={styles.missingPdfTitle}>{slide.title}</h1>
+                  {slide.filename && (
+                    <div className={styles.missingPdfFilename}>{slide.filename}</div>
+                  )}
+                  <p className={styles.missingPdfHint}>
+                    This chart&apos;s PDF scan is not available on this device.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }),
+    [
+      slides,
+      activeSlideIndex,
+      isLandscape,
+      isTwoUpRibbon,
+      zoom,
+      pan.x,
+      pan.y,
+      tileWidth,
+      tileHeight,
+      autoCropMargins,
+      chartsById,
+      songsById,
+      setlist,
+      onGoToPrev,
+      onGoToNext,
+    ],
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      onScroll={handleScroll}
+      onClick={onContainerClick}
+      className={`${styles.horizontalScrollContainer} ${
+        zoom > 1.05 ? styles.horizontalScrollContainerZoomed : ''
+      }`}
+      data-testid="horizontal-scroll-container"
+      data-landscape={isLandscape ? 'true' : 'false'}
+    >
+      {renderedSlides}
+      {isTwoUpRibbon && (
+        <div
+          className={styles.reelTrailingSpacer}
+          data-testid="reel-trailing-spacer"
+          aria-hidden="true"
+        />
+      )}
+    </div>
+  );
+}

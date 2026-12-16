@@ -1,0 +1,577 @@
+import type { JSX } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconMaximize,
+  IconMinimize,
+  IconMoreVertical,
+  IconX,
+} from '../../components/Icons';
+import type { InstrumentTransposition, MusicalKey } from '../../model/types';
+import styles from '../StageReaderView.module.css';
+import { INSTRUMENT_LONG_LABELS, INSTRUMENT_SHORT_LABELS, type ToastMessage } from './stageTypes';
+
+export interface StageHudProps {
+  isHudVisible: boolean;
+  zoom: number;
+  onResetZoom: () => void;
+
+  // Rotate cue (Portrait & 2+ pages)
+  showRotateCue: boolean;
+  resolvedPageCount: number;
+  onDismissRotateCue: () => void;
+
+  // Persistent Stage Alert Bar
+  isAudible: boolean;
+  audibleTitle: string;
+  onReturnToSetlist: () => void;
+  calledKeyMismatchLabel: string | null;
+  dismissedCalledKey: boolean;
+  onDismissCalledKey: () => void;
+
+  // Toast banner
+  toast: ToastMessage | null;
+
+  // Top HUD bar
+  topBarTitle: string;
+  onCloseReader: () => void;
+  chartVariantsCount: number;
+  hasCurrentChart: boolean;
+  isChordChart: boolean;
+  chordKeyHudLabel: string;
+  activeKey: MusicalKey | null;
+  activeWrittenFor: InstrumentTransposition;
+  canFixPage: boolean;
+  isLabelDockOpen: boolean;
+  isHorizontalMode: boolean;
+  isLandscape: boolean;
+  landscapeTurnStep: 1 | 2;
+  readerMode: 'horizontal' | 'paged';
+  canFullscreen: boolean;
+  isFullscreen: boolean;
+
+  onToggleEditionPicker: () => void;
+  onOpenDrawer: () => void;
+  onToggleChordKeyPicker: () => void;
+  onOpenFixPage: () => void;
+  onToggleLabelDock: () => void;
+  onToggleLandscapeTurnStep: () => void;
+  onToggleReaderMode: () => void;
+  onToggleFullscreen: () => void;
+
+  // Bottom HUD bar
+  canGoPrevTune: boolean;
+  canGoNextTune: boolean;
+  onGoToPrevTune: () => void;
+  onGoToNextTune: () => void;
+  setlistButtonLabel: string;
+}
+
+export function StageHud({
+  isHudVisible,
+  zoom,
+  onResetZoom,
+  showRotateCue,
+  resolvedPageCount,
+  onDismissRotateCue,
+  isAudible,
+  audibleTitle,
+  onReturnToSetlist,
+  calledKeyMismatchLabel,
+  dismissedCalledKey,
+  onDismissCalledKey,
+  toast,
+  topBarTitle,
+  onCloseReader,
+  chartVariantsCount,
+  hasCurrentChart,
+  isChordChart,
+  chordKeyHudLabel,
+  activeKey,
+  activeWrittenFor,
+  canFixPage,
+  isLabelDockOpen,
+  isHorizontalMode,
+  isLandscape,
+  landscapeTurnStep,
+  readerMode,
+  canFullscreen,
+  isFullscreen,
+  onToggleEditionPicker,
+  onOpenDrawer,
+  onToggleChordKeyPicker,
+  onOpenFixPage,
+  onToggleLabelDock,
+  onToggleLandscapeTurnStep,
+  onToggleReaderMode,
+  onToggleFullscreen,
+  canGoPrevTune,
+  canGoNextTune,
+  onGoToPrevTune,
+  onGoToNextTune,
+  setlistButtonLabel,
+}: StageHudProps): JSX.Element {
+  const [isMobileHudMenuOpen, setIsMobileHudMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isHudVisible) {
+      setIsMobileHudMenuOpen(false);
+    }
+  }, [isHudVisible]);
+
+  return (
+    <>
+      {/* Zoom Reset Pill (when zoomed > 1.05) */}
+      {zoom > 1.05 && (
+        <button
+          type="button"
+          className={`${styles.resetZoomPill} ${isHudVisible ? styles.resetZoomPillWithHud : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onResetZoom();
+          }}
+          data-testid="reset-zoom-btn"
+          aria-label={`Reset zoom (${zoom.toFixed(1)}x) to 1x`}
+        >
+          <span className={styles.resetZoomText}>{zoom.toFixed(1)}×</span>
+          <span className={styles.resetZoomLabel}>Reset</span>
+        </button>
+      )}
+
+      {/* Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
+      {showRotateCue && (
+        <button
+          type="button"
+          className={`${styles.rotateCue} ${isHudVisible ? styles.rotateCueWithHud : ''}`}
+          data-testid="rotate-cue"
+          aria-label={`${resolvedPageCount} pages — rotate to landscape for 2-page spread. Tap to dismiss.`}
+          title={`${resolvedPageCount} pages — rotate for 2-page spread`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismissRotateCue();
+          }}
+        >
+          <svg
+            className={styles.rotateCueIcon}
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="7" y="4" width="10" height="16" rx="2" />
+            <path d="M19 9a7 7 0 0 0-3-3.5" />
+            <polyline points="19 5.5 19 9 15.5 9" />
+          </svg>
+          <span className={styles.rotateCueCount} aria-hidden="true">
+            {resolvedPageCount}
+          </span>
+        </button>
+      )}
+
+      {/* Persistent Stage Status Pills (permanently mounted fixed layer — zero container DOM insertion mid-scroll) */}
+      <div
+        className={`${styles.stageAlertBar} ${isHudVisible ? styles.stageAlertBarWithHud : ''}`}
+        data-interactive="true"
+        aria-hidden={
+          !(isAudible && !isHudVisible) && !(calledKeyMismatchLabel && !dismissedCalledKey)
+        }
+      >
+        {isAudible && !isHudVisible && (
+          <button
+            type="button"
+            className={styles.floatingAudiblePill}
+            data-testid="floating-audible-pill"
+            onClick={onReturnToSetlist}
+          >
+            <IconChevronLeft size={16} />
+            <span className={styles.floatingAudibleText}>Audible: {audibleTitle} · Return</span>
+          </button>
+        )}
+        {calledKeyMismatchLabel && !dismissedCalledKey && (
+          <button
+            type="button"
+            className={styles.stageWarningPill}
+            data-testid="called-key-badge"
+            onClick={onDismissCalledKey}
+            title="Tap to dismiss"
+            aria-label={`${calledKeyMismatchLabel}. Tap to dismiss.`}
+          >
+            <span>{calledKeyMismatchLabel}</span>
+            <IconX size={13} />
+          </button>
+        )}
+      </div>
+
+      {/* Toast Banner */}
+      {toast && (
+        <output
+          className={`${styles.toastBanner} ${isHudVisible ? styles.toastBannerWithHud : ''}`}
+        >
+          <span className={styles.toastTitle}>{toast.title}</span>
+          {toast.subtitle && <span className={styles.toastSubtitle}> — {toast.subtitle}</span>}
+        </output>
+      )}
+
+      {/* Oversized Stage HUD */}
+      {isHudVisible && (
+        <div
+          className={styles.stageHud}
+          data-testid="stage-hud"
+          data-interactive="true"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          role="toolbar"
+          aria-label="Stage HUD"
+        >
+          {/* Top Bar */}
+          <div className={styles.hudTop}>
+            <div className={styles.hudLeftGroup}>
+              <button
+                type="button"
+                className={styles.hudButton}
+                onClick={onCloseReader}
+                data-testid="close-reader-button"
+                aria-label="Back"
+              >
+                <IconChevronLeft size={18} />
+                <span className={styles.hudBackLabel}>Back</span>
+              </button>
+
+              {isAudible && (
+                <button
+                  type="button"
+                  className={styles.audibleReturnPill}
+                  onClick={onReturnToSetlist}
+                  data-testid="return-to-setlist"
+                >
+                  <IconChevronLeft size={16} />
+                  Return to Setlist
+                </button>
+              )}
+            </div>
+
+            {/* Tune Title & Switch Variant */}
+            <div className={styles.titleContainer}>
+              {chartVariantsCount > 1 ? (
+                <button
+                  type="button"
+                  className={styles.titleEditionButton}
+                  onClick={onToggleEditionPicker}
+                  data-testid="edition-picker-button"
+                >
+                  <span className={styles.titleEditionText}>{topBarTitle}</span>
+                  <IconChevronDown size={14} className={styles.dropdownArrow} />
+                </button>
+              ) : (
+                <div className={styles.titleDisplay}>{topBarTitle}</div>
+              )}
+            </div>
+
+            {/* Top Right: Search, Unified Chart/Variant Pill & Fix Page */}
+            <div className={styles.hudRightGroup}>
+              <button
+                type="button"
+                className={styles.hudButton}
+                onClick={onOpenDrawer}
+                data-testid="search-button"
+                aria-label="Search setlist and library"
+                title="Search"
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </button>
+
+              {isChordChart && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.transpositionBtn}`}
+                  onClick={() => {
+                    setIsMobileHudMenuOpen(false);
+                    onToggleChordKeyPicker();
+                  }}
+                  data-testid="chord-key-btn"
+                  aria-label={`Transpose key and horn (${chordKeyHudLabel})`}
+                  title="Transpose Key & Horn"
+                >
+                  <span className={styles.transpositionText}>{chordKeyHudLabel}</span>
+                  <span className={styles.transpositionSubtleIndicator}> ▾</span>
+                </button>
+              )}
+
+              {hasCurrentChart && (!isChordChart || chartVariantsCount > 1) && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.transpositionBtn} ${isChordChart ? styles.hudDesktopOnly : ''}`}
+                  onClick={() => {
+                    setIsMobileHudMenuOpen(false);
+                    onToggleEditionPicker();
+                  }}
+                  data-testid="transposition-edition-btn"
+                  aria-label={
+                    isChordChart
+                      ? 'Charts and editions'
+                      : `${activeKey?.display ? `Key ${activeKey.display}, ` : ''}${INSTRUMENT_LONG_LABELS[activeWrittenFor]}. Open editions picker`
+                  }
+                  title="Chart & Editions"
+                >
+                  {isChordChart ? (
+                    <span className={styles.transpositionText}>Editions</span>
+                  ) : activeKey?.display ? (
+                    <span className={styles.transpositionLabelRow}>
+                      <span className={styles.transpositionKeyText}>{activeKey.display}</span>
+                      <span className={styles.transpositionDivider} aria-hidden="true" />
+                      <span className={styles.transpositionEditionSub}>
+                        {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className={styles.transpositionText}>
+                      {INSTRUMENT_SHORT_LABELS[activeWrittenFor]}
+                    </span>
+                  )}
+                  {chartVariantsCount > 1 && (
+                    <span className={styles.transpositionSubtleIndicator}>▾</span>
+                  )}
+                </button>
+              )}
+
+              {canFixPage && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  onClick={onOpenFixPage}
+                  data-testid="fix-page-button"
+                >
+                  Fix Page
+                </button>
+              )}
+
+              {hasCurrentChart && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
+                  onClick={onToggleLabelDock}
+                  data-testid="label-dock-toggle-btn"
+                  aria-pressed={isLabelDockOpen}
+                  title="Quick Label (L)"
+                >
+                  Label
+                </button>
+              )}
+
+              {isHorizontalMode && isLandscape && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  onClick={onToggleLandscapeTurnStep}
+                  data-testid="hud-landscape-turn-step-toggle"
+                  aria-label={`Landscape turn step: ${landscapeTurnStep} page${landscapeTurnStep === 2 ? 's' : ''}. Tap to switch.`}
+                  title="Switch Landscape Turn Step (1p / 2p)"
+                >
+                  {landscapeTurnStep === 1 ? '1p' : '2p'}
+                </button>
+              )}
+
+              {!isChordChart && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  onClick={onToggleReaderMode}
+                  data-testid="hud-reader-mode-toggle"
+                  aria-label={`Reading mode: ${readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
+                  title="Switch Reading Mode"
+                >
+                  {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+                </button>
+              )}
+
+              {canFullscreen && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  onClick={onToggleFullscreen}
+                  data-testid="fullscreen-btn"
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                >
+                  {isFullscreen ? (
+                    <>
+                      <IconMinimize size={16} />
+                      <span className={styles.fullscreenBtnLabel}>Exit</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconMaximize size={16} />
+                      <span className={styles.fullscreenBtnLabel}>Fullscreen</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {/* Compact overflow menu on phones (<= 640px) */}
+              <div className={styles.hudMobileOverflowWrap}>
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${isMobileHudMenuOpen ? styles.hudButtonActive : ''}`}
+                  data-testid="hud-mobile-more-btn"
+                  aria-label="More reader controls"
+                  aria-haspopup="menu"
+                  aria-expanded={isMobileHudMenuOpen}
+                  onClick={() => setIsMobileHudMenuOpen((v) => !v)}
+                >
+                  <IconMoreVertical size={18} />
+                </button>
+                {isMobileHudMenuOpen && (
+                  <>
+                    <div
+                      className={styles.hudMobileOverflowBackdrop}
+                      onClick={() => setIsMobileHudMenuOpen(false)}
+                    />
+                    <div
+                      className={styles.hudMobileOverflowMenu}
+                      role="menu"
+                      data-testid="hud-mobile-more-menu"
+                    >
+                      {isChordChart && chartVariantsCount > 1 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onToggleEditionPicker();
+                          }}
+                        >
+                          Editions ({chartVariantsCount})
+                        </button>
+                      )}
+                      {canFixPage && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onOpenFixPage();
+                          }}
+                        >
+                          Fix Page Offset
+                        </button>
+                      )}
+                      {hasCurrentChart && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onToggleLabelDock();
+                          }}
+                        >
+                          {isLabelDockOpen ? 'Hide Quick Label' : 'Quick Label'}
+                        </button>
+                      )}
+                      {isHorizontalMode && isLandscape && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          data-testid="hud-mobile-landscape-turn-step-toggle"
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onToggleLandscapeTurnStep();
+                          }}
+                        >
+                          Turn Step: {landscapeTurnStep === 1 ? '1p (Continuous)' : '2p (Spread)'}
+                        </button>
+                      )}
+                      {!isChordChart && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onToggleReaderMode();
+                          }}
+                        >
+                          Mode: {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+                        </button>
+                      )}
+                      {canFullscreen && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={styles.hudMobileOverflowItem}
+                          onClick={() => {
+                            setIsMobileHudMenuOpen(false);
+                            onToggleFullscreen();
+                          }}
+                        >
+                          {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Bar */}
+          <div className={styles.hudBottom}>
+            <button
+              type="button"
+              className={styles.hudButton}
+              onClick={onGoToPrevTune}
+              data-testid="prev-tune-button"
+              disabled={!canGoPrevTune}
+            >
+              <IconChevronLeft size={18} />
+              Prev Tune
+            </button>
+
+            <button
+              type="button"
+              className={styles.hudButton}
+              onClick={onOpenDrawer}
+              data-testid="setlist-button"
+            >
+              {setlistButtonLabel}
+            </button>
+
+            <button
+              type="button"
+              className={styles.hudButton}
+              onClick={onGoToNextTune}
+              data-testid="next-tune-button"
+              disabled={!canGoNextTune}
+            >
+              Next Tune
+              <IconChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

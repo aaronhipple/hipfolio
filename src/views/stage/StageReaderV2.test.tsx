@@ -1,0 +1,856 @@
+import { render } from 'preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Book, Chart, PdfFile, Setlist, Song } from '../../model/types';
+import {
+  booksSignal,
+  chartsSignal,
+  pdfFilesSignal,
+  projectsSignal,
+  readerState,
+  setlistsSignal,
+  settingsSignal,
+  songsSignal,
+} from '../../state/appState';
+import * as dbModule from '../../storage/db';
+import { StageReaderV2 } from './StageReaderV2';
+
+vi.mock('../../pdf/docCache', () => ({
+  sharedDocCache: {
+    getOrOpenBlob: vi.fn().mockResolvedValue({
+      numPages: 100,
+      getPageDimensions: vi.fn().mockResolvedValue({ width: 600, height: 800 }),
+      renderPage: vi.fn().mockResolvedValue(undefined),
+      destroy: vi.fn(),
+    }),
+    evict: vi.fn().mockResolvedValue(undefined),
+  },
+  sharedPageCache: {
+    get: vi.fn().mockReturnValue(undefined),
+    set: vi.fn(),
+    has: vi.fn().mockReturnValue(false),
+    clear: vi.fn(),
+  },
+}));
+
+function setViewportSize(width: number, height: number): void {
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  Object.defineProperty(window, 'innerHeight', {
+    configurable: true,
+    writable: true,
+    value: height,
+  });
+  window.dispatchEvent(new Event('resize'));
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 25));
+}
+
+function makeBaseFixtures() {
+  const book1: Book = {
+    id: 'book-rb1',
+    title: 'Real Book Vol 1',
+    projectIds: [],
+    updatedAt: 1,
+  };
+
+  const pdfC: PdfFile = {
+    id: 'pdf-rb1-c',
+    filename: 'RealBook_C.pdf',
+    aliases: [],
+    byteSize: 1000,
+    kind: 'fakebook',
+    bookId: 'book-rb1',
+    pageCount: 100,
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const pdfBb: PdfFile = {
+    id: 'pdf-rb1-bb',
+    filename: 'RealBook_Bb.pdf',
+    aliases: [],
+    byteSize: 1000,
+    kind: 'fakebook',
+    bookId: 'book-rb1',
+    pageCount: 100,
+    writtenFor: 'Bb',
+    projectIds: [],
+    pageAnchors: [],
+    missingBookPages: [20], // Song 2 missing in Bb scan
+    createdAt: 1,
+  };
+
+  const pdfStandalone: PdfFile = {
+    id: 'pdf-stand-1',
+    filename: 'AutumnLeaves_Lead.pdf',
+    aliases: [],
+    byteSize: 500,
+    kind: 'standalone',
+    pageCount: 2,
+    writtenFor: 'Eb',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1,
+  };
+
+  const song1: Song = {
+    id: 'song-1',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: [],
+    composer: 'Joseph Kosma',
+    updatedAt: 1,
+  };
+
+  const song2: Song = {
+    id: 'song-2',
+    title: 'Blue Bossa',
+    normalizedTitle: 'blue bossa',
+    aliases: [],
+    tags: ['bossa'],
+    updatedAt: 1,
+  };
+
+  const song3: Song = {
+    id: 'song-3',
+    title: 'All The Things You Are',
+    normalizedTitle: 'all the things you are',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const song4: Song = {
+    id: 'song-4',
+    title: 'Stella By Starlight',
+    normalizedTitle: 'stella by starlight',
+    aliases: [],
+    tags: [],
+    updatedAt: 1,
+  };
+
+  const chart1: Chart = {
+    id: 'chart-1',
+    songId: 'song-1',
+    bookId: 'book-rb1',
+    bookPage: 10,
+    pageCount: 2,
+    key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chart1Standalone: Chart = {
+    id: 'chart-1-eb',
+    songId: 'song-1',
+    pdfId: 'pdf-stand-1',
+    label: 'Autumn Leaves (Eb Lead)',
+    writtenFor: 'Eb',
+    pageCount: 2,
+    key: { pitchClass: 7, display: 'Gm', quality: 'min' },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chart2: Chart = {
+    id: 'chart-2',
+    songId: 'song-2',
+    bookId: 'book-rb1',
+    bookPage: 20,
+    pageCount: 2,
+    key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chart3Chord: Chart = {
+    id: 'chart-3-chord',
+    songId: 'song-3',
+    label: 'All The Things You Are (Chords)',
+    pageCount: 1,
+    key: { pitchClass: 8, display: 'Ab', quality: 'maj' },
+    chordChart: {
+      sourceFormat: 'ireal',
+      style: 'Medium Swing',
+      rawProgression: '*A[T44F-7 |Bb-7 |Eb7 |Ab^7 ]',
+    },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const chart4LibraryOnly: Chart = {
+    id: 'chart-4-lib',
+    songId: 'song-4',
+    bookId: 'book-rb1',
+    bookPage: 30,
+    pageCount: 1,
+    key: { pitchClass: 10, display: 'Bb', quality: 'maj' },
+    projectIds: [],
+    tags: [],
+    supersededPdfHashes: [],
+    updatedAt: 1,
+  };
+
+  const setlist: Setlist = {
+    id: 'setlist-1',
+    name: 'Friday Gig',
+    items: [
+      { id: 'item-1', kind: 'chart', chartId: 'chart-1' },
+      { id: 'item-2', kind: 'chart', chartId: 'chart-2' },
+      { id: 'item-3', kind: 'chart', chartId: 'chart-3-chord' },
+      {
+        id: 'item-4',
+        kind: 'placeholder',
+        title: 'By Ear Blues',
+        key: { pitchClass: 5, display: 'F', quality: 'maj' },
+        tempo: '130 bpm',
+      },
+    ],
+    updatedAt: 1,
+  };
+
+  return {
+    book1,
+    pdfC,
+    pdfBb,
+    pdfStandalone,
+    song1,
+    song2,
+    song3,
+    song4,
+    chart1,
+    chart1Standalone,
+    chart2,
+    chart3Chord,
+    chart4LibraryOnly,
+    setlist,
+  };
+}
+
+describe('StageReaderV2 - Behavioral Parity Suite', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    setViewportSize(1024, 768);
+
+    const f = makeBaseFixtures();
+    booksSignal.value = [f.book1];
+    pdfFilesSignal.value = [f.pdfC, f.pdfBb, f.pdfStandalone];
+    songsSignal.value = [f.song1, f.song2, f.song3, f.song4];
+    chartsSignal.value = [
+      f.chart1,
+      f.chart1Standalone,
+      f.chart2,
+      f.chart3Chord,
+      f.chart4LibraryOnly,
+    ];
+    projectsSignal.value = [];
+    setlistsSignal.value = [f.setlist];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      readerMode: 'horizontal',
+      readerEngine: 'v2',
+      landscapeTurnStep: 1,
+      landscapeSpreadStep: 2,
+      autoCropMargins: false,
+      cueRotateForMultiPage: true,
+    };
+    readerState.value = {
+      setlistId: 'setlist-1',
+      itemIndex: 0,
+      chartId: 'chart-1',
+      audibleChartId: null,
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 1. CONTINUOUS PAGE RIBBON
+  // ──────────────────────────────────────────────────────────────────────────
+  describe('1. Continuous Page Ribbon (Horizontal Mode)', () => {
+    it('renders single-page tiles, 4-tile landscape GPU window, and trailing spacer', () => {
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector('[data-testid="horizontal-scroll-container"]');
+      expect(scroller).not.toBeNull();
+      expect(scroller?.getAttribute('data-landscape')).toBe('true');
+
+      // 2p (chart-1) + 2p (chart-2) + 1 chord (chart-3) + 1 placeholder = 6 slides
+      const slides = container.querySelectorAll('[data-reel-slide-index]');
+      expect(slides.length).toBe(6);
+
+      // Trailing spacer is rendered in landscape 2-up ribbon
+      expect(container.querySelector('[data-testid="reel-trailing-spacer"]')).not.toBeNull();
+
+      // Strict 4-tile GPU window in landscape at active=0: slides [0, 1, 2] mounted (3 canvases), slide 3+ placeholder
+      const canvases = container.querySelectorAll('[data-testid="pdf-page-canvas"]');
+      expect(canvases.length).toBe(3);
+    });
+
+    it('supports 1p vs 2p turn step and HUD toggle button', async () => {
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      const scrollToSpy = vi.fn(({ left }: { left?: number }) => {
+        if (typeof left === 'number') scroller.scrollLeft = left;
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // Tap center to open HUD
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      const stepToggle = container.querySelector(
+        '[data-testid="hud-landscape-turn-step-toggle"]',
+      ) as HTMLButtonElement;
+      expect(stepToggle).not.toBeNull();
+      expect(stepToggle.textContent?.trim()).toBe('1p');
+
+      // Step once with ArrowRight in 1p mode -> advances to slide 1
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+      expect(scrollToSpy).toHaveBeenCalledTimes(1);
+      const step1Left = scrollToSpy.mock.calls[0][0].left as number;
+      expect(step1Left).toBeGreaterThan(0);
+
+      // Toggle to 2p mode
+      stepToggle.click();
+      await vi.waitFor(() => {
+        expect(settingsSignal.value.landscapeTurnStep).toBe(2);
+        expect(stepToggle.textContent?.trim()).toBe('2p');
+      });
+
+      // Step once with ArrowRight in 2p mode -> advances from slide 1 to slide 3
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+      const step2Left = scrollToSpy.mock.calls[1][0].left as number;
+      expect(step2Left).toBeCloseTo(step1Left * 3, 0);
+    });
+
+    it('performs strictly one-way scroll updates without writing back to scrollLeft', async () => {
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      // Trigger ResizeObserver / layout anchor first
+      window.dispatchEvent(new Event('resize'));
+      await flushMicrotasks();
+
+      // Open HUD so we can observe title updates directly from slides[activeSlideIndex]
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="stage-hud"]')?.textContent).toContain(
+        'Autumn Leaves',
+      );
+
+      // Simulate native user scroll to slide 2 (Blue Bossa, index 2 -> ~2 * 496px)
+      const stepPx = (1000 - 16 - 8) / 2 + 8; // 496
+      let scrollLeftVal = Math.round(stepPx * 2);
+      const scrollLeftSetter = vi.fn((v: number) => {
+        scrollLeftVal = v;
+      });
+      Object.defineProperty(scroller, 'scrollLeft', {
+        configurable: true,
+        get: () => scrollLeftVal,
+        set: scrollLeftSetter,
+      });
+
+      scroller.dispatchEvent(new Event('scroll'));
+      await flushMicrotasks();
+
+      // HUD title updates to Blue Bossa via slides[2], and scrollLeft was NEVER written back!
+      expect(container.querySelector('[data-testid="stage-hud"]')?.textContent).toContain(
+        'Blue Bossa',
+      );
+      expect(scrollLeftSetter).not.toHaveBeenCalled();
+    });
+
+    it('uses live scrollLeft when stepping via tap/keyboard mid-scroll', async () => {
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      const stepPx = (1000 - 16 - 8) / 2 + 8; // 496
+
+      const scrollToSpy = vi.fn();
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // User scrolled natively to slide 2 without firing scroll event yet
+      scroller.scrollLeft = Math.round(stepPx * 2);
+
+      // Pressing ArrowRight reads live scrollLeft (idx 2) and steps to idx 3
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+
+      expect(scrollToSpy).toHaveBeenCalledWith({
+        left: expect.closeTo(stepPx * 3, 1),
+        behavior: 'smooth',
+      });
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 2. ZERO CHORD CHART KEY FLICKER
+  // ──────────────────────────────────────────────────────────────────────────
+  describe('2. Zero Chord Chart Key Flicker & 12-Key Live Transposer', () => {
+    it('renders the exact same concert key when scrolling a Chord Chart from right slot (idx+1) into active slot (idx)', async () => {
+      // Start at slide 3 (Blue Bossa p.2); right slot (slide 4) is All The Things You Are (Ab)
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 1,
+        chartId: 'chart-2',
+        audibleChartId: null,
+      };
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      const stepPx = (1000 - 16 - 8) / 2 + 8;
+
+      // Step to slide 3 so slide 4 (chord chart) is visible in the right slot
+      scroller.scrollLeft = Math.round(stepPx * 3);
+      scroller.dispatchEvent(new Event('scroll'));
+      await flushMicrotasks();
+
+      const chordViewBefore = container.querySelector('[data-testid="stage-chord-chart-view"]');
+      expect(chordViewBefore).not.toBeNull();
+      const textBefore = chordViewBefore?.textContent ?? '';
+      expect(textBefore).toContain('Fm7');
+      expect(textBefore).toContain('A♭Δ7');
+
+      // Now scroll slide 4 (chord chart) into the active left slot (idx = 4)
+      scroller.scrollLeft = Math.round(stepPx * 4);
+      scroller.dispatchEvent(new Event('scroll'));
+      await flushMicrotasks();
+
+      const chordViewAfter = container.querySelector('[data-testid="stage-chord-chart-view"]');
+      expect(chordViewAfter).not.toBeNull();
+      const textAfter = chordViewAfter?.textContent ?? '';
+      expect(textAfter).toBe(textBefore);
+    });
+
+    it('transposes a Chord Chart live across 12 keys, switches horn, resets, and saves key to setlist', async () => {
+      const putSetlistSpy = vi.spyOn(dbModule, 'putSetlist').mockResolvedValue('setlist-1');
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 2,
+        chartId: 'chart-3-chord',
+        audibleChartId: null,
+      };
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Open HUD via center click
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      const keyBtn = container.querySelector('[data-testid="chord-key-btn"]') as HTMLButtonElement;
+      expect(keyBtn).not.toBeNull();
+      keyBtn.click();
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="chord-key-popover"]')).not.toBeNull();
+
+      // Transpose to C (up a major 3rd from Ab: Abmaj7 -> Cmaj7)
+      const optC = container.querySelector(
+        '[data-testid="chord-key-option-C"]',
+      ) as HTMLButtonElement;
+      optC.click();
+      await flushMicrotasks();
+
+      expect(
+        container.querySelector('[data-testid="stage-chord-chart-view"]')?.textContent,
+      ).toContain('Transposed to C');
+
+      // Save key to setlist
+      const saveBtn = container.querySelector(
+        '[data-testid="chord-key-save-setlist-btn"]',
+      ) as HTMLButtonElement;
+      expect(saveBtn).not.toBeNull();
+      saveBtn.click();
+      await flushMicrotasks();
+      expect(putSetlistSpy).toHaveBeenCalledTimes(1);
+
+      // Switch instrument to Bb
+      const bbBtn = container.querySelector(
+        '[data-testid="chord-instrument-Bb"]',
+      ) as HTMLButtonElement;
+      bbBtn.click();
+      await flushMicrotasks();
+      expect(keyBtn.textContent).toContain('B♭');
+
+      // Reset to original key (Ab)
+      const resetBtn = container.querySelector(
+        '[data-testid="chord-key-reset-btn"]',
+      ) as HTMLButtonElement;
+      resetBtn.click();
+      await flushMicrotasks();
+      expect(
+        container.querySelector('[data-testid="stage-chord-chart-view"]')?.textContent,
+      ).not.toContain('Transposed to C');
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 3. PAGED MODE (SPREAD, NAVIGATION, ZOOM/PAN)
+  // ──────────────────────────────────────────────────────────────────────────
+  describe('3. Paged Mode (Spread, Navigation, Zoom & Pan)', () => {
+    beforeEach(() => {
+      settingsSignal.value = {
+        ...settingsSignal.value,
+        readerMode: 'paged',
+      };
+    });
+
+    it('renders 2-page Landscape spread and navigates across tunes with keyboard and tap zones', async () => {
+      setViewportSize(1024, 768);
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="landscape-spread"]')).not.toBeNull();
+      expect(container.querySelectorAll('[data-testid="pdf-page-canvas"]').length).toBe(2);
+
+      // Right tap advances past 2-page chart-1 into chart-2 (Blue Bossa)
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      Object.defineProperty(stage, 'getBoundingClientRect', {
+        value: () => ({ left: 0, top: 0, width: 1024, height: 768, right: 1024, bottom: 768 }),
+      });
+      stage
+        .querySelector('[class*="stageCanvasArea"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 900, clientY: 300 }));
+      await flushMicrotasks();
+
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
+
+      // ArrowLeft returns to chart-1
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(0);
+    });
+
+    it('supports Ctrl+wheel zoom and Reset Zoom pill', async () => {
+      setViewportSize(600, 900); // Portrait 1-page
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      expect(container.querySelector('[data-testid="reset-zoom-btn"]')).toBeNull();
+
+      // Ctrl+wheel zoom in
+      const wheelEvent = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: -120,
+      });
+      Object.defineProperty(wheelEvent, 'ctrlKey', { value: true });
+      stage.dispatchEvent(wheelEvent);
+      await flushMicrotasks();
+
+      const resetBtn = container.querySelector(
+        '[data-testid="reset-zoom-btn"]',
+      ) as HTMLButtonElement;
+      expect(resetBtn).not.toBeNull();
+      expect(resetBtn.textContent).toContain('1.6×');
+
+      // Click Reset Zoom pill -> returns to 1x
+      resetBtn.click();
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="reset-zoom-btn"]')).toBeNull();
+    });
+
+    it('supports 2-finger pinch zoom and 1-finger pan when zoomed in', async () => {
+      setViewportSize(600, 900);
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 600 });
+      Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 900 });
+
+      const startT1 = { clientX: 250, clientY: 400 } as Touch;
+      const startT2 = { clientX: 350, clientY: 400 } as Touch;
+      stage.dispatchEvent(
+        new TouchEvent('touchstart', { bubbles: true, touches: [startT1, startT2] }),
+      );
+
+      // Pinch outward 2x (distance 100 -> 200)
+      const moveT1 = { clientX: 200, clientY: 400 } as Touch;
+      const moveT2 = { clientX: 400, clientY: 400 } as Touch;
+      stage.dispatchEvent(
+        new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [moveT1, moveT2] }),
+      );
+      stage.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [] }));
+      await flushMicrotasks();
+
+      const resetBtn = container.querySelector('[data-testid="reset-zoom-btn"]');
+      expect(resetBtn).not.toBeNull();
+      expect(resetBtn?.textContent).toContain('2.0×');
+      const zoomWrapper = container.querySelector(
+        '[data-testid="zoom-pan-wrapper"]',
+      ) as HTMLElement;
+      expect(zoomWrapper.style.transform).toContain('scale(2)');
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 4. OVERLAYS: EDITIONS, FIX PAGE, DRAWER, BOOK MODE, LABEL DOCK
+  // ──────────────────────────────────────────────────────────────────────────
+  describe('4. Overlays, Book Mode, Fix Page & Quick-Label Dock', () => {
+    it('opens Editions modal with standalone siblings + fakebook scans (filtering missing pages)', async () => {
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      // Editions modal is NOT mounted while closed
+      expect(container.querySelector('[data-testid="switch-edition-popover"]')).toBeNull();
+
+      const editionBtn = container.querySelector(
+        '[data-testid="edition-picker-button"]',
+      ) as HTMLButtonElement;
+      expect(editionBtn).not.toBeNull();
+      editionBtn.click();
+      await flushMicrotasks();
+
+      const popover = container.querySelector('[data-testid="switch-edition-popover"]');
+      expect(popover).not.toBeNull();
+
+      // Song 1 has: Real Book Vol 1 · C, Real Book Vol 1 · Bb, and Autumn Leaves (Eb Lead)
+      const rows = popover?.querySelectorAll('[data-testid^="variant-row-"]');
+      expect(rows?.length).toBe(3);
+
+      // Select standalone Eb chart
+      const ebRow = popover?.querySelector(
+        '[data-testid="variant-row-chart-1-eb"]',
+      ) as HTMLButtonElement;
+      ebRow.click();
+      await flushMicrotasks();
+
+      // Modal closes and HUD reflects Eb inst
+      expect(container.querySelector('[data-testid="switch-edition-popover"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="transposition-edition-btn"]')?.textContent,
+      ).toContain('E♭ inst');
+    });
+
+    it('calibrates fakebook offset in Fix Page dock (nudge, persist, cancel, mark missing)', async () => {
+      const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-rb1-c');
+      const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-1');
+
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
+
+      const fixBtn = container.querySelector(
+        '[data-testid="fix-page-button"]',
+      ) as HTMLButtonElement;
+      fixBtn.click();
+      await flushMicrotasks();
+
+      const dock = container.querySelector('[data-testid="fix-page-dock"]') as HTMLElement;
+      expect(dock).not.toBeNull();
+      expect(dock.querySelector('[data-testid="fix-page-status"]')?.textContent).toContain(
+        'Book p. 10 → PDF p. 10 (offset +0)',
+      );
+
+      // Nudge +1 twice -> PDF p. 12 (+2)
+      (dock.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      (dock.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      expect(dock.querySelector('[data-testid="fix-page-status"]')?.textContent).toContain(
+        'Book p. 10 → PDF p. 12 (offset +2)',
+      );
+
+      // Save for Entire Book
+      (dock.querySelector('[data-testid="fix-page-entire-book"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      expect(putPdfSpy).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
+      expect(putChartSpy).not.toHaveBeenCalled();
+
+      // Re-open Fix Page and test Mark Missing
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      (
+        container.querySelector('[data-testid="fix-page-mark-missing"]') as HTMLButtonElement
+      ).click();
+      await flushMicrotasks();
+
+      expect(putPdfSpy).toHaveBeenCalledTimes(2);
+      const updatedPdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
+      expect(updatedPdf?.missingBookPages).toContain(10);
+    });
+
+    it('mounts Setlist/Audible Drawer only when open, searches Setlist vs Library, and opens/returns from Audible', async () => {
+      render(<StageReaderV2 />, container);
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).toBeNull();
+
+      // Open HUD -> Search button
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="search-button"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      const drawer = container.querySelector('[data-testid="setlist-drawer"]');
+      expect(drawer).not.toBeNull();
+
+      // Search for library-only song "Stella"
+      const input = drawer?.querySelector(
+        '[data-testid="stage-drawer-search"]',
+      ) as HTMLInputElement;
+      input.value = 'Stella';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+
+      expect(drawer?.textContent).toContain('Full Library');
+      expect(drawer?.textContent).toContain('Stella By Starlight');
+
+      // Click Stella to open as Audible
+      const stellaBtn = Array.from(drawer?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Stella By Starlight'),
+      ) as HTMLButtonElement;
+      stellaBtn.click();
+      await flushMicrotasks();
+
+      expect(readerState.value.audibleChartId).toBe('chart-4-lib');
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).toBeNull();
+
+      // Return to setlist pill is visible in HUD
+      const returnBtn = container.querySelector(
+        '[data-testid="return-to-setlist"]',
+      ) as HTMLButtonElement;
+      expect(returnBtn).not.toBeNull();
+      returnBtn.click();
+      await flushMicrotasks();
+      expect(readerState.value.audibleChartId).toBeNull();
+    });
+
+    it('steps across Book Mode adjacent charts at boundaries', async () => {
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // chart-1 has 2 pages (slides 0 and 1). Step to slide 1, then past end -> switches to chart-2!
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      const stepPx = (1000 - 16 - 8) / 2 + 8;
+      scroller.scrollLeft = Math.round(stepPx * 1);
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+
+      expect(readerState.value.chartId).toBe('chart-2');
+    });
+
+    it('mounts Quick-Label Dock only when open, sets key with auto-advance, and toggles tags', async () => {
+      const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-1');
+      const putSongSpy = vi.spyOn(dbModule, 'putSong').mockResolvedValue('song-1');
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="quick-label-dock"]')).toBeNull();
+
+      // Press 'l' to toggle Quick-Label Dock
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }));
+      await flushMicrotasks();
+
+      const dock = container.querySelector('[data-testid="quick-label-dock"]') as HTMLElement;
+      expect(dock).not.toBeNull();
+      expect(dock.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe('1 / 4');
+
+      // Toggle 'swing' tag on song-1
+      (dock.querySelector('[data-testid="label-tag-chip-swing"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      expect(putSongSpy).toHaveBeenCalledTimes(1);
+      expect(songsSignal.value.find((s) => s.id === 'song-1')?.tags).toContain('swing');
+
+      // Set key to F (pc 5) -> saves chart and auto-advances to item 2 (Blue Bossa)
+      (dock.querySelector('[data-testid="label-key-btn-5"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      expect(putChartSpy).toHaveBeenCalledTimes(1);
+      expect(chartsSignal.value.find((c) => c.id === 'chart-1')?.key?.display).toBe('Fm');
+      expect(dock.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe('2 / 4');
+    });
+  });
+});
