@@ -104,7 +104,7 @@
 
 .reelSlide {
   scroll-snap-align: start;
-  scroll-snap-stop: always;
+  scroll-snap-stop: normal;
   flex: 0 0 100%;
   min-width: 0;
   height: 100%;
@@ -162,6 +162,8 @@
     max-width: 100%;
     max-height: 100%;
     margin: 0;
+    border-radius: var(--radius-sm);
+    box-shadow: none;
     padding: var(--space-6);
     overflow-y: auto;
   }
