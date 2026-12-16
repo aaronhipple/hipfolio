@@ -85,6 +85,8 @@
   gap: 8px;
   padding: 8px;
   overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 8px;
   scrollbar-width: none;
   touch-action: pan-x;
   box-sizing: border-box;
@@ -108,6 +110,8 @@
 }
 
 .reelSlide {
+  scroll-snap-align: start;
+  scroll-snap-stop: normal;
   flex: 0 0 100%;
   min-width: 0;
   height: 100%;
@@ -679,7 +683,7 @@
 }
 
 .stageAlertBar {
-  position: absolute;
+  position: fixed;
   bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
   left: var(--space-4);
   right: var(--space-4);

@@ -743,6 +743,7 @@ export function StageReaderView(): JSX.Element {
   const canvas2Ref = useRef<HTMLCanvasElement | null>(null);
   const horizontalContainerRef = useRef<HTMLDivElement | null>(null);
   const lastAnchoredWidthRef = useRef<number>(0);
+  const metadataSyncTimerRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastPaintedChartKeyRef = useRef<string | null>(null);
   const isZoomUpgradedRef = useRef<boolean>(false);
@@ -1256,12 +1257,31 @@ export function StageReaderView(): JSX.Element {
     if (nextSlideIdx !== activeSlideIndexRef.current) {
       activeSlideIndexRef.current = nextSlideIdx;
       setActiveSlideIndex(nextSlideIdx);
-      const slide = reelSlides[nextSlideIdx];
-      if (slide) {
-        syncReaderStateToSlide(slide);
-      }
+    }
+
+    // Defer song-metadata sync (HUD title, readerState.itemIndex, "PLAY IN ..." pill)
+    // until scroll momentum pauses (~150ms) so zero cascading useEffects or pill mounts
+    // interrupt iPadOS Safari's UIScrollView momentum mid-glide.
+    if (metadataSyncTimerRef.current !== null) {
+      window.clearTimeout(metadataSyncTimerRef.current);
+    }
+    const targetSlide = reelSlides[nextSlideIdx];
+    if (targetSlide) {
+      metadataSyncTimerRef.current = window.setTimeout(() => {
+        metadataSyncTimerRef.current = null;
+        syncReaderStateToSlide(targetSlide);
+      }, 150);
     }
   }, [isHorizontalMode, isLandscape, isTwoUpRibbon, reelSlides, syncReaderStateToSlide]);
+
+  useEffect(() => {
+    return () => {
+      if (metadataSyncTimerRef.current !== null) {
+        window.clearTimeout(metadataSyncTimerRef.current);
+        metadataSyncTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const scrollToReelSlide = useCallback(
     (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -1270,6 +1290,10 @@ export function StageReaderView(): JSX.Element {
       const targetSlide = reelSlides[clampedIdx];
       if (!targetSlide) return;
 
+      if (metadataSyncTimerRef.current !== null) {
+        window.clearTimeout(metadataSyncTimerRef.current);
+        metadataSyncTimerRef.current = null;
+      }
       activeSlideIndexRef.current = clampedIdx;
       setActiveSlideIndex(clampedIdx);
       syncReaderStateToSlide(targetSlide);
@@ -1308,10 +1332,14 @@ export function StageReaderView(): JSX.Element {
   );
 
   const resetZoom = useCallback(() => {
-    setZoom(1.0);
-    setPan({ x: 0, y: 0 });
-    zoomRef.current = 1.0;
-    panRef.current = { x: 0, y: 0 };
+    if (zoomRef.current !== 1.0) {
+      zoomRef.current = 1.0;
+      setZoom(1.0);
+    }
+    if (panRef.current.x !== 0 || panRef.current.y !== 0) {
+      panRef.current = { x: 0, y: 0 };
+      setPan({ x: 0, y: 0 });
+    }
   }, []);
 
   const prevNavRef = useRef({
@@ -3513,9 +3541,10 @@ export function StageReaderView(): JSX.Element {
     }
   };
 
-  // Sync Quick-Label Dock key quality only when switching charts or when the chart's saved key quality changes
+  // Sync Quick-Label Dock key quality only when the dock is open
   const prevLabelChartIdRef = useRef<string | null>(currentChart?.id ?? null);
   useEffect(() => {
+    if (!isLabelDockOpen) return;
     const nextId = currentChart?.id ?? null;
     if (prevLabelChartIdRef.current !== nextId) {
       prevLabelChartIdRef.current = nextId;
@@ -3523,14 +3552,15 @@ export function StageReaderView(): JSX.Element {
     } else if (currentChart?.key?.quality) {
       setLabelKeyQuality(currentChart.key.quality);
     }
-  }, [currentChart?.id, currentChart?.key?.quality]);
+  }, [isLabelDockOpen, currentChart?.id, currentChart?.key?.quality]);
 
-  // Sync Quick-Label Dock credit inputs when active song changes
+  // Sync Quick-Label Dock credit inputs only when the dock is open
   useEffect(() => {
+    if (!isLabelDockOpen) return;
     setLabelComposer(currentSong?.composer ?? '');
     setLabelLyricist(currentSong?.lyricist ?? '');
     setLabelNewTag('');
-  }, [currentSong?.id, currentSong?.composer, currentSong?.lyricist]);
+  }, [isLabelDockOpen, currentSong?.id, currentSong?.composer, currentSong?.lyricist]);
 
   const libraryComposers = useMemo(() => {
     const set = new Set<string>();
@@ -4205,40 +4235,41 @@ export function StageReaderView(): JSX.Element {
           </button>
         )}
 
-      {/* 2.5 Persistent Stage Status Pills (Audible Return when HUD hidden, dismissible Called Key) */}
-      {((isAudible && !isHudVisible) || (calledKeyMismatchLabel && !dismissedCalledKey)) && (
-        <div
-          className={`${styles.stageAlertBar} ${isHudVisible ? styles.stageAlertBarWithHud : ''}`}
-          data-interactive="true"
-        >
-          {isAudible && !isHudVisible && (
-            <button
-              type="button"
-              className={styles.floatingAudiblePill}
-              data-testid="floating-audible-pill"
-              onClick={handleReturnToSetlist}
-            >
-              <IconChevronLeft size={16} />
-              <span className={styles.floatingAudibleText}>
-                Audible: {currentSong?.title ?? currentChart?.label ?? 'Chart'} · Return
-              </span>
-            </button>
-          )}
-          {calledKeyMismatchLabel && !dismissedCalledKey && (
-            <button
-              type="button"
-              className={styles.stageWarningPill}
-              data-testid="called-key-badge"
-              onClick={() => setDismissedCalledKey(true)}
-              title="Tap to dismiss"
-              aria-label={`${calledKeyMismatchLabel}. Tap to dismiss.`}
-            >
-              <span>{calledKeyMismatchLabel}</span>
-              <IconX size={13} />
-            </button>
-          )}
-        </div>
-      )}
+      {/* 2.5 Persistent Stage Status Pills (permanently mounted fixed layer — zero container DOM insertion mid-scroll) */}
+      <div
+        className={`${styles.stageAlertBar} ${isHudVisible ? styles.stageAlertBarWithHud : ''}`}
+        data-interactive="true"
+        aria-hidden={
+          !(isAudible && !isHudVisible) && !(calledKeyMismatchLabel && !dismissedCalledKey)
+        }
+      >
+        {isAudible && !isHudVisible && (
+          <button
+            type="button"
+            className={styles.floatingAudiblePill}
+            data-testid="floating-audible-pill"
+            onClick={handleReturnToSetlist}
+          >
+            <IconChevronLeft size={16} />
+            <span className={styles.floatingAudibleText}>
+              Audible: {currentSong?.title ?? currentChart?.label ?? 'Chart'} · Return
+            </span>
+          </button>
+        )}
+        {calledKeyMismatchLabel && !dismissedCalledKey && (
+          <button
+            type="button"
+            className={styles.stageWarningPill}
+            data-testid="called-key-badge"
+            onClick={() => setDismissedCalledKey(true)}
+            title="Tap to dismiss"
+            aria-label={`${calledKeyMismatchLabel}. Tap to dismiss.`}
+          >
+            <span>{calledKeyMismatchLabel}</span>
+            <IconX size={13} />
+          </button>
+        )}
+      </div>
 
       {/* 3. Toast Banner (1.5s tune advance or section header notification) */}
       {toast && (
