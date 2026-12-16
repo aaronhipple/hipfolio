@@ -437,7 +437,7 @@ function ReelPdfSlide({
     if (!hit1) setReady1(false);
     if (isTwoPage && !hit2) setReady2(false);
 
-    const renderMissing = async () => {
+    const renderMissing = async (attempt = 0): Promise<void> => {
       try {
         const handle = await sharedDocCache.getOrOpenBlob(
           slide.pdfId,
@@ -501,11 +501,16 @@ function ReelPdfSlide({
         await Promise.all(tasks);
       } catch (err) {
         if (!isActive || signal.aborted) return;
-        if (
+        const isExternalCancel =
           err instanceof Error &&
-          (err.name === 'AbortError' || err.name === 'RenderingCancelledException')
-        ) {
-          return;
+          (err.name === 'AbortError' ||
+            err.name === 'RenderingCancelledException' ||
+            /worker was destroyed|transport destroyed/i.test(err.message));
+        // If our AbortController did NOT abort, the handle was evicted externally mid-render — retry once!
+        if (isExternalCancel && attempt === 0) {
+          await sharedDocCache.evict(slide.pdfId);
+          if (!isActive || signal.aborted) return;
+          return renderMissing(1);
         }
         if (canvas1Ref.current) {
           canvas1Ref.current.width = 0;

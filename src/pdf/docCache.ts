@@ -1,7 +1,8 @@
+import { isDesktopNonTouch, sharedPageCache } from './pageCache';
 import { pdfJsRenderer } from './pdfJsRenderer';
 import type { PdfDocumentHandle, PdfRenderer } from './types';
 
-export { sharedPageCache } from './pageCache';
+export { sharedPageCache };
 
 /**
  * Tiny LRU cache for parsed PDF document handles (max 2 by default).
@@ -173,4 +174,4 @@ export class DocHandleCache {
   }
 }
 
-export const sharedDocCache = new DocHandleCache(2);
+export const sharedDocCache = new DocHandleCache(isDesktopNonTouch() ? 6 : 4);
