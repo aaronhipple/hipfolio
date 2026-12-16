@@ -1276,7 +1276,18 @@ export function StageReaderView(): JSX.Element {
         if (slide) {
           syncReaderStateToSlide(slide);
         }
-      }, 120);
+        // Gently align to the exact tile boundary once momentum pauses and finger is up
+        // (replaces WebKit's buggy `mandatory` snap-lock on iPadOS Safari).
+        const el = horizontalContainerRef.current;
+        if (el && !isUserTouchingReelRef.current && typeof el.scrollTo === 'function') {
+          const currentStepPx = getRibbonStepPx(el, isTwoUpRibbon);
+          const alignedLeft = idxToCommit * currentStepPx;
+          if (Math.abs(el.scrollLeft - alignedLeft) > 2) {
+            programmaticScrollTargetRef.current = { idx: idxToCommit, until: Date.now() + 300 };
+            el.scrollTo({ left: alignedLeft, behavior: 'smooth' });
+          }
+        }
+      }, 140);
     }
   }, [isHorizontalMode, isLandscape, isTwoUpRibbon, reelSlides, syncReaderStateToSlide]);
 

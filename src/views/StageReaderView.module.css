@@ -85,7 +85,7 @@
   gap: 8px;
   padding: 8px;
   overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
+  scroll-snap-type: x proximity;
   scroll-padding-inline: 8px;
   scrollbar-width: none;
   touch-action: pan-x;
