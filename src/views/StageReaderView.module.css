@@ -127,6 +127,8 @@
   flex-shrink: 0;
   box-sizing: border-box;
   overflow: hidden;
+  contain: layout style;
+  touch-action: pan-x;
 }
 
 .reelSlideLandscape {
@@ -166,6 +168,11 @@
   justify-content: center;
   box-sizing: border-box;
   overflow: hidden;
+  touch-action: pan-x;
+
+  button {
+    touch-action: pan-x;
+  }
 
   .placeholderStageCard,
   .intermissionCard,

@@ -254,6 +254,44 @@ function ReelPdfSlide({
   );
 }
 
+interface MemoChordSlideProps {
+  slide: Extract<ReelSlide, { kind: 'chord' }>;
+  chart: Chart;
+}
+
+function MemoChordSlide({ slide, chart }: MemoChordSlideProps): JSX.Element {
+  const chordChart = chart.chordChart;
+  const originalKey = chart.key;
+  return useMemo(() => {
+    if (!chordChart) {
+      return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+    }
+    return (
+      <div className={styles.chordChartStageWrapper} data-testid="stage-chord-chart-view">
+        <ChordChartCanvas
+          title={slide.title}
+          composer={slide.composer}
+          chordChart={chordChart}
+          originalKey={originalKey}
+          targetConcertKey={slide.concertKey}
+          activeInstrument={slide.instrument}
+          note={slide.note}
+          tempo={slide.tempo}
+        />
+      </div>
+    );
+  }, [
+    slide.title,
+    slide.composer,
+    slide.concertKey,
+    slide.instrument,
+    slide.note,
+    slide.tempo,
+    chordChart,
+    originalKey,
+  ]);
+}
+
 export function StageRibbonViewport({
   slides,
   activeSlideIndex,
@@ -549,23 +587,7 @@ export function StageRibbonViewport({
                 if (!slideChart?.chordChart) {
                   return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
                 }
-                return (
-                  <div
-                    className={styles.chordChartStageWrapper}
-                    data-testid="stage-chord-chart-view"
-                  >
-                    <ChordChartCanvas
-                      title={slide.title}
-                      composer={slide.composer}
-                      chordChart={slideChart.chordChart}
-                      originalKey={slideChart.key}
-                      targetConcertKey={slide.concertKey}
-                      activeInstrument={slide.instrument}
-                      note={slide.note}
-                      tempo={slide.tempo}
-                    />
-                  </div>
-                );
+                return <MemoChordSlide slide={slide} chart={slideChart} />;
               })()
             ) : slide.kind === 'section' ? (
               (() => {
