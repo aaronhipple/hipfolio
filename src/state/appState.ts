@@ -113,6 +113,7 @@ export interface ReaderState {
   audibleChartId: string | null;
   queueChartIds?: string[];
   openLabelDock?: boolean;
+  fromBook?: boolean;
 }
 
 export const defaultReaderState: ReaderState = {
@@ -120,6 +121,7 @@ export const defaultReaderState: ReaderState = {
   itemIndex: 0,
   chartId: null,
   audibleChartId: null,
+  fromBook: undefined,
 };
 
 export const readerState = signal<ReaderState>({ ...defaultReaderState });
@@ -190,6 +192,7 @@ function handlePopState(event: PopStateEvent): void {
             ...(raw.reader.openLabelDock !== undefined
               ? { openLabelDock: raw.reader.openLabelDock }
               : {}),
+            fromBook: raw.reader.fromBook ? true : undefined,
           }
         : { ...defaultReaderState };
     } else {
@@ -262,12 +265,13 @@ export function openLibrary(): void {
 
 export const goHome = openLibrary;
 
-export function openChartInReader(chartId: string): void {
+export function openChartInReader(chartId: string, options?: { fromBook?: boolean }): void {
   readerState.value = {
     setlistId: null,
     itemIndex: 0,
     chartId,
     audibleChartId: null,
+    fromBook: options?.fromBook ? true : undefined,
   };
   activeView.value = 'reader';
   pushHistoryState();
@@ -286,6 +290,7 @@ export function openQueueInReader(
     audibleChartId: null,
     queueChartIds: chartIds,
     openLabelDock: options?.openLabelDock ?? false,
+    fromBook: undefined,
   };
   activeView.value = 'reader';
   pushHistoryState();
@@ -317,6 +322,7 @@ export function openSetlistInReader(setlistId: string, startIndex = 0): void {
     itemIndex: startIndex,
     chartId,
     audibleChartId: null,
+    fromBook: undefined,
   };
   activeView.value = 'reader';
   pushHistoryState();

@@ -411,6 +411,7 @@ export function LibraryView() {
   const isHydrated = isHydratedSignal.value;
   const currentProjectId = selectedProjectId.value;
   const currentBookId = selectedBookId.value;
+  const isBookFilterActive = currentBookId !== null;
   const activeInstrument = settingsSignal.value.activeInstrument;
 
   useEffect(() => {
@@ -1731,7 +1732,7 @@ export function LibraryView() {
               handleToggleSelectChart(chart.id);
               return;
             }
-            if (!isMissingInScan) openChartInReader(chart.id);
+            if (!isMissingInScan) openChartInReader(chart.id, { fromBook: isBookFilterActive });
           }}
         >
           <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
@@ -1868,7 +1869,7 @@ export function LibraryView() {
               return;
             }
             if (multiEditionClickAction === 'open-preferred' && preferredChart) {
-              openChartInReader(preferredChart.id);
+              openChartInReader(preferredChart.id, { fromBook: isBookFilterActive });
             } else {
               toggleSongExpand(group.song.id);
             }
@@ -1995,7 +1996,7 @@ export function LibraryView() {
         className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
         data-parent-song-id={group.song.id}
         onClick={() => {
-          if (!isMissingInScan) openChartInReader(chart.id);
+          if (!isMissingInScan) openChartInReader(chart.id, { fromBook: isBookFilterActive });
         }}
       >
         <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>

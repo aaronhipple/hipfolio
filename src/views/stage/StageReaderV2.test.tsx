@@ -323,17 +323,24 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       });
       scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
 
-      // Tap center to open HUD
+      // Tap center to open HUD, then open overflow menu
       scroller.dispatchEvent(
         new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
       );
+      await flushMicrotasks();
+
+      const moreBtn = container.querySelector(
+        '[data-testid="hud-mobile-more-btn"]',
+      ) as HTMLButtonElement;
+      expect(moreBtn).not.toBeNull();
+      moreBtn.click();
       await flushMicrotasks();
 
       const stepToggle = container.querySelector(
         '[data-testid="hud-landscape-turn-step-toggle"]',
       ) as HTMLButtonElement;
       expect(stepToggle).not.toBeNull();
-      expect(stepToggle.textContent?.trim()).toBe('1p');
+      expect(stepToggle.textContent).toContain('1p');
 
       // Step once with ArrowRight in 1p mode -> advances to slide 1
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
@@ -346,8 +353,14 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       stepToggle.click();
       await vi.waitFor(() => {
         expect(settingsSignal.value.landscapeTurnStep).toBe(2);
-        expect(stepToggle.textContent?.trim()).toBe('2p');
       });
+
+      // Re-open overflow menu to verify label updated to 2p
+      moreBtn.click();
+      await flushMicrotasks();
+      expect(
+        container.querySelector('[data-testid="hud-landscape-turn-step-toggle"]')?.textContent,
+      ).toContain('2p');
 
       // Step once with ArrowRight in 2p mode -> advances from slide 1 to slide 3
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
@@ -692,6 +705,14 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-rb1-c');
       const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-1');
 
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+
       render(<StageReaderV2 />, container);
       const scroller = container.querySelector(
         '[data-testid="horizontal-scroll-container"]',
@@ -825,6 +846,14 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-1');
       const putSongSpy = vi.spyOn(dbModule, 'putSong').mockResolvedValue('song-1');
 
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        queueChartIds: ['chart-1', 'chart-2', 'chart-3-chord', 'chart-4-lib'],
+      };
+
       render(<StageReaderV2 />, container);
       await flushMicrotasks();
       expect(container.querySelector('[data-testid="quick-label-dock"]')).toBeNull();
@@ -852,6 +881,87 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(putChartSpy).toHaveBeenCalledTimes(1);
       expect(chartsSignal.value.find((c) => c.id === 'chart-1')?.key?.display).toBe('Fm');
       expect(dock.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe('2 / 4');
+    });
+
+    it('hides Fix Page and Label in Setlist and Audible modes, and blocks L shortcut', async () => {
+      // 1. Setlist mode (default in beforeEach)
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+      expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).toBeNull();
+
+      // Pressing L in Setlist mode must NOT open Quick-Label Dock
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }));
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="quick-label-dock"]')).toBeNull();
+
+      // 2. Audible mode (from a Setlist, even if audible chart is in a fakebook)
+      readerState.value = {
+        ...readerState.value,
+        audibleChartId: 'chart-4-lib',
+      };
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+      expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).toBeNull();
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L' }));
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="quick-label-dock"]')).toBeNull();
+    });
+
+    it('shows Fix Page only when opened from a Book (fromBook: true) and shows Label in Library/Queue modes', async () => {
+      // 1. Opened from All Charts (fromBook is undefined) -> Fix Page hidden, Label shown
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+      expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).not.toBeNull();
+
+      // 2. Opened from a specific Book (fromBook: true) -> both Fix Page and Label shown
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-button"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).not.toBeNull();
+
+      // 3. Opened in Quick-Label Queue mode -> Fix Page hidden, Label shown
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        queueChartIds: ['chart-1', 'chart-2'],
+      };
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+      expect(container.querySelector('[data-testid="label-dock-toggle-btn"]')).not.toBeNull();
     });
   });
 });

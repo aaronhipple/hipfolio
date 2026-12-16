@@ -44,6 +44,7 @@ export interface StageHudProps {
   activeKey: MusicalKey | null;
   activeWrittenFor: InstrumentTransposition;
   canFixPage: boolean;
+  canLabel: boolean;
   isLabelDockOpen: boolean;
   isHorizontalMode: boolean;
   isLandscape: boolean;
@@ -92,6 +93,7 @@ export function StageHud({
   activeKey,
   activeWrittenFor,
   canFixPage,
+  canLabel,
   isLabelDockOpen,
   isHorizontalMode,
   isLandscape,
@@ -114,6 +116,11 @@ export function StageHud({
   setlistButtonLabel,
 }: StageHudProps): JSX.Element {
   const [isMobileHudMenuOpen, setIsMobileHudMenuOpen] = useState(false);
+
+  const hasAlwaysOverflowItems = (isHorizontalMode && isLandscape) || !isChordChart;
+  const hasMobileOnlyOverflowItems =
+    (isChordChart && chartVariantsCount > 1) || canFixPage || canLabel || canFullscreen;
+  const hasOverflowItems = hasAlwaysOverflowItems || hasMobileOnlyOverflowItems;
 
   useEffect(() => {
     if (!isHudVisible) {
@@ -365,7 +372,7 @@ export function StageHud({
                 </button>
               )}
 
-              {hasCurrentChart && (
+              {canLabel && (
                 <button
                   type="button"
                   className={`${styles.hudButton} ${styles.hudDesktopOnly} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
@@ -375,32 +382,6 @@ export function StageHud({
                   title="Quick Label (L)"
                 >
                   Label
-                </button>
-              )}
-
-              {isHorizontalMode && isLandscape && (
-                <button
-                  type="button"
-                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
-                  onClick={onToggleLandscapeTurnStep}
-                  data-testid="hud-landscape-turn-step-toggle"
-                  aria-label={`Landscape turn step: ${landscapeTurnStep} page${landscapeTurnStep === 2 ? 's' : ''}. Tap to switch.`}
-                  title="Switch Landscape Turn Step (1p / 2p)"
-                >
-                  {landscapeTurnStep === 1 ? '1p' : '2p'}
-                </button>
-              )}
-
-              {!isChordChart && (
-                <button
-                  type="button"
-                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
-                  onClick={onToggleReaderMode}
-                  data-testid="hud-reader-mode-toggle"
-                  aria-label={`Reading mode: ${readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
-                  title="Switch Reading Mode"
-                >
-                  {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
                 </button>
               )}
 
@@ -427,113 +408,124 @@ export function StageHud({
                 </button>
               )}
 
-              {/* Compact overflow menu on phones (<= 640px) */}
-              <div className={styles.hudMobileOverflowWrap}>
-                <button
-                  type="button"
-                  className={`${styles.hudButton} ${isMobileHudMenuOpen ? styles.hudButtonActive : ''}`}
-                  data-testid="hud-mobile-more-btn"
-                  aria-label="More reader controls"
-                  aria-haspopup="menu"
-                  aria-expanded={isMobileHudMenuOpen}
-                  onClick={() => setIsMobileHudMenuOpen((v) => !v)}
+              {/* Overflow menu: always holds 1p/2p & Horizontal/Paged; also holds desktop-bar items on phones (<= 640px) */}
+              {hasOverflowItems && (
+                <div
+                  className={
+                    hasAlwaysOverflowItems
+                      ? styles.hudMobileOverflowWrap
+                      : styles.hudMobileOverflowWrapMobileOnly
+                  }
                 >
-                  <IconMoreVertical size={18} />
-                </button>
-                {isMobileHudMenuOpen && (
-                  <>
-                    <div
-                      className={styles.hudMobileOverflowBackdrop}
-                      onClick={() => setIsMobileHudMenuOpen(false)}
-                    />
-                    <div
-                      className={styles.hudMobileOverflowMenu}
-                      role="menu"
-                      data-testid="hud-mobile-more-menu"
-                    >
-                      {isChordChart && chartVariantsCount > 1 && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onToggleEditionPicker();
-                          }}
-                        >
-                          Editions ({chartVariantsCount})
-                        </button>
-                      )}
-                      {canFixPage && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onOpenFixPage();
-                          }}
-                        >
-                          Fix Page Offset
-                        </button>
-                      )}
-                      {hasCurrentChart && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onToggleLabelDock();
-                          }}
-                        >
-                          {isLabelDockOpen ? 'Hide Quick Label' : 'Quick Label'}
-                        </button>
-                      )}
-                      {isHorizontalMode && isLandscape && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          data-testid="hud-mobile-landscape-turn-step-toggle"
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onToggleLandscapeTurnStep();
-                          }}
-                        >
-                          Turn Step: {landscapeTurnStep === 1 ? '1p (Continuous)' : '2p (Spread)'}
-                        </button>
-                      )}
-                      {!isChordChart && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onToggleReaderMode();
-                          }}
-                        >
-                          Mode: {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
-                        </button>
-                      )}
-                      {canFullscreen && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.hudMobileOverflowItem}
-                          onClick={() => {
-                            setIsMobileHudMenuOpen(false);
-                            onToggleFullscreen();
-                          }}
-                        >
-                          {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    className={`${styles.hudButton} ${isMobileHudMenuOpen ? styles.hudButtonActive : ''}`}
+                    data-testid="hud-mobile-more-btn"
+                    aria-label="More reader controls"
+                    aria-haspopup="menu"
+                    aria-expanded={isMobileHudMenuOpen}
+                    onClick={() => setIsMobileHudMenuOpen((v) => !v)}
+                  >
+                    <IconMoreVertical size={18} />
+                  </button>
+                  {isMobileHudMenuOpen && (
+                    <>
+                      <div
+                        className={styles.hudMobileOverflowBackdrop}
+                        onClick={() => setIsMobileHudMenuOpen(false)}
+                      />
+                      <div
+                        className={styles.hudMobileOverflowMenu}
+                        role="menu"
+                        data-testid="hud-mobile-more-menu"
+                      >
+                        {isHorizontalMode && isLandscape && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={styles.hudMobileOverflowItem}
+                            data-testid="hud-landscape-turn-step-toggle"
+                            aria-label={`Landscape turn step: ${landscapeTurnStep} page${landscapeTurnStep === 2 ? 's' : ''}. Tap to switch.`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onToggleLandscapeTurnStep();
+                            }}
+                          >
+                            Turn Step: {landscapeTurnStep === 1 ? '1p (Continuous)' : '2p (Spread)'}
+                          </button>
+                        )}
+                        {!isChordChart && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={styles.hudMobileOverflowItem}
+                            data-testid="hud-reader-mode-toggle"
+                            aria-label={`Reading mode: ${readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onToggleReaderMode();
+                            }}
+                          >
+                            Mode: {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+                          </button>
+                        )}
+                        {isChordChart && chartVariantsCount > 1 && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onToggleEditionPicker();
+                            }}
+                          >
+                            Editions ({chartVariantsCount})
+                          </button>
+                        )}
+                        {canFixPage && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onOpenFixPage();
+                            }}
+                          >
+                            Fix Page Offset
+                          </button>
+                        )}
+                        {canLabel && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onToggleLabelDock();
+                            }}
+                          >
+                            {isLabelDockOpen ? 'Hide Quick Label' : 'Quick Label'}
+                          </button>
+                        )}
+                        {canFullscreen && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            onClick={() => {
+                              setIsMobileHudMenuOpen(false);
+                              onToggleFullscreen();
+                            }}
+                          >
+                            {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

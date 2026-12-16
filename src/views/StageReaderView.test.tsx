@@ -993,6 +993,7 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
     aliases: [],
     byteSize: 5000,
     kind: 'fakebook',
+    bookId: 'book-fakebook-1',
     pageCount: 400,
     writtenFor: 'C',
     projectIds: [],
@@ -1003,6 +1004,7 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
   const mockBookChart: Chart = {
     id: 'chart-book-12',
     songId: 'song-book-12',
+    bookId: 'book-fakebook-1',
     pdfId: 'pdf-fakebook-1',
     pageCount: 1,
     bookPage: 12,
@@ -1027,6 +1029,7 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
       itemIndex: 0,
       chartId: 'chart-book-12',
       audibleChartId: null,
+      fromBook: true,
     };
   });
 
@@ -1493,6 +1496,7 @@ describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
       itemIndex: 0,
       chartId: 'chart-afternoon',
       audibleChartId: null,
+      fromBook: true,
     };
 
     render(<StageReaderView />, container);
@@ -1701,9 +1705,15 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
     filmstrip.scrollTo = scrollToSpy;
 
-    // Reveal HUD and flip 1p -> 2p
+    // Reveal HUD and open overflow menu to flip 1p -> 2p
     const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
     stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="hud-mobile-more-btn"]')).not.toBeNull();
+    });
+
+    (container.querySelector('[data-testid="hud-mobile-more-btn"]') as HTMLButtonElement).click();
 
     await vi.waitFor(() => {
       expect(
@@ -1714,13 +1724,20 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     const stepBtn = container.querySelector(
       '[data-testid="hud-landscape-turn-step-toggle"]',
     ) as HTMLButtonElement;
-    expect(stepBtn.textContent?.trim()).toBe('1p');
+    expect(stepBtn.textContent).toContain('1p');
 
     stepBtn.click();
 
     await vi.waitFor(() => {
       expect(settingsSignal.value.landscapeTurnStep).toBe(2);
-      expect(stepBtn.textContent?.trim()).toBe('2p');
+    });
+
+    // Re-open overflow menu to verify label updated to 2p
+    (container.querySelector('[data-testid="hud-mobile-more-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="hud-landscape-turn-step-toggle"]')?.textContent,
+      ).toContain('2p');
     });
 
     const stepPx = 496;
@@ -1780,9 +1797,15 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
   it('toggles between Horizontal and Paged modes from the Stage Reader HUD', async () => {
     render(<StageReaderView />, container);
 
-    // Reveal HUD via Enter key
+    // Reveal HUD via Enter key and open overflow menu
     const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
     stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="hud-mobile-more-btn"]')).not.toBeNull();
+    });
+
+    (container.querySelector('[data-testid="hud-mobile-more-btn"]') as HTMLButtonElement).click();
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="hud-reader-mode-toggle"]')).not.toBeNull();
@@ -1791,7 +1814,7 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     const toggleBtn = container.querySelector(
       '[data-testid="hud-reader-mode-toggle"]',
     ) as HTMLButtonElement;
-    expect(toggleBtn.textContent?.trim()).toBe('Horizontal');
+    expect(toggleBtn.textContent).toContain('Horizontal');
 
     toggleBtn.click();
 

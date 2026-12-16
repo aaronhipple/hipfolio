@@ -1422,6 +1422,8 @@ export function StageReaderV2(): JSX.Element {
     currentBookChartIdx,
   ]);
 
+  const canLabel = Boolean(currentChart && !currentSetlist && !isAudible);
+
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
   useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1456,13 +1458,7 @@ export function StageReaderV2(): JSX.Element {
         return;
       }
 
-      if (
-        (e.key === 'l' || e.key === 'L') &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        currentChart
-      ) {
+      if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !e.altKey && canLabel) {
         e.preventDefault();
         setIsEditionPickerOpen(false);
         setIsChordKeyPickerOpen(false);
@@ -1493,7 +1489,7 @@ export function StageReaderV2(): JSX.Element {
     isChordKeyPickerOpen,
     isDrawerOpen,
     isFullscreen,
-    currentChart,
+    canLabel,
     settings.pedalNextKeys,
     settings.pedalPrevKeys,
     goToNextPage,
@@ -1837,7 +1833,13 @@ export function StageReaderV2(): JSX.Element {
 
   // Derived HUD flags
   const canFixPage = Boolean(
-    !isChordChart && currentChart && currentPdfFile && currentPdfFile.kind === 'fakebook',
+    reader.fromBook &&
+      isBookMode &&
+      !isAudible &&
+      !isChordChart &&
+      currentChart &&
+      currentPdfFile &&
+      currentPdfFile.kind === 'fakebook',
   );
   const showRotateCue = Boolean(
     !isChordChart &&
@@ -1898,7 +1900,7 @@ export function StageReaderV2(): JSX.Element {
   return (
     <main
       ref={stageContainerRef}
-      className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
+      className={`${styles.stageContainer} ${isLabelDockOpen && canLabel && currentChart ? styles.stageContainerWithLabelDock : ''}`}
       data-testid="stage-reader-container"
       data-reader-engine="v2"
       onClickCapture={(e) => {
@@ -1978,6 +1980,7 @@ export function StageReaderV2(): JSX.Element {
         activeKey={activeKey}
         activeWrittenFor={activeWrittenFor}
         canFixPage={canFixPage}
+        canLabel={canLabel}
         isLabelDockOpen={isLabelDockOpen}
         isHorizontalMode={isHorizontalMode}
         isLandscape={isLandscape}
@@ -2122,7 +2125,7 @@ export function StageReaderV2(): JSX.Element {
       )}
 
       {/* 7. Quick-Label Dock (only mounted when open) */}
-      {isLabelDockOpen && currentChart && (
+      {isLabelDockOpen && canLabel && currentChart && (
         <StageLabelDock
           topBarTitle={topBarTitle}
           labelProgressText={labelProgressText}

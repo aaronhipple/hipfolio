@@ -2318,11 +2318,22 @@
 }
 
 .hudMobileOverflowWrap {
+  display: inline-flex;
+  position: relative;
+}
+
+.hudMobileOverflowWrapMobileOnly {
   display: none;
   position: relative;
 
   @media (max-width: 640px) {
     display: inline-flex;
+  }
+}
+
+.hudMobileOnlyItem {
+  @media (min-width: 641px) {
+    display: none;
   }
 }
 
@@ -2374,6 +2385,7 @@
   text-align: left;
   cursor: pointer;
 
+  &:hover,
   &:active {
     background-color: rgba(255, 255, 255, 0.12);
   }
