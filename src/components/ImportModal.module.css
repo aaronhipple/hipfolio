@@ -379,7 +379,7 @@
   min-height: 36px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-input);
   color: var(--text-primary);
   border: 1px solid var(--border-medium);
   font-size: var(--font-size-sm);
@@ -397,7 +397,7 @@
   min-height: 36px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-input);
   color: var(--text-primary);
   border: 1px solid var(--border-medium);
   font-size: var(--font-size-sm);
@@ -458,7 +458,7 @@
   min-height: var(--touch-min);
   padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-surface-elevated);
+  background-color: var(--bg-input);
   color: var(--text-primary);
   border: 1px solid var(--border-medium);
   font-size: var(--font-size-base);
