@@ -3493,8 +3493,8 @@ export function LibraryView() {
                   className={styles.tableBody}
                   data-testid="library-table-body"
                   onScroll={(e) => {
-                    if (!hasRestoredScrollRef.current) return;
                     const nextTop = e.currentTarget.scrollTop;
+                    if (!hasRestoredScrollRef.current && nextTop === 0) return;
                     persistedLibraryScrollTop = nextTop;
                     if (
                       (nextTop === 0 && scrollTop !== 0) ||

@@ -1721,33 +1721,38 @@ describe('LibraryView - Tags Popover & #tag Search', () => {
     chartsSignal.value = manyCharts;
 
     render(<LibraryView />, container);
-    await new Promise((r) => setTimeout(r, 20));
-
-    const firstTableBody = container.querySelector(
-      '[data-testid="library-table-body"]',
-    ) as HTMLDivElement;
-    expect(firstTableBody).not.toBeNull();
+    let firstTableBody: HTMLDivElement | null = null;
+    await vi.waitFor(() => {
+      firstTableBody = container.querySelector(
+        '[data-testid="library-table-body"]',
+      ) as HTMLDivElement | null;
+      expect(firstTableBody).not.toBeNull();
+    });
 
     // Simulate user scrolling down the library table
-    firstTableBody.scrollTop = 420;
-    firstTableBody.dispatchEvent(new Event('scroll'));
-    await new Promise((r) => setTimeout(r, 20));
+    if (!firstTableBody) throw new Error('Expected library-table-body to render');
+    (firstTableBody as HTMLDivElement).scrollTop = 420;
+    (firstTableBody as HTMLDivElement).dispatchEvent(new Event('scroll'));
 
     // Unmount (e.g. navigating to Stage Reader)
     render(null, container);
 
     // Remount (returning to Library)
     render(<LibraryView />, container);
-    await new Promise((r) => setTimeout(r, 40));
 
-    const restoredTableBody = container.querySelector(
-      '[data-testid="library-table-body"]',
-    ) as HTMLDivElement;
-    expect(restoredTableBody).not.toBeNull();
-    expect(restoredTableBody.scrollTop).toBe(420);
+    let restoredTableBody: HTMLDivElement | null = null;
+    await vi.waitFor(() => {
+      restoredTableBody = container.querySelector(
+        '[data-testid="library-table-body"]',
+      ) as HTMLDivElement | null;
+      expect(restoredTableBody).not.toBeNull();
+      expect(restoredTableBody?.scrollTop).toBe(420);
+    });
 
     // Reset persisted scroll position for clean isolation
-    restoredTableBody.scrollTop = 0;
-    restoredTableBody.dispatchEvent(new Event('scroll'));
+    if (restoredTableBody) {
+      (restoredTableBody as HTMLDivElement).scrollTop = 0;
+      (restoredTableBody as HTMLDivElement).dispatchEvent(new Event('scroll'));
+    }
   });
 });
