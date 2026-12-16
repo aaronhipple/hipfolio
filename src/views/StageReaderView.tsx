@@ -744,6 +744,7 @@ export function StageReaderView(): JSX.Element {
   const horizontalContainerRef = useRef<HTMLDivElement | null>(null);
   const programmaticScrollTargetRef = useRef<{ idx: number; until: number } | null>(null);
   const scrollSyncRef = useRef<{ itemIndex: number; pageOffset: number } | null>(null);
+  const isUserTouchingReelRef = useRef<boolean>(false);
   const lastAnchoredWidthRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastPaintedChartKeyRef = useRef<string | null>(null);
@@ -1419,12 +1420,25 @@ export function StageReaderView(): JSX.Element {
       return;
     }
 
+    // Never hijack container.scrollLeft while the user is actively dragging/scrolling
+    // unless a real layout/orientation/setlist change requires re-anchoring.
+    if (!layoutChanged && isUserTouchingReelRef.current) {
+      return;
+    }
+
     scrollSyncRef.current = null;
     const targetSlideIdx = findSlideIndexForPosition(
       reelSlides,
       activeReelItemIndex,
       chartPageIndex,
     );
+
+    // If the ribbon is already positioned on this exact slide and layout didn't change,
+    // do NOT overwrite container.scrollLeft (setting scrollLeft kills iPadOS momentum!).
+    if (!layoutChanged && activeSlideIndexRef.current === targetSlideIdx) {
+      return;
+    }
+
     activeSlideIndexRef.current = targetSlideIdx;
     setActiveSlideIndex(targetSlideIdx);
     programmaticScrollTargetRef.current = null;
@@ -2045,6 +2059,7 @@ export function StageReaderView(): JSX.Element {
       panStartRef.current = { ...panRef.current };
       isPanningRef.current = false;
       didPanRef.current = false;
+      isUserTouchingReelRef.current = isHorizontalModeRef.current;
     }
   };
 
@@ -2173,6 +2188,7 @@ export function StageReaderView(): JSX.Element {
     }
 
     if (isHorizontalModeRef.current) {
+      isUserTouchingReelRef.current = false;
       if (isPanningRef.current || zoomRef.current > 1.05) {
         isPanningRef.current = false;
         touchStartRef.current = null;
@@ -2232,6 +2248,7 @@ export function StageReaderView(): JSX.Element {
   };
 
   const handleTouchCancel = () => {
+    isUserTouchingReelRef.current = false;
     touchStartRef.current = null;
     pinchStartRef.current = null;
     isPinchingRef.current = false;
