@@ -201,6 +201,16 @@ export function DuplicateTriageModal({ open, onClose }: DuplicateTriageModalProp
                     className={styles.cluster}
                     data-testid={`duplicate-cluster-${cluster.key}`}
                   >
+                    {cluster.matchKind === 'similar' && (
+                      <div className={styles.clusterMeta}>
+                        <span
+                          className={styles.similarBadge}
+                          data-testid={`duplicate-similar-badge-${cluster.key}`}
+                        >
+                          Similar
+                        </span>
+                      </div>
+                    )}
                     <div className={styles.songList}>
                       {cluster.items.map((item) => {
                         const isChecked = !unchecked?.has(item.song.id);

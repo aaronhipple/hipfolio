@@ -1692,4 +1692,62 @@ describe('LibraryView - Tags Popover & #tag Search', () => {
       expect(rows).toHaveLength(3);
     });
   });
+
+  it('restores library scroll position when unmounting and remounting (returning from Stage Reader)', async () => {
+    const manySongs: Song[] = [];
+    const manyCharts: Chart[] = [];
+    for (let i = 1; i <= 60; i++) {
+      const id = `scroll-song-${String(i).padStart(2, '0')}`;
+      manySongs.push({
+        id,
+        title: `Scroll Tune ${String(i).padStart(2, '0')}`,
+        normalizedTitle: `scroll tune ${String(i).padStart(2, '0')}`,
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+      manyCharts.push({
+        id: `scroll-chart-${i}`,
+        songId: id,
+        label: 'Lead Sheet',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+    }
+    songsSignal.value = manySongs;
+    chartsSignal.value = manyCharts;
+
+    render(<LibraryView />, container);
+    await new Promise((r) => setTimeout(r, 20));
+
+    const firstTableBody = container.querySelector(
+      '[data-testid="library-table-body"]',
+    ) as HTMLDivElement;
+    expect(firstTableBody).not.toBeNull();
+
+    // Simulate user scrolling down the library table
+    firstTableBody.scrollTop = 420;
+    firstTableBody.dispatchEvent(new Event('scroll'));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Unmount (e.g. navigating to Stage Reader)
+    render(null, container);
+
+    // Remount (returning to Library)
+    render(<LibraryView />, container);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const restoredTableBody = container.querySelector(
+      '[data-testid="library-table-body"]',
+    ) as HTMLDivElement;
+    expect(restoredTableBody).not.toBeNull();
+    expect(restoredTableBody.scrollTop).toBe(420);
+
+    // Reset persisted scroll position for clean isolation
+    restoredTableBody.scrollTop = 0;
+    restoredTableBody.dispatchEvent(new Event('scroll'));
+  });
 });

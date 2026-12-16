@@ -179,11 +179,27 @@ function sortTagsCanonical(tags: Iterable<string>): string[] {
   });
 }
 
+type LibraryBookSortMode = 'page' | 'alpha';
+type LibraryChartTypeFilter = 'all' | 'pdf' | 'chords';
+
 let persistedLibraryScrollTop = 0;
 let persistedLibraryScrollKey: string | null = null;
 let persistedLibrarySearchQuery = '';
 let persistedLibrarySelectedTag: string | null = null;
+let persistedLibraryBookSortMode: LibraryBookSortMode = 'page';
+let persistedLibraryChartTypeFilter: LibraryChartTypeFilter = 'all';
 let persistedExpandedSongIds: Set<string> = new Set();
+
+function makeLibraryScrollResetKey(
+  projectId: string | null,
+  bookId: string | null,
+  search: string,
+  tag: string | null,
+  sortMode: LibraryBookSortMode,
+  chartType: LibraryChartTypeFilter,
+): string {
+  return `${projectId ?? ''}|${bookId ?? ''}|${search}|${tag ?? ''}|${sortMode}|${chartType}`;
+}
 
 interface SongGroup {
   song: Song;
@@ -278,9 +294,13 @@ export function LibraryView() {
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
-  const [chartTypeFilter, setChartTypeFilter] = useState<'all' | 'pdf' | 'chords'>('all');
+  const [chartTypeFilter, setChartTypeFilter] = useState<LibraryChartTypeFilter>(
+    persistedLibraryChartTypeFilter,
+  );
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
-  const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
+  const [bookSortMode, setBookSortMode] = useState<LibraryBookSortMode>(
+    persistedLibraryBookSortMode,
+  );
   const [showMissing, setShowMissing] = useState(false);
   const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [isClearingBookProjects, setIsClearingBookProjects] = useState(false);
@@ -353,7 +373,14 @@ export function LibraryView() {
 
   // Virtual windowing state
   const listScrollRef = useRef<HTMLDivElement | null>(null);
-  const initialScrollResetKey = `${selectedProjectId.value ?? ''}|${selectedBookId.value ?? ''}|${persistedLibrarySearchQuery}|page`;
+  const initialScrollResetKey = makeLibraryScrollResetKey(
+    selectedProjectId.value,
+    selectedBookId.value,
+    persistedLibrarySearchQuery,
+    persistedLibrarySelectedTag,
+    persistedLibraryBookSortMode,
+    persistedLibraryChartTypeFilter,
+  );
   const prevScrollResetKeyRef = useRef<string>(initialScrollResetKey);
   const hasRestoredScrollRef = useRef<boolean>(false);
   const [scrollTop, setScrollTop] = useState(
@@ -1669,13 +1696,22 @@ export function LibraryView() {
   useEffect(() => {
     persistedLibrarySearchQuery = searchQuery;
     persistedLibrarySelectedTag = selectedTag;
-  }, [searchQuery, selectedTag]);
+    persistedLibraryBookSortMode = bookSortMode;
+    persistedLibraryChartTypeFilter = chartTypeFilter;
+  }, [searchQuery, selectedTag, bookSortMode, chartTypeFilter]);
 
   useEffect(() => {
     persistedExpandedSongIds = new Set(expandedSongIds);
   }, [expandedSongIds]);
 
-  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${selectedTag ?? ''}|${bookSortMode}|${chartTypeFilter}`;
+  const scrollResetKey = makeLibraryScrollResetKey(
+    currentProjectId,
+    currentBookId,
+    searchQuery,
+    selectedTag,
+    bookSortMode,
+    chartTypeFilter,
+  );
 
   // Restore saved scroll position once on mount when returning from Stage Reader
   useEffect(() => {
@@ -3457,6 +3493,7 @@ export function LibraryView() {
                   className={styles.tableBody}
                   data-testid="library-table-body"
                   onScroll={(e) => {
+                    if (!hasRestoredScrollRef.current) return;
                     const nextTop = e.currentTarget.scrollTop;
                     persistedLibraryScrollTop = nextTop;
                     if (

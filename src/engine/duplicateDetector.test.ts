@@ -86,6 +86,50 @@ describe('duplicateDetector', () => {
       expect(computeAggressiveDuplicateKey('(Untitled)')).toBe('untitled');
     });
 
+    it("normalizes jazz colloquialisms (nothin, in', til/till/until, ol') and conjunctions (&, +, 'n')", () => {
+      // All 4 "Do Nothin' Til You Hear From Me" variants
+      const variants = [
+        "Do Nothin' 'Til You Hear From Me",
+        "Do Nothin' Til You Hear From Me",
+        'Do Nothing Till You Hear From Me',
+        'Do Nothing Until You Hear From Me',
+        'Do Nothin Til You Hear From Me',
+      ];
+      const expected = 'donothingtilyouhearfromme';
+      for (const title of variants) {
+        expect(computeAggressiveDuplicateKey(title)).toBe(expected);
+      }
+
+      // Gerund apostrophe form
+      expect(computeAggressiveDuplicateKey("Fascinatin' Rhythm")).toBe(
+        computeAggressiveDuplicateKey('Fascinating Rhythm'),
+      );
+      expect(computeAggressiveDuplicateKey("Swingin' Shepherd Blues")).toBe(
+        computeAggressiveDuplicateKey('Swinging Shepherd Blues'),
+      );
+
+      // Conjunctions: &, +, 'n' / n'
+      expect(computeAggressiveDuplicateKey('Salt and Pepper')).toBe(
+        computeAggressiveDuplicateKey('Salt & Pepper'),
+      );
+      expect(computeAggressiveDuplicateKey('Salt + Pepper')).toBe('saltandpepper');
+      expect(computeAggressiveDuplicateKey("Rock 'n' Roll")).toBe('rockandroll');
+      expect(computeAggressiveDuplicateKey("Rock n' Roll")).toBe('rockandroll');
+
+      // Ol' -> old
+      expect(computeAggressiveDuplicateKey("Ol' Man River")).toBe(
+        computeAggressiveDuplicateKey('Old Man River'),
+      );
+    });
+
+    it('keeps non-gerund words ending in -in intact', () => {
+      expect(computeAggressiveDuplicateKey('Latin Quarter')).toBe('latinquarter');
+      expect(computeAggressiveDuplicateKey('Latin Quarter')).not.toBe(
+        computeAggressiveDuplicateKey('Lating Quarter'),
+      );
+      expect(computeAggressiveDuplicateKey('Satin Doll')).toBe('satindoll');
+    });
+
     it('does not collide unrelated titles', () => {
       const keys = new Set([
         computeAggressiveDuplicateKey('Autumn Leaves'),
@@ -234,6 +278,94 @@ describe('duplicateDetector', () => {
 
       expect(clusters).toHaveLength(1);
       expect(clusters[0].key).toBe('someday');
+      expect(clusters[0].matchKind).toBe('exact');
+    });
+
+    it('clusters all 4 Do Nothin Til You Hear From Me variants as exact', () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: "Do Nothin' 'Til You Hear From Me" }),
+        makeSong({ id: 's2', title: "Do Nothin' Til You Hear From Me" }),
+        makeSong({ id: 's3', title: 'Do Nothing Till You Hear From Me' }),
+        makeSong({ id: 's4', title: 'Do Nothing Until You Hear From Me' }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, [], [], new Set());
+      expect(clusters).toHaveLength(1);
+      expect(clusters[0].matchKind).toBe('exact');
+      expect(clusters[0].items).toHaveLength(4);
+    });
+
+    it("unwraps parentheticals so (I'm) Confessin' matches both Confessin' and I'm Confessin' as exact", () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: "(I'm) Confessin'" }),
+        makeSong({ id: 's2', title: "I'm Confessin'" }),
+        makeSong({ id: 's3', title: "Confessin'" }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, [], [], new Set());
+      expect(clusters).toHaveLength(1);
+      expect(clusters[0].matchKind).toBe('exact');
+      expect(clusters[0].items.map((item) => item.song.id).sort()).toEqual(['s1', 's2', 's3']);
+    });
+
+    it('detects spelling typos via Tier 2 Block A as similar', () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: 'Cantaloupe Island' }),
+        makeSong({ id: 's2', title: 'Cantelope Island' }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, [], [], new Set());
+      expect(clusters).toHaveLength(1);
+      expect(clusters[0].matchKind).toBe('similar');
+      expect(clusters[0].items.map((item) => item.song.id).sort()).toEqual(['s1', 's2']);
+    });
+
+    it('detects 3+-word prefix + 1 trailing word via Tier 2 Block B as similar', () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: 'Bess, You Is My Woman' }),
+        makeSong({ id: 's2', title: 'Bess, You Is My Woman, Now' }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, [], [], new Set());
+      expect(clusters).toHaveLength(1);
+      expect(clusters[0].matchKind).toBe('similar');
+      expect(clusters[0].items.map((item) => item.song.id).sort()).toEqual(['s1', 's2']);
+    });
+
+    it('enforces strict numeric guard so numbered pieces never fuzzy-match', () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: 'Blues No. 1' }),
+        makeSong({ id: 's2', title: 'Blues No. 2' }),
+        makeSong({ id: 's3', title: 'Opus 1' }),
+        makeSong({ id: 's4', title: 'Opus 2' }),
+        makeSong({ id: 's5', title: 'Symphony in D Minor No. 1' }),
+        makeSong({ id: 's6', title: 'Symphony in D Minor No. 2' }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, [], [], new Set());
+      expect(clusters).toHaveLength(0);
+    });
+
+    it('sorts exact clusters before similar clusters even when similar has more charts', () => {
+      const songs: Song[] = [
+        makeSong({ id: 's1', title: 'Cantaloupe Island' }),
+        makeSong({ id: 's2', title: 'Cantelope Island' }),
+        makeSong({ id: 's3', title: 'Salt and Pepper' }),
+        makeSong({ id: 's4', title: 'Salt & Pepper' }),
+      ];
+      const charts: Chart[] = [
+        makeChart({ id: 'c1', songId: 's1' }),
+        makeChart({ id: 'c2', songId: 's1' }),
+        makeChart({ id: 'c3', songId: 's2' }),
+        makeChart({ id: 'c4', songId: 's3' }),
+      ];
+
+      const clusters = findDuplicateSongClusters(songs, charts, [], new Set());
+      expect(clusters).toHaveLength(2);
+      expect(clusters[0].matchKind).toBe('exact');
+      expect(clusters[0].key).toBe('saltandpepper');
+      expect(clusters[1].matchKind).toBe('similar');
+      expect(clusters[1].totalCharts).toBe(3);
     });
   });
 

@@ -11,6 +11,7 @@ export interface DuplicateSongItem {
 export interface DuplicateCluster {
   key: string;
   dismissKey: string;
+  matchKind: 'exact' | 'similar';
   suggestedTitle: string;
   suggestedTargetSongId: string;
   items: DuplicateSongItem[];
@@ -23,18 +24,21 @@ const LEADING_ARTICLE_RE = /^(?:the|a|an)\s+/i;
 const PARENTHETICAL_RE = /\([^)]*\)/g;
 const APOSTROPHE_RE = /['’]/;
 const PROPER_PUNCTUATION_RE = /['’\-?!&]/;
+const AMP_OR_PLUS_RE = /[&+]/g;
+const STANDALONE_N_RE = /(^|\s)['’]?n['’](?=\s|$)/g;
+const GERUND_IN_APOS_RE = /\b([a-z]{2,}in)['’](?![a-z0-9])/g;
+const NOTHIN_RE = /\bnothin\b/g;
+const TIL_RE = /(^|[^a-z0-9])(?:['’]til|til|till|until)(?![a-z0-9])/g;
+const OL_APOS_RE = /\bol['’](?![a-z0-9])/g;
+const DIGITS_RE = /\d+/g;
 
 const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 /**
- * Computes an aggressive normalized key for candidate duplicate song detection:
- * - Lowercases, trims, and strips diacritics
- * - Strips trailing `, the` / `, a` / `, an` and `(the)` / `(a)` / `(an)`
- * - Strips parentheticals `(...)` when non-empty alphanumeric text remains
- * - Strips leading `the ` / `a ` / `an `
- * - Strips apostrophes, quotes, punctuation, and whitespace (`[^a-z0-9]`)
+ * Shared Tier 1 normalization pipeline before final punctuation/whitespace stripping.
+ * When `unwrapParens` is true, parentheses are removed while keeping their inner text.
  */
-export function computeAggressiveDuplicateKey(title: string): string {
+function normalizeTier1Text(title: string, unwrapParens: boolean): string {
   if (!title) return '';
 
   let s = title
@@ -42,6 +46,16 @@ export function computeAggressiveDuplicateKey(title: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+
+  // Normalize conjunctions (&, +, standalone 'n' / n')
+  s = s.replace(AMP_OR_PLUS_RE, ' and ').replace(STANDALONE_N_RE, '$1and');
+
+  // Normalize jazz colloquialisms on word tokens BEFORE stripping punctuation
+  s = s
+    .replace(GERUND_IN_APOS_RE, '$1g')
+    .replace(NOTHIN_RE, 'nothing')
+    .replace(TIL_RE, '$1til')
+    .replace(OL_APOS_RE, 'old');
 
   // Strip trailing articles like ", The" or "(The)" (repeatedly in case of combos)
   let changed = true;
@@ -58,10 +72,14 @@ export function computeAggressiveDuplicateKey(title: string): string {
     changed = s !== prev;
   }
 
-  // Strip parentheticals only if non-empty alphanumeric text remains
-  const withoutParens = s.replace(PARENTHETICAL_RE, ' ').trim();
-  if (withoutParens.replace(/[^a-z0-9]/g, '').length > 0) {
-    s = withoutParens;
+  if (unwrapParens) {
+    s = s.replace(/[()]/g, ' ').trim();
+  } else {
+    // Strip parentheticals only if non-empty alphanumeric text remains
+    const withoutParens = s.replace(PARENTHETICAL_RE, ' ').trim();
+    if (withoutParens.replace(/[^a-z0-9]/g, '').length > 0) {
+      s = withoutParens;
+    }
   }
 
   // Strip trailing comma article again in case a parenthetical followed it
@@ -71,10 +89,93 @@ export function computeAggressiveDuplicateKey(title: string): string {
   }
 
   // Strip leading articles
-  s = s.replace(LEADING_ARTICLE_RE, '').trim();
+  return s.replace(LEADING_ARTICLE_RE, '').trim();
+}
 
-  // Strip apostrophes, quotes, punctuation, and whitespace
-  return s.replace(/[^a-z0-9]/g, '');
+/**
+ * Computes an aggressive Tier 1 normalized key for candidate duplicate song detection:
+ * - NFKD + strip diacritics + lowercase + trim
+ * - Normalizes `&`, `+`, and standalone `'n'` / `n'` to `and`
+ * - Normalizes jazz colloquialisms (`in'` -> `ing`, `nothin` -> `nothing`, `'til`/`till`/`until` -> `til`, `ol'` -> `old`)
+ * - Strips trailing `, the` / `, a` / `, an` and `(the)` / `(a)` / `(an)`
+ * - Strips parentheticals `(...)` when non-empty alphanumeric text remains
+ * - Strips leading `the ` / `a ` / `an `
+ * - Strips apostrophes, quotes, punctuation, and whitespace (`[^a-z0-9]`)
+ */
+export function computeAggressiveDuplicateKey(title: string): string {
+  return normalizeTier1Text(title, false).replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Runs Tier 1 normalization while unwrapping parentheses (keeping inner text) so
+ * titles like `(I'm) Confessin'` match both `Confessin'` and `I'm Confessin'`.
+ */
+function computeParentheticalUnwrappedKey(title: string): string {
+  return normalizeTier1Text(title, true).replace(/[^a-z0-9]/g, '');
+}
+
+function computeNormalizedWords(title: string): string[] {
+  const cleaned = normalizeTier1Text(title, false)
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.split(/\s+/) : [];
+}
+
+function extractDigitSignature(text: string): string {
+  const matches = text.match(DIGITS_RE);
+  return matches ? matches.join('|') : '';
+}
+
+/**
+ * Computes bounded Damerau-Levenshtein (optimal string alignment) distance.
+ * Returns `maxDist + 1` early if the distance exceeds `maxDist`.
+ */
+function boundedDamerauLevenshtein(a: string, b: string, maxDist: number): number {
+  const lenA = a.length;
+  const lenB = b.length;
+  if (Math.abs(lenA - lenB) > maxDist) return maxDist + 1;
+  if (a === b) return 0;
+
+  const prevPrev = new Int32Array(lenB + 1);
+  let prev = new Int32Array(lenB + 1);
+  let curr = new Int32Array(lenB + 1);
+
+  for (let j = 0; j <= lenB; j++) {
+    prev[j] = j;
+  }
+
+  for (let i = 1; i <= lenA; i++) {
+    curr[0] = i;
+    let rowMin = i;
+    const charA = a.charCodeAt(i - 1);
+
+    for (let j = 1; j <= lenB; j++) {
+      const cost = charA === b.charCodeAt(j - 1) ? 0 : 1;
+      let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+
+      if (
+        i > 1 &&
+        j > 1 &&
+        charA === b.charCodeAt(j - 2) &&
+        a.charCodeAt(i - 2) === b.charCodeAt(j - 1)
+      ) {
+        val = Math.min(val, prevPrev[j - 2] + 1);
+      }
+
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+
+    if (rowMin > maxDist) return maxDist + 1;
+
+    prevPrev.set(prev);
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+
+  return prev[lenB];
 }
 
 /**
@@ -181,10 +282,22 @@ function buildSourceSummary(charts: Chart[], bookById: Map<string, Book>): strin
   return `${sources.slice(0, maxVisible).join(' · ')} · +${remaining} more`;
 }
 
+interface SongEntry {
+  song: Song;
+  aggressiveKey: string;
+  unwrappedKey: string;
+  words: string[];
+  digits: string;
+}
+
 /**
- * Finds candidate duplicate song clusters in a single O(N) pass over songs.
+ * Finds candidate duplicate song clusters using a 2-tier Union-Find pipeline:
+ * - Tier 1 (exact): aggressive normalized key + parenthetical-unwrapped key
+ * - Tier 2 (similar): blocked bounded Damerau-Levenshtein (spelling/typo) and
+ *   3+-word prefix + 1 trailing word, both with a strict numeric guard
+ *
  * Skips keys shorter than 2 characters, singletons, and dismissed clusters.
- * Sorted by `totalCharts` descending, then `suggestedTitle` alphabetically.
+ * Sorted by `matchKind` (`'exact'` first), then `totalCharts` desc, then `suggestedTitle` asc.
  */
 export function findDuplicateSongClusters(
   songs: Song[],
@@ -209,27 +322,229 @@ export function findDuplicateSongClusters(
     chartCountBySongId.set(chart.songId, list.length);
   }
 
-  const groupsByKey = new Map<string, Song[]>();
+  const entries: SongEntry[] = [];
   for (const song of songs) {
-    const key = computeAggressiveDuplicateKey(song.title);
-    if (key.length < 2) continue;
-    let group = groupsByKey.get(key);
-    if (!group) {
-      group = [];
-      groupsByKey.set(key, group);
+    const aggressiveKey = computeAggressiveDuplicateKey(song.title);
+    if (aggressiveKey.length < 2) continue;
+    const unwrappedKey = computeParentheticalUnwrappedKey(song.title);
+    const words = computeNormalizedWords(song.title);
+    const digits = extractDigitSignature(aggressiveKey);
+    entries.push({ song, aggressiveKey, unwrappedKey, words, digits });
+  }
+
+  const n = entries.length;
+  const parent = new Int32Array(n);
+  const rank = new Uint8Array(n);
+  const hasSimilarEdge = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    parent[i] = i;
+  }
+
+  const find = (x: number): number => {
+    let root = x;
+    while (parent[root] !== root) {
+      root = parent[root];
     }
-    group.push(song);
+    let curr = x;
+    while (curr !== root) {
+      const next = parent[curr];
+      parent[curr] = root;
+      curr = next;
+    }
+    return root;
+  };
+
+  const union = (a: number, b: number, isSimilar: boolean): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+
+    const mergedSimilar = hasSimilarEdge[ra] || hasSimilarEdge[rb] || isSimilar ? 1 : 0;
+    if (rank[ra] < rank[rb]) {
+      parent[ra] = rb;
+      hasSimilarEdge[rb] = mergedSimilar;
+    } else if (rank[ra] > rank[rb]) {
+      parent[rb] = ra;
+      hasSimilarEdge[ra] = mergedSimilar;
+    } else {
+      parent[rb] = ra;
+      rank[ra]++;
+      hasSimilarEdge[ra] = mergedSimilar;
+    }
+  };
+
+  // Tier 1: Exact key + parenthetical-unwrapped key union
+  const exactKeyToIndex = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    const entry = entries[i];
+    const existingAgg = exactKeyToIndex.get(entry.aggressiveKey);
+    if (existingAgg !== undefined) {
+      union(i, existingAgg, false);
+    } else {
+      exactKeyToIndex.set(entry.aggressiveKey, i);
+    }
+
+    if (entry.unwrappedKey.length >= 2 && entry.unwrappedKey !== entry.aggressiveKey) {
+      const existingUnwrapped = exactKeyToIndex.get(entry.unwrappedKey);
+      if (existingUnwrapped !== undefined) {
+        union(i, existingUnwrapped, false);
+      } else {
+        exactKeyToIndex.set(entry.unwrappedKey, i);
+      }
+    }
+  }
+
+  // Tier 2 — Block A (Spelling / typo): unique aggressiveKey representatives (len >= 6)
+  interface FuzzyRep {
+    key: string;
+    entryIndex: number;
+    digits: string;
+  }
+
+  const fuzzyRepsByKey = new Map<string, FuzzyRep>();
+  for (let i = 0; i < n; i++) {
+    const entry = entries[i];
+    if (entry.aggressiveKey.length < 6) continue;
+    if (!fuzzyRepsByKey.has(entry.aggressiveKey)) {
+      fuzzyRepsByKey.set(entry.aggressiveKey, {
+        key: entry.aggressiveKey,
+        entryIndex: i,
+        digits: entry.digits,
+      });
+    }
+  }
+
+  const blockABuckets = new Map<string, FuzzyRep[]>();
+  const addToBlockA = (bucketKey: string, rep: FuzzyRep) => {
+    let bucket = blockABuckets.get(bucketKey);
+    if (!bucket) {
+      bucket = [];
+      blockABuckets.set(bucketKey, bucket);
+    }
+    bucket.push(rep);
+  };
+
+  for (const rep of fuzzyRepsByKey.values()) {
+    addToBlockA(`p:${rep.key.slice(0, 3)}`, rep);
+    const consonantSkeleton = rep.key.replace(/[aeiou]/g, '').slice(0, 8);
+    if (consonantSkeleton.length >= 3) {
+      addToBlockA(`c:${consonantSkeleton}`, rep);
+    }
+  }
+
+  for (const bucket of blockABuckets.values()) {
+    const len = bucket.length;
+    if (len < 2) continue;
+    for (let i = 0; i < len; i++) {
+      const a = bucket[i];
+      for (let j = i + 1; j < len; j++) {
+        const b = bucket[j];
+        if (find(a.entryIndex) === find(b.entryIndex)) continue;
+        // Strict numeric guard
+        if (a.digits !== b.digits) continue;
+
+        const minLen = Math.min(a.key.length, b.key.length);
+        const maxLen = Math.max(a.key.length, b.key.length);
+        const maxAllowedDist = minLen >= 11 ? 2 : 1;
+        if (maxLen - minLen > maxAllowedDist) continue;
+
+        const dist = boundedDamerauLevenshtein(a.key, b.key, maxAllowedDist);
+        const isMatch =
+          (dist === 1 && minLen >= 6) || (dist <= 2 && minLen >= 11 && 1 - dist / maxLen >= 0.86);
+
+        if (isMatch) {
+          union(a.entryIndex, b.entryIndex, true);
+        }
+      }
+    }
+  }
+
+  // Tier 2 — Block B (Prefix + 1 trailing word): unique word-sequence representatives (>= 3 words)
+  interface WordRep {
+    words: string[];
+    entryIndex: number;
+    digits: string;
+  }
+
+  const wordRepsByJoined = new Map<string, WordRep>();
+  for (let i = 0; i < n; i++) {
+    const entry = entries[i];
+    if (entry.words.length < 3) continue;
+    const joined = entry.words.join(' ');
+    if (!wordRepsByJoined.has(joined)) {
+      wordRepsByJoined.set(joined, {
+        words: entry.words,
+        entryIndex: i,
+        digits: entry.digits,
+      });
+    }
+  }
+
+  const blockBBuckets = new Map<string, WordRep[]>();
+  for (const rep of wordRepsByJoined.values()) {
+    const prefix3 = `${rep.words[0]} ${rep.words[1]} ${rep.words[2]}`;
+    let bucket = blockBBuckets.get(prefix3);
+    if (!bucket) {
+      bucket = [];
+      blockBBuckets.set(prefix3, bucket);
+    }
+    bucket.push(rep);
+  }
+
+  for (const bucket of blockBBuckets.values()) {
+    const len = bucket.length;
+    if (len < 2) continue;
+    for (let i = 0; i < len; i++) {
+      const a = bucket[i];
+      for (let j = i + 1; j < len; j++) {
+        const b = bucket[j];
+        if (find(a.entryIndex) === find(b.entryIndex)) continue;
+        // Strict numeric guard
+        if (a.digits !== b.digits) continue;
+
+        if (Math.abs(a.words.length - b.words.length) !== 1) continue;
+        const shorter = a.words.length < b.words.length ? a.words : b.words;
+        const longer = a.words.length < b.words.length ? b.words : a.words;
+
+        let allPrefixWordsMatch = true;
+        for (let k = 0; k < shorter.length; k++) {
+          if (shorter[k] !== longer[k]) {
+            allPrefixWordsMatch = false;
+            break;
+          }
+        }
+
+        if (allPrefixWordsMatch) {
+          union(a.entryIndex, b.entryIndex, true);
+        }
+      }
+    }
+  }
+
+  // Group entries by UF root
+  const componentsByRoot = new Map<number, SongEntry[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    let comp = componentsByRoot.get(root);
+    if (!comp) {
+      comp = [];
+      componentsByRoot.set(root, comp);
+    }
+    comp.push(entries[i]);
   }
 
   const clusters: DuplicateCluster[] = [];
 
-  for (const [key, groupSongs] of groupsByKey) {
-    if (groupSongs.length < 2) continue;
+  for (const [root, compEntries] of componentsByRoot) {
+    if (compEntries.length < 2) continue;
 
+    const groupSongs = compEntries.map((e) => e.song);
     const dismissKey = makeClusterDismissKey(groupSongs.map((s) => s.id));
     if (dismissedKeys.has(dismissKey)) continue;
 
     const suggestedTitle = pickSuggestedCanonicalTitle(groupSongs, chartCountBySongId);
+    const key = computeAggressiveDuplicateKey(suggestedTitle) || compEntries[0].aggressiveKey;
+    const matchKind: 'exact' | 'similar' = hasSimilarEdge[root] ? 'similar' : 'exact';
 
     const items: DuplicateSongItem[] = groupSongs
       .map((song) => {
@@ -256,6 +571,7 @@ export function findDuplicateSongClusters(
     clusters.push({
       key,
       dismissKey,
+      matchKind,
       suggestedTitle,
       suggestedTargetSongId,
       items,
@@ -264,6 +580,9 @@ export function findDuplicateSongClusters(
   }
 
   clusters.sort((a, b) => {
+    if (a.matchKind !== b.matchKind) {
+      return a.matchKind === 'exact' ? -1 : 1;
+    }
     if (b.totalCharts !== a.totalCharts) return b.totalCharts - a.totalCharts;
     return titleCollator.compare(a.suggestedTitle, b.suggestedTitle);
   });
