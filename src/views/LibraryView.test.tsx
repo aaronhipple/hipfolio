@@ -1509,3 +1509,187 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     });
   });
 });
+
+describe('LibraryView - Tags Popover & #tag Search', () => {
+  let container: HTMLDivElement;
+
+  const songAutumnSwing: Song = {
+    id: 'song-autumn-swing',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+
+  const songMistyBallad: Song = {
+    id: 'song-misty-ballad',
+    title: 'Misty',
+    normalizedTitle: 'misty',
+    aliases: [],
+    tags: ['ballad'],
+    updatedAt: 1000,
+  };
+
+  const songBalladTitleOnly: Song = {
+    id: 'song-ballad-title-only',
+    title: 'Ballad for Trane',
+    normalizedTitle: 'ballad for trane',
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+
+  const chartAutumnSwing: Chart = {
+    id: 'chart-autumn-swing',
+    songId: 'song-autumn-swing',
+    label: 'Lead Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartMistyBallad: Chart = {
+    id: 'chart-misty-ballad',
+    songId: 'song-misty-ballad',
+    label: 'Lead Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: ['bass-clef'],
+    updatedAt: 1000,
+  };
+
+  const chartBalladTitleOnly: Chart = {
+    id: 'chart-ballad-title-only',
+    songId: 'song-ballad-title-only',
+    label: 'Lead Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    songsSignal.value = [songAutumnSwing, songMistyBallad, songBalladTitleOnly];
+    chartsSignal.value = [chartAutumnSwing, chartMistyBallad, chartBalladTitleOnly];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('opens Tags popover, filters by selected tag, shows active pill with × clear button, and clears without reopening popover', async () => {
+    render(<LibraryView />, container);
+
+    // Popover is closed initially, clear button is not shown
+    expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
+    expect(container.querySelector('[data-testid="tag-filter-clear-btn"]')).toBeNull();
+
+    const triggerBtn = container.querySelector(
+      '[data-testid="tag-filter-btn"]',
+    ) as HTMLButtonElement;
+    expect(triggerBtn).not.toBeNull();
+    expect(triggerBtn.textContent).toContain('Tags');
+
+    // Open popover
+    triggerBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const popover = container.querySelector('[data-testid="tag-filter-popover"]');
+    expect(popover).not.toBeNull();
+
+    // Select 'ballad'
+    const balladOption = Array.from(popover?.querySelectorAll('button') ?? []).find(
+      (btn) => btn.textContent?.trim() === 'ballad',
+    ) as HTMLButtonElement;
+    expect(balladOption).not.toBeNull();
+    balladOption.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Popover closes, library filters to Misty only, active pill shows #ballad + × clear button
+    expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
+    expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
+      '#ballad',
+    );
+    const clearBtn = container.querySelector(
+      '[data-testid="tag-filter-clear-btn"]',
+    ) as HTMLButtonElement;
+    expect(clearBtn).not.toBeNull();
+
+    let rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain('Misty');
+
+    // Click × clear button -> clears active tag without reopening popover
+    clearBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
+    expect(container.querySelector('[data-testid="tag-filter-clear-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
+      'Tags',
+    );
+    rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+    expect(rows).toHaveLength(3);
+  });
+
+  it('filters strictly by tags when typing #ballad, prefix #bal, and combined autumn #swing in search', async () => {
+    render(<LibraryView />, container);
+
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+    expect(searchInput.placeholder).toBe('Search songs, composers, #tags, keys...');
+
+    const setSearch = (val: string) => {
+      searchInput.value = val;
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    // #ballad matches Misty (tag: ballad), NOT "Ballad for Trane" (tag: swing)
+    setSearch('#ballad');
+    await vi.waitFor(() => {
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toContain('Misty');
+    });
+
+    // Prefix #bass-c matches chart.tags ['bass-clef'] on Misty
+    setSearch('#bass-c');
+    await vi.waitFor(() => {
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toContain('Misty');
+    });
+
+    // Combined text + #tag: "autumn #swing" matches only Autumn Leaves
+    setSearch('autumn #swing');
+    await vi.waitFor(() => {
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toContain('Autumn Leaves');
+    });
+
+    // Reset search so persistedLibrarySearchQuery stays clean for subsequent tests
+    setSearch('');
+    await vi.waitFor(() => {
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(3);
+    });
+  });
+});

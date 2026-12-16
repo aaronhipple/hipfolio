@@ -264,11 +264,20 @@ function formatPageOffset(offset: number): string {
   return String(offset);
 }
 
+const matchTagToken = (rawTag: string, token: string): boolean => {
+  const norm = rawTag.trim().toLowerCase();
+  if (!norm) return false;
+  if (norm === token || norm.startsWith(token)) return true;
+  const hyphenated = norm.replace(/\s+/g, '-');
+  return hyphenated === token || hyphenated.startsWith(token);
+};
+
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
   const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
+  const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
   const [chartTypeFilter, setChartTypeFilter] = useState<'all' | 'pdf' | 'chords'>('all');
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<'page' | 'alpha'>('page');
@@ -469,6 +478,7 @@ export function LibraryView() {
   useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
   useEscapeKey(() => setIsBulkNewSetlistOpen(false), isBulkNewSetlistOpen);
+  useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
 
   const isMobileSelecting = mobileSelectionMode || selectedChartIds.size > 0;
 
@@ -950,30 +960,53 @@ export function LibraryView() {
     return sortTagsCanonical(tagSet);
   }, [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap]);
 
-  // Query & tag matcher (uses shared pre-normalized search index + debounced query)
+  // Query & tag matcher (uses shared pre-normalized search index + debounced query + #tag tokens)
   const q = debouncedSearchQuery.trim().toLowerCase();
-  const queryTokens = useMemo(() => {
-    const norm = normalizeSearchText(debouncedSearchQuery);
-    return norm ? norm.split(' ').filter(Boolean) : [];
+  const { tagQueryTokens, textQueryTokens } = useMemo(() => {
+    const rawTokens = debouncedSearchQuery.trim().split(/\s+/).filter(Boolean);
+    const tagTokens: string[] = [];
+    const textParts: string[] = [];
+    for (const token of rawTokens) {
+      if (token.startsWith('#')) {
+        const stripped = token.slice(1).toLowerCase();
+        if (stripped.length > 0) {
+          tagTokens.push(stripped);
+        }
+      } else {
+        textParts.push(token);
+      }
+    }
+    const normText = normalizeSearchText(textParts.join(' '));
+    return {
+      tagQueryTokens: tagTokens,
+      textQueryTokens: normText ? normText.split(' ').filter(Boolean) : [],
+    };
   }, [debouncedSearchQuery]);
 
   const matchesQuery = useCallback(
     (chart: Chart): boolean => {
+      const song = selectedTag || tagQueryTokens.length > 0 ? songMap.get(chart.songId) : undefined;
       if (selectedTag) {
-        const song = songMap.get(chart.songId);
         const hasSongTag = song?.tags.some((t) => t.trim().toLowerCase() === selectedTag) ?? false;
         const hasChartTag = chart.tags.some((t) => t.trim().toLowerCase() === selectedTag);
         if (!hasSongTag && !hasChartTag) return false;
       }
-      if (queryTokens.length === 0) return true;
+      if (tagQueryTokens.length > 0) {
+        for (const token of tagQueryTokens) {
+          const hasSongTag = song?.tags.some((t) => matchTagToken(t, token)) ?? false;
+          const hasChartTag = chart.tags.some((t) => matchTagToken(t, token));
+          if (!hasSongTag && !hasChartTag) return false;
+        }
+      }
+      if (textQueryTokens.length === 0) return true;
       const chartHaystack = searchIndex.chartHaystackById.get(chart.id);
       if (chartHaystack) {
-        return matchesQueryTokens(chartHaystack, queryTokens);
+        return matchesQueryTokens(chartHaystack, textQueryTokens);
       }
       const songEntry = searchIndex.bySongId.get(chart.songId);
-      return songEntry ? matchesQueryTokens(songEntry.fullHaystack, queryTokens) : false;
+      return songEntry ? matchesQueryTokens(songEntry.fullHaystack, textQueryTokens) : false;
     },
-    [queryTokens, selectedTag, songMap, searchIndex],
+    [textQueryTokens, tagQueryTokens, selectedTag, songMap, searchIndex],
   );
 
   // Classification into Main vs Other Projects
@@ -1636,13 +1669,13 @@ export function LibraryView() {
   useEffect(() => {
     persistedLibrarySearchQuery = searchQuery;
     persistedLibrarySelectedTag = selectedTag;
-  }, [searchQuery]);
+  }, [searchQuery, selectedTag]);
 
   useEffect(() => {
     persistedExpandedSongIds = new Set(expandedSongIds);
   }, [expandedSongIds]);
 
-  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${bookSortMode}|${chartTypeFilter}`;
+  const scrollResetKey = `${currentProjectId ?? ''}|${currentBookId ?? ''}|${searchQuery}|${selectedTag ?? ''}|${bookSortMode}|${chartTypeFilter}`;
 
   // Restore saved scroll position once on mount when returning from Stage Reader
   useEffect(() => {
@@ -2601,7 +2634,7 @@ export function LibraryView() {
               type="search"
               data-testid="library-search-input"
               className={styles.searchInput}
-              placeholder="Search songs, composers, tags, keys..."
+              placeholder="Search songs, composers, #tags, keys..."
               value={searchQuery}
               onInput={(e) => setSearchQuery(e.currentTarget.value)}
             />
@@ -2644,61 +2677,98 @@ export function LibraryView() {
             </div>
           )}
 
-          {hasPdfCharts && hasChordCharts && selectedBook === null && (
-            <div
-              className={`${styles.chartTypeFilter} ${styles.chartTypeFilterDesktop}`}
-              data-testid="chart-type-filter"
-              role="group"
-              aria-label="Filter by chart type"
-            >
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'pdf', label: 'PDFs' },
-                  { id: 'chords', label: 'Chords' },
-                ] as const
-              ).map(({ id, label }) => {
-                const isActive = chartTypeFilter === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`${styles.chartTypeBtn} ${isActive ? styles.chartTypeBtnActive : ''}`}
-                    aria-pressed={isActive}
-                    data-testid={`chart-type-${id}`}
-                    onClick={() => setChartTypeFilter(id)}
+          {(availableTags.length > 0 ||
+            selectedTag !== null ||
+            (hasPdfCharts && hasChordCharts && selectedBook === null)) && (
+            <div className={styles.topBarFilters}>
+              {(availableTags.length > 0 || selectedTag !== null) && (
+                <div className={styles.tagFilterWrap}>
+                  <div
+                    className={`${styles.tagFilterTriggerGroup} ${selectedTag ? styles.tagFilterTriggerGroupActive : ''}`}
                   >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    <button
+                      type="button"
+                      data-testid="tag-filter-btn"
+                      className={`${styles.tagFilterBtn} ${selectedTag ? styles.tagFilterBtnActive : ''}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={isTagPopoverOpen}
+                      onClick={() => setIsTagPopoverOpen((v) => !v)}
+                    >
+                      {selectedTag ? (
+                        <span className={styles.tagFilterActiveLabel}>#{selectedTag}</span>
+                      ) : (
+                        <>
+                          <span>Tags</span>
+                          <IconChevronDown size={13} className={styles.tagFilterChevron} />
+                        </>
+                      )}
+                    </button>
+                    {selectedTag && (
+                      <button
+                        type="button"
+                        data-testid="tag-filter-clear-btn"
+                        className={styles.tagFilterClearBtn}
+                        aria-label="Clear tag filter"
+                        title="Clear tag filter"
+                        onClick={() => {
+                          setSelectedTag(null);
+                          setIsTagPopoverOpen(false);
+                        }}
+                      >
+                        <IconX size={12} />
+                      </button>
+                    )}
+                  </div>
 
-          <button
-            type="button"
-            data-testid="import-open-btn"
-            className={styles.importBtn}
-            onClick={() => setIsImportOpen(true)}
-            aria-label="Import"
-            title="Import PDFs, Chord Charts, or Bundles"
-          >
-            <span aria-hidden="true">+</span>
-            <span className={styles.importBtnLabel}> Import</span>
-          </button>
-        </div>
+                  {isTagPopoverOpen && (
+                    <>
+                      <div
+                        className={styles.tagPopoverBackdrop}
+                        onClick={() => setIsTagPopoverOpen(false)}
+                      />
+                      <div
+                        className={styles.tagFilterPopover}
+                        data-testid="tag-filter-popover"
+                        role="listbox"
+                        aria-label="Filter by tag"
+                      >
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={selectedTag === null}
+                          className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
+                          onClick={() => {
+                            setSelectedTag(null);
+                            setIsTagPopoverOpen(false);
+                          }}
+                        >
+                          All
+                        </button>
+                        {availableTags.map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            role="option"
+                            aria-selected={selectedTag === tag}
+                            className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
+                            onClick={() => {
+                              setSelectedTag(selectedTag === tag ? null : tag);
+                              setIsTagPopoverOpen(false);
+                            }}
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
-        {(availableTags.length > 0 ||
-          (hasPdfCharts && hasChordCharts && selectedBook === null)) && (
-          <div
-            className={`${styles.tagFilterBar} ${availableTags.length === 0 ? styles.tagFilterBarMobileOnly : ''}`}
-            data-testid="library-tag-filter-bar"
-          >
-            {hasPdfCharts && hasChordCharts && selectedBook === null && (
-              <>
+              {hasPdfCharts && hasChordCharts && selectedBook === null && (
                 <div
-                  className={`${styles.chartTypeFilter} ${styles.chartTypeFilterMobile}`}
-                  data-testid="chart-type-filter-mobile"
+                  className={styles.chartTypeFilter}
+                  data-testid="chart-type-filter"
                   role="group"
                   aria-label="Filter by chart type"
                 >
@@ -2716,6 +2786,7 @@ export function LibraryView() {
                         type="button"
                         className={`${styles.chartTypeBtn} ${isActive ? styles.chartTypeBtnActive : ''}`}
                         aria-pressed={isActive}
+                        data-testid={`chart-type-${id}`}
                         onClick={() => setChartTypeFilter(id)}
                       >
                         {label}
@@ -2723,34 +2794,22 @@ export function LibraryView() {
                     );
                   })}
                 </div>
-                {availableTags.length > 0 && (
-                  <span className={styles.filterStripDivider} aria-hidden="true" />
-                )}
-              </>
-            )}
-            {availableTags.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
-                  onClick={() => setSelectedTag(null)}
-                >
-                  All
-                </button>
-                {availableTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
-                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                  >
-                    {tag}
-                  </button>
-                ))}
-              </>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="import-open-btn"
+            className={styles.importBtn}
+            onClick={() => setIsImportOpen(true)}
+            aria-label="Import"
+            title="Import PDFs, Chord Charts, or Bundles"
+          >
+            <span aria-hidden="true">+</span>
+            <span className={styles.importBtnLabel}> Import</span>
+          </button>
+        </div>
 
         {/* Bulk Action Bar */}
         {selectedChartIds.size > 0 && (

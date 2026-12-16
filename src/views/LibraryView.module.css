@@ -431,28 +431,163 @@
   height: 100%;
 }
 
-.tagFilterBar {
-  display: flex;
+.topBarFilters {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: var(--space-2);
   flex-shrink: 0;
+}
 
-  &::-webkit-scrollbar {
-    display: none;
+.tagFilterWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tagFilterTriggerGroup {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: var(--control-height);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-medium);
+  background-color: var(--bg-surface-elevated);
+  overflow: hidden;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+
+  &:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+.tagFilterTriggerGroupActive {
+  background-color: var(--accent-subtle);
+  border-color: var(--accent-border);
+
+  &:hover {
+    border-color: var(--accent-primary);
+  }
+}
+
+.tagFilterBtn {
+  min-height: calc(var(--control-height) - 2px);
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+
+  &:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-surface-hover);
+  }
+}
+
+.tagFilterBtnActive {
+  color: var(--accent-primary);
+  font-weight: var(--font-weight-semibold);
+  padding-right: var(--space-2);
+
+  &:hover {
+    color: var(--accent-primary);
+    background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  }
+}
+
+.tagFilterActiveLabel {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tagFilterChevron {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.tagFilterClearBtn {
+  min-height: calc(var(--control-height) - 2px);
+  min-width: 28px;
+  padding: 0 7px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--accent-border);
+  color: var(--accent-primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+  }
+
+  @media (pointer: coarse) {
+    min-width: 36px;
+  }
+}
+
+.tagPopoverBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-sidebar) + 4);
+}
+
+.tagFilterPopover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: calc(var(--z-sidebar) + 5);
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-medium);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  transform-origin: top right;
+  animation: popoverDown var(--motion-popover-duration) var(--ease-emphasized-decelerate);
+}
+
+@keyframes popoverDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
 .tagFilterPill {
+  min-height: 28px;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background-color: transparent;
-  color: var(--text-muted);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
@@ -467,10 +602,16 @@
   &:hover {
     background-color: var(--bg-surface-hover);
     color: var(--text-primary);
+    border-color: var(--border-medium);
   }
 
   &:active {
     transform: scale(0.98);
+  }
+
+  @media (pointer: coarse) {
+    min-height: 38px;
+    padding: 6px 12px;
   }
 }
 
@@ -479,6 +620,12 @@
   border-color: var(--accent-border);
   color: var(--accent-primary);
   font-weight: var(--font-weight-semibold);
+
+  &:hover {
+    background-color: var(--accent-subtle);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
 }
 
 .topBar {
@@ -579,15 +726,6 @@
   border-radius: var(--radius-sm);
   min-height: var(--control-height);
   flex-shrink: 0;
-}
-
-.chartTypeFilterMobile,
-.filterStripDivider {
-  display: none;
-}
-
-.tagFilterBarMobileOnly {
-  display: none;
 }
 
 .chartTypeBtn {
@@ -2692,17 +2830,24 @@
 
 @media (max-width: 640px) {
   .topBar {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     padding: var(--space-2) var(--space-3);
     padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
     gap: var(--space-2);
   }
 
-  .chartTypeFilterDesktop {
-    display: none;
+  .menuBtn {
+    order: 1;
+  }
+
+  .searchContainer {
+    order: 2;
+    flex: 1 1 0%;
+    min-width: 0;
   }
 
   .importBtn {
+    order: 3;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2717,33 +2862,35 @@
     display: none;
   }
 
-  .tagFilterBarMobileOnly {
+  .scopeToggleGroup {
+    order: 4;
+    flex-basis: 100%;
+  }
+
+  .topBarFilters {
+    order: 5;
+    flex-basis: 100%;
     display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
-  .tagFilterBar {
-    padding: 6px var(--space-3);
-    gap: 6px;
+  .topBarFilters .chartTypeFilter {
+    order: 1;
   }
 
-  .chartTypeFilterMobile {
-    display: inline-flex;
-    min-height: 32px;
+  .topBarFilters .tagFilterWrap {
+    order: 2;
   }
 
-  .chartTypeFilterMobile .chartTypeBtn {
-    min-height: 26px;
-    padding: 0 9px;
-    font-size: var(--font-size-xs);
+  .topBarFilters .tagFilterWrap:not(:only-child) {
+    margin-left: auto;
   }
 
-  .filterStripDivider {
-    display: inline-block;
-    width: 1px;
-    height: 18px;
-    background-color: var(--border-medium);
-    flex-shrink: 0;
-    margin: 0 2px;
+  .topBarFilters .tagFilterWrap:only-child .tagFilterPopover {
+    left: 0;
+    right: auto;
+    transform-origin: top left;
   }
 
   .tableHeader {
