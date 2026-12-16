@@ -1180,7 +1180,9 @@ export function StageReaderView(): JSX.Element {
     findSlideIndexForPosition(reelSlides, activeReelItemIndex, chartPageIndex),
   );
   const activeSlideIndexRef = useRef<number>(activeSlideIndex);
-  activeSlideIndexRef.current = activeSlideIndex;
+  if (scrollSettleTimerRef.current === null) {
+    activeSlideIndexRef.current = activeSlideIndex;
+  }
 
   const syncReaderStateToSlide = useCallback(
     (slide: (typeof reelSlides)[number]) => {
@@ -1260,32 +1262,30 @@ export function StageReaderView(): JSX.Element {
 
     if (nextSlideIdx !== activeSlideIndexRef.current) {
       activeSlideIndexRef.current = nextSlideIdx;
-      // Defer React state + offscreen <canvas> mount/unmount until iPadOS Safari's
-      // scroll gesture/momentum pauses (~120ms) so zero <canvas> DOM mutations occur
-      // mid-gesture (prevents WebKit UIScrollView scroll-snap wedging on consecutive PDFs).
+      // Defer React state + offscreen <canvas> mount/unmount until scroll pauses (~140ms)
+      // so zero <canvas> DOM mutations occur mid-gesture. Read the live `el.scrollLeft`
+      // when settling so a mid-scroll re-render can never yank the user back to an old slide.
       if (scrollSettleTimerRef.current !== null) {
         window.clearTimeout(scrollSettleTimerRef.current);
       }
-      const pendingIdx = nextSlideIdx;
       scrollSettleTimerRef.current = window.setTimeout(() => {
         scrollSettleTimerRef.current = null;
-        const settledIdx = activeSlideIndexRef.current;
-        const idxToCommit = settledIdx === pendingIdx ? pendingIdx : settledIdx;
-        setActiveSlideIndex(idxToCommit);
-        const slide = reelSlides[idxToCommit];
+        const el = horizontalContainerRef.current;
+        const liveIdx =
+          el && el.clientWidth > 0
+            ? Math.max(
+                0,
+                Math.min(
+                  reelSlides.length - 1,
+                  Math.round(el.scrollLeft / getRibbonStepPx(el, isTwoUpRibbon)),
+                ),
+              )
+            : activeSlideIndexRef.current;
+        activeSlideIndexRef.current = liveIdx;
+        setActiveSlideIndex(liveIdx);
+        const slide = reelSlides[liveIdx];
         if (slide) {
           syncReaderStateToSlide(slide);
-        }
-        // Gently align to the exact tile boundary once momentum pauses and finger is up
-        // (replaces WebKit's buggy `mandatory` snap-lock on iPadOS Safari).
-        const el = horizontalContainerRef.current;
-        if (el && !isUserTouchingReelRef.current && typeof el.scrollTo === 'function') {
-          const currentStepPx = getRibbonStepPx(el, isTwoUpRibbon);
-          const alignedLeft = idxToCommit * currentStepPx;
-          if (Math.abs(el.scrollLeft - alignedLeft) > 2) {
-            programmaticScrollTargetRef.current = { idx: idxToCommit, until: Date.now() + 300 };
-            el.scrollTo({ left: alignedLeft, behavior: 'smooth' });
-          }
         }
       }, 140);
     }
