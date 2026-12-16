@@ -47,7 +47,7 @@ export function StageLabelDock({
     () => currentChart.key?.quality ?? 'maj',
   );
   const [labelSkipWithKey, setLabelSkipWithKey] = useState(false);
-  const [labelAutoAdvance, setLabelAutoAdvance] = useState(true);
+  const [labelAutoAdvance, setLabelAutoAdvance] = useState(false);
   const [labelNewTag, setLabelNewTag] = useState('');
   const [labelComposer, setLabelComposer] = useState(() => currentSong?.composer ?? '');
   const [labelLyricist, setLabelLyricist] = useState(() => currentSong?.lyricist ?? '');

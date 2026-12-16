@@ -17,24 +17,8 @@ import {
 import { LibraryView } from './views/LibraryView';
 import { SetlistView } from './views/SetlistView';
 import { SettingsView } from './views/SettingsView';
-import { StageReaderView } from './views/StageReaderView';
 import { StageReaderV2 } from './views/stage/StageReaderV2';
 import { TransferView } from './views/TransferView';
-
-function isReaderV2Active(): boolean {
-  if (settingsSignal.value.readerEngine === 'v2') {
-    return true;
-  }
-  if (typeof window !== 'undefined' && window.location?.search) {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('reader') === 'v2';
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 
 function renderActiveView(view: AppView): JSX.Element {
   switch (view) {
@@ -43,7 +27,7 @@ function renderActiveView(view: AppView): JSX.Element {
     case 'setlist':
       return <SetlistView />;
     case 'reader':
-      return isReaderV2Active() ? <StageReaderV2 /> : <StageReaderView />;
+      return <StageReaderV2 />;
     case 'transfer':
       return (
         <TransferView

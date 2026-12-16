@@ -138,8 +138,14 @@ export function StageReaderV2(): JSX.Element {
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
   const [isFixPageOpen, setIsFixPageOpen] = useState(false);
-  const [isLabelDockOpen, setIsLabelDockOpen] = useState(false);
+  const [isLabelDockOpen, setIsLabelDockOpen] = useState(() => Boolean(reader.openLabelDock));
   const [rotateCueDismissed, setRotateCueDismissed] = useState(false);
+
+  useLayoutEffect(() => {
+    if (reader.openLabelDock) {
+      setIsLabelDockOpen(true);
+    }
+  }, [reader.openLabelDock]);
   const [dismissedCalledKey, setDismissedCalledKey] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -220,11 +226,6 @@ export function StageReaderV2(): JSX.Element {
       ? null
       : reader.chartId;
 
-  // Track active slide index in Horizontal Ribbon mode
-  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
-  const activeSlideIndexRef = useRef(activeSlideIndex);
-  activeSlideIndexRef.current = activeSlideIndex;
-
   // Determine the item index that Fix Page is currently previewing
   const [fixPageItemIndex, setFixPageItemIndex] = useState<number>(0);
 
@@ -262,6 +263,19 @@ export function StageReaderV2(): JSX.Element {
       liveConcertKeyOverride,
     ],
   );
+  const reelSlidesRef = useRef(reelSlides);
+  reelSlidesRef.current = reelSlides;
+  const isAudibleRef = useRef(isAudible);
+  isAudibleRef.current = isAudible;
+
+  // Track active slide index in Horizontal Ribbon mode (initialized synchronously for instant first paint)
+  const [activeSlideIndex, setActiveSlideIndex] = useState(() => {
+    if (!isHorizontalMode || reelSlides.length === 0) return 0;
+    const targetItemIdx = isAudible ? 0 : reader.itemIndex;
+    return findSlideIndexForPosition(reelSlides, targetItemIdx, 0);
+  });
+  const activeSlideIndexRef = useRef(activeSlideIndex);
+  activeSlideIndexRef.current = activeSlideIndex;
 
   // Clamp activeSlideIndex if reel shrinks
   const clampedActiveSlideIndex =
@@ -315,6 +329,13 @@ export function StageReaderV2(): JSX.Element {
   const handleRibbonActiveSlideChange = useCallback((nextIdx: number) => {
     setActiveSlideIndex(nextIdx);
     activeSlideIndexRef.current = nextIdx;
+    const slide = reelSlidesRef.current[nextIdx];
+    if (slide && !isAudibleRef.current && slide.setlistItemIndex !== readerState.value.itemIndex) {
+      readerState.value = {
+        ...readerState.value,
+        itemIndex: slide.setlistItemIndex,
+      };
+    }
     if (zoomRef.current > 1.05) {
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -327,12 +348,23 @@ export function StageReaderV2(): JSX.Element {
       const clamped = Math.max(0, Math.min(reelSlides.length - 1, targetIdx));
       setActiveSlideIndex(clamped);
       activeSlideIndexRef.current = clamped;
+      const slide = reelSlides[clamped];
+      if (
+        slide &&
+        !isAudibleRef.current &&
+        slide.setlistItemIndex !== readerState.value.itemIndex
+      ) {
+        readerState.value = {
+          ...readerState.value,
+          itemIndex: slide.setlistItemIndex,
+        };
+      }
       if (zoomRef.current > 1.05) {
         resetZoom();
       }
       ribbonHandleRef.current?.scrollToSlide(clamped, behavior);
     },
-    [reelSlides.length, resetZoom],
+    [reelSlides, resetZoom],
   );
 
   // Derive single-source-of-truth itemIndex & active metadata
@@ -735,6 +767,13 @@ export function StageReaderV2(): JSX.Element {
     [resetZoom, songs, showToast],
   );
 
+  // Auto-reset zoom when navigating to another setlist item / chart / audible
+  useEffect(() => {
+    if (zoomRef.current > 1.05) {
+      resetZoom();
+    }
+  }, [reader.itemIndex, reader.chartId, reader.audibleChartId, resetZoom]);
+
   // Sync Paged mode start page when landing on last page of previous chart
   useEffect(() => {
     if (isHorizontalMode) return;
@@ -834,6 +873,12 @@ export function StageReaderV2(): JSX.Element {
       if (isHorizontalMode) {
         const slideIdx = findSlideIndexForPosition(reelSlides, targetIdx, 0);
         scrollToSlideAndSync(slideIdx, 'auto');
+        if (chartId && readerState.value.chartId !== chartId) {
+          readerState.value = {
+            ...readerState.value,
+            chartId,
+          };
+        }
       } else {
         setChartPageIndex(0);
         readerState.value = {
@@ -1377,8 +1422,8 @@ export function StageReaderV2(): JSX.Element {
     currentBookChartIdx,
   ]);
 
-  // Keyboard & Bluetooth foot-pedal support
-  useEffect(() => {
+  // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
+  useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -1474,7 +1519,7 @@ export function StageReaderV2(): JSX.Element {
   isZoomableSlideRef.current = isZoomableSlide;
 
   // 1) Ctrl+wheel zoom (desktop trackpad pinch / wheel zoom on PDF slides)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageContainerRef.current;
     if (!el || !isZoomableSlide) return;
 
@@ -1483,10 +1528,13 @@ export function StageReaderV2(): JSX.Element {
       e.preventDefault();
       const delta = -e.deltaY * 0.005;
       const nextZoom = Math.max(1, Math.min(3, zoomRef.current + delta));
-      if (nextZoom <= 1.02) {
+      if (nextZoom < 1.05) {
         setZoom(1);
         setPan({ x: 0, y: 0 });
       } else {
+        if (isHorizontalMode && zoomRef.current <= 1.05) {
+          ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
+        }
         setZoom(nextZoom);
         setPan((prev) => clampPan(prev, nextZoom, el.clientWidth, el.clientHeight));
       }
@@ -1494,7 +1542,7 @@ export function StageReaderV2(): JSX.Element {
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [isZoomableSlide]);
+  }, [isZoomableSlide, isHorizontalMode]);
 
   // 2) Touch gestures:
   //    - When `isHorizontalMode && zoom <= 1.05`: ZERO permanent `{ passive: false }` touchmove!
@@ -1502,7 +1550,7 @@ export function StageReaderV2(): JSX.Element {
   //    - When `!isHorizontalMode || zoom > 1.05`: permanent `{ passive: false }` touchmove for pinch + 1-finger pan/swipe + double-tap.
   const isCustomSingleTouchMode = !isHorizontalMode || zoom > 1.05;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageContainerRef.current;
     if (!el) return;
 
@@ -1580,10 +1628,13 @@ export function StageReaderV2(): JSX.Element {
           const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
           const dx = mid.x - pinchStartMid.x;
           const dy = mid.y - pinchStartMid.y;
-          if (nextZoom <= 1.02) {
+          if (nextZoom < 1.05) {
             setZoom(1);
             setPan({ x: 0, y: 0 });
           } else {
+            if (isHorizontalMode && zoomRef.current <= 1.05) {
+              ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
+            }
             setZoom(nextZoom);
             setPan(
               clampPan(
@@ -1672,7 +1723,7 @@ export function StageReaderV2(): JSX.Element {
           if (zoomRef.current > 1.05) {
             resetZoom();
           } else {
-            setZoom(2);
+            setZoom(1.8);
             setPan({ x: 0, y: 0 });
           }
           window.setTimeout(() => {
@@ -1720,14 +1771,49 @@ export function StageReaderV2(): JSX.Element {
     };
   }, [isCustomSingleTouchMode, isHorizontalMode, goToNextPage, goToPrevPage, resetZoom]);
 
-  // Tap zones (left 25% = Prev, right 25% = Next, center 50% = Toggle HUD)
+  // Tap zones (left 25% = Prev, right 25% = Next, center 50% = Toggle HUD) + double-click zoom
+  const lastClickTimeRef = useRef(0);
+  const lastClickPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
   const handleViewportClick = useCallback(
     (e: MouseEvent) => {
       if (justDraggedRef.current) return;
       const target = e.target as Element | null;
       if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
+        lastClickTimeRef.current = 0;
         return;
       }
+
+      if (e.clientX === 0 && e.clientY === 0) {
+        lastClickTimeRef.current = 0;
+        setIsHudVisible((v) => !v);
+        return;
+      }
+
+      if (isZoomableSlideRef.current) {
+        const now = Date.now();
+        const dt = now - lastClickTimeRef.current;
+        const dist = Math.hypot(
+          e.clientX - lastClickPosRef.current.x,
+          e.clientY - lastClickPosRef.current.y,
+        );
+        if (lastClickTimeRef.current > 0 && dt >= 0 && dt < 300 && dist < 40) {
+          lastClickTimeRef.current = 0;
+          if (zoomRef.current > 1.05) {
+            resetZoom();
+          } else {
+            if (isHorizontalMode) {
+              ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
+            }
+            setZoom(1.8);
+            setPan({ x: 0, y: 0 });
+          }
+          return;
+        }
+        lastClickTimeRef.current = now;
+        lastClickPosRef.current = { x: e.clientX, y: e.clientY };
+      }
+
       if (zoomRef.current > 1.05) {
         setIsHudVisible((v) => !v);
         return;
@@ -1746,7 +1832,7 @@ export function StageReaderV2(): JSX.Element {
         setIsHudVisible((v) => !v);
       }
     },
-    [goToPrevPage, goToNextPage],
+    [goToPrevPage, goToNextPage, isHorizontalMode, resetZoom],
   );
 
   // Derived HUD flags
@@ -1789,7 +1875,6 @@ export function StageReaderV2(): JSX.Element {
           onGoToPrev={goToPrevPage}
           onGoToNext={goToNextPage}
           onRegisterHandle={handleRegisterRibbon}
-          onContainerClick={handleViewportClick}
         />
       ) : null,
     [
@@ -1807,7 +1892,6 @@ export function StageReaderV2(): JSX.Element {
       goToPrevPage,
       goToNextPage,
       handleRegisterRibbon,
-      handleViewportClick,
     ],
   );
 
@@ -1817,6 +1901,27 @@ export function StageReaderV2(): JSX.Element {
       className={`${styles.stageContainer} ${isLabelDockOpen && currentChart ? styles.stageContainerWithLabelDock : ''}`}
       data-testid="stage-reader-container"
       data-reader-engine="v2"
+      onClickCapture={(e) => {
+        const target = e.target as Element | null;
+        if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
+          lastClickTimeRef.current = 0;
+        }
+      }}
+      onClick={handleViewportClick}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            target !== stageContainerRef.current &&
+            target.closest('button, a, input, select, textarea, [data-interactive="true"]')
+          ) {
+            return;
+          }
+          e.preventDefault();
+          setIsHudVisible((v) => !v);
+        }
+      }}
     >
       {/* 1. Primary Viewport: Horizontal Ribbon OR Classic Paged */}
       {isHorizontalMode ? (
@@ -1845,7 +1950,6 @@ export function StageReaderV2(): JSX.Element {
           onGoToNext={goToNextPage}
           zoom={zoom}
           pan={pan}
-          onContainerClick={handleViewportClick}
           nextChartPrefetch={nextChartPrefetch}
         />
       )}

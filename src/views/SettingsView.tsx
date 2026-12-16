@@ -570,44 +570,6 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </div>
             </div>
 
-            {/* Stage Reader Engine (V1 vs V2 A/B Toggle) */}
-            <div className={styles.settingRow}>
-              <div className={styles.settingMeta}>
-                <span className={styles.settingLabel}>Stage Reader Engine</span>
-                <span className={styles.settingHelp}>
-                  Switch between the current reader and the new modular V2 engine.
-                </span>
-              </div>
-              <div
-                className={styles.segmentedGroup}
-                aria-label="Stage Reader Engine"
-                data-testid="reader-engine-setting"
-              >
-                <button
-                  type="button"
-                  className={`${styles.segmentedBtn} ${
-                    (settings.readerEngine ?? 'v1') === 'v1' ? styles.segmentedBtnActive : ''
-                  }`}
-                  onClick={() => void updateSettings({ readerEngine: 'v1' })}
-                  aria-pressed={(settings.readerEngine ?? 'v1') === 'v1'}
-                  data-testid="reader-engine-v1"
-                >
-                  V1 (Current)
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.segmentedBtn} ${
-                    settings.readerEngine === 'v2' ? styles.segmentedBtnActive : ''
-                  }`}
-                  onClick={() => void updateSettings({ readerEngine: 'v2' })}
-                  aria-pressed={settings.readerEngine === 'v2'}
-                  data-testid="reader-engine-v2"
-                >
-                  V2 (Modular)
-                </button>
-              </div>
-            </div>
-
             {/* Landscape Turn Step (Continuous Ribbon) */}
             <div className={styles.settingRow}>
               <div className={styles.settingMeta}>

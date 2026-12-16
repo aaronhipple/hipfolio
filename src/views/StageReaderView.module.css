@@ -96,9 +96,10 @@
   }
 
   .chordChartStageWrapper > * {
-    overflow: hidden;
-    overscroll-behavior: auto;
-    touch-action: pan-x;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    touch-action: pan-x pan-y;
   }
 }
 

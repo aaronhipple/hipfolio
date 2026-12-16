@@ -269,7 +269,6 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       ...settingsSignal.value,
       activeInstrument: 'C',
       readerMode: 'horizontal',
-      readerEngine: 'v2',
       landscapeTurnStep: 1,
       landscapeSpreadStep: 2,
       autoCropMargins: false,
@@ -844,7 +843,9 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(putSongSpy).toHaveBeenCalledTimes(1);
       expect(songsSignal.value.find((s) => s.id === 'song-1')?.tags).toContain('swing');
 
-      // Set key to F (pc 5) -> saves chart and auto-advances to item 2 (Blue Bossa)
+      // Enable Auto-next, then set key to F (pc 5) -> saves chart and auto-advances to item 2 (Blue Bossa)
+      (dock.querySelector('[data-testid="label-auto-advance-toggle"]') as HTMLInputElement).click();
+      await flushMicrotasks();
       (dock.querySelector('[data-testid="label-key-btn-5"]') as HTMLButtonElement).click();
       await flushMicrotasks();
 

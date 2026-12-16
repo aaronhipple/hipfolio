@@ -13,7 +13,7 @@ import {
 } from '../state/appState';
 import * as dbModule from '../storage/db';
 import { db } from '../storage/db';
-import { StageReaderView } from './StageReaderView';
+import { StageReaderV2 as StageReaderView } from './stage/StageReaderV2';
 
 vi.mock('../pdf/docCache', () => ({
   sharedDocCache: {

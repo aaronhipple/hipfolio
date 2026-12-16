@@ -327,7 +327,7 @@ export function StageRibbonViewport({
     height: typeof window !== 'undefined' ? window.innerHeight : 768,
   }));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const syncSize = () => {
@@ -347,8 +347,8 @@ export function StageRibbonViewport({
     return () => window.removeEventListener('resize', syncSize);
   }, []);
 
-  // Register imperative RibbonViewportHandle once on mount; clean up on unmount
-  useEffect(() => {
+  // Register imperative RibbonViewportHandle synchronously on mount; clean up on unmount
+  useLayoutEffect(() => {
     const handle: RibbonViewportHandle = {
       scrollToSlide(idx: number, behavior: 'smooth' | 'auto' = 'smooth') {
         const currentSlides = slidesRef.current;
