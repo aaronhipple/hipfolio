@@ -133,6 +133,33 @@ describe('irealParser', () => {
       expect(playlists[1].songs[0].rawProgression).toBe('[*AT44D-7 |D-7 |Eb-7 |D-7 Z');
     });
 
+    it('extracts single and multiple songs from pasted forum BBCode [url=irealb://...]Title[/url] - Artist', () => {
+      const url1 = `irealb://${encodeURIComponent(
+        `Autumn Leaves=Kosma Joseph==Medium Swing=G-==${scrambleForTest('[*AT44C-7 |F7 |Bb^7 |Eb^7 Z')}==120=3`,
+      )}`;
+      const url2 = `irealb://${encodeURIComponent(
+        `Blue Bossa=Dorham Kenny==Bossa Nova=C-==${scrambleForTest('[*AT44C-7 |F-7 |Dh7 G7b9 |C-7 Z')}==140=3`,
+      )}`;
+
+      const singleForumPaste = `[url=${url1}]Autumn Leaves[/url] - Joseph Kosma`;
+      const single = parseIrealInput(singleForumPaste);
+      expect(single).toHaveLength(1);
+      expect(single[0].songs).toHaveLength(1);
+      expect(single[0].songs[0].title).toBe('Autumn Leaves');
+      expect(single[0].songs[0].composer).toBe('Kosma Joseph');
+      expect(single[0].songs[0].key).toBe('G-');
+      expect(single[0].songs[0].rawProgression).toBe('[*AT44C-7 |F7 |Bb^7 |Eb^7 Z');
+
+      const multiForumPaste = [
+        `[URL="${url1}"]Autumn Leaves[/URL] - Joseph Kosma`,
+        `[url=${url2}]Blue Bossa[/url] - Kenny Dorham`,
+      ].join('\n');
+      const multi = parseIrealInput(multiForumPaste);
+      expect(multi).toHaveLength(2);
+      expect(multi[0].songs[0].title).toBe('Autumn Leaves');
+      expect(multi[1].songs[0].title).toBe('Blue Bossa');
+    });
+
     it('gracefully handles malformed percent encoding and empty input', () => {
       expect(parseIrealInput('')).toEqual([]);
       expect(parseIrealInput('not an ireal link')).toEqual([]);

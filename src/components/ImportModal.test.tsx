@@ -215,6 +215,11 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     await vi.waitFor(() => {
       expect(analyzeSpy).toHaveBeenCalledTimes(2);
       expect(analyzeSpy.mock.calls[1][0].defaultTransposition).toBe('Bb');
+      const selects = container.querySelectorAll('[class*="transSelect"]');
+      expect(selects.length).toBe(2);
+      // Wait for the 2nd async analyzeProjectBookFiles() promise to resolve & render
+      // before applying the inline 'Eb' edit, so it cannot overwrite the edit.
+      expect((selects[1] as HTMLSelectElement).value).toBe('Bb');
     });
 
     // Inline edit second file's transposition to 'Eb'
@@ -224,12 +229,15 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     secondSelect.value = 'Eb';
     secondSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
-    // Wait until submit button is enabled
+    // Wait until submit button is enabled and state reflects the 'Eb' edit
     let submitBtn!: HTMLButtonElement;
     await vi.waitFor(() => {
       submitBtn = container.querySelector('[data-testid="import-submit-btn"]') as HTMLButtonElement;
       expect(submitBtn).not.toBeNull();
       expect(submitBtn.disabled).toBe(false);
+      expect(
+        (container.querySelectorAll('[class*="transSelect"]')[1] as HTMLSelectElement).value,
+      ).toBe('Eb');
     });
 
     submitBtn.click();

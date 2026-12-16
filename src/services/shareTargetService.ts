@@ -21,7 +21,7 @@ interface SharedManifest {
   files?: SharedFileManifestEntry[];
 }
 
-const IREAL_LINK_REGEX = /(?:irealb|irealbook):\/\/[^\s"'<>]+/i;
+const IREAL_LINK_REGEX = /(?:irealb|irealbook):\/\/[^\s"'<>\]]+/i;
 
 export function extractIrealLink(payload: { text?: string; url?: string }): string | null {
   for (const candidate of [payload.url, payload.text]) {

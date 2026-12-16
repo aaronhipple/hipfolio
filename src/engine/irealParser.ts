@@ -252,7 +252,8 @@ function parseSingleIrealUrl(rawUrl: string): ParsedIrealPlaylist | null {
 }
 
 /**
- * Parses either a raw `irealb://` / `irealbook://` URL or an HTML string containing
+ * Parses either a raw `irealb://` / `irealbook://` URL, forum BBCode
+ * `[url=irealb://...]Title[/url]` snippets, or an HTML string containing
  * one or more `href="irealb://..."` / `href="irealbook://..."` links.
  */
 export function parseIrealInput(input: string): ParsedIrealPlaylist[] {
@@ -268,7 +269,17 @@ export function parseIrealInput(input: string): ParsedIrealPlaylist[] {
     match = hrefRegex.exec(input);
   }
 
-  // 2. Fall back to raw irealb:// or irealbook:// URLs in text
+  // 2. Check for forum BBCode [url=irealb://...]Title[/url] tags
+  if (urls.length === 0) {
+    const bbcodeRegex = /\[url\s*=\s*["']?((?:irealb|irealbook):\/\/[^"'\]]+)["']?\s*\]/gi;
+    let bbMatch: RegExpExecArray | null = bbcodeRegex.exec(input);
+    while (bbMatch !== null) {
+      urls.push(unescapeHtmlEntities(bbMatch[1].trim()));
+      bbMatch = bbcodeRegex.exec(input);
+    }
+  }
+
+  // 3. Fall back to raw irealb:// or irealbook:// URLs in text
   if (urls.length === 0) {
     const trimmed = input.trim();
     if (/^(?:irealb|irealbook):\/\//i.test(trimmed)) {
@@ -280,7 +291,7 @@ export function parseIrealInput(input: string): ParsedIrealPlaylist[] {
         }
       }
     } else {
-      const inlineRegex = /(?:irealb|irealbook):\/\/[^\s"'<>]+/gi;
+      const inlineRegex = /(?:irealb|irealbook):\/\/[^\s"'<>\]]+/gi;
       let inlineMatch: RegExpExecArray | null = inlineRegex.exec(input);
       while (inlineMatch !== null) {
         urls.push(inlineMatch[0]);
