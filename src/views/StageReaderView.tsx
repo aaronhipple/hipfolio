@@ -1420,7 +1420,13 @@ export function StageReaderView(): JSX.Element {
     viewportSize.width,
     isAudible,
     currentSetlist?.id,
+    standaloneChartIdForReel,
   ]);
+
+  const handleReturnToSetlist = useCallback(() => {
+    setChartPageIndex(0);
+    returnToSetlist();
+  }, []);
 
   const switchToBookChart = useCallback(
     (targetChart: Chart, landOnLastPage: boolean) => {
@@ -4210,7 +4216,7 @@ export function StageReaderView(): JSX.Element {
               type="button"
               className={styles.floatingAudiblePill}
               data-testid="floating-audible-pill"
-              onClick={returnToSetlist}
+              onClick={handleReturnToSetlist}
             >
               <IconChevronLeft size={16} />
               <span className={styles.floatingAudibleText}>
@@ -4273,7 +4279,7 @@ export function StageReaderView(): JSX.Element {
                 <button
                   type="button"
                   className={styles.audibleReturnPill}
-                  onClick={returnToSetlist}
+                  onClick={handleReturnToSetlist}
                   data-testid="return-to-setlist"
                 >
                   <IconChevronLeft size={16} />
