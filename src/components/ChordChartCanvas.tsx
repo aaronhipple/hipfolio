@@ -198,19 +198,40 @@ function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Ele
       );
     case 'chord': {
       const formattedQuality = formatIrealQuality(chord.quality);
-      // Invisible-root slash chord like `W/E`
+      // Invisible-root slash chord like `W/E`: align on the stacked bass line
+      // so bass-line walkups/walkdowns align cleanly with adjacent `X/Y` slash chords
+      // without colliding horizontally with the previous chord's root/quality.
       if (!chord.root && chord.bass) {
-        return <span className={styles.invisibleRootBass}>/{chord.bass}</span>;
+        if (isAlternate) {
+          return (
+            <span className={styles.chordAltBass}>
+              <span className={styles.bassSlash}>/</span>
+              {chord.bass}
+            </span>
+          );
+        }
+        return (
+          <span className={styles.chordStack}>
+            <span className={styles.chordMainLine} aria-hidden="true">
+              {'\u00A0'}
+            </span>
+            <span className={styles.invisibleRootBass}>
+              <span className={styles.bassSlash}>/</span>
+              {chord.bass}
+            </span>
+          </span>
+        );
       }
       return (
-        <span className={styles.chordStack}>
+        <span className={isAlternate ? styles.chordAltStack : styles.chordStack}>
           <span className={styles.chordMainLine}>
             {chord.root && <span className={styles.chordRoot}>{chord.root}</span>}
             {formattedQuality && <sup className={styles.chordQuality}>{formattedQuality}</sup>}
           </span>
           {chord.bass && (
             <span className={isAlternate ? styles.chordAltBass : styles.chordBass}>
-              /{chord.bass}
+              <span className={styles.bassSlash}>/</span>
+              {chord.bass}
             </span>
           )}
         </span>
@@ -234,6 +255,37 @@ function rowHasTopTrackContent(row: IrealGridRow): boolean {
 
 function rowHasBottomTrackContent(row: IrealGridRow): boolean {
   return row.cells.some((cell) => cell.texts.some((t) => t.position === 'below'));
+}
+
+function computeCellChordSpan(row: IrealGridRow, colIdx: number): number {
+  const cell = row.cells[colIdx];
+  if (!cell || cell.closeBarline) return 1;
+  let span = 1;
+  const maxCol = Math.min(row.cells.length, colIdx + 4);
+  for (let next = colIdx + 1; next < maxCol; next++) {
+    const nextCell = row.cells[next];
+    if (!nextCell || nextCell.chord || nextCell.openBarline || nextCell.timeSignature) {
+      break;
+    }
+    span++;
+    if (nextCell.closeBarline) {
+      break;
+    }
+  }
+  return span;
+}
+
+function estimateChordEmWidth(chord: ParsedIrealChord): number {
+  if (chord.kind !== 'chord') return 0.7;
+  if (!chord.root && chord.bass) {
+    return (1 + chord.bass.length) * 0.34;
+  }
+  const formattedQuality = formatIrealQuality(chord.quality);
+  const rootWidth = chord.root ? chord.root.length * 0.43 : 0;
+  const qualityWidth = formattedQuality ? formattedQuality.length * 0.27 : 0;
+  const bassWidth = chord.bass ? (1 + chord.bass.length) * 0.31 : 0;
+  // Bass note is stacked below the main chord, so horizontal footprint is the wider of the two
+  return Math.max(rootWidth + qualityWidth, bassWidth);
 }
 
 export function ChordChartCanvas({
@@ -336,8 +388,6 @@ export function ChordChartCanvas({
                         ? '|'
                         : undefined);
 
-                    const nextCell =
-                      colIdx + 1 < row.cells.length ? row.cells[colIdx + 1] : undefined;
                     const timeSigParts = cell.timeSignature?.split('/');
                     const aboveTexts = cell.texts.filter((t) => t.position === 'above');
                     const belowTexts = cell.texts.filter((t) => t.position === 'below');
@@ -362,19 +412,31 @@ export function ChordChartCanvas({
                       const measureCenter = (measureStartCol + measureEndCol + 1) / 2;
                       repeatCenterOffsetPct = (measureCenter - (colIdx + 0.5)) * 100;
                     }
-                    const chordCharLen =
-                      (cell.chord?.root?.length ?? 0) + (cell.chord?.quality?.length ?? 0);
-                    const hasNearbyBoundary =
-                      Boolean(nextCell?.chord) ||
-                      Boolean(nextCell?.openBarline) ||
-                      Boolean(nextCell?.closeBarline) ||
-                      Boolean(cell.closeBarline);
-                    const isTightChord =
-                      Boolean(cell.chord) &&
-                      !cell.chord?.small &&
-                      cell.chord?.kind === 'chord' &&
-                      chordCharLen >= 4 &&
-                      hasNearbyBoundary;
+                    let chordDensityClass = '';
+                    if (cell.chord?.kind === 'chord') {
+                      const spanCols = computeCellChordSpan(row, colIdx);
+                      const overheadEm =
+                        (effectiveOpenBarline === '{'
+                          ? 0.28
+                          : effectiveOpenBarline === '['
+                            ? 0.12
+                            : 0) +
+                        (cell.timeSignature && colIdx > 0 ? 0.45 : 0) +
+                        (cell.closeBarline === '}' ? 0.25 : 0);
+                      const capacityEm = Math.max(0.55, spanCols * 0.98 - overheadEm);
+                      const fitRatio = estimateChordEmWidth(cell.chord) / capacityEm;
+                      if (cell.chord.small) {
+                        chordDensityClass = fitRatio > 1.75 ? styles.chordDense : styles.chordSmall;
+                      } else if (fitRatio > 1.85) {
+                        chordDensityClass = styles.chordDense;
+                      } else if (fitRatio > 1.32) {
+                        chordDensityClass = styles.chordTight;
+                      } else if (fitRatio > 1.0) {
+                        chordDensityClass = styles.chordCompact;
+                      }
+                    } else if (cell.chord?.small) {
+                      chordDensityClass = styles.chordSmall;
+                    }
 
                     return (
                       <div
@@ -394,66 +456,51 @@ export function ChordChartCanvas({
                             )}
                             {cell.segno && (
                               <span className={styles.musicSymbol} title="Segno" aria-label="Segno">
-                                <svg
-                                  width="13"
-                                  height="15"
-                                  viewBox="0 0 14 16"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
+                                <svg viewBox="0 0 24 28" fill="none" aria-hidden="true">
                                   <path
-                                    d="M9.8 3.2C9.8 2.1 8.6 1.4 7.2 1.4C5.6 1.4 4.6 2.3 4.6 3.5C4.6 5.4 9.6 6.2 9.6 9.8C9.6 11.9 8.2 13.6 6.1 13.6C4.6 13.6 3.6 12.8 3.6 11.7"
-                                    stroke="currentColor"
-                                    strokeWidth="1.6"
-                                    strokeLinecap="round"
+                                    d="M17.5 4.8C16.5 2.4 14.2 1.4 11.6 1.4C7.8 1.4 5.4 4 5.4 7.6C5.4 10.8 7.6 12.8 10.4 14.8C13.4 16.9 15.4 18.4 15.4 20.6C15.4 23 13.6 24.6 11.4 24.6C9.6 24.6 8.4 23.8 7.6 22.6L6.5 23.2C7.5 25.6 9.8 26.6 12.4 26.6C16.2 26.6 18.6 24 18.6 20.4C18.6 17.2 16.4 15.2 13.6 13.2C10.6 11.1 8.6 9.6 8.6 7.4C8.6 5 10.4 3.4 12.6 3.4C14.4 3.4 15.6 4.2 16.4 5.4Z"
+                                    fill="currentColor"
                                   />
+                                  <circle cx="16.4" cy="5.8" r="2.2" fill="currentColor" />
+                                  <circle cx="7.6" cy="22.2" r="2.2" fill="currentColor" />
                                   <line
-                                    x1="2.2"
-                                    y1="13.8"
-                                    x2="11.8"
-                                    y2="1.6"
+                                    x1="3.6"
+                                    y1="24.2"
+                                    x2="20.4"
+                                    y2="3.8"
                                     stroke="currentColor"
-                                    strokeWidth="1.3"
+                                    strokeWidth="2.1"
                                     strokeLinecap="round"
                                   />
-                                  <circle cx="3.2" cy="7.5" r="1.15" fill="currentColor" />
-                                  <circle cx="10.8" cy="7.5" r="1.15" fill="currentColor" />
+                                  <circle cx="4.5" cy="14" r="2" fill="currentColor" />
+                                  <circle cx="19.5" cy="14" r="2" fill="currentColor" />
                                 </svg>
                               </span>
                             )}
                             {cell.coda && (
                               <span className={styles.musicSymbol} title="Coda" aria-label="Coda">
-                                <svg
-                                  width="14"
-                                  height="16"
-                                  viewBox="0 0 16 18"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
-                                  <ellipse
-                                    cx="8"
-                                    cy="9"
-                                    rx="4.6"
-                                    ry="5.6"
-                                    stroke="currentColor"
-                                    strokeWidth="1.5"
+                                <svg viewBox="0 0 24 28" fill="none" aria-hidden="true">
+                                  <path
+                                    fillRule="evenodd"
+                                    d="M12 4.8A7.6 9.2 0 1 0 12 23.2A7.6 9.2 0 1 0 12 4.8ZM12 6.8A4.6 7.2 0 1 1 12 21.2A4.6 7.2 0 1 1 12 6.8Z"
+                                    fill="currentColor"
                                   />
                                   <line
-                                    x1="8"
-                                    y1="1"
-                                    x2="8"
-                                    y2="17"
+                                    x1="12"
+                                    y1="1.2"
+                                    x2="12"
+                                    y2="26.8"
                                     stroke="currentColor"
-                                    strokeWidth="1.4"
+                                    strokeWidth="1.9"
                                     strokeLinecap="round"
                                   />
                                   <line
-                                    x1="1.2"
-                                    y1="9"
-                                    x2="14.8"
-                                    y2="9"
+                                    x1="1.4"
+                                    y1="14"
+                                    x2="22.6"
+                                    y2="14"
                                     stroke="currentColor"
-                                    strokeWidth="1.4"
+                                    strokeWidth="1.9"
                                     strokeLinecap="round"
                                   />
                                 </svg>
@@ -461,24 +508,16 @@ export function ChordChartCanvas({
                             )}
                             {cell.fermata && (
                               <span
-                                className={styles.musicSymbol}
+                                className={`${styles.musicSymbol} ${styles.musicSymbolFermata}`}
                                 title="Fermata"
                                 aria-label="Fermata"
                               >
-                                <svg
-                                  width="16"
-                                  height="11"
-                                  viewBox="0 0 18 12"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
+                                <svg viewBox="0 0 28 18" fill="none" aria-hidden="true">
                                   <path
-                                    d="M1.5 10C1.5 5 4.8 1.5 9 1.5C13.2 1.5 16.5 5 16.5 10"
-                                    stroke="currentColor"
-                                    strokeWidth="1.7"
-                                    strokeLinecap="round"
+                                    d="M1.4 15.4C2.2 6.8 7.6 1.8 14 1.8C20.4 1.8 25.8 6.8 26.6 15.4L25.3 15.4C23.8 8.8 19.6 5.2 14 5.2C8.4 5.2 4.2 8.8 2.7 15.4Z"
+                                    fill="currentColor"
                                   />
-                                  <circle cx="9" cy="8.4" r="1.5" fill="currentColor" />
+                                  <circle cx="14" cy="13.2" r="2.6" fill="currentColor" />
                                 </svg>
                               </span>
                             )}
@@ -535,15 +574,7 @@ export function ChordChartCanvas({
                             }
                           >
                             {cell.chord && (
-                              <span
-                                className={`${styles.chordToken} ${
-                                  cell.chord.small
-                                    ? styles.chordSmall
-                                    : isTightChord
-                                      ? styles.chordTight
-                                      : ''
-                                }`}
-                              >
+                              <span className={`${styles.chordToken} ${chordDensityClass}`}>
                                 {renderChordGlyph(cell.chord)}
                               </span>
                             )}

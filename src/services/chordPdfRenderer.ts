@@ -364,6 +364,127 @@ function drawTimeSignature(
   return Math.max(numW, denW);
 }
 
+const SEGNO_S_SVG_PATH =
+  'M17.5 4.8C16.5 2.4 14.2 1.4 11.6 1.4C7.8 1.4 5.4 4 5.4 7.6C5.4 10.8 7.6 12.8 10.4 14.8C13.4 16.9 15.4 18.4 15.4 20.6C15.4 23 13.6 24.6 11.4 24.6C9.6 24.6 8.4 23.8 7.6 22.6L6.5 23.2C7.5 25.6 9.8 26.6 12.4 26.6C16.2 26.6 18.6 24 18.6 20.4C18.6 17.2 16.4 15.2 13.6 13.2C10.6 11.1 8.6 9.6 8.6 7.4C8.6 5 10.4 3.4 12.6 3.4C14.4 3.4 15.6 4.2 16.4 5.4Z';
+
+const FERMATA_ARCH_SVG_PATH =
+  'M1.4 15.4C2.2 6.8 7.6 1.8 14 1.8C20.4 1.8 25.8 6.8 26.6 15.4L25.3 15.4C23.8 8.8 19.6 5.2 14 5.2C8.4 5.2 4.2 8.8 2.7 15.4Z';
+
+function drawSegnoSymbol(
+  page: PDFPage,
+  x: number,
+  bottomY: number,
+  height: number,
+  colors: DrawColors,
+): number {
+  const scale = height / 28;
+  const width = 24 * scale;
+  const topY = bottomY + height;
+
+  page.drawSvgPath(SEGNO_S_SVG_PATH, {
+    x,
+    y: topY,
+    scale,
+    color: colors.ink,
+  });
+  page.drawCircle({
+    x: x + 16.4 * scale,
+    y: topY - 5.8 * scale,
+    size: 2.2 * scale,
+    color: colors.ink,
+  });
+  page.drawCircle({
+    x: x + 7.6 * scale,
+    y: topY - 22.2 * scale,
+    size: 2.2 * scale,
+    color: colors.ink,
+  });
+  page.drawLine({
+    start: { x: x + 3.6 * scale, y: topY - 24.2 * scale },
+    end: { x: x + 20.4 * scale, y: topY - 3.8 * scale },
+    thickness: Math.max(1.2, 2.1 * scale),
+    color: colors.ink,
+  });
+  page.drawCircle({
+    x: x + 4.5 * scale,
+    y: topY - 14 * scale,
+    size: 2 * scale,
+    color: colors.ink,
+  });
+  page.drawCircle({
+    x: x + 19.5 * scale,
+    y: topY - 14 * scale,
+    size: 2 * scale,
+    color: colors.ink,
+  });
+
+  return width;
+}
+
+function drawCodaSymbol(
+  page: PDFPage,
+  x: number,
+  bottomY: number,
+  height: number,
+  colors: DrawColors,
+): number {
+  const scale = height / 28;
+  const width = 24 * scale;
+  const cx = x + width / 2;
+  const cy = bottomY + height / 2;
+  const crossThickness = Math.max(1.1, 1.9 * scale);
+
+  page.drawEllipse({
+    x: cx,
+    y: cy,
+    xScale: 6.2 * scale,
+    yScale: 8.2 * scale,
+    borderColor: colors.ink,
+    borderWidth: Math.max(1.4, 2.4 * scale),
+  });
+  page.drawLine({
+    start: { x: cx, y: cy - 12.8 * scale },
+    end: { x: cx, y: cy + 12.8 * scale },
+    thickness: crossThickness,
+    color: colors.ink,
+  });
+  page.drawLine({
+    start: { x: cx - 10.6 * scale, y: cy },
+    end: { x: cx + 10.6 * scale, y: cy },
+    thickness: crossThickness,
+    color: colors.ink,
+  });
+
+  return width;
+}
+
+function drawFermataSymbol(
+  page: PDFPage,
+  x: number,
+  bottomY: number,
+  height: number,
+  colors: DrawColors,
+): number {
+  const scale = height / 18;
+  const width = 28 * scale;
+  const topY = bottomY + height;
+
+  page.drawSvgPath(FERMATA_ARCH_SVG_PATH, {
+    x,
+    y: topY,
+    scale,
+    color: colors.ink,
+  });
+  page.drawCircle({
+    x: x + 14 * scale,
+    y: topY - 13.2 * scale,
+    size: 2.6 * scale,
+    color: colors.ink,
+  });
+
+  return width;
+}
+
 /**
  * Renders an iReal Pro chord chart as crisp vector graphics onto a PDF page.
  * Handles concert key overrides, Bb/Eb horn transposition with jazz enharmonic spelling,
@@ -707,39 +828,30 @@ export function renderIrealChordChartPage(
         }
 
         if (cell.segno) {
-          const label = 'S';
-          page.drawText(label, {
-            x: topCursorX,
-            y: topTrackY + 0.5,
-            size: navFontSize,
-            font: fontBold,
-            color: colors.accent,
-          });
-          topCursorX += fontBold.widthOfTextAtSize(label, navFontSize) + 4;
+          const segnoW = drawSegnoSymbol(
+            page,
+            topCursorX,
+            topTrackY - 1,
+            navFontSize * 1.5,
+            colors,
+          );
+          topCursorX += segnoW + 4;
         }
 
         if (cell.coda) {
-          const label = 'Coda';
-          page.drawText(label, {
-            x: topCursorX,
-            y: topTrackY + 0.5,
-            size: navFontSize,
-            font: fontBold,
-            color: colors.accent,
-          });
-          topCursorX += fontBold.widthOfTextAtSize(label, navFontSize) + 4;
+          const codaW = drawCodaSymbol(page, topCursorX, topTrackY - 1, navFontSize * 1.5, colors);
+          topCursorX += codaW + 4;
         }
 
         if (cell.fermata) {
-          const label = 'Ferm.';
-          page.drawText(label, {
-            x: topCursorX,
-            y: topTrackY + 0.5,
-            size: Math.max(9.5, navFontSize - 1),
-            font: fontBold,
-            color: colors.accent,
-          });
-          topCursorX += fontBold.widthOfTextAtSize(label, Math.max(9.5, navFontSize - 1)) + 4;
+          const fermataW = drawFermataSymbol(
+            page,
+            topCursorX,
+            topTrackY - 0.5,
+            navFontSize * 1.05,
+            colors,
+          );
+          topCursorX += fermataW + 4;
         }
 
         // Alternate chord above cell

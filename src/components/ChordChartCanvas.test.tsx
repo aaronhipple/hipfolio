@@ -167,4 +167,69 @@ describe('ChordChartCanvas', () => {
       instrumentLabel: 'E♭',
     });
   });
+
+  it('renders engraved Segno, Coda, and Fermata SVGs sized via CSS without hardcoded tiny dimensions', () => {
+    const navChart: ChordChart = {
+      sourceFormat: 'ireal',
+      rawProgression: '[*AS C^7   |D-7   |G7 Q  |C^7 f  Z',
+      style: 'Medium Swing',
+    };
+
+    render(
+      <ChordChartCanvas
+        title="Navigation Symbols Test"
+        chordChart={navChart}
+        originalKey={concertC}
+        activeInstrument="C"
+      />,
+      container,
+    );
+
+    for (const label of ['Segno', 'Coda', 'Fermata']) {
+      const symbol = container.querySelector(`[aria-label="${label}"]`);
+      expect(symbol).toBeTruthy();
+      const svg = symbol?.querySelector('svg');
+      expect(svg).toBeTruthy();
+      expect(svg?.getAttribute('width')).toBeNull();
+      expect(svg?.getAttribute('height')).toBeNull();
+      expect(svg?.getAttribute('viewBox')).toBeTruthy();
+    }
+  });
+
+  it('scales dense adjacent and slash chords down while keeping single-chord bars at full size', () => {
+    const slashChart: ChordChart = {
+      sourceFormat: 'ireal',
+      rawProgression: '[T44C^7   |Eb-,W/D  |Eb-7/Db Ab7/C |Eb-7/Db,Ab7/C  Z',
+      style: 'Ballad',
+    };
+
+    render(
+      <ChordChartCanvas
+        title="Slash Chord Spacing Test"
+        chordChart={slashChart}
+        originalKey={concertC}
+        activeInstrument="C"
+      />,
+      container,
+    );
+
+    const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
+    // Cell 0: C^7 in a 4-col bar -> full size (only base chordToken class)
+    const cMaj7Token = cells[0]?.querySelector('span[class*="chordToken"]');
+    expect(cMaj7Token?.className).not.toContain('chordCompact');
+    expect(cMaj7Token?.className).not.toContain('chordTight');
+    expect(cMaj7Token?.className).not.toContain('chordDense');
+
+    // Cell 4: Ebm immediately adjacent to W/D in cell 5 -> compact scaling so it cannot overlap /D
+    const ebmToken = cells[4]?.querySelector('span[class*="chordToken"]');
+    expect(ebmToken?.className).toContain('chordCompact');
+
+    // Cell 8: Ebm7/Db in a 2-col slot before Ab7/C -> stacked /Db keeps horizontal footprint compact (full size)
+    const ebm7DbTwoColToken = cells[8]?.querySelector('span[class*="chordToken"]');
+    expect(ebm7DbTwoColToken?.className).not.toContain('chordDense');
+
+    // Cell 12: Ebm7/Db in a 1-col slot immediately adjacent to Ab7/C -> tight/compact scaling
+    const ebm7DbDenseToken = cells[12]?.querySelector('span[class*="chordToken"]');
+    expect(ebm7DbDenseToken?.className).toMatch(/chordTight|chordDense|chordCompact/);
+  });
 });

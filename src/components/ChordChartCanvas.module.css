@@ -193,6 +193,16 @@
   line-height: 1;
 }
 
+.musicSymbol svg {
+  display: block;
+  width: auto;
+  height: clamp(1.15rem, 2.4vw, 1.55rem);
+}
+
+.musicSymbolFermata svg {
+  height: clamp(0.85rem, 1.8vw, 1.15rem);
+}
+
 .staffTextAbove {
   color: var(--text-secondary);
   font-style: italic;
@@ -361,8 +371,9 @@
 .chordSlot {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-start;
+  padding-top: 2px;
   padding-left: clamp(2px, 0.5vw, 6px);
   min-width: 0;
   overflow: visible;
@@ -376,7 +387,7 @@
 
 .chordToken {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   white-space: nowrap;
   font-size: clamp(1.55rem, 5.6vw, 2.4rem);
   font-weight: 400;
@@ -385,32 +396,57 @@
   color: var(--text-primary);
 }
 
+.chordCompact {
+  font-size: clamp(1.25rem, 4.5vw, 1.9rem);
+  letter-spacing: -0.02em;
+}
+
 .chordTight {
-  transform: scaleX(0.76);
+  font-size: clamp(1.08rem, 3.8vw, 1.62rem);
+  transform: scaleX(0.9);
   transform-origin: left center;
   letter-spacing: -0.025em;
 }
 
+.chordDense {
+  font-size: clamp(0.92rem, 3.2vw, 1.38rem);
+  transform: scaleX(0.8);
+  transform-origin: left center;
+  letter-spacing: -0.03em;
+}
+
 .chordSmall {
-  font-size: clamp(1.5rem, 5.4vw, 2.3rem);
-  transform: scaleX(0.7);
+  font-size: clamp(1.18rem, 4.2vw, 1.8rem);
+  transform: scaleX(0.86);
   transform-origin: left center;
   letter-spacing: -0.025em;
 }
 
 @media (max-width: 520px) {
   .chordToken {
-    font-size: clamp(1.45rem, 5.8vw, 1.75rem);
-    transform: scaleX(0.84);
+    font-size: clamp(1.4rem, 5.6vw, 1.72rem);
+    transform: scaleX(0.86);
     transform-origin: left center;
   }
 
+  .chordCompact {
+    font-size: clamp(1.12rem, 4.4vw, 1.42rem);
+    transform: scaleX(0.84);
+  }
+
   .chordTight {
+    font-size: clamp(0.96rem, 3.7vw, 1.24rem);
+    transform: scaleX(0.76);
+  }
+
+  .chordDense {
+    font-size: clamp(0.82rem, 3.1vw, 1.06rem);
     transform: scaleX(0.68);
   }
 
   .chordSmall {
-    transform: scaleX(0.62);
+    font-size: clamp(1.04rem, 4vw, 1.32rem);
+    transform: scaleX(0.74);
   }
 }
 
@@ -418,7 +454,16 @@
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
+  white-space: nowrap;
   line-height: 0.9;
+}
+
+.chordAltStack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
+  line-height: 0.88;
 }
 
 .chordMainLine {
@@ -443,28 +488,45 @@
 }
 
 .chordBass {
-  display: block;
-  font-size: 0.68em;
-  font-weight: var(--font-weight-semibold);
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 0.62em;
+  font-weight: 500;
   color: var(--text-secondary);
-  line-height: 1;
+  line-height: 0.95;
   margin-top: 1px;
+  padding-left: 0.14em;
+  white-space: nowrap;
 }
 
 .chordAltBass {
-  display: inline;
-  font-size: 0.85em;
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 0.82em;
   font-weight: var(--font-weight-semibold);
   color: var(--text-secondary);
-  line-height: 1;
-  margin-left: 1px;
+  line-height: 0.95;
+  margin-top: 1px;
+  padding-left: 0.12em;
+  white-space: nowrap;
 }
 
 .invisibleRootBass {
-  font-size: 0.82em;
-  font-weight: var(--font-weight-bold);
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 0.62em;
+  font-weight: 500;
   color: var(--text-secondary);
-  line-height: 1;
+  line-height: 0.95;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.bassSlash {
+  font-weight: 400;
+  margin-right: 0.04em;
+  transform: rotate(10deg);
+  display: inline-block;
 }
 
 .noChord {
