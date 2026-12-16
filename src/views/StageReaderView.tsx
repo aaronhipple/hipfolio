@@ -745,6 +745,7 @@ export function StageReaderView(): JSX.Element {
   const programmaticScrollTargetRef = useRef<{ idx: number; until: number } | null>(null);
   const scrollSyncRef = useRef<{ itemIndex: number; pageOffset: number } | null>(null);
   const isUserTouchingReelRef = useRef<boolean>(false);
+  const lastScrollEventAtRef = useRef<number>(0);
   const lastAnchoredWidthRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastPaintedChartKeyRef = useRef<string | null>(null);
@@ -1240,6 +1241,8 @@ export function StageReaderView(): JSX.Element {
     const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
     if (stepPx <= 0) return;
 
+    lastScrollEventAtRef.current = Date.now();
+
     const nextSlideIdx = Math.max(
       0,
       Math.min(reelSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
@@ -1421,8 +1424,12 @@ export function StageReaderView(): JSX.Element {
     }
 
     // Never hijack container.scrollLeft while the user is actively dragging/scrolling
+    // or while iPadOS Safari's post-lift momentum inertia is still gliding,
     // unless a real layout/orientation/setlist change requires re-anchoring.
-    if (!layoutChanged && isUserTouchingReelRef.current) {
+    if (
+      !layoutChanged &&
+      (isUserTouchingReelRef.current || Date.now() - lastScrollEventAtRef.current < 800)
+    ) {
       return;
     }
 

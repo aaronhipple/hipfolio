@@ -91,11 +91,19 @@
   scrollbar-width: none;
   touch-action: pan-x;
   box-sizing: border-box;
+
+  .zoomPanWrapper {
+    touch-action: pan-x;
+  }
 }
 
 .horizontalScrollContainerZoomed {
   overflow-x: hidden;
   touch-action: none;
+
+  .zoomPanWrapper {
+    touch-action: none;
+  }
 }
 
 .horizontalScrollContainer::-webkit-scrollbar {
