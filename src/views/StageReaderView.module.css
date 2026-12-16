@@ -94,6 +94,12 @@
   .zoomPanWrapper {
     touch-action: pan-x;
   }
+
+  .chordChartStageWrapper > * {
+    overflow: hidden;
+    overscroll-behavior: auto;
+    touch-action: pan-x;
+  }
 }
 
 .horizontalScrollContainerZoomed {
@@ -172,7 +178,7 @@
     border-radius: var(--radius-sm);
     box-shadow: none;
     padding: var(--space-6);
-    overflow-y: auto;
+    overflow: hidden;
   }
 }
 

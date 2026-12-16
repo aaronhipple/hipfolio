@@ -4,7 +4,6 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   background: var(--bg-app);
   color: var(--text-primary);
   padding: calc(env(safe-area-inset-top, 0px) + clamp(14px, 2.6vh, 28px))
