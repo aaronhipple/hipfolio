@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChordChart, MusicalKey } from '../model/types';
-import { ChordChartCanvas, formatChordChartKeyLabels } from './ChordChartCanvas';
+import { ChordChartCanvas, formatChordChartKeyLabels, splitNoteParts } from './ChordChartCanvas';
 
 describe('ChordChartCanvas', () => {
   let container: HTMLDivElement;
@@ -196,16 +196,77 @@ describe('ChordChartCanvas', () => {
     }
   });
 
-  it('scales dense adjacent and slash chords down while keeping single-chord bars at full size', () => {
-    const slashChart: ChordChart = {
+  it('splits pitch names cleanly into capital letter and normalized accidental', () => {
+    expect(splitNoteParts('Eb')).toEqual({ letter: 'E', accidental: '♭' });
+    expect(splitNoteParts('E♭')).toEqual({ letter: 'E', accidental: '♭' });
+    expect(splitNoteParts('F#')).toEqual({ letter: 'F', accidental: '♯' });
+    expect(splitNoteParts('F♯')).toEqual({ letter: 'F', accidental: '♯' });
+    expect(splitNoteParts('C')).toEqual({ letter: 'C', accidental: '' });
+    expect(splitNoteParts('')).toEqual({ letter: '', accidental: '' });
+    expect(splitNoteParts(undefined)).toEqual({ letter: '', accidental: '' });
+  });
+
+  it('renders structured per-chord grid cells for root, accidental, quality, bass, invisible-root W/D, and alternate chords', () => {
+    const gridChart: ChordChart = {
       sourceFormat: 'ireal',
-      rawProgression: '[T44C^7   |Eb-,W/D  |Eb-7/Db Ab7/C |Eb-7/Db,Ab7/C  Z',
+      rawProgression: '[T44Eb-7/Db(C-^7/B)   |W/D   |C^7   |G7   Z',
       style: 'Ballad',
     };
 
     render(
       <ChordChartCanvas
-        title="Slash Chord Spacing Test"
+        title="Structured Chord Grid Test"
+        chordChart={gridChart}
+        originalKey={concertC}
+        activeInstrument="C"
+      />,
+      container,
+    );
+
+    const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
+
+    // Cell 0: Ebm7/Db main chord grid + C-^7/B alternate chord grid
+    const mainGrid0 = cells[0]?.querySelector('[data-testid="chord-grid"]');
+    expect(mainGrid0).toBeTruthy();
+    expect(mainGrid0?.querySelector('[data-testid="chord-root-letter"]')?.textContent).toBe('E');
+    expect(mainGrid0?.querySelector('[data-testid="chord-accidental"]')?.textContent).toBe('♭');
+    expect(mainGrid0?.querySelector('[data-testid="chord-quality"]')?.textContent).toBe('m7');
+    expect(mainGrid0?.querySelector('[data-testid="chord-bass"]')?.textContent).toBe('/D♭');
+
+    const altGrid0 = cells[0]?.querySelector('[data-testid="chord-alt-grid"]');
+    expect(altGrid0).toBeTruthy();
+    expect(altGrid0?.querySelector('[data-testid="chord-root-letter"]')?.textContent).toBe('C');
+    expect(altGrid0?.querySelector('[data-testid="chord-accidental"]')).toBeNull();
+    expect(altGrid0?.querySelector('[data-testid="chord-quality"]')?.textContent).toBe('mΔ7');
+    expect(altGrid0?.querySelector('[data-testid="chord-bass"]')?.textContent).toBe('/B');
+
+    // Cell 4: W/D invisible-root uses the exact same .chordGrid with empty rows 1-2 and /D in row 3 (no &nbsp;)
+    const wdGrid = cells[4]?.querySelector('[data-testid="chord-grid"]');
+    expect(wdGrid).toBeTruthy();
+    expect(wdGrid?.querySelector('[data-testid="chord-root-letter"]')).toBeNull();
+    expect(wdGrid?.querySelector('[data-testid="chord-accidental"]')).toBeNull();
+    expect(wdGrid?.querySelector('[data-testid="chord-quality"]')).toBeNull();
+    expect(wdGrid?.querySelector('[data-testid="chord-bass"]')?.textContent).toBe('/D');
+    expect(wdGrid?.textContent).toBe('/D');
+
+    // Cell 8: C^7 has root + quality, no accidental, no bass
+    const cMaj7Grid = cells[8]?.querySelector('[data-testid="chord-grid"]');
+    expect(cMaj7Grid?.querySelector('[data-testid="chord-root-letter"]')?.textContent).toBe('C');
+    expect(cMaj7Grid?.querySelector('[data-testid="chord-accidental"]')).toBeNull();
+    expect(cMaj7Grid?.querySelector('[data-testid="chord-quality"]')?.textContent).toBe('Δ7');
+    expect(cMaj7Grid?.querySelector('[data-testid="chord-bass"]')).toBeNull();
+  });
+
+  it('applies uniform per-measure density scaling from worst-case chord width/span across each measure', () => {
+    const slashChart: ChordChart = {
+      sourceFormat: 'ireal',
+      rawProgression: '[T44C^7   |Eb-,W/D  |Eb-7/Db Ab7/C |Eb-,W/D,Eb-7/Db,Ab7/C Z',
+      style: 'Ballad',
+    };
+
+    render(
+      <ChordChartCanvas
+        title="Uniform Measure Density Test"
         chordChart={slashChart}
         originalKey={concertC}
         activeInstrument="C"
@@ -214,22 +275,31 @@ describe('ChordChartCanvas', () => {
     );
 
     const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
-    // Cell 0: C^7 in a 4-col bar -> full size (only base chordToken class)
+    // Measure 1 (cell 0): C^7 in a 4-col bar -> full size (only base chordToken class)
     const cMaj7Token = cells[0]?.querySelector('span[class*="chordToken"]');
     expect(cMaj7Token?.className).not.toContain('chordCompact');
     expect(cMaj7Token?.className).not.toContain('chordTight');
     expect(cMaj7Token?.className).not.toContain('chordDense');
 
-    // Cell 4: Ebm immediately adjacent to W/D in cell 5 -> compact scaling so it cannot overlap /D
+    // Measure 2 (cells 4-7): Ebm (1-col) + W/D (3-col) -> BOTH cells get uniform measure density class (chordCompact)
     const ebmToken = cells[4]?.querySelector('span[class*="chordToken"]');
+    const wdToken = cells[5]?.querySelector('span[class*="chordToken"]');
     expect(ebmToken?.className).toContain('chordCompact');
+    expect(wdToken?.className).toBe(ebmToken?.className);
 
-    // Cell 8: Ebm7/Db in a 2-col slot before Ab7/C -> stacked /Db keeps horizontal footprint compact (full size)
+    // Measure 3 (cells 8-11): Ebm7/Db (2-col) + Ab7/C (2-col) -> stacked /Db keeps horizontal footprint compact (full size)
     const ebm7DbTwoColToken = cells[8]?.querySelector('span[class*="chordToken"]');
+    const ab7CTwoColToken = cells[10]?.querySelector('span[class*="chordToken"]');
     expect(ebm7DbTwoColToken?.className).not.toContain('chordDense');
+    expect(ab7CTwoColToken?.className).toBe(ebm7DbTwoColToken?.className);
 
-    // Cell 12: Ebm7/Db in a 1-col slot immediately adjacent to Ab7/C -> tight/compact scaling
-    const ebm7DbDenseToken = cells[12]?.querySelector('span[class*="chordToken"]');
-    expect(ebm7DbDenseToken?.className).toMatch(/chordTight|chordDense|chordCompact/);
+    // Measure 4 (cells 12-15): 4 chords in 4 cells (Ebm, W/D, Ebm7/Db, Ab7/C) -> ALL 4 share the exact same worst-case density class
+    const m4Tokens = [12, 13, 14, 15].map((idx) =>
+      cells[idx]?.querySelector('span[class*="chordToken"]'),
+    );
+    expect(m4Tokens[0]?.className).toMatch(/chordTight|chordDense/);
+    for (const token of m4Tokens) {
+      expect(token?.className).toBe(m4Tokens[0]?.className);
+    }
   });
 });

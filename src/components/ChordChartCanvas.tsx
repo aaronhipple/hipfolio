@@ -72,6 +72,22 @@ export function formatChordChartKeyLabels(
   };
 }
 
+/**
+ * Splits a musical pitch name (e.g. "Eb", "E♭", "F#", "C") into its capital
+ * letter and normalized accidental symbol ("♭" / "♯" / "").
+ */
+export function splitNoteParts(note?: string): { letter: string; accidental: string } {
+  if (!note) return { letter: '', accidental: '' };
+  const trimmed = note.trim();
+  const match = /^([A-Ga-g])([b#♭♯]+)?$/.exec(trimmed);
+  if (!match) {
+    return { letter: trimmed, accidental: '' };
+  }
+  const letter = match[1].toUpperCase();
+  const accidental = (match[2] ?? '').replace(/b/g, '♭').replace(/#/g, '♯');
+  return { letter, accidental };
+}
+
 function formatSectionLabel(section: string): string {
   return section === 'i' ? 'in' : section;
 }
@@ -197,41 +213,37 @@ function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Ele
         </span>
       );
     case 'chord': {
-      const formattedQuality = formatIrealQuality(chord.quality);
-      // Invisible-root slash chord like `W/E`: align on the stacked bass line
-      // so bass-line walkups/walkdowns align cleanly with adjacent `X/Y` slash chords
-      // without colliding horizontally with the previous chord's root/quality.
-      if (!chord.root && chord.bass) {
-        if (isAlternate) {
-          return (
-            <span className={styles.chordAltBass}>
-              <span className={styles.bassSlash}>/</span>
-              {chord.bass}
-            </span>
-          );
-        }
-        return (
-          <span className={styles.chordStack}>
-            <span className={styles.chordMainLine} aria-hidden="true">
-              {'\u00A0'}
-            </span>
-            <span className={styles.invisibleRootBass}>
-              <span className={styles.bassSlash}>/</span>
-              {chord.bass}
-            </span>
-          </span>
-        );
-      }
+      const root = splitNoteParts(chord.root);
+      const quality = formatIrealQuality(chord.quality);
+      const bass = chord.bass ? splitNoteParts(chord.bass) : null;
+
       return (
-        <span className={isAlternate ? styles.chordAltStack : styles.chordStack}>
-          <span className={styles.chordMainLine}>
-            {chord.root && <span className={styles.chordRoot}>{chord.root}</span>}
-            {formattedQuality && <sup className={styles.chordQuality}>{formattedQuality}</sup>}
-          </span>
-          {chord.bass && (
-            <span className={isAlternate ? styles.chordAltBass : styles.chordBass}>
+        <span
+          className={isAlternate ? styles.chordAltGrid : styles.chordGrid}
+          data-testid={isAlternate ? 'chord-alt-grid' : 'chord-grid'}
+        >
+          {root.letter && (
+            <span className={styles.chordRootLetter} data-testid="chord-root-letter">
+              {root.letter}
+            </span>
+          )}
+          {root.accidental && (
+            <span className={styles.chordAccidental} data-testid="chord-accidental">
+              {root.accidental}
+            </span>
+          )}
+          {quality && (
+            <span className={styles.chordQuality} data-testid="chord-quality">
+              {quality}
+            </span>
+          )}
+          {bass && (
+            <span className={styles.chordBassRow} data-testid="chord-bass">
               <span className={styles.bassSlash}>/</span>
-              {chord.bass}
+              <span>{bass.letter}</span>
+              {bass.accidental && (
+                <span className={styles.chordBassAccidental}>{bass.accidental}</span>
+              )}
             </span>
           )}
         </span>
@@ -275,17 +287,85 @@ function computeCellChordSpan(row: IrealGridRow, colIdx: number): number {
   return span;
 }
 
+interface MeasureRange {
+  start: number;
+  end: number;
+}
+
+function computeRowMeasureRanges(row: IrealGridRow): MeasureRange[] {
+  const ranges: MeasureRange[] = [];
+  if (row.cells.length === 0) return ranges;
+
+  let start = 0;
+  for (let col = 1; col < row.cells.length; col++) {
+    const cell = row.cells[col];
+    const prevCell = row.cells[col - 1];
+    if (cell?.openBarline || prevCell?.closeBarline || col - start >= 4) {
+      ranges.push({ start, end: col - 1 });
+      start = col;
+    }
+  }
+  ranges.push({ start, end: row.cells.length - 1 });
+  return ranges;
+}
+
 function estimateChordEmWidth(chord: ParsedIrealChord): number {
   if (chord.kind !== 'chord') return 0.7;
-  if (!chord.root && chord.bass) {
-    return (1 + chord.bass.length) * 0.34;
+  const root = splitNoteParts(chord.root);
+  const quality = formatIrealQuality(chord.quality);
+  const bass = chord.bass ? splitNoteParts(chord.bass) : null;
+
+  const bassWidth = bass ? (1 + bass.letter.length + (bass.accidental ? 0.85 : 0)) * 0.32 : 0;
+  if (!root.letter && bass) {
+    return bassWidth;
   }
-  const formattedQuality = formatIrealQuality(chord.quality);
-  const rootWidth = chord.root ? chord.root.length * 0.43 : 0;
-  const qualityWidth = formattedQuality ? formattedQuality.length * 0.27 : 0;
-  const bassWidth = chord.bass ? (1 + chord.bass.length) * 0.31 : 0;
-  // Bass note is stacked below the main chord, so horizontal footprint is the wider of the two
-  return Math.max(rootWidth + qualityWidth, bassWidth);
+
+  const rootLetterWidth = root.letter ? root.letter.length * 0.54 : 0;
+  const accidentalWidth = root.accidental ? root.accidental.length * 0.3 : 0;
+  const qualityWidth = quality ? quality.length * 0.32 : 0;
+  const col2Width = Math.max(accidentalWidth, qualityWidth);
+  const mainWidth = rootLetterWidth + (col2Width > 0 ? 0.06 + col2Width : 0);
+
+  // Bass row is stacked below the main 2-row chord zone, so horizontal footprint is the wider of the two
+  return Math.max(mainWidth, bassWidth);
+}
+
+function getEffectiveOpenBarline(
+  cell: IrealGridCell,
+  colIdx: number,
+): IrealGridCell['openBarline'] {
+  return (
+    cell.openBarline ??
+    (colIdx === 0 && (cell.chord || cell.section || cell.timeSignature || cell.ending)
+      ? '|'
+      : undefined)
+  );
+}
+
+function computeMeasureDensityClass(row: IrealGridRow, range: MeasureRange): string {
+  let maxFitRatio = 0;
+
+  for (let colIdx = range.start; colIdx <= range.end; colIdx++) {
+    const cell = row.cells[colIdx];
+    if (cell?.chord?.kind !== 'chord') continue;
+
+    const spanCols = computeCellChordSpan(row, colIdx);
+    const effectiveOpenBarline = getEffectiveOpenBarline(cell, colIdx);
+    const overheadEm =
+      (effectiveOpenBarline === '{' ? 0.28 : effectiveOpenBarline === '[' ? 0.12 : 0) +
+      (cell.timeSignature && colIdx > 0 ? 0.45 : 0) +
+      (cell.closeBarline === '}' ? 0.25 : 0);
+    const capacityEm = Math.max(0.55, spanCols * 0.88 - overheadEm);
+    const fitRatio = estimateChordEmWidth(cell.chord) / capacityEm;
+    if (fitRatio > maxFitRatio) {
+      maxFitRatio = fitRatio;
+    }
+  }
+
+  if (maxFitRatio > 1.85) return styles.chordDense;
+  if (maxFitRatio > 1.32) return styles.chordTight;
+  if (maxFitRatio > 1.0) return styles.chordCompact;
+  return '';
 }
 
 export function ChordChartCanvas({
@@ -378,15 +458,21 @@ export function ChordChartCanvas({
                 row.verticalGapBefore && rowIdx > 0 ? styles.rowGapBefore : ''
               }`;
 
+              const measureRanges = computeRowMeasureRanges(row);
+              const cellMeasureRange: MeasureRange[] = new Array(row.cells.length);
+              const cellMeasureDensityClass: string[] = new Array(row.cells.length);
+              for (const range of measureRanges) {
+                const densityClass = computeMeasureDensityClass(row, range);
+                for (let c = range.start; c <= range.end; c++) {
+                  cellMeasureRange[c] = range;
+                  cellMeasureDensityClass[c] = densityClass;
+                }
+              }
+
               return (
                 <div key={`row-${rowIdx}`} className={rowClass} data-testid="chord-chart-row">
                   {row.cells.map((cell, colIdx) => {
-                    const effectiveOpenBarline =
-                      cell.openBarline ??
-                      (colIdx === 0 &&
-                      (cell.chord || cell.section || cell.timeSignature || cell.ending)
-                        ? '|'
-                        : undefined);
+                    const effectiveOpenBarline = getEffectiveOpenBarline(cell, colIdx);
 
                     const timeSigParts = cell.timeSignature?.split('/');
                     const aboveTexts = cell.texts.filter((t) => t.position === 'above');
@@ -395,48 +481,17 @@ export function ChordChartCanvas({
                       cell.chord?.kind === 'repeat-one' || cell.chord?.kind === 'repeat-two';
                     let repeatCenterOffsetPct = 0;
                     if (cell.chord?.kind === 'repeat-one') {
-                      let measureStartCol = colIdx;
-                      while (measureStartCol > 0) {
-                        const cur = row.cells[measureStartCol];
-                        const prev = row.cells[measureStartCol - 1];
-                        if (cur?.openBarline || prev?.closeBarline) break;
-                        measureStartCol--;
-                      }
-                      let measureEndCol = colIdx;
-                      while (measureEndCol < row.cells.length - 1) {
-                        const cur = row.cells[measureEndCol];
-                        const next = row.cells[measureEndCol + 1];
-                        if (cur?.closeBarline || next?.openBarline) break;
-                        measureEndCol++;
-                      }
-                      const measureCenter = (measureStartCol + measureEndCol + 1) / 2;
+                      const range = cellMeasureRange[colIdx];
+                      const measureCenter = (range.start + range.end + 1) / 2;
                       repeatCenterOffsetPct = (measureCenter - (colIdx + 0.5)) * 100;
                     }
-                    let chordDensityClass = '';
-                    if (cell.chord?.kind === 'chord') {
-                      const spanCols = computeCellChordSpan(row, colIdx);
-                      const overheadEm =
-                        (effectiveOpenBarline === '{'
-                          ? 0.28
-                          : effectiveOpenBarline === '['
-                            ? 0.12
-                            : 0) +
-                        (cell.timeSignature && colIdx > 0 ? 0.45 : 0) +
-                        (cell.closeBarline === '}' ? 0.25 : 0);
-                      const capacityEm = Math.max(0.55, spanCols * 0.98 - overheadEm);
-                      const fitRatio = estimateChordEmWidth(cell.chord) / capacityEm;
-                      if (cell.chord.small) {
-                        chordDensityClass = fitRatio > 1.75 ? styles.chordDense : styles.chordSmall;
-                      } else if (fitRatio > 1.85) {
-                        chordDensityClass = styles.chordDense;
-                      } else if (fitRatio > 1.32) {
-                        chordDensityClass = styles.chordTight;
-                      } else if (fitRatio > 1.0) {
-                        chordDensityClass = styles.chordCompact;
-                      }
-                    } else if (cell.chord?.small) {
-                      chordDensityClass = styles.chordSmall;
-                    }
+                    const measureDensityClass = cellMeasureDensityClass[colIdx] ?? '';
+                    const chordDensityClass =
+                      cell.chord?.small && measureDensityClass !== styles.chordDense
+                        ? measureDensityClass === styles.chordTight
+                          ? styles.chordTight
+                          : styles.chordSmall
+                        : measureDensityClass;
 
                     return (
                       <div
