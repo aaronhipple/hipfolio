@@ -286,8 +286,16 @@ describe('SetlistView - Section Editing and Renaming', () => {
 
     render(<SetlistView />, container);
 
+    const sectionInputs = container.querySelectorAll('input[aria-label="Section title"]');
+    (sectionInputs[1] as HTMLInputElement).focus();
+
     const encoreChips = container.querySelectorAll('button[title="Convert to Encore"]');
     expect(encoreChips.length).toBe(2);
+
+    // Mousedown on preset chip prevents input blur before click fires
+    const mousedownEvent = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    (encoreChips[1] as HTMLButtonElement).dispatchEvent(mousedownEvent);
+    expect(mousedownEvent.defaultPrevented).toBe(true);
 
     // Click Encore on the second section
     (encoreChips[1] as HTMLButtonElement).click();
@@ -904,6 +912,95 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
       expect(current?.projectId).toBe('proj-quartet');
       expect(current?.items.length).toBe(1);
       expect((current?.items[0] as SetlistChartItem | undefined)?.chartId).toBe('chart-al-quartet');
+    });
+  });
+
+  it('filters library picker via Tags popover and #tag search tokens while preserving musical sharps', async () => {
+    const fSharpSong: Song = {
+      id: 'song-fsharp',
+      title: 'Blues in F#m',
+      normalizedTitle: 'blues in f#m',
+      aliases: [],
+      tags: ['blues'],
+      updatedAt: 1,
+    };
+    const fSharpChart: Chart = {
+      id: 'chart-fsharp',
+      songId: 'song-fsharp',
+      pageCount: 1,
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    };
+
+    songsSignal.value = [...mockSongs, fSharpSong];
+    chartsSignal.value = [...mockCharts, fSharpChart];
+
+    render(<SetlistView />, container);
+
+    // 1. Open Tags popover
+    const tagBtn = container.querySelector(
+      '[data-testid="setlist-tag-filter-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(tagBtn).not.toBeNull();
+    expect(tagBtn?.textContent).toContain('Tags');
+    tagBtn?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-tag-filter-popover"]')).not.toBeNull();
+    });
+
+    // 2. Select 'ballad' tag from popover
+    const popover = container.querySelector('[data-testid="setlist-tag-filter-popover"]');
+    const balladOption = Array.from(popover?.querySelectorAll('button[role="option"]') ?? []).find(
+      (b) => b.textContent?.trim() === 'ballad',
+    ) as HTMLButtonElement | undefined;
+    expect(balladOption).toBeDefined();
+    balladOption?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-tag-filter-popover"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="setlist-tag-filter-btn"]')?.textContent?.trim(),
+      ).toBe('#ballad');
+      const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain("'Round Midnight");
+    });
+
+    // 3. Clear active tag via inline × button
+    const clearBtn = container.querySelector(
+      '[data-testid="setlist-tag-filter-clear-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(clearBtn).not.toBeNull();
+    clearBtn?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="picker-song-row"]').length).toBe(3);
+    });
+
+    // 4. Filter via #bossa search token
+    const searchInput = container.querySelector(
+      'input[aria-label="Search charts"]',
+    ) as HTMLInputElement;
+    searchInput.value = '#bossa';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain('Blue Bossa');
+    });
+
+    // 5. Musical sharp like "F#m" is treated as normal text search, not a #tag token
+    searchInput.value = 'F#m';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain('Blues in F#m');
     });
   });
 });

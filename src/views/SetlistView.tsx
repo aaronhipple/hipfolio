@@ -76,6 +76,14 @@ const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
   Bass: 'Bass',
 };
 
+const matchTagToken = (rawTag: string, token: string): boolean => {
+  const norm = rawTag.trim().toLowerCase();
+  if (!norm) return false;
+  if (norm === token || norm.startsWith(token)) return true;
+  const hyphenated = norm.replace(/\s+/g, '-');
+  return hyphenated === token || hyphenated.startsWith(token);
+};
+
 /**
  * Automatically renumbers default `Set N` sections sequentially (1-based)
  * while preserving custom section titles (e.g. "Encore", "Extras", "Dinner Set").
@@ -104,6 +112,7 @@ export function SetlistView() {
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>(
     () => setlist?.projectId ?? '',
   );
@@ -687,6 +696,7 @@ export function SetlistView() {
   useEscapeKey(() => setShowPasteModal(false), showPasteModal);
   useEscapeKey(() => setHeaderMenuOpen(false), headerMenuOpen);
   useEscapeKey(() => setConfirmingDelete(false), confirmingDelete);
+  useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
   useEscapeKey(handleCancelLinking, linkingItemIndex !== null);
 
   useEffect(() => {
@@ -1116,17 +1126,29 @@ export function SetlistView() {
 
   const searchIndex = searchIndexSignal.value;
 
-  // Filter pre-sorted song groups using the shared pre-normalized search index + debounced query
+  // Filter pre-sorted song groups using the shared pre-normalized search index + debounced query + #tag tokens
   const filteredSongGroups = useMemo(() => {
-    const normQuery = normalizeSearchText(debouncedSearchQuery);
-    if (!selectedTag && !normQuery) return sortedSongGroups;
+    const rawTokens = debouncedSearchQuery.trim().split(/\s+/).filter(Boolean);
+    const tagQueryTokens: string[] = [];
+    const textParts: string[] = [];
+    for (const token of rawTokens) {
+      if (token.startsWith('#')) {
+        const stripped = token.slice(1).toLowerCase();
+        if (stripped.length > 0) {
+          tagQueryTokens.push(stripped);
+        }
+      } else {
+        textParts.push(token);
+      }
+    }
+    const textQuery = textParts.join(' ');
+    const normQuery = normalizeSearchText(textQuery);
+    if (!selectedTag && tagQueryTokens.length === 0 && !normQuery) return sortedSongGroups;
 
     const queryTokens = normQuery ? normQuery.split(' ').filter(Boolean) : [];
     const matchedSongOrder =
       queryTokens.length > 0
-        ? new Map(
-            searchIndexedSongs(searchIndex, debouncedSearchQuery).map((m, idx) => [m.songId, idx]),
-          )
+        ? new Map(searchIndexedSongs(searchIndex, textQuery).map((m, idx) => [m.songId, idx]))
         : null;
 
     const filtered = sortedSongGroups.filter((group) => {
@@ -1136,6 +1158,14 @@ export function SetlistView() {
           song.tags?.some((t) => t.trim().toLowerCase() === selectedTag) ||
           groupCharts.some((c) => c.tags?.some((t) => t.trim().toLowerCase() === selectedTag));
         if (!hasTag) return false;
+      }
+      if (tagQueryTokens.length > 0) {
+        for (const token of tagQueryTokens) {
+          const hasTag =
+            song.tags?.some((t) => matchTagToken(t, token)) ||
+            groupCharts.some((c) => c.tags?.some((t) => matchTagToken(t, token)));
+          if (!hasTag) return false;
+        }
       }
       if (!matchedSongOrder) return true;
       return matchedSongOrder.has(song.id);
@@ -1813,46 +1843,110 @@ export function SetlistView() {
               <input
                 type="search"
                 className={styles.librarySearchInput}
-                placeholder="Search title, composer, tags..."
+                placeholder="Search title, composer, #tag..."
                 value={searchQuery}
                 onInput={(e) => setSearchQuery(e.currentTarget.value)}
                 aria-label="Search charts"
               />
-              <select
-                className={styles.prioritizeSelect}
-                value={prioritizedProjectId}
-                onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
-                aria-label="Prioritize project"
-              >
-                <option value="">All Projects</option>
-                {projectsSignal.value.map((proj) => (
-                  <option key={proj.id} value={proj.id}>
-                    {proj.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {availableTags.length > 0 && (
-              <div className={styles.tagFilterStrip}>
-                <button
-                  type="button"
-                  className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
-                  onClick={() => setSelectedTag(null)}
+              <div className={styles.libraryFilterRow}>
+                <select
+                  className={styles.prioritizeSelect}
+                  value={prioritizedProjectId}
+                  onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
+                  aria-label="Prioritize project"
                 >
-                  All
-                </button>
-                {availableTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
-                    onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                  >
-                    {tag}
-                  </button>
-                ))}
+                  <option value="">All Projects</option>
+                  {projectsSignal.value.map((proj) => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name}
+                    </option>
+                  ))}
+                </select>
+                {(availableTags.length > 0 || selectedTag !== null) && (
+                  <div className={styles.tagFilterWrap}>
+                    <div
+                      className={`${styles.tagFilterTriggerGroup} ${selectedTag ? styles.tagFilterTriggerGroupActive : ''}`}
+                    >
+                      <button
+                        type="button"
+                        data-testid="setlist-tag-filter-btn"
+                        className={`${styles.tagFilterBtn} ${selectedTag ? styles.tagFilterBtnActive : ''}`}
+                        aria-haspopup="listbox"
+                        aria-expanded={isTagPopoverOpen}
+                        onClick={() => setIsTagPopoverOpen((v) => !v)}
+                      >
+                        {selectedTag ? (
+                          <span className={styles.tagFilterActiveLabel}>#{selectedTag}</span>
+                        ) : (
+                          <>
+                            <span>Tags</span>
+                            <IconChevronDown size={13} className={styles.tagFilterChevron} />
+                          </>
+                        )}
+                      </button>
+                      {selectedTag && (
+                        <button
+                          type="button"
+                          data-testid="setlist-tag-filter-clear-btn"
+                          className={styles.tagFilterClearBtn}
+                          aria-label="Clear tag filter"
+                          title="Clear tag filter"
+                          onClick={() => {
+                            setSelectedTag(null);
+                            setIsTagPopoverOpen(false);
+                          }}
+                        >
+                          <IconX size={12} />
+                        </button>
+                      )}
+                    </div>
+
+                    {isTagPopoverOpen && (
+                      <>
+                        <div
+                          className={styles.tagPopoverBackdrop}
+                          onClick={() => setIsTagPopoverOpen(false)}
+                        />
+                        <div
+                          className={styles.tagFilterPopover}
+                          data-testid="setlist-tag-filter-popover"
+                          role="listbox"
+                          aria-label="Filter by tag"
+                        >
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={selectedTag === null}
+                            className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
+                            onClick={() => {
+                              setSelectedTag(null);
+                              setIsTagPopoverOpen(false);
+                            }}
+                          >
+                            All
+                          </button>
+                          {availableTags.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              role="option"
+                              aria-selected={selectedTag === tag}
+                              className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
+                              onClick={() => {
+                                setSelectedTag(selectedTag === tag ? null : tag);
+                                setIsTagPopoverOpen(false);
+                              }}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
             {filteredSongGroups.length === 0 ? (
@@ -1913,6 +2007,8 @@ export function SetlistView() {
                   const isSection = item.kind === 'section';
                   const isPlaceholder = item.kind === 'placeholder';
                   const isChart = item.kind === 'chart';
+                  const sectionTitleValue = isSection ? (sectionDrafts[item.id] ?? item.title) : '';
+                  const isSectionEmpty = isSection && sectionTitleValue.trim() === '';
                   const itemNumber = isSection ? null : ++tuneCounter;
                   const isEditing = editingItemIndex === idx && !isSection;
                   const isLinkingThisRow = linkingItemIndex === idx && !isSection;
@@ -1943,7 +2039,7 @@ export function SetlistView() {
                   return (
                     <div key={item.id} className={styles.itemWrapper}>
                       <div
-                        className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
+                        className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
                         data-testid="setlist-item-row"
                         draggable
                         onDragStart={(e) => handleDragStart(e, idx)}
@@ -1968,7 +2064,7 @@ export function SetlistView() {
                             <input
                               type="text"
                               className={styles.sectionTitleInput}
-                              value={sectionDrafts[item.id] ?? item.title}
+                              value={sectionTitleValue}
                               onInput={(e) =>
                                 handleSectionTitleInput(item.id, idx, e.currentTarget.value)
                               }
@@ -1985,6 +2081,7 @@ export function SetlistView() {
                               <button
                                 type="button"
                                 className={styles.presetChip}
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
                                 title="Convert to Set marker"
                               >
@@ -1993,6 +2090,7 @@ export function SetlistView() {
                               <button
                                 type="button"
                                 className={styles.presetChip}
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
                                 title="Convert to Encore"
                               >
@@ -2001,6 +2099,7 @@ export function SetlistView() {
                               <button
                                 type="button"
                                 className={styles.presetChip}
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
                                 title="Convert to Extras"
                               >
@@ -2051,20 +2150,22 @@ export function SetlistView() {
                         {/* Placeholder Item — Single Line */}
                         {isPlaceholder && (
                           <div className={styles.singleLineContent}>
-                            <button
-                              type="button"
-                              className={styles.chartlessBadgeBtn}
-                              data-testid="link-placeholder-btn"
-                              title="Click to bind a chart from your library"
-                              onClick={() => handleStartLinking(idx, item.title)}
-                            >
-                              Chartless
-                            </button>
                             <span className={styles.rowTitle}>{item.title}</span>
                             {inlineSummary && (
                               <span className={styles.rowMetaSummary}>{inlineSummary}</span>
                             )}
                           </div>
+                        )}
+                        {isPlaceholder && (
+                          <button
+                            type="button"
+                            className={styles.chartlessBadgeBtn}
+                            data-testid="link-placeholder-btn"
+                            title="Click to bind a chart from your library"
+                            onClick={() => handleStartLinking(idx, item.title)}
+                          >
+                            Chartless
+                          </button>
                         )}
 
                         {/* Action Buttons */}
