@@ -73,7 +73,7 @@
   box-sizing: border-box;
 }
 
-/* Continuous Horizontal Scroll Filmstrip Mode */
+/* Continuous Horizontal Setlist Reel Mode */
 .horizontalScrollContainer {
   position: relative;
   display: flex;
@@ -90,48 +90,67 @@
   box-sizing: border-box;
 }
 
-.horizontalScrollContainerLandscape {
-  gap: 6px;
-  padding: var(--space-2);
+.horizontalScrollContainerZoomed {
+  overflow-x: hidden;
+  touch-action: none;
 }
 
 .horizontalScrollContainer::-webkit-scrollbar {
   display: none;
 }
 
-.horizontalPageSlot {
+.reelSlide {
   scroll-snap-align: start;
-  height: 100%;
+  scroll-snap-stop: always;
   flex: 0 0 100%;
   width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: var(--space-2);
   box-sizing: border-box;
+  overflow: hidden;
 }
 
-.horizontalPageSlotLandscape {
-  flex: 0 0 auto;
-  width: auto;
-  max-width: calc(50% - 3px);
-  padding: 0;
+.reelSlidePlaceholder {
+  width: 100%;
+  height: 100%;
+}
 
-  &:first-child {
-    margin-left: auto;
+.reelCardFrame {
+  aspect-ratio: 8.5 / 11;
+  max-height: 100%;
+  max-width: 100%;
+  width: auto;
+  height: 100%;
+  padding: var(--space-2);
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+
+  @media (orientation: portrait) {
+    width: 100%;
+    height: auto;
   }
 
-  &:last-child {
-    scroll-snap-align: none;
-    margin-right: auto;
+  .placeholderStageCard,
+  .intermissionCard,
+  .missingPdfCard {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0;
   }
 }
 
 .horizontalCanvas {
   max-width: 100%;
   max-height: 100%;
-  width: 100%;
+  width: auto;
   height: auto;
   aspect-ratio: 8.5 / 11;
   object-fit: contain;
@@ -145,12 +164,9 @@
   z-index: var(--z-pdf-canvas);
 }
 
-.horizontalPageSlotLandscape .horizontalCanvas {
-  width: auto;
-  height: 100%;
-  max-width: 100%;
+.reelSpreadCanvas {
+  max-width: calc(50% - 3px);
   max-height: 100%;
-  object-fit: contain;
 }
 
 .horizontalCanvasReady {
@@ -158,6 +174,58 @@
   opacity: 1;
   background-color: #ffffff;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.26);
+}
+
+/* Missing PDF Stage Card */
+.missingPdfCard {
+  width: 100%;
+  max-width: 650px;
+  margin: auto;
+  background-color: var(--stage-card-bg);
+  border: 2px dashed var(--stage-card-border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-8);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  z-index: var(--z-pdf-canvas);
+}
+
+.missingPdfBadge {
+  background-color: var(--accent-subtle);
+  color: var(--accent-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-full);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.missingPdfTitle {
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  margin: 0;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.missingPdfFilename {
+  font-size: var(--font-size-base);
+  color: var(--text-secondary);
+  font-family: var(--font-mono, monospace);
+  word-break: break-all;
+}
+
+.missingPdfHint {
+  font-size: var(--font-size-base);
+  color: var(--text-muted);
+  margin: 0;
 }
 
 .landscapeSpread {

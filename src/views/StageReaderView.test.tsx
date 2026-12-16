@@ -1615,7 +1615,7 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders horizontal filmstrip with 50% slots in landscape', () => {
+  it('renders continuous setlist reel with landscape 2-page spreads and trailing placeholder slide', () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
@@ -1623,12 +1623,23 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     ) as HTMLElement;
     expect(filmstrip).not.toBeNull();
 
-    const slots = filmstrip.querySelectorAll('[data-page-slot-index]');
-    expect(slots.length).toBe(4);
-    expect((slots[0] as HTMLElement).className).toContain('horizontalPageSlotLandscape');
+    // 4-page chart in landscape -> 2 spreads ([1,2], [3,4]) + 1 placeholder slide = 3 total slides
+    const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
+    expect(slides.length).toBe(3);
+    expect((slides[0] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
+    expect((slides[1] as HTMLElement).dataset.reelSlideKind).toBe('pdf-pages');
+    expect((slides[2] as HTMLElement).dataset.reelSlideKind).toBe('placeholder');
+
+    // Slide 0 is active -> mounts a 2-page landscape spread
+    const slide0Spread = slides[0].querySelector('[data-testid="landscape-spread"]');
+    expect(slide0Spread).not.toBeNull();
+    expect(slide0Spread?.querySelectorAll('canvas').length).toBe(2);
+
+    // Slide 2 is outside [active - 1, active, active + 1] (idx=2 vs active=0) -> lightweight placeholder only
+    expect(slides[2].querySelector('[data-testid="placeholder-stage-card"]')).toBeNull();
   });
 
-  it('steps 1 page at a time in landscape horizontal scroll (1|2 -> 2|3 -> 3|4 -> next tune) and steps back cleanly', async () => {
+  it('steps smoothly across spreads and seamlessly into the next setlist item, then steps back cleanly', async () => {
     render(<StageReaderView />, container);
 
     const filmstrip = container.querySelector(
@@ -1642,38 +1653,49 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
     await flush();
 
-    // Initial pageIndex = 0 (showing 1|2). Step 1 -> pageIndex = 1 (showing 2|3, left = 500)
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 500, behavior: 'smooth' });
-    });
-    await flush();
-
-    // Step 2 -> pageIndex = 2 (showing 3|4, left = 1000)
+    // Slide 0 ([1,2]) -> Slide 1 ([3,4], left = 1000)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await vi.waitFor(() => {
       expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
     });
     await flush();
 
-    // Step back -> pageIndex = 1 (showing 2|3, left = 500)
+    // Slide 1 ([3,4]) -> Slide 2 (placeholder itemIndex = 1, left = 2000)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 2000, behavior: 'smooth' });
+      expect(readerState.value.itemIndex).toBe(1);
+    });
+    await flush();
+
+    // Step back -> Slide 1 ([3,4], itemIndex = 0, left = 1000)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 500, behavior: 'smooth' });
-    });
-    await flush();
-
-    // Step forward to maxScrollIndex (2) then once more -> advances to next tune (itemIndex 1)
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    await vi.waitFor(() => {
       expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 1000, behavior: 'smooth' });
+      expect(readerState.value.itemIndex).toBe(0);
     });
-    await flush();
+  });
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  it('syncs active setlist item on horizontal scroll and mounts slides strictly within the 3-slide GPU window', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+
+    // Scroll directly to slide 2 (placeholder itemIndex 1)
+    filmstrip.scrollLeft = 2000;
+    filmstrip.dispatchEvent(new Event('scroll'));
+
     await vi.waitFor(() => {
       expect(readerState.value.itemIndex).toBe(1);
     });
+
+    // Slide 2 (active) should now mount its placeholder stage card, while Slide 0 (idx=0, active=2) unmounted its canvases
+    const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
+    expect(slides[2].querySelector('[data-testid="placeholder-stage-card"]')).not.toBeNull();
+    expect(slides[0].querySelectorAll('canvas').length).toBe(0);
   });
 
   it('toggles between Horizontal and Paged modes from the Stage Reader HUD', async () => {
@@ -1697,6 +1719,113 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     await vi.waitFor(() => {
       expect(settingsSignal.value.readerMode).toBe('paged');
       expect(container.querySelector('[data-testid="zoom-pan-wrapper"]')).not.toBeNull();
+    });
+  });
+
+  it('renders placeholder metadata (Key, Tempo, Stage Notes) in Horizontal Reel and ignores zoom on non-PDF slides', async () => {
+    setlistsSignal.value = [
+      {
+        ...mockSetlist,
+        items: [
+          { id: 'item-h-1', kind: 'chart', chartId: 'chart-h-1' },
+          {
+            id: 'item-h-2',
+            kind: 'placeholder',
+            title: 'Happy Birthday',
+            key: { pitchClass: 5, display: 'F', quality: 'maj' },
+            tempo: '120 bpm',
+            note: 'Rubato intro',
+          },
+        ],
+      },
+    ];
+    readerState.value = {
+      setlistId: 'setlist-h-1',
+      itemIndex: 1,
+      chartId: null,
+      audibleChartId: null,
+    };
+
+    render(<StageReaderView />, container);
+
+    const card = container.querySelector('[data-testid="placeholder-stage-card"]') as HTMLElement;
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain('Happy Birthday');
+    expect(card.textContent).toContain('Key: F');
+    expect(card.textContent).toContain('Tempo: 120 bpm');
+    expect(card.textContent).toContain('Rubato intro');
+
+    // Ctrl+wheel on a placeholder slide must be ignored and must not reveal Reset Zoom pill
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    const wheelEvent = new WheelEvent('wheel', {
+      deltaY: -100,
+      clientX: 500,
+      clientY: 400,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(wheelEvent, 'ctrlKey', { value: true });
+    stage.dispatchEvent(wheelEvent);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(container.querySelector('[data-testid="reset-zoom-btn"]')).toBeNull();
+  });
+
+  it('snaps horizontal scrollLeft to active slide when crossing zoom > 1.05 on a PDF slide', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+    // Simulate a slight staggered-finger drift off slide 0 before pinch/wheel zoom activates
+    filmstrip.scrollLeft = 42;
+
+    const stage = container.querySelector('[data-testid="stage-reader-container"]') as HTMLElement;
+    const wheelEvent = new WheelEvent('wheel', {
+      deltaY: -100,
+      clientX: 500,
+      clientY: 400,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(wheelEvent, 'ctrlKey', { value: true });
+    stage.dispatchEvent(wheelEvent);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="reset-zoom-btn"]')).not.toBeNull();
+    });
+    expect(filmstrip.scrollLeft).toBe(0);
+  });
+
+  it('ignores mid-rotation onScroll events before resize updates isLandscape', async () => {
+    render(<StageReaderView />, container);
+
+    const filmstrip = container.querySelector(
+      '[data-testid="horizontal-scroll-container"]',
+    ) as HTMLElement;
+    Object.defineProperty(filmstrip, 'clientWidth', { value: 768, configurable: true });
+
+    // Simulate viewport flipping to Portrait before resize event updates React state
+    window.innerWidth = 768;
+    window.innerHeight = 1024;
+    filmstrip.scrollLeft = 1536;
+    filmstrip.dispatchEvent(new Event('scroll'));
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(readerState.value.itemIndex).toBe(0);
+  });
+
+  it('renders a clean fallback error card in ReelPdfSlide when a non-abort render error occurs', async () => {
+    const { sharedDocCache } = await import('../pdf/docCache');
+    vi.mocked(sharedDocCache.getOrOpenBlob).mockRejectedValueOnce(new Error('Blob missing'));
+
+    render(<StageReaderView />, container);
+
+    await vi.waitFor(() => {
+      const errorCard = container.querySelector('[data-testid="reel-pdf-error"]');
+      expect(errorCard).not.toBeNull();
+      expect(errorCard?.textContent).toContain('Blob missing');
     });
   });
 });
@@ -1866,7 +1995,7 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
     expect(putSettingsSpy).not.toHaveBeenCalled();
   });
 
-  it('applies horizontalScrollContainerLandscape class in landscape for 2+ page charts', () => {
+  it('renders a 2-page landscape spread inside the horizontal reel for 2+ page charts', () => {
     Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true });
 
@@ -1876,7 +2005,9 @@ describe('StageReaderView - Multi-Transposition Override Precedence & Set as Def
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     expect(filmstrip).not.toBeNull();
-    expect(filmstrip.className).toContain('horizontalScrollContainerLandscape');
+    const spread = filmstrip.querySelector('[data-testid="landscape-spread"]');
+    expect(spread).not.toBeNull();
+    expect(spread?.querySelectorAll('canvas').length).toBe(2);
   });
 });
 
