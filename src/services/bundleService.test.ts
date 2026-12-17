@@ -3,7 +3,7 @@ import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
-import { exportBundle, importBundle, migrateBundle } from './bundleService';
+import { exportBundle, importBundle, inspectBundle, migrateBundle } from './bundleService';
 import { resetLocalAppData } from './resetService';
 
 describe('bundleService', () => {
@@ -1095,6 +1095,147 @@ describe('bundleService', () => {
       const stored = await targetIdbStore.get(pdfHash);
       expect(stored?.byteLength).toBe(pdfBytes.byteLength);
     } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('exportBundle with includeBlobs and multiple PDFs invokes onProgress, acquires/releases wakeLock, and passes inspectBundle & importBundle', async () => {
+    const now = Date.now();
+    const pdf1Bytes = new Uint8Array([10, 20, 30, 40]);
+    const pdf2Bytes = new Uint8Array([50, 60, 70, 80, 90]);
+    const pdf1Id = await sha256Hex(pdf1Bytes);
+    const pdf2Id = await sha256Hex(pdf2Bytes);
+
+    await testDb.pdfFiles.bulkPut([
+      {
+        id: pdf1Id,
+        filename: 'chart-one.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: pdf1Bytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: now,
+      },
+      {
+        id: pdf2Id,
+        filename: 'chart-two.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: pdf2Bytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'Bb',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: now,
+      },
+    ]);
+    await testDb.songs.put({
+      id: 'song-multi',
+      title: 'Multi PDF Tune',
+      normalizedTitle: 'multi pdf tune',
+      aliases: [],
+      tags: [],
+      updatedAt: now,
+    });
+    await testDb.charts.bulkPut([
+      {
+        id: 'chart-multi-1',
+        songId: 'song-multi',
+        pdfId: pdf1Id,
+        pageCount: 1,
+        writtenFor: 'C',
+        projectIds: [],
+        tags: [],
+        supersededPdfHashes: [],
+        updatedAt: now,
+      },
+      {
+        id: 'chart-multi-2',
+        songId: 'song-multi',
+        pdfId: pdf2Id,
+        pageCount: 1,
+        writtenFor: 'Bb',
+        projectIds: [],
+        tags: [],
+        supersededPdfHashes: [],
+        updatedAt: now,
+      },
+    ]);
+    await blobStore.put(pdf1Id, pdf1Bytes);
+    await blobStore.put(pdf2Id, pdf2Bytes);
+
+    let wakeLockRequested = 0;
+    let wakeLockReleased = 0;
+    const originalWakeLockDescriptor = Object.getOwnPropertyDescriptor(navigator, 'wakeLock');
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        request: async (type: string) => {
+          expect(type).toBe('screen');
+          wakeLockRequested++;
+          return {
+            release: async () => {
+              wakeLockReleased++;
+            },
+          };
+        },
+      },
+    });
+
+    const targetDb = createDb(`test-multi-export-target-${Math.random()}`);
+    await targetDb.open();
+    const targetBlobStore = new IdbBlobStore(targetDb);
+    const progressMessages: string[] = [];
+
+    try {
+      const exported = await exportBundle({
+        scope: 'full',
+        includeBlobs: true,
+        db: testDb,
+        blobStore,
+        onProgress: (msg) => progressMessages.push(msg),
+      });
+
+      expect(exported.filename.endsWith('.gigbundle')).toBe(true);
+      expect(exported.blob).toBeInstanceOf(Blob);
+      if (!exported.blob) {
+        throw new Error('Expected exported.blob to be defined');
+      }
+      expect(exported.data).toBeInstanceOf(Uint8Array);
+      expect((exported.data as Uint8Array).byteLength).toBeGreaterThan(0);
+
+      expect(wakeLockRequested).toBe(1);
+      expect(wakeLockReleased).toBe(1);
+      expect(progressMessages.some((m) => m.includes('Preparing file 1 of 2'))).toBe(true);
+      expect(progressMessages.some((m) => m.includes('Preparing file 2 of 2'))).toBe(true);
+      expect(progressMessages.some((m) => m.includes('Packaging file 1 of 2'))).toBe(true);
+      expect(progressMessages.some((m) => m.includes('Packaging file 2 of 2'))).toBe(true);
+
+      const inspected = await inspectBundle(exported.blob, { blobStore: targetBlobStore });
+      expect(inspected.embeddedBlobCount).toBe(2);
+      expect(inspected.counts.pdfFiles).toBe(2);
+      expect(inspected.counts.charts).toBe(2);
+
+      const imported = await importBundle(exported.data, {
+        db: targetDb,
+        blobStore: targetBlobStore,
+      });
+      expect(imported.importedBlobs).toBe(2);
+      expect(imported.missingPdfCount).toBe(0);
+
+      const restored1 = await targetBlobStore.get(pdf1Id);
+      const restored2 = await targetBlobStore.get(pdf2Id);
+      expect(restored1).toEqual(pdf1Bytes);
+      expect(restored2).toEqual(pdf2Bytes);
+    } finally {
+      if (originalWakeLockDescriptor) {
+        Object.defineProperty(navigator, 'wakeLock', originalWakeLockDescriptor);
+      } else {
+        delete (navigator as unknown as { wakeLock?: unknown }).wakeLock;
+      }
       await targetDb.delete();
     }
   });

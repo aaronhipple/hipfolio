@@ -694,6 +694,53 @@ function renderTocPages(
  * Exports a setlist to either a merged PDF or an iGigBook packet ZIP
  * containing the merged PDF and matching `Set_<name>.igbset` index.
  */
+const MAX_CACHED_SOURCE_DOCS = 2;
+
+/**
+ * Bounded LRU cache for parsed `pdf-lib` `PDFDocument` source books.
+ * Keeps at most `maxDocs` non-null `PDFDocument` instances in memory at once
+ * while retaining `null` entries for broken/missing PDFs so they aren't retried.
+ */
+function createBoundedSourceDocCache(maxDocs = MAX_CACHED_SOURCE_DOCS) {
+  const cache = new Map<string, PDFDocument | null>();
+
+  function get(pdfId: string): PDFDocument | null | undefined {
+    if (!cache.has(pdfId)) {
+      return undefined;
+    }
+    const value = cache.get(pdfId) ?? null;
+    if (value !== null) {
+      cache.delete(pdfId);
+      cache.set(pdfId, value);
+    }
+    return value;
+  }
+
+  function set(pdfId: string, doc: PDFDocument | null): void {
+    if (cache.has(pdfId)) {
+      cache.delete(pdfId);
+    }
+    cache.set(pdfId, doc);
+
+    if (doc !== null) {
+      let nonNullCount = 0;
+      for (const val of cache.values()) {
+        if (val !== null) nonNullCount++;
+      }
+      if (nonNullCount > maxDocs) {
+        for (const [key, val] of cache.entries()) {
+          if (val !== null) {
+            cache.delete(key);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { get, set };
+}
+
 export async function exportSetlistPacket(
   options: SetlistExportOptions,
 ): Promise<SetlistExportResult> {
@@ -795,9 +842,10 @@ export async function exportSetlistPacket(
     }
 
     const fontkitMod = oswaldRegBytes && oswaldMedBytes ? await import('@pdf-lib/fontkit') : null;
-    const sourceDocCache = new Map<string, PDFDocument | null>();
+    const sourceDocCache = createBoundedSourceDocCache();
     async function loadSourcePdf(pdfFile: PdfFile): Promise<PDFDocument | null> {
-      if (sourceDocCache.has(pdfFile.id)) return sourceDocCache.get(pdfFile.id) ?? null;
+      const cached = sourceDocCache.get(pdfFile.id);
+      if (cached !== undefined) return cached;
       try {
         const bytes = await store.get(pdfFile.id);
         if (!bytes || bytes.byteLength === 0) {
@@ -1261,11 +1309,12 @@ export async function exportSetlistPacket(
     accent: rgb(0.01, 0.52, 0.78),
   };
 
-  const sourceDocCache = new Map<string, PDFDocument | null>();
+  const sourceDocCache = createBoundedSourceDocCache();
 
   async function loadSourceDoc(pdfFile: PdfFile): Promise<PDFDocument | null> {
-    if (sourceDocCache.has(pdfFile.id)) {
-      return sourceDocCache.get(pdfFile.id) ?? null;
+    const cached = sourceDocCache.get(pdfFile.id);
+    if (cached !== undefined) {
+      return cached;
     }
     try {
       const bytes = await store.get(pdfFile.id);

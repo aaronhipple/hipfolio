@@ -1,13 +1,4 @@
-import {
-  strFromU8,
-  strToU8,
-  Unzip,
-  UnzipInflate,
-  UnzipPassThrough,
-  Zip,
-  ZipDeflate,
-  ZipPassThrough,
-} from 'fflate';
+import { strFromU8, Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
 import { resolveChartPdfPages } from '../engine/pageResolver';
 import { normalizeTitle } from '../engine/titleMatch';
 import {
@@ -106,66 +97,6 @@ async function forEachBlobChunk(
   }
 }
 
-async function streamZipBundle(
-  bundle: PortableBundleV1,
-  blobIds: string[],
-  blobStore: BlobStore,
-): Promise<{ blob: Blob; chunks: Uint8Array[] }> {
-  const zipChunks: Uint8Array[] = [];
-
-  let resolveZip!: () => void;
-  let rejectZip!: (err: unknown) => void;
-  const zipDone = new Promise<void>((resolve, reject) => {
-    resolveZip = resolve;
-    rejectZip = reject;
-  });
-
-  const zipper = new Zip((err, chunk, final) => {
-    if (err) {
-      rejectZip(err);
-      return;
-    }
-    if (chunk && chunk.byteLength > 0) {
-      zipChunks.push(chunk);
-    }
-    if (final) {
-      resolveZip();
-    }
-  });
-
-  // Compress manifest.json with DEFLATE
-  const manifestEntry = new ZipDeflate('manifest.json', { level: 6 });
-  zipper.add(manifestEntry);
-  manifestEntry.push(strToU8(JSON.stringify(bundle, null, 2)), true);
-
-  // Stream already-compressed PDF and audio blobs with STORE (ZipPassThrough), one at a time
-  const seenIds = new Set<string>();
-  for (const id of blobIds) {
-    if (seenIds.has(id)) {
-      continue;
-    }
-    seenIds.add(id);
-
-    const fileBlob = await blobStore.getBlob(id);
-    if (!fileBlob) {
-      continue;
-    }
-
-    const entry = new ZipPassThrough(`blobs/${id}.bin`);
-    zipper.add(entry);
-    await forEachBlobChunk(fileBlob, (chunk) => {
-      entry.push(chunk, false);
-    });
-    entry.push(new Uint8Array(0), true);
-  }
-
-  zipper.end();
-  await zipDone;
-
-  const blob = new Blob(zipChunks as BlobPart[], { type: 'application/octet-stream' });
-  return { blob, chunks: zipChunks };
-}
-
 const IDB_BULK_PUT_CHUNK_SIZE = 500;
 
 function isLostIdbConnectionError(err: unknown): boolean {
@@ -219,7 +150,7 @@ async function chunkedBulkPut<T>(
   }
 }
 
-async function acquireImportWakeLock(): Promise<(() => Promise<void>) | null> {
+async function acquireTransferWakeLock(): Promise<(() => Promise<void>) | null> {
   try {
     if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock) {
       return null;
@@ -515,6 +446,7 @@ export interface ExportBundleParams {
   asGigbundleZip?: boolean;
   db?: HipFolioDb;
   blobStore?: BlobStore;
+  onProgress?: (message: string) => void;
 }
 
 export interface ExportBundleResult {
@@ -538,337 +470,332 @@ export async function exportBundle({
   asGigbundleZip = false,
   db = defaultDb,
   blobStore = defaultBlobStore,
+  onProgress,
 }: ExportBundleParams): Promise<ExportBundleResult> {
-  let books: Book[] = [];
-  let pdfFiles: PdfFile[] = [];
-  let songs: Song[] = [];
-  let charts: Chart[] = [];
-  let projects: Project[] = [];
-  let setlists: Setlist[] = [];
-  let audioTracks: AudioTrack[] = [];
-  let annotations: PageAnnotation[] = [];
-  let settings: AppSettings | undefined;
+  const releaseWakeLock = includeBlobs || asGigbundleZip ? await acquireTransferWakeLock() : null;
+  try {
+    let books: Book[] = [];
+    let pdfFiles: PdfFile[] = [];
+    let songs: Song[] = [];
+    let charts: Chart[] = [];
+    let projects: Project[] = [];
+    let setlists: Setlist[] = [];
+    let audioTracks: AudioTrack[] = [];
+    let annotations: PageAnnotation[] = [];
+    let settings: AppSettings | undefined;
 
-  let filenameSlug: string = scope;
+    let filenameSlug: string = scope;
 
-  if (scope === 'full') {
-    [books, pdfFiles, songs, charts, projects, setlists, audioTracks, annotations] =
-      await Promise.all([
-        db.books.toArray(),
-        db.pdfFiles.toArray(),
-        db.songs.toArray(),
-        db.charts.toArray(),
-        db.projects.toArray(),
-        db.setlists.toArray(),
-        db.audioTracks.toArray(),
-        db.annotations.toArray(),
-      ]);
-    settings = await db.settings.get('app');
-  } else if (scope === 'project') {
-    if (!targetId) {
-      throw new Error("targetId is required when scope is 'project'");
-    }
-    const project = await db.projects.get(targetId);
-    if (project) {
-      projects = [project];
-      filenameSlug = `${scope}-${project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-    }
+    if (scope === 'full') {
+      [books, pdfFiles, songs, charts, projects, setlists, audioTracks, annotations] =
+        await Promise.all([
+          db.books.toArray(),
+          db.pdfFiles.toArray(),
+          db.songs.toArray(),
+          db.charts.toArray(),
+          db.projects.toArray(),
+          db.setlists.toArray(),
+          db.audioTracks.toArray(),
+          db.annotations.toArray(),
+        ]);
+      settings = await db.settings.get('app');
+    } else if (scope === 'project') {
+      if (!targetId) {
+        throw new Error("targetId is required when scope is 'project'");
+      }
+      const project = await db.projects.get(targetId);
+      if (project) {
+        projects = [project];
+        filenameSlug = `${scope}-${project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+      }
 
-    setlists = await db.setlists.filter((s) => s.projectId === targetId).toArray();
-    books = await db.books.filter((b) => b.projectIds.includes(targetId)).toArray();
+      setlists = await db.setlists.filter((s) => s.projectId === targetId).toArray();
+      books = await db.books.filter((b) => b.projectIds.includes(targetId)).toArray();
 
-    const bookIdSet = new Set(books.map((b) => b.id));
-    const setlistChartIdSet = new Set<string>();
-    const songIds = new Set<string>();
+      const bookIdSet = new Set(books.map((b) => b.id));
+      const setlistChartIdSet = new Set<string>();
+      const songIds = new Set<string>();
 
-    for (const s of setlists) {
-      for (const item of s.items) {
+      for (const s of setlists) {
+        for (const item of s.items) {
+          if (item.kind === 'chart') {
+            setlistChartIdSet.add(item.chartId);
+          } else if (item.kind === 'placeholder' && item.songId) {
+            songIds.add(item.songId);
+          }
+        }
+      }
+
+      // Collect charts from: projectIds ∪ exported books ∪ exported setlists
+      charts = await db.charts
+        .filter(
+          (c) =>
+            c.projectIds.includes(targetId) ||
+            (c.bookId != null && bookIdSet.has(c.bookId)) ||
+            setlistChartIdSet.has(c.id),
+        )
+        .toArray();
+
+      // Ensure every bookId referenced by exported charts is included in books
+      const missingBookIds = new Set<string>();
+      for (const c of charts) {
+        if (c.bookId && !bookIdSet.has(c.bookId)) {
+          missingBookIds.add(c.bookId);
+        }
+        songIds.add(c.songId);
+      }
+      if (missingBookIds.size > 0) {
+        const extraBooks = await db.books.where('id').anyOf(Array.from(missingBookIds)).toArray();
+        books = [...books, ...extraBooks];
+        for (const b of extraBooks) {
+          bookIdSet.add(b.id);
+        }
+      }
+
+      if (songIds.size > 0) {
+        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
+      }
+
+      const chartIds = new Set(charts.map((c) => c.id));
+      const pdfIds = new Set<string>();
+      for (const c of charts) {
+        if (c.pdfId) pdfIds.add(c.pdfId);
+      }
+
+      pdfFiles = await db.pdfFiles
+        .filter(
+          (p) =>
+            p.projectIds.includes(targetId) ||
+            pdfIds.has(p.id) ||
+            (p.bookId != null && bookIdSet.has(p.bookId)),
+        )
+        .toArray();
+
+      if (chartIds.size > 0) {
+        annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
+      }
+
+      audioTracks = await db.audioTracks
+        .filter(
+          (a) =>
+            a.projectIds.includes(targetId) ||
+            (a.chartId != null && chartIds.has(a.chartId)) ||
+            (a.songId != null && songIds.has(a.songId)),
+        )
+        .toArray();
+    } else if (scope === 'setlist') {
+      if (!targetId) {
+        throw new Error("targetId is required when scope is 'setlist'");
+      }
+      const setlist = await db.setlists.get(targetId);
+      if (!setlist) {
+        throw new Error(`Setlist not found: ${targetId}`);
+      }
+      setlists = [setlist];
+      filenameSlug = `${scope}-${setlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+
+      if (setlist.projectId) {
+        const proj = await db.projects.get(setlist.projectId);
+        if (proj) projects = [proj];
+      }
+
+      const chartIds = new Set<string>();
+      const songIds = new Set<string>();
+
+      for (const item of setlist.items) {
         if (item.kind === 'chart') {
-          setlistChartIdSet.add(item.chartId);
+          chartIds.add(item.chartId);
         } else if (item.kind === 'placeholder' && item.songId) {
           songIds.add(item.songId);
         }
       }
-    }
 
-    // Collect charts from: projectIds ∪ exported books ∪ exported setlists
-    charts = await db.charts
-      .filter(
-        (c) =>
-          c.projectIds.includes(targetId) ||
-          (c.bookId != null && bookIdSet.has(c.bookId)) ||
-          setlistChartIdSet.has(c.id),
-      )
-      .toArray();
-
-    // Ensure every bookId referenced by exported charts is included in books
-    const missingBookIds = new Set<string>();
-    for (const c of charts) {
-      if (c.bookId && !bookIdSet.has(c.bookId)) {
-        missingBookIds.add(c.bookId);
+      if (chartIds.size > 0) {
+        charts = await db.charts.where('id').anyOf(Array.from(chartIds)).toArray();
+        annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
       }
-      songIds.add(c.songId);
-    }
-    if (missingBookIds.size > 0) {
-      const extraBooks = await db.books.where('id').anyOf(Array.from(missingBookIds)).toArray();
-      books = [...books, ...extraBooks];
-      for (const b of extraBooks) {
-        bookIdSet.add(b.id);
-      }
-    }
 
-    if (songIds.size > 0) {
-      songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-    }
-
-    const chartIds = new Set(charts.map((c) => c.id));
-    const pdfIds = new Set<string>();
-    for (const c of charts) {
-      if (c.pdfId) pdfIds.add(c.pdfId);
-    }
-
-    pdfFiles = await db.pdfFiles
-      .filter(
-        (p) =>
-          p.projectIds.includes(targetId) ||
-          pdfIds.has(p.id) ||
-          (p.bookId != null && bookIdSet.has(p.bookId)),
-      )
-      .toArray();
-
-    if (chartIds.size > 0) {
-      annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
-    }
-
-    audioTracks = await db.audioTracks
-      .filter(
-        (a) =>
-          a.projectIds.includes(targetId) ||
-          (a.chartId != null && chartIds.has(a.chartId)) ||
-          (a.songId != null && songIds.has(a.songId)),
-      )
-      .toArray();
-  } else if (scope === 'setlist') {
-    if (!targetId) {
-      throw new Error("targetId is required when scope is 'setlist'");
-    }
-    const setlist = await db.setlists.get(targetId);
-    if (!setlist) {
-      throw new Error(`Setlist not found: ${targetId}`);
-    }
-    setlists = [setlist];
-    filenameSlug = `${scope}-${setlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-
-    if (setlist.projectId) {
-      const proj = await db.projects.get(setlist.projectId);
-      if (proj) projects = [proj];
-    }
-
-    const chartIds = new Set<string>();
-    const songIds = new Set<string>();
-
-    for (const item of setlist.items) {
-      if (item.kind === 'chart') {
-        chartIds.add(item.chartId);
-      } else if (item.kind === 'placeholder' && item.songId) {
-        songIds.add(item.songId);
-      }
-    }
-
-    if (chartIds.size > 0) {
-      charts = await db.charts.where('id').anyOf(Array.from(chartIds)).toArray();
-      annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
-    }
-
-    const standaloneSongIds = new Set<string>();
-    for (const c of charts) {
-      songIds.add(c.songId);
-      if (!c.bookId && !c.chordChart && c.pdfId) {
-        standaloneSongIds.add(c.songId);
-      }
-    }
-
-    // Include sibling standalone horn charts for standalone tunes in the setlist
-    // (scoped to setlist.projectId when set, so exporting one band's setlist doesn't pull another band's chart).
-    if (standaloneSongIds.size > 0) {
-      const siblingCharts = await db.charts
-        .where('songId')
-        .anyOf(Array.from(standaloneSongIds))
-        .filter((sib) => {
-          if (sib.bookId || sib.chordChart || sib.pdfId == null) return false;
-          if (setlist.projectId && !sib.projectIds.includes(setlist.projectId)) return false;
-          return true;
-        })
-        .toArray();
-      const chartById = new Map(charts.map((c) => [c.id, c]));
-      for (const sib of siblingCharts) {
-        if (!chartById.has(sib.id)) {
-          chartById.set(sib.id, sib);
+      const standaloneSongIds = new Set<string>();
+      for (const c of charts) {
+        songIds.add(c.songId);
+        if (!c.bookId && !c.chordChart && c.pdfId) {
+          standaloneSongIds.add(c.songId);
         }
       }
-      charts = Array.from(chartById.values());
-    }
 
-    if (songIds.size > 0) {
-      songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-    }
-
-    const pdfIds = new Set<string>();
-    const bookIds = new Set<string>();
-
-    for (const c of charts) {
-      if (c.pdfId) pdfIds.add(c.pdfId);
-      if (c.bookId) bookIds.add(c.bookId);
-    }
-
-    if (pdfIds.size > 0 || bookIds.size > 0) {
-      pdfFiles = await db.pdfFiles
-        .filter((p) => pdfIds.has(p.id) || (p.bookId != null && bookIds.has(p.bookId)))
-        .toArray();
-    }
-    if (bookIds.size > 0) {
-      books = await db.books.where('id').anyOf(Array.from(bookIds)).toArray();
-    }
-  } else if (scope === 'books') {
-    if (targetIds && targetIds.length > 0) {
-      const uniqueIds = Array.from(new Set(targetIds));
-      books = await db.books.where('id').anyOf(uniqueIds).toArray();
-      if (books.length === 1) {
-        filenameSlug = `${scope}-${books[0].title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-      } else if (books.length > 1) {
-        filenameSlug = `${scope}-${books.length}-selected`;
+      // Include sibling standalone horn charts for standalone tunes in the setlist
+      // (scoped to setlist.projectId when set, so exporting one band's setlist doesn't pull another band's chart).
+      if (standaloneSongIds.size > 0) {
+        const siblingCharts = await db.charts
+          .where('songId')
+          .anyOf(Array.from(standaloneSongIds))
+          .filter((sib) => {
+            if (sib.bookId || sib.chordChart || sib.pdfId == null) return false;
+            if (setlist.projectId && !sib.projectIds.includes(setlist.projectId)) return false;
+            return true;
+          })
+          .toArray();
+        const chartById = new Map(charts.map((c) => [c.id, c]));
+        for (const sib of siblingCharts) {
+          if (!chartById.has(sib.id)) {
+            chartById.set(sib.id, sib);
+          }
+        }
+        charts = Array.from(chartById.values());
       }
-    } else if (targetId) {
-      const book = await db.books.get(targetId);
-      if (book) {
-        books = [book];
-        filenameSlug = `${scope}-${book.title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+
+      if (songIds.size > 0) {
+        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
       }
-    } else {
-      books = await db.books.toArray();
+
+      const pdfIds = new Set<string>();
+      const bookIds = new Set<string>();
+
+      for (const c of charts) {
+        if (c.pdfId) pdfIds.add(c.pdfId);
+        if (c.bookId) bookIds.add(c.bookId);
+      }
+
+      if (pdfIds.size > 0 || bookIds.size > 0) {
+        pdfFiles = await db.pdfFiles
+          .filter((p) => pdfIds.has(p.id) || (p.bookId != null && bookIds.has(p.bookId)))
+          .toArray();
+      }
+      if (bookIds.size > 0) {
+        books = await db.books.where('id').anyOf(Array.from(bookIds)).toArray();
+      }
+    } else if (scope === 'books') {
+      if (targetIds && targetIds.length > 0) {
+        const uniqueIds = Array.from(new Set(targetIds));
+        books = await db.books.where('id').anyOf(uniqueIds).toArray();
+        if (books.length === 1) {
+          filenameSlug = `${scope}-${books[0].title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+        } else if (books.length > 1) {
+          filenameSlug = `${scope}-${books.length}-selected`;
+        }
+      } else if (targetId) {
+        const book = await db.books.get(targetId);
+        if (book) {
+          books = [book];
+          filenameSlug = `${scope}-${book.title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+        }
+      } else {
+        books = await db.books.toArray();
+      }
+
+      const bookIds = new Set(books.map((b) => b.id));
+      // Books scope strips source-device projectIds so recipients keep clean local projects
+      books = books.map((b) => ({ ...b, projectIds: [] }));
+      charts = await db.charts.filter((c) => c.bookId != null && bookIds.has(c.bookId)).toArray();
+
+      // Books scope strips projectIds; keep pdfId only if not a book chart (book charts resolve via bookId)
+      charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
+
+      const songIds = new Set(charts.map((c) => c.songId));
+      if (songIds.size > 0) {
+        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
+      }
+
+      if (includeBlobs && bookIds.size > 0) {
+        pdfFiles = await db.pdfFiles
+          .filter((p) => p.bookId != null && bookIds.has(p.bookId))
+          .toArray();
+        pdfFiles = pdfFiles.map((p) => ({ ...p, projectIds: [] }));
+      } else {
+        pdfFiles = [];
+      }
     }
 
-    const bookIds = new Set(books.map((b) => b.id));
-    // Books scope strips source-device projectIds so recipients keep clean local projects
-    books = books.map((b) => ({ ...b, projectIds: [] }));
-    charts = await db.charts.filter((c) => c.bookId != null && bookIds.has(c.bookId)).toArray();
+    const bundleKind: BundleKind =
+      scope === 'full'
+        ? 'full-backup'
+        : scope === 'books'
+          ? 'books'
+          : scope === 'project'
+            ? 'project'
+            : 'setlist-sync';
 
-    // Books scope strips projectIds; keep pdfId only if not a book chart (book charts resolve via bookId)
-    charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
-
-    const songIds = new Set(charts.map((c) => c.songId));
-    if (songIds.size > 0) {
-      songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-    }
-
-    if (includeBlobs && bookIds.size > 0) {
-      pdfFiles = await db.pdfFiles
-        .filter((p) => p.bookId != null && bookIds.has(p.bookId))
-        .toArray();
-      pdfFiles = pdfFiles.map((p) => ({ ...p, projectIds: [] }));
-    } else {
-      pdfFiles = [];
-    }
-  }
-
-  const bundleKind: BundleKind =
-    scope === 'full'
-      ? 'full-backup'
-      : scope === 'books'
-        ? 'books'
+    const bundleLabel: string =
+      scope === 'full'
+        ? 'Full Library'
         : scope === 'project'
-          ? 'project'
-          : 'setlist-sync';
+          ? (projects[0]?.name ?? 'Project')
+          : scope === 'setlist'
+            ? (setlists[0]?.name ?? 'Setlist')
+            : books.length === 1
+              ? books[0].title
+              : books.length > 1
+                ? `${books[0].title} + ${books.length - 1} more`
+                : 'Books';
 
-  const bundleLabel: string =
-    scope === 'full'
-      ? 'Full Library'
-      : scope === 'project'
-        ? (projects[0]?.name ?? 'Project')
-        : scope === 'setlist'
-          ? (setlists[0]?.name ?? 'Setlist')
-          : books.length === 1
-            ? books[0].title
-            : books.length > 1
-              ? `${books[0].title} + ${books.length - 1} more`
-              : 'Books';
-
-  const rawBundle: PortableBundleV1 = {
-    schemaVersion: 1,
-    exportedAt: Date.now(),
-    scope,
-    bundleKind,
-    bundleLabel,
-    includesPdfBlobs: includeBlobs && pdfFiles.length > 0,
-    books,
-    pdfFiles,
-    songs,
-    charts,
-    projects,
-    setlists,
-    audioTracks,
-    annotations,
-    ...(settings ? { settings } : {}),
-  };
-
-  const bundle = PortableBundleV1Schema.parse(rawBundle);
-
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const baseFilename =
-    scope === 'setlist' && setlists[0] && asGigbundleZip
-      ? `${sanitizeExportSlug(setlists[0].name)}-sync`
-      : `hipfolio-${filenameSlug}-${dateStr}`;
-
-  if (!includeBlobs && !asGigbundleZip) {
-    const jsonString = JSON.stringify(bundle, null, 2);
-    return {
-      filename: `${baseFilename}.json`,
-      mimeType: 'application/json',
-      data: jsonString,
-      blob: new Blob([jsonString], { type: 'application/json' }),
+    const rawBundle: PortableBundleV1 = {
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      scope,
+      bundleKind,
+      bundleLabel,
+      includesPdfBlobs: includeBlobs && pdfFiles.length > 0,
+      books,
+      pdfFiles,
+      songs,
+      charts,
+      projects,
+      setlists,
+      audioTracks,
+      annotations,
+      ...(settings ? { settings } : {}),
     };
-  }
 
-  // Stream manifest.json (DEFLATE) + OPFS blobs (STORE) into .gigbundle ZIP
-  const blobIds = includeBlobs
-    ? [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)]
-    : [];
+    const bundle = PortableBundleV1Schema.parse(rawBundle);
 
-  // In browser environments with Dedicated Workers, pack the ZIP completely off the main thread
-  if (typeof Worker !== 'undefined') {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const baseFilename =
+      scope === 'setlist' && setlists[0] && asGigbundleZip
+        ? `${sanitizeExportSlug(setlists[0].name)}-sync`
+        : `hipfolio-${filenameSlug}-${dateStr}`;
+
+    if (!includeBlobs && !asGigbundleZip) {
+      const jsonString = JSON.stringify(bundle, null, 2);
+      return {
+        filename: `${baseFilename}.json`,
+        mimeType: 'application/json',
+        data: jsonString,
+        blob: new Blob([jsonString], { type: 'application/json' }),
+      };
+    }
+
+    // Stream manifest.json (DEFLATE) + OPFS blobs (STORE) into .gigbundle ZIP
+    const blobIds = includeBlobs
+      ? [...pdfFiles.map((pdf) => pdf.id), ...audioTracks.map((track) => track.id)]
+      : [];
+
+    const uniqueIds = Array.from(new Set(blobIds));
     const entries: ZipBlobEntry[] = [];
-    const seen = new Set<string>();
-    for (const id of blobIds) {
-      if (seen.has(id)) continue;
-      seen.add(id);
+    for (let i = 0; i < uniqueIds.length; i++) {
+      const id = uniqueIds[i];
+      if (uniqueIds.length > 1) {
+        onProgress?.(`Preparing file ${i + 1} of ${uniqueIds.length}…`);
+      }
       const b = await blobStore.getBlob(id);
       if (b) {
         entries.push({ path: `blobs/${id}.bin`, blob: b });
       }
     }
-    const blob = await buildZipOffThread(JSON.stringify(bundle, null, 2), entries);
+
+    const manifestJson = JSON.stringify(bundle, null, 2);
+    const blob = await buildZipOffThread(manifestJson, entries, onProgress);
+    const dataBytes =
+      typeof Worker === 'undefined' ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array(0);
+
     return {
       filename: `${baseFilename}.gigbundle`,
       mimeType: 'application/octet-stream',
       blob,
-      data: new Uint8Array(0),
+      data: dataBytes,
     };
+  } finally {
+    await releaseWakeLock?.();
   }
-
-  const { blob, chunks } = await streamZipBundle(bundle, blobIds, blobStore);
-
-  let cachedData: Uint8Array | null = null;
-  return {
-    filename: `${baseFilename}.gigbundle`,
-    mimeType: 'application/octet-stream',
-    blob,
-    get data(): Uint8Array {
-      if (!cachedData) {
-        cachedData = concatChunks(chunks);
-      }
-      return cachedData;
-    },
-  };
 }
 
 export interface CompactSetlistPacketParams {
@@ -894,147 +821,117 @@ export async function exportCompactSetlistPacket({
   blobStore = defaultBlobStore,
   onProgress,
 }: CompactSetlistPacketParams): Promise<ExportBundleResult> {
-  const setlist = await db.setlists.get(setlistId);
-  if (!setlist) {
-    throw new Error(`Setlist not found: ${setlistId}`);
-  }
-
-  onProgress?.('Analyzing setlist charts…');
-  const [allCharts, allSongs, allBooks, allPdfFiles] = await Promise.all([
-    db.charts.toArray(),
-    db.songs.toArray(),
-    db.books.toArray(),
-    db.pdfFiles.toArray(),
-  ]);
-
-  const plan = previewSetlistExportPlan({
-    setlist,
-    instrument,
-    charts: allCharts,
-    songs: allSongs,
-    books: allBooks,
-    pdfFiles: allPdfFiles,
-  });
-
-  const chartById = new Map<string, Chart>(allCharts.map((c) => [c.id, c]));
-  const songById = new Map<string, Song>(allSongs.map((s) => [s.id, s]));
-  const pdfById = new Map<string, PdfFile>(allPdfFiles.map((p) => [p.id, p]));
-  const planRowByItemId = new Map(plan.rows.map((r) => [r.itemId, r]));
-
-  const sourceBlobMap = new Map<string, Blob>();
-  const extractRequests: PdfPageExtractRequest[] = [];
-  const pendingPacketItems: Array<{
-    itemIndex: number;
-    requestIndex: number;
-    packetChartId: string;
-    sourceChart: Chart;
-    fallbackTitle: string;
-    fallbackKey?: Chart['key'];
-    fallbackNote?: string;
-    fallbackTempo?: string;
-  }> = [];
-
-  const exportedSongsMap = new Map<string, Song>();
-  const exportedCharts: Chart[] = [];
-  const exportedItems: Setlist['items'] = [];
-
-  for (const item of setlist.items) {
-    if (item.kind === 'section') {
-      exportedItems.push({ ...item });
-      continue;
-    }
-    if (item.kind === 'placeholder') {
-      if (item.songId) {
-        const s = songById.get(item.songId);
-        if (s) exportedSongsMap.set(s.id, s);
-      }
-      exportedItems.push({ ...item });
-      continue;
+  const releaseWakeLock = await acquireTransferWakeLock();
+  try {
+    const setlist = await db.setlists.get(setlistId);
+    if (!setlist) {
+      throw new Error(`Setlist not found: ${setlistId}`);
     }
 
-    const row = planRowByItemId.get(item.id);
-    const resolvedChart =
-      (row?.resolvedChartId ? chartById.get(row.resolvedChartId) : undefined) ??
-      chartById.get(item.chartId);
-    if (!resolvedChart) {
-      exportedItems.push({
-        id: item.id,
-        kind: 'placeholder',
-        title: '(Missing Chart)',
-        key: item.targetKey,
-        note: item.note,
-        tempo: item.tempo,
-      });
-      continue;
-    }
+    onProgress?.('Analyzing setlist charts…');
+    const [allCharts, allSongs, allBooks, allPdfFiles] = await Promise.all([
+      db.charts.toArray(),
+      db.songs.toArray(),
+      db.books.toArray(),
+      db.pdfFiles.toArray(),
+    ]);
 
-    const song = songById.get(resolvedChart.songId);
-    if (song) exportedSongsMap.set(song.id, song);
-
-    // Keep live chord charts as native transposable HipFolio chord charts (not rasterized!)
-    if (resolvedChart.chordChart) {
-      const clonedChordChart: Chart = {
-        ...resolvedChart,
-        bookId: undefined,
-        projectIds: [],
-      };
-      exportedCharts.push(clonedChordChart);
-      exportedItems.push({
-        ...item,
-        chartId: clonedChordChart.id,
-      });
-      continue;
-    }
-
-    // Resolve PDF file & pages for this chart (respecting the instrument-resolved PDF from previewSetlistExportPlan)
-    let sourcePdf: PdfFile | undefined = row?.resolvedPdfId
-      ? pdfById.get(row.resolvedPdfId)
-      : undefined;
-    if (!sourcePdf) {
-      if (resolvedChart.bookId) {
-        sourcePdf =
-          allPdfFiles.find(
-            (p) => p.bookId === resolvedChart.bookId && p.writtenFor === instrument,
-          ) ?? allPdfFiles.find((p) => p.bookId === resolvedChart.bookId);
-      } else if (resolvedChart.pdfId) {
-        sourcePdf = pdfById.get(resolvedChart.pdfId);
-      }
-    }
-
-    const fallbackTitle = song?.title ?? resolvedChart.label ?? 'Untitled';
-    if (!sourcePdf) {
-      exportedItems.push({
-        id: item.id,
-        kind: 'placeholder',
-        songId: resolvedChart.songId,
-        title: fallbackTitle,
-        key: item.targetKey ?? resolvedChart.key,
-        note: item.note,
-        tempo: item.tempo,
-      });
-      continue;
-    }
-
-    const pages = resolveChartPdfPages(resolvedChart, sourcePdf, {
-      targetKey: item.targetKey ?? resolvedChart.key,
-      activeInstrument: instrument,
+    const plan = previewSetlistExportPlan({
+      setlist,
+      instrument,
+      charts: allCharts,
+      songs: allSongs,
+      books: allBooks,
+      pdfFiles: allPdfFiles,
     });
-    if (pages.length === 0) {
-      exportedItems.push({
-        id: item.id,
-        kind: 'placeholder',
-        songId: resolvedChart.songId,
-        title: fallbackTitle,
-        key: item.targetKey ?? resolvedChart.key,
-        note: item.note,
-        tempo: item.tempo,
-      });
-      continue;
-    }
 
-    if (!sourceBlobMap.has(sourcePdf.id)) {
-      const srcBlob = await blobStore.getBlob(sourcePdf.id);
-      if (!srcBlob) {
+    const chartById = new Map<string, Chart>(allCharts.map((c) => [c.id, c]));
+    const songById = new Map<string, Song>(allSongs.map((s) => [s.id, s]));
+    const pdfById = new Map<string, PdfFile>(allPdfFiles.map((p) => [p.id, p]));
+    const planRowByItemId = new Map(plan.rows.map((r) => [r.itemId, r]));
+
+    const sourceBlobMap = new Map<string, Blob>();
+    const extractRequests: PdfPageExtractRequest[] = [];
+    const pendingPacketItems: Array<{
+      itemIndex: number;
+      requestIndex: number;
+      packetChartId: string;
+      sourceChart: Chart;
+      fallbackTitle: string;
+      fallbackKey?: Chart['key'];
+      fallbackNote?: string;
+      fallbackTempo?: string;
+    }> = [];
+
+    const exportedSongsMap = new Map<string, Song>();
+    const exportedCharts: Chart[] = [];
+    const exportedItems: Setlist['items'] = [];
+
+    for (const item of setlist.items) {
+      if (item.kind === 'section') {
+        exportedItems.push({ ...item });
+        continue;
+      }
+      if (item.kind === 'placeholder') {
+        if (item.songId) {
+          const s = songById.get(item.songId);
+          if (s) exportedSongsMap.set(s.id, s);
+        }
+        exportedItems.push({ ...item });
+        continue;
+      }
+
+      const row = planRowByItemId.get(item.id);
+      const resolvedChart =
+        (row?.resolvedChartId ? chartById.get(row.resolvedChartId) : undefined) ??
+        chartById.get(item.chartId);
+      if (!resolvedChart) {
+        exportedItems.push({
+          id: item.id,
+          kind: 'placeholder',
+          title: '(Missing Chart)',
+          key: item.targetKey,
+          note: item.note,
+          tempo: item.tempo,
+        });
+        continue;
+      }
+
+      const song = songById.get(resolvedChart.songId);
+      if (song) exportedSongsMap.set(song.id, song);
+
+      // Keep live chord charts as native transposable HipFolio chord charts (not rasterized!)
+      if (resolvedChart.chordChart) {
+        const clonedChordChart: Chart = {
+          ...resolvedChart,
+          bookId: undefined,
+          projectIds: [],
+        };
+        exportedCharts.push(clonedChordChart);
+        exportedItems.push({
+          ...item,
+          chartId: clonedChordChart.id,
+        });
+        continue;
+      }
+
+      // Resolve PDF file & pages for this chart (respecting the instrument-resolved PDF from previewSetlistExportPlan)
+      let sourcePdf: PdfFile | undefined = row?.resolvedPdfId
+        ? pdfById.get(row.resolvedPdfId)
+        : undefined;
+      if (!sourcePdf) {
+        if (resolvedChart.bookId) {
+          sourcePdf =
+            allPdfFiles.find(
+              (p) => p.bookId === resolvedChart.bookId && p.writtenFor === instrument,
+            ) ?? allPdfFiles.find((p) => p.bookId === resolvedChart.bookId);
+        } else if (resolvedChart.pdfId) {
+          sourcePdf = pdfById.get(resolvedChart.pdfId);
+        }
+      }
+
+      const fallbackTitle = song?.title ?? resolvedChart.label ?? 'Untitled';
+      if (!sourcePdf) {
         exportedItems.push({
           id: item.id,
           kind: 'placeholder',
@@ -1046,156 +943,191 @@ export async function exportCompactSetlistPacket({
         });
         continue;
       }
-      sourceBlobMap.set(sourcePdf.id, srcBlob);
-    }
 
-    const packetChartId = crypto.randomUUID();
-    const requestIndex = extractRequests.length;
-    extractRequests.push({
-      pdfId: sourcePdf.id,
-      filename: sourcePdf.filename,
-      zeroBasedPages: pages.map((p: number) => p - 1),
-    });
-    const itemIndex = exportedItems.length;
-    exportedItems.push({
-      ...item,
-      chartId: packetChartId,
-    });
-    pendingPacketItems.push({
-      itemIndex,
-      requestIndex,
-      packetChartId,
-      sourceChart: resolvedChart,
-      fallbackTitle,
-      fallbackKey: item.targetKey ?? resolvedChart.key,
-      fallbackNote: item.note,
-      fallbackTempo: item.tempo,
-    });
-  }
-
-  const slug = sanitizeExportSlug(setlist.name || 'setlist');
-  const hornSuffix = instrument.toLowerCase();
-  const pdfFiles: PdfFile[] = [];
-  let compactPdfBytes: Uint8Array | null = null;
-  let compactPdfId: string | null = null;
-
-  if (extractRequests.length > 0) {
-    // Run pdf-lib extraction + SHA-256 completely off the main thread in the Dedicated Worker!
-    const extracted = await extractGigPagesOffThread(
-      {
-        title: sanitizeWinAnsi(setlist.name || 'Setlist'),
-        keywords: ['hipfolio:flattened-setlist'],
-        sourceBlobs: Array.from(sourceBlobMap.entries()).map(([pdfId, blob]) => ({
-          pdfId,
-          blob,
-        })),
-        requests: extractRequests,
-      },
-      onProgress,
-    );
-
-    if (extracted.pageCount > 0 && extracted.pdfBytes.byteLength > 0) {
-      compactPdfBytes = extracted.pdfBytes;
-      compactPdfId = extracted.sha256;
-
-      const packetPdfFile: PdfFile = PdfFileSchema.parse({
-        id: compactPdfId,
-        filename: `${slug}-${hornSuffix}-packet.pdf`,
-        aliases: [],
-        pageCount: extracted.pageCount,
-        byteSize: compactPdfBytes.byteLength,
-        kind: 'flattened-setlist',
-        ownerSetlistId: setlist.id,
-        writtenFor: instrument,
-        pageAnchors: [],
-        missingBookPages: [],
-        projectIds: [],
-        createdAt: Date.now(),
+      const pages = resolveChartPdfPages(resolvedChart, sourcePdf, {
+        targetKey: item.targetKey ?? resolvedChart.key,
+        activeInstrument: instrument,
       });
-      pdfFiles.push(packetPdfFile);
+      if (pages.length === 0) {
+        exportedItems.push({
+          id: item.id,
+          kind: 'placeholder',
+          songId: resolvedChart.songId,
+          title: fallbackTitle,
+          key: item.targetKey ?? resolvedChart.key,
+          note: item.note,
+          tempo: item.tempo,
+        });
+        continue;
+      }
 
-      for (const entry of pendingPacketItems) {
-        const range = extracted.ranges[entry.requestIndex];
-        if (!range) {
-          exportedItems[entry.itemIndex] = {
-            id: exportedItems[entry.itemIndex].id,
+      if (!sourceBlobMap.has(sourcePdf.id)) {
+        const srcBlob = await blobStore.getBlob(sourcePdf.id);
+        if (!srcBlob) {
+          exportedItems.push({
+            id: item.id,
             kind: 'placeholder',
-            songId: entry.sourceChart.songId,
-            title: entry.fallbackTitle,
-            key: entry.fallbackKey,
-            note: entry.fallbackNote,
-            tempo: entry.fallbackTempo,
-          };
+            songId: resolvedChart.songId,
+            title: fallbackTitle,
+            key: item.targetKey ?? resolvedChart.key,
+            note: item.note,
+            tempo: item.tempo,
+          });
           continue;
         }
-        const src = entry.sourceChart;
-        exportedCharts.push(
-          ChartSchema.parse({
-            id: entry.packetChartId,
-            songId: src.songId,
-            pdfId: compactPdfId,
-            pdfStartPage: range.startPage,
-            pdfEndPage: range.endPage,
-            pageCount: range.endPage - range.startPage + 1,
-            writtenFor: instrument,
-            key: src.key,
-            label: src.label,
-            tags: src.tags,
-            projectIds: [],
-            updatedAt: Date.now(),
-          }),
-        );
+        sourceBlobMap.set(sourcePdf.id, srcBlob);
+      }
+
+      const packetChartId = crypto.randomUUID();
+      const requestIndex = extractRequests.length;
+      extractRequests.push({
+        pdfId: sourcePdf.id,
+        filename: sourcePdf.filename,
+        zeroBasedPages: pages.map((p: number) => p - 1),
+      });
+      const itemIndex = exportedItems.length;
+      exportedItems.push({
+        ...item,
+        chartId: packetChartId,
+      });
+      pendingPacketItems.push({
+        itemIndex,
+        requestIndex,
+        packetChartId,
+        sourceChart: resolvedChart,
+        fallbackTitle,
+        fallbackKey: item.targetKey ?? resolvedChart.key,
+        fallbackNote: item.note,
+        fallbackTempo: item.tempo,
+      });
+    }
+
+    const slug = sanitizeExportSlug(setlist.name || 'setlist');
+    const hornSuffix = instrument.toLowerCase();
+    const pdfFiles: PdfFile[] = [];
+    let compactPdfBytes: Uint8Array | null = null;
+    let compactPdfId: string | null = null;
+
+    if (extractRequests.length > 0) {
+      // Run pdf-lib extraction + SHA-256 completely off the main thread in the Dedicated Worker!
+      const extracted = await extractGigPagesOffThread(
+        {
+          title: sanitizeWinAnsi(setlist.name || 'Setlist'),
+          keywords: ['hipfolio:flattened-setlist'],
+          sourceBlobs: Array.from(sourceBlobMap.entries()).map(([pdfId, blob]) => ({
+            pdfId,
+            blob,
+          })),
+          requests: extractRequests,
+        },
+        onProgress,
+      );
+
+      if (extracted.pageCount > 0 && extracted.pdfBytes.byteLength > 0) {
+        compactPdfBytes = extracted.pdfBytes;
+        compactPdfId = extracted.sha256;
+
+        const packetPdfFile: PdfFile = PdfFileSchema.parse({
+          id: compactPdfId,
+          filename: `${slug}-${hornSuffix}-packet.pdf`,
+          aliases: [],
+          pageCount: extracted.pageCount,
+          byteSize: compactPdfBytes.byteLength,
+          kind: 'flattened-setlist',
+          ownerSetlistId: setlist.id,
+          writtenFor: instrument,
+          pageAnchors: [],
+          missingBookPages: [],
+          projectIds: [],
+          createdAt: Date.now(),
+        });
+        pdfFiles.push(packetPdfFile);
+
+        for (const entry of pendingPacketItems) {
+          const range = extracted.ranges[entry.requestIndex];
+          if (!range) {
+            exportedItems[entry.itemIndex] = {
+              id: exportedItems[entry.itemIndex].id,
+              kind: 'placeholder',
+              songId: entry.sourceChart.songId,
+              title: entry.fallbackTitle,
+              key: entry.fallbackKey,
+              note: entry.fallbackNote,
+              tempo: entry.fallbackTempo,
+            };
+            continue;
+          }
+          const src = entry.sourceChart;
+          exportedCharts.push(
+            ChartSchema.parse({
+              id: entry.packetChartId,
+              songId: src.songId,
+              pdfId: compactPdfId,
+              pdfStartPage: range.startPage,
+              pdfEndPage: range.endPage,
+              pageCount: range.endPage - range.startPage + 1,
+              writtenFor: instrument,
+              key: src.key,
+              label: src.label,
+              tags: src.tags,
+              projectIds: [],
+              updatedAt: Date.now(),
+            }),
+          );
+        }
       }
     }
+
+    const exportedSetlist: Setlist = SetlistSchema.parse({
+      id: setlist.id,
+      name: setlist.name,
+      items: exportedItems,
+      updatedAt: Date.now(),
+    });
+
+    const bundle = PortableBundleV1Schema.parse({
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      scope: 'setlist',
+      bundleKind: 'setlist-packet',
+      bundleLabel: setlist.name,
+      includesPdfBlobs: compactPdfBytes != null,
+      instrument,
+      books: [],
+      pdfFiles,
+      songs: Array.from(exportedSongsMap.values()),
+      charts: exportedCharts,
+      projects: [],
+      setlists: [exportedSetlist],
+      audioTracks: [],
+      annotations: [],
+    });
+
+    const manifestJson = JSON.stringify(bundle, null, 2);
+    const zipEntries: ZipBlobEntry[] =
+      compactPdfBytes && compactPdfId
+        ? [
+            {
+              path: `blobs/${compactPdfId}.bin`,
+              blob: new Blob([compactPdfBytes as BlobPart], { type: 'application/pdf' }),
+            },
+          ]
+        : [];
+
+    // Package ZIP off the main thread in the Dedicated Worker (with transparent test fallback)
+    const blob = await buildZipOffThread(manifestJson, zipEntries, onProgress);
+    const dataBytes =
+      typeof Worker === 'undefined' ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array(0);
+
+    return {
+      filename: `${slug}-${hornSuffix}-packet.gigbundle`,
+      mimeType: 'application/octet-stream',
+      blob,
+      data: dataBytes,
+    };
+  } finally {
+    await releaseWakeLock?.();
   }
-
-  const exportedSetlist: Setlist = SetlistSchema.parse({
-    id: setlist.id,
-    name: setlist.name,
-    items: exportedItems,
-    updatedAt: Date.now(),
-  });
-
-  const bundle = PortableBundleV1Schema.parse({
-    schemaVersion: 1,
-    exportedAt: Date.now(),
-    scope: 'setlist',
-    bundleKind: 'setlist-packet',
-    bundleLabel: setlist.name,
-    includesPdfBlobs: compactPdfBytes != null,
-    instrument,
-    books: [],
-    pdfFiles,
-    songs: Array.from(exportedSongsMap.values()),
-    charts: exportedCharts,
-    projects: [],
-    setlists: [exportedSetlist],
-    audioTracks: [],
-    annotations: [],
-  });
-
-  const manifestJson = JSON.stringify(bundle, null, 2);
-  const zipEntries: ZipBlobEntry[] =
-    compactPdfBytes && compactPdfId
-      ? [
-          {
-            path: `blobs/${compactPdfId}.bin`,
-            blob: new Blob([compactPdfBytes as BlobPart], { type: 'application/pdf' }),
-          },
-        ]
-      : [];
-
-  // Package ZIP off the main thread in the Dedicated Worker (with transparent test fallback)
-  const blob = await buildZipOffThread(manifestJson, zipEntries, onProgress);
-  const dataBytes =
-    typeof Worker === 'undefined' ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array(0);
-
-  return {
-    filename: `${slug}-${hornSuffix}-packet.gigbundle`,
-    mimeType: 'application/octet-stream',
-    blob,
-    data: dataBytes,
-  };
 }
 
 export interface BundleInspection {
@@ -1444,7 +1376,7 @@ export async function importBundle(
   input: string | Uint8Array | Blob,
   params: ImportBundleParams = {},
 ): Promise<ImportBundleResult> {
-  const releaseWakeLock = await acquireImportWakeLock();
+  const releaseWakeLock = await acquireTransferWakeLock();
   try {
     return await importBundleInner(input, params);
   } finally {

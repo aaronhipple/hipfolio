@@ -62,6 +62,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [hasCustomizedBooks, setHasCustomizedBooks] = useState(false);
   const [includeBlobs, setIncludeBlobs] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
 
@@ -206,6 +207,7 @@ export function TransferView({ onBack }: TransferViewProps) {
         targetId,
         targetIds,
         includeBlobs,
+        onProgress: (message) => setExportProgress(message),
       });
 
       const blob = result.blob ?? new Blob([result.data as BlobPart], { type: result.mimeType });
@@ -223,6 +225,7 @@ export function TransferView({ onBack }: TransferViewProps) {
       setExportError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsExporting(false);
+      setExportProgress(null);
     }
   };
 
@@ -543,7 +546,9 @@ export function TransferView({ onBack }: TransferViewProps) {
                   (exportScope === 'setlist' && !selectedSetlistId)
                 }
               >
-                {isExporting ? 'Exporting bundle...' : 'Export Backup / Transfer'}
+                {isExporting
+                  ? (exportProgress ?? 'Exporting bundle...')
+                  : 'Export Backup / Transfer'}
               </button>
             </div>
 
