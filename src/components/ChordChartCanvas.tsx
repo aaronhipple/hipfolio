@@ -97,15 +97,19 @@ function renderOpenBarline(barline?: IrealGridCell['openBarline']): JSX.Element 
 
   if (barline === '{') {
     return (
-      <span className={`${styles.barlineEdge} ${styles.barlineLeft}`} aria-hidden="true">
-        <span className={styles.barRepeatStart}>
-          <span className={styles.barThick} />
-          <span className={styles.barThin} />
-          <span className={styles.repeatDots}>
-            <span className={styles.repeatDot} />
-            <span className={styles.repeatDot} />
-          </span>
-        </span>
+      <span
+        className={`${styles.barlineEdge} ${styles.barlineLeft} ${styles.barlineRepeatEdge}`}
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 18 44" className={styles.barRepeatSvg} aria-hidden="true">
+          <path
+            d="M0.6 5.2 L7.8 0 L9.1 2.1 L4.4 5.6 L4.4 38.4 L9.1 41.9 L7.8 44 L0.6 38.8 Z"
+            fill="currentColor"
+          />
+          <rect x="6.8" y="6.4" width="1.9" height="31.2" fill="currentColor" />
+          <circle cx="13.4" cy="15.6" r="2.75" fill="currentColor" />
+          <circle cx="13.4" cy="28.4" r="2.75" fill="currentColor" />
+        </svg>
       </span>
     );
   }
@@ -128,15 +132,19 @@ function renderCloseBarline(barline?: IrealGridCell['closeBarline']): JSX.Elemen
 
   if (barline === '}') {
     return (
-      <span className={`${styles.barlineEdge} ${styles.barlineRight}`} aria-hidden="true">
-        <span className={styles.barRepeatEnd}>
-          <span className={styles.repeatDots}>
-            <span className={styles.repeatDot} />
-            <span className={styles.repeatDot} />
-          </span>
-          <span className={styles.barThin} />
-          <span className={styles.barThick} />
-        </span>
+      <span
+        className={`${styles.barlineEdge} ${styles.barlineRight} ${styles.barlineRepeatEdge}`}
+        aria-hidden="true"
+      >
+        <svg viewBox="0 0 18 44" className={styles.barRepeatSvg} aria-hidden="true">
+          <circle cx="4.6" cy="15.6" r="2.75" fill="currentColor" />
+          <circle cx="4.6" cy="28.4" r="2.75" fill="currentColor" />
+          <rect x="9.3" y="6.4" width="1.9" height="31.2" fill="currentColor" />
+          <path
+            d="M17.4 5.2 L10.2 0 L8.9 2.1 L13.6 5.6 L13.6 38.4 L8.9 41.9 L10.2 44 L17.4 38.8 Z"
+            fill="currentColor"
+          />
+        </svg>
       </span>
     );
   }
@@ -161,7 +169,7 @@ function renderCloseBarline(barline?: IrealGridCell['closeBarline']): JSX.Elemen
   );
 }
 
-function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Element {
+function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false, scaleX = 1): JSX.Element {
   switch (chord.kind) {
     case 'no-chord':
       return <span className={styles.noChord}>N.C.</span>;
@@ -217,10 +225,21 @@ function renderChordGlyph(chord: ParsedIrealChord, isAlternate = false): JSX.Ele
       const quality = formatIrealQuality(chord.quality);
       const bass = chord.bass ? splitNoteParts(chord.bass) : null;
 
+      const useScaleX = isAlternate && scaleX < 0.995;
+
       return (
         <span
           className={isAlternate ? styles.chordAltGrid : styles.chordGrid}
           data-testid={isAlternate ? 'chord-alt-grid' : 'chord-grid'}
+          data-chord-scale-x={useScaleX ? scaleX.toFixed(3) : undefined}
+          style={
+            useScaleX
+              ? {
+                  transform: `scaleX(${scaleX.toFixed(3)})`,
+                  transformOrigin: 'left bottom',
+                }
+              : undefined
+          }
         >
           {root.letter && (
             <span className={styles.chordRootLetter} data-testid="chord-root-letter">
@@ -315,16 +334,27 @@ function estimateChordEmWidth(chord: ParsedIrealChord): number {
   const quality = formatIrealQuality(chord.quality);
   const bass = chord.bass ? splitNoteParts(chord.bass) : null;
 
-  const bassWidth = bass ? (1 + bass.letter.length + (bass.accidental ? 0.85 : 0)) * 0.32 : 0;
+  const bassWidth = bass
+    ? (0.38 + bass.letter.length * 0.46 + (bass.accidental ? 0.42 : 0)) * 0.48
+    : 0;
   if (!root.letter && bass) {
     return bassWidth;
   }
 
-  const rootLetterWidth = root.letter ? root.letter.length * 0.54 : 0;
-  const accidentalWidth = root.accidental ? root.accidental.length * 0.3 : 0;
-  const qualityWidth = quality ? quality.length * 0.32 : 0;
+  const rootLetterWidth = root.letter ? root.letter.length * 0.46 : 0;
+  const accidentalWidth = root.accidental ? root.accidental.length * 0.26 : 0;
+  let qualityWidth = 0;
+  for (const ch of quality) {
+    if (ch === 'm' || ch === 'M' || ch === 'Δ' || ch === 'ø') {
+      qualityWidth += 0.31;
+    } else if (ch === '°' || ch === '♭' || ch === '♯' || ch === '/' || ch === '-') {
+      qualityWidth += 0.23;
+    } else {
+      qualityWidth += 0.26;
+    }
+  }
   const col2Width = Math.max(accidentalWidth, qualityWidth);
-  const mainWidth = rootLetterWidth + (col2Width > 0 ? 0.06 + col2Width : 0);
+  const mainWidth = rootLetterWidth + (col2Width > 0 ? 0.04 + col2Width : 0);
 
   // Bass row is stacked below the main 2-row chord zone, so horizontal footprint is the wider of the two
   return Math.max(mainWidth, bassWidth);
@@ -342,30 +372,87 @@ function getEffectiveOpenBarline(
   );
 }
 
-function computeMeasureDensityClass(row: IrealGridRow, range: MeasureRange): string {
-  let maxFitRatio = 0;
+function computeMainChordScaleX(row: IrealGridRow, colIdx: number): number {
+  const cell = row.cells[colIdx];
+  if (cell?.chord?.kind !== 'chord') return 1;
 
-  for (let colIdx = range.start; colIdx <= range.end; colIdx++) {
-    const cell = row.cells[colIdx];
-    if (cell?.chord?.kind !== 'chord') continue;
+  const baseScale = cell.chord.small ? 0.76 : 1.0;
+  const spanCols = computeCellChordSpan(row, colIdx);
+  const lastSpannedCell = row.cells[colIdx + spanCols - 1];
+  const effectiveOpenBarline = getEffectiveOpenBarline(cell, colIdx);
 
-    const spanCols = computeCellChordSpan(row, colIdx);
-    const effectiveOpenBarline = getEffectiveOpenBarline(cell, colIdx);
-    const overheadEm =
-      (effectiveOpenBarline === '{' ? 0.28 : effectiveOpenBarline === '[' ? 0.12 : 0) +
-      (cell.timeSignature && colIdx > 0 ? 0.45 : 0) +
-      (cell.closeBarline === '}' ? 0.25 : 0);
-    const capacityEm = Math.max(0.55, spanCols * 0.88 - overheadEm);
-    const fitRatio = estimateChordEmWidth(cell.chord) / capacityEm;
-    if (fitRatio > maxFitRatio) {
-      maxFitRatio = fitRatio;
+  const openOverhead =
+    effectiveOpenBarline === '{' ? 0.5 : effectiveOpenBarline === '[' ? 0.18 : 0.09;
+  const timeSigOverhead = cell.timeSignature && colIdx > 0 ? 0.44 : 0;
+  const closeOverhead =
+    lastSpannedCell?.closeBarline === '}'
+      ? 0.46
+      : lastSpannedCell?.closeBarline === 'Z'
+        ? 0.2
+        : lastSpannedCell?.closeBarline
+          ? 0.12
+          : 0.06;
+
+  const capacityEm = Math.max(
+    0.34,
+    spanCols * 0.86 - openOverhead - timeSigOverhead - closeOverhead,
+  );
+  const estEm = estimateChordEmWidth(cell.chord);
+  const fitScale = capacityEm / estEm;
+
+  return Math.max(0.42, Math.min(baseScale, fitScale));
+}
+
+function computeTopTrackSpan(row: IrealGridRow, colIdx: number): number {
+  const curCell = row.cells[colIdx];
+  if (!curCell || curCell.closeBarline) return 1;
+
+  let span = 1;
+  const maxCol = Math.min(row.cells.length, colIdx + 4);
+  for (let next = colIdx + 1; next < maxCol; next++) {
+    const nextCell = row.cells[next];
+    if (
+      !nextCell ||
+      nextCell.alternateChord ||
+      nextCell.openBarline ||
+      nextCell.section ||
+      nextCell.ending ||
+      nextCell.segno ||
+      nextCell.coda ||
+      nextCell.fermata ||
+      nextCell.texts.some((t) => t.position === 'above')
+    ) {
+      break;
+    }
+    span++;
+    if (nextCell.closeBarline) {
+      break;
     }
   }
+  return span;
+}
 
-  if (maxFitRatio > 1.85) return styles.chordDense;
-  if (maxFitRatio > 1.32) return styles.chordTight;
-  if (maxFitRatio > 1.0) return styles.chordCompact;
-  return '';
+function computeAltChordScaleX(
+  row: IrealGridRow,
+  colIdx: number,
+  altChord: ParsedIrealChord,
+): number {
+  if (altChord.kind !== 'chord') return 1;
+  const cell = row.cells[colIdx];
+  if (!cell) return 1;
+
+  const altSpan = computeTopTrackSpan(row, colIdx);
+  let siblingOverheadEm = 0;
+  if (cell.section) siblingOverheadEm += 0.85;
+  if (cell.ending) siblingOverheadEm += 1.05;
+  if (cell.segno) siblingOverheadEm += 1.05;
+  if (cell.coda) siblingOverheadEm += 1.05;
+  if (cell.fermata) siblingOverheadEm += 1.05;
+  const aboveCount = cell.texts.filter((t) => t.position === 'above').length;
+  siblingOverheadEm += aboveCount * 1.4;
+
+  const altCapacityEm = Math.max(0.42, altSpan * 1.48 - siblingOverheadEm - 0.12);
+  return Math.max(0.45, Math.min(1, altCapacityEm / estimateChordEmWidth(altChord)));
 }
 
 export function ChordChartCanvas({
@@ -460,12 +547,9 @@ export function ChordChartCanvas({
 
               const measureRanges = computeRowMeasureRanges(row);
               const cellMeasureRange: MeasureRange[] = new Array(row.cells.length);
-              const cellMeasureDensityClass: string[] = new Array(row.cells.length);
               for (const range of measureRanges) {
-                const densityClass = computeMeasureDensityClass(row, range);
                 for (let c = range.start; c <= range.end; c++) {
                   cellMeasureRange[c] = range;
-                  cellMeasureDensityClass[c] = densityClass;
                 }
               }
 
@@ -485,13 +569,10 @@ export function ChordChartCanvas({
                       const measureCenter = (range.start + range.end + 1) / 2;
                       repeatCenterOffsetPct = (measureCenter - (colIdx + 0.5)) * 100;
                     }
-                    const measureDensityClass = cellMeasureDensityClass[colIdx] ?? '';
-                    const chordDensityClass =
-                      cell.chord?.small && measureDensityClass !== styles.chordDense
-                        ? measureDensityClass === styles.chordTight
-                          ? styles.chordTight
-                          : styles.chordSmall
-                        : measureDensityClass;
+                    const mainScaleX = computeMainChordScaleX(row, colIdx);
+                    const altScaleX = cell.alternateChord
+                      ? computeAltChordScaleX(row, colIdx, cell.alternateChord)
+                      : 1;
 
                     return (
                       <div
@@ -587,7 +668,7 @@ export function ChordChartCanvas({
                             ))}
                             {cell.alternateChord && (
                               <span className={styles.alternateChord}>
-                                {renderChordGlyph(cell.alternateChord, true)}
+                                {renderChordGlyph(cell.alternateChord, true, altScaleX)}
                               </span>
                             )}
                           </div>
@@ -629,7 +710,21 @@ export function ChordChartCanvas({
                             }
                           >
                             {cell.chord && (
-                              <span className={`${styles.chordToken} ${chordDensityClass}`}>
+                              <span
+                                className={styles.chordToken}
+                                style={
+                                  mainScaleX < 0.995
+                                    ? {
+                                        transform: `scaleX(${mainScaleX.toFixed(3)})`,
+                                        transformOrigin: 'left center',
+                                      }
+                                    : undefined
+                                }
+                                data-chord-scale-x={
+                                  mainScaleX < 0.995 ? mainScaleX.toFixed(3) : undefined
+                                }
+                                data-small={cell.chord.small ? 'true' : undefined}
+                              >
                                 {renderChordGlyph(cell.chord)}
                               </span>
                             )}
@@ -643,7 +738,11 @@ export function ChordChartCanvas({
                             {belowTexts.map((txt, tIdx) => (
                               <span
                                 key={`tb-${tIdx}`}
-                                className={styles.staffTextBelow}
+                                className={`${styles.staffTextBelow} ${
+                                  cell.chord?.kind === 'chord' && cell.chord.bass
+                                    ? styles.staffTextBelowWithBass
+                                    : ''
+                                }`}
                                 title={txt.text}
                               >
                                 {txt.text}

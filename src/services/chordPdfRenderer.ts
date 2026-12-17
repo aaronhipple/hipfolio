@@ -683,24 +683,38 @@ function drawOpenBarline(
 ): void {
   const barHeight = barTop - barBottom;
   const midY = (barBottom + barTop) / 2;
-  const dotOffset = clamp(barHeight * 0.16, 3.2, 6.5);
-  const dotRadius = clamp(barHeight * 0.042, 1.35, 2.1);
+  const dotOffset = clamp(barHeight * 0.18, 3.5, 7.2);
+  const dotRadius = clamp(barHeight * 0.056, 1.75, 2.65);
 
   if (barline === '{') {
+    const wingExt = clamp(barHeight * 0.09, 2.2, 3.8);
     page.drawLine({
-      start: { x: x + 1.4, y: barBottom },
-      end: { x: x + 1.4, y: barTop },
-      thickness: 2.8,
+      start: { x: x + 1.6, y: barBottom },
+      end: { x: x + 1.6, y: barTop },
+      thickness: 3.3,
+      color: colors.ink,
+    });
+    // Angled Real-Book repeat wing tips flaring cleanly above/below inner bar
+    page.drawLine({
+      start: { x: x + 0.9, y: barTop - 0.6 },
+      end: { x: x + 6.8, y: barTop + wingExt },
+      thickness: 1.8,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x + 4.8, y: barBottom },
-      end: { x: x + 4.8, y: barTop },
-      thickness: 1,
+      start: { x: x + 0.9, y: barBottom + 0.6 },
+      end: { x: x + 6.8, y: barBottom - wingExt },
+      thickness: 1.8,
       color: colors.ink,
     });
-    page.drawCircle({ x: x + 8.4, y: midY + dotOffset, size: dotRadius, color: colors.ink });
-    page.drawCircle({ x: x + 8.4, y: midY - dotOffset, size: dotRadius, color: colors.ink });
+    page.drawLine({
+      start: { x: x + 5.4, y: barBottom + 1.4 },
+      end: { x: x + 5.4, y: barTop - 1.4 },
+      thickness: 1.35,
+      color: colors.ink,
+    });
+    page.drawCircle({ x: x + 9.5, y: midY + dotOffset, size: dotRadius, color: colors.ink });
+    page.drawCircle({ x: x + 9.5, y: midY - dotOffset, size: dotRadius, color: colors.ink });
     return;
   }
 
@@ -708,13 +722,13 @@ function drawOpenBarline(
     page.drawLine({
       start: { x: x + 0.6, y: barBottom },
       end: { x: x + 0.6, y: barTop },
-      thickness: 1,
+      thickness: 1.35,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x + 3.4, y: barBottom },
-      end: { x: x + 3.4, y: barTop },
-      thickness: 1,
+      start: { x: x + 3.6, y: barBottom },
+      end: { x: x + 3.6, y: barTop },
+      thickness: 1.35,
       color: colors.ink,
     });
     return;
@@ -723,7 +737,7 @@ function drawOpenBarline(
   page.drawLine({
     start: { x, y: barBottom },
     end: { x, y: barTop },
-    thickness: 1,
+    thickness: 1.35,
     color: colors.ink,
   });
 }
@@ -738,22 +752,36 @@ function drawCloseBarline(
 ): void {
   const barHeight = barTop - barBottom;
   const midY = (barBottom + barTop) / 2;
-  const dotOffset = clamp(barHeight * 0.16, 3.2, 6.5);
-  const dotRadius = clamp(barHeight * 0.042, 1.35, 2.1);
+  const dotOffset = clamp(barHeight * 0.18, 3.5, 7.2);
+  const dotRadius = clamp(barHeight * 0.056, 1.75, 2.65);
 
   if (barline === '}') {
-    page.drawCircle({ x: x - 8.4, y: midY + dotOffset, size: dotRadius, color: colors.ink });
-    page.drawCircle({ x: x - 8.4, y: midY - dotOffset, size: dotRadius, color: colors.ink });
+    const wingExt = clamp(barHeight * 0.09, 2.2, 3.8);
+    page.drawCircle({ x: x - 9.5, y: midY + dotOffset, size: dotRadius, color: colors.ink });
+    page.drawCircle({ x: x - 9.5, y: midY - dotOffset, size: dotRadius, color: colors.ink });
     page.drawLine({
-      start: { x: x - 4.8, y: barBottom },
-      end: { x: x - 4.8, y: barTop },
-      thickness: 1,
+      start: { x: x - 5.4, y: barBottom + 1.4 },
+      end: { x: x - 5.4, y: barTop - 1.4 },
+      thickness: 1.35,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x - 1.4, y: barBottom },
-      end: { x: x - 1.4, y: barTop },
-      thickness: 2.8,
+      start: { x: x - 1.6, y: barBottom },
+      end: { x: x - 1.6, y: barTop },
+      thickness: 3.3,
+      color: colors.ink,
+    });
+    // Angled Real-Book repeat wing tips flaring cleanly above/below inner bar
+    page.drawLine({
+      start: { x: x - 0.9, y: barTop - 0.6 },
+      end: { x: x - 6.8, y: barTop + wingExt },
+      thickness: 1.8,
+      color: colors.ink,
+    });
+    page.drawLine({
+      start: { x: x - 0.9, y: barBottom + 0.6 },
+      end: { x: x - 6.8, y: barBottom - wingExt },
+      thickness: 1.8,
       color: colors.ink,
     });
     return;
@@ -761,15 +789,15 @@ function drawCloseBarline(
 
   if (barline === 'Z') {
     page.drawLine({
-      start: { x: x - 4.4, y: barBottom },
-      end: { x: x - 4.4, y: barTop },
-      thickness: 1,
+      start: { x: x - 4.8, y: barBottom },
+      end: { x: x - 4.8, y: barTop },
+      thickness: 1.35,
       color: colors.ink,
     });
     page.drawLine({
-      start: { x: x - 1.2, y: barBottom },
-      end: { x: x - 1.2, y: barTop },
-      thickness: 2.8,
+      start: { x: x - 1.4, y: barBottom },
+      end: { x: x - 1.4, y: barTop },
+      thickness: 3.4,
       color: colors.ink,
     });
     return;
@@ -777,15 +805,15 @@ function drawCloseBarline(
 
   if (barline === ']') {
     page.drawLine({
-      start: { x: x - 3.4, y: barBottom },
-      end: { x: x - 3.4, y: barTop },
-      thickness: 1,
+      start: { x: x - 3.6, y: barBottom },
+      end: { x: x - 3.6, y: barTop },
+      thickness: 1.35,
       color: colors.ink,
     });
     page.drawLine({
       start: { x: x - 0.6, y: barBottom },
       end: { x: x - 0.6, y: barTop },
-      thickness: 1,
+      thickness: 1.35,
       color: colors.ink,
     });
     return;
@@ -794,7 +822,7 @@ function drawCloseBarline(
   page.drawLine({
     start: { x, y: barBottom },
     end: { x, y: barTop },
-    thickness: 1,
+    thickness: 1.35,
     color: colors.ink,
   });
 }

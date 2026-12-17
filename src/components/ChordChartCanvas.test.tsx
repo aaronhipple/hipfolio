@@ -257,16 +257,16 @@ describe('ChordChartCanvas', () => {
     expect(cMaj7Grid?.querySelector('[data-testid="chord-bass"]')).toBeNull();
   });
 
-  it('applies uniform per-measure density scaling from worst-case chord width/span across each measure', () => {
+  it('applies per-cell horizontal scaleX compression without vertical font-size shrinking classes', () => {
     const slashChart: ChordChart = {
       sourceFormat: 'ireal',
-      rawProgression: '[T44C^7   |Eb-,W/D  |Eb-7/Db Ab7/C |Eb-,W/D,Eb-7/Db,Ab7/C Z',
+      rawProgression: '[T44C^7   |sEb-,W/D  |lEb-7/Db Ab7/C |Eb-,W/D,Eb-7/Db,Ab7/C Z',
       style: 'Ballad',
     };
 
     render(
       <ChordChartCanvas
-        title="Uniform Measure Density Test"
+        title="Horizontal ScaleX Test"
         chordChart={slashChart}
         originalKey={concertC}
         activeInstrument="C"
@@ -275,31 +275,29 @@ describe('ChordChartCanvas', () => {
     );
 
     const cells = container.querySelectorAll('[data-testid="chord-chart-cell"]');
-    // Measure 1 (cell 0): C^7 in a 4-col bar -> full size (only base chordToken class)
-    const cMaj7Token = cells[0]?.querySelector('span[class*="chordToken"]');
+    // Measure 1 (cell 0): C^7 in a 4-col bar -> scaleX = 1 (no compression)
+    const cMaj7Token = cells[0]?.querySelector('span[class*="chordToken"]') as HTMLElement | null;
+    expect(cMaj7Token?.getAttribute('data-chord-scale-x')).toBeNull();
+    expect(cMaj7Token?.getAttribute('data-small')).toBeNull();
     expect(cMaj7Token?.className).not.toContain('chordCompact');
     expect(cMaj7Token?.className).not.toContain('chordTight');
     expect(cMaj7Token?.className).not.toContain('chordDense');
+    expect(cMaj7Token?.className).not.toContain('chordSmall');
 
-    // Measure 2 (cells 4-7): Ebm (1-col) + W/D (3-col) -> BOTH cells get uniform measure density class (chordCompact)
-    const ebmToken = cells[4]?.querySelector('span[class*="chordToken"]');
-    const wdToken = cells[5]?.querySelector('span[class*="chordToken"]');
-    expect(ebmToken?.className).toContain('chordCompact');
-    expect(wdToken?.className).toBe(ebmToken?.className);
+    // Measure 2 (cells 4-7): sEb- (1-col, small) + W/D (3-col, small) -> data-small="true" & scaleX <= 0.76
+    const ebmToken = cells[4]?.querySelector('span[class*="chordToken"]') as HTMLElement | null;
+    const wdToken = cells[5]?.querySelector('span[class*="chordToken"]') as HTMLElement | null;
+    expect(ebmToken?.getAttribute('data-small')).toBe('true');
+    expect(wdToken?.getAttribute('data-small')).toBe('true');
+    expect(Number(ebmToken?.getAttribute('data-chord-scale-x'))).toBeLessThanOrEqual(0.76);
+    expect(Number(wdToken?.getAttribute('data-chord-scale-x'))).toBeLessThanOrEqual(0.76);
+    expect(ebmToken?.style.transform).toContain('scaleX(');
 
-    // Measure 3 (cells 8-11): Ebm7/Db (2-col) + Ab7/C (2-col) -> stacked /Db keeps horizontal footprint compact (full size)
-    const ebm7DbTwoColToken = cells[8]?.querySelector('span[class*="chordToken"]');
-    const ab7CTwoColToken = cells[10]?.querySelector('span[class*="chordToken"]');
-    expect(ebm7DbTwoColToken?.className).not.toContain('chordDense');
-    expect(ab7CTwoColToken?.className).toBe(ebm7DbTwoColToken?.className);
-
-    // Measure 4 (cells 12-15): 4 chords in 4 cells (Ebm, W/D, Ebm7/Db, Ab7/C) -> ALL 4 share the exact same worst-case density class
-    const m4Tokens = [12, 13, 14, 15].map((idx) =>
-      cells[idx]?.querySelector('span[class*="chordToken"]'),
-    );
-    expect(m4Tokens[0]?.className).toMatch(/chordTight|chordDense/);
-    for (const token of m4Tokens) {
-      expect(token?.className).toBe(m4Tokens[0]?.className);
-    }
+    // Measure 4 (cells 12-15): 4 chords in 4 cells -> crowded 1-col chords get scaleX < 1
+    const ebm7DbDenseToken = cells[14]?.querySelector(
+      'span[class*="chordToken"]',
+    ) as HTMLElement | null;
+    expect(Number(ebm7DbDenseToken?.getAttribute('data-chord-scale-x'))).toBeLessThan(1);
+    expect(ebm7DbDenseToken?.style.transform).toContain('scaleX(');
   });
 });

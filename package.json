@@ -18,6 +18,7 @@
     "test:pwa": "VITE_BASE=${VITE_BASE:-/hipfolio/} npm run build && node scripts/check-build-budgets.mjs && playwright test --config=playwright.pwa.config.ts",
     "qa:screenshots": "playwright test --config=playwright.screenshots.config.ts scripts/screenshots.spec.ts && node scripts/build-screenshot-gallery.mjs",
     "qa:screenshots:baseline": "rm -rf test-results/screenshots-before && cp -r test-results/screenshots test-results/screenshots-before && node scripts/build-screenshot-gallery.mjs",
+    "qa:chords": "playwright test --config=playwright.screenshots.config.ts --project=desktop-chromium scripts/chord-torture-visual.spec.ts",
     "docs:screenshots": "playwright test --config=playwright.screenshots.config.ts --project=ipad-landscape scripts/readme-screenshots.spec.ts"
   },
   "dependencies": {
