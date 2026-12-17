@@ -394,11 +394,17 @@ async function captureAllViewsForTheme(
     }
   }
 
+  await page.getByTestId('library-table-body').evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await page.waitForTimeout(50);
+
   const firstRow = page.getByTestId('song-row').nth(0);
   const secondRow = page.getByTestId('song-row').nth(1);
   const beforeBox = await firstRow.boundingBox();
 
-  await firstRow.locator('input[type="checkbox"]').click();
+  await firstRow.locator('input[type="checkbox"]').evaluate((el: HTMLInputElement) => el.click());
+  await page.waitForTimeout(50);
   const afterBox = await firstRow.boundingBox();
   if (diag && theme === 'dark' && beforeBox && afterBox) {
     diag.bulkSelectionRowShiftPx = Math.round(afterBox.y - beforeBox.y);
@@ -596,7 +602,10 @@ async function captureAllViewsForTheme(
   }
   await expect(page.getByTestId('quick-label-dock')).toBeVisible();
   await snap('05d-stage-reader-quick-label-dock', true);
-  await page.getByLabel('Close Quick Label dock').click();
+  await page.keyboard.press('Escape');
+  if (await page.getByTestId('quick-label-dock').isVisible()) {
+    await page.getByLabel('Close Quick Label dock').click();
+  }
   await expect(page.getByTestId('quick-label-dock')).toBeHidden();
 
   // Open Fix Page Offset Dock
@@ -637,7 +646,10 @@ async function captureAllViewsForTheme(
   await page.getByTestId('chord-key-btn').click();
   await expect(page.getByTestId('chord-key-popover')).toBeVisible();
   await snap('05h-stage-reader-chord-key-popover', true);
-  await page.locator('div[class*="popoverBackdrop"]').click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press('Escape');
+  if (await page.getByTestId('chord-key-popover').isVisible()) {
+    await page.locator('div[class*="popoverBackdrop"]').click({ position: { x: 8, y: 8 } });
+  }
   await expect(page.getByTestId('chord-key-popover')).toBeHidden();
   await ensureStageHudVisible(page);
   await page.getByTestId('close-reader-button').click();

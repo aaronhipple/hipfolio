@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './scripts',
   testMatch: /screenshots\.spec\.ts/,
+  outputDir: './test-results/playwright-artifacts',
   fullyParallel: true,
   workers: 4,
   reporter: 'list',
