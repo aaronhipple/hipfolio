@@ -13,7 +13,9 @@
     "format": "biome format --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "qa:screenshots": "playwright test --config=playwright.screenshots.config.ts && node scripts/build-screenshot-gallery.mjs",
+    "qa:screenshots:baseline": "rm -rf test-results/screenshots-before && cp -r test-results/screenshots test-results/screenshots-before && node scripts/build-screenshot-gallery.mjs"
   },
   "dependencies": {
     "@fontsource/oswald": "^5.3.1",
