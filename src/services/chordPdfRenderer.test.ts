@@ -404,4 +404,44 @@ describe('chordPdfRenderer', () => {
     expect(extracted).toContain('Fine');
     await loadingTask.destroy();
   });
+
+  it('aligns descending bass-walk measures onto two shared horizontal Y-tracks (Ebm -> /D -> Ebm7/Db)', async () => {
+    const { bytes } = await renderToPdfBytes({
+      title: 'Bass Walk Alignment',
+      rawProgression: '*A{T44sEb-,W/D,lEb-7/Db |Co7   |Eb-6   |B-7 E7 Z',
+      originalKey: 'Eb-',
+      instrument: 'C',
+    });
+
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loadingTask = pdfjs.getDocument({ data: bytes, useWorkerFetch: false });
+    const pdfDoc = await loadingTask.promise;
+    const pdfPage = await pdfDoc.getPage(1);
+    const textContent = await pdfPage.getTextContent();
+
+    type PdfTextItem = Extract<(typeof textContent.items)[number], { str: string }>;
+    const items = textContent.items
+      .filter((it): it is PdfTextItem => 'str' in it && 'transform' in it)
+      .map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5] }));
+
+    // Both '/D' (beat 2) and '/D' of '/D♭' (beat 3) must share the exact lower bass baseline Y
+    const bassItems = items.filter((it) => it.str === '/D').sort((a, b) => a.x - b.x);
+    expect(bassItems.length).toBe(2);
+    expect(Math.abs(bassItems[0].y - bassItems[1].y)).toBeLessThan(0.05);
+
+    // Both 'E' of 'E♭m' (beat 1) and 'E' of 'E♭m7/D♭' (beat 3) in measure 1 must share the upper chord baseline Y
+    const measure1Es = items
+      .filter((it) => it.str === 'E' && it.x < bassItems[1].x + 15)
+      .sort((a, b) => a.x - b.x);
+    expect(measure1Es.length).toBe(2);
+    expect(Math.abs(measure1Es[0].y - measure1Es[1].y)).toBeLessThan(0.05);
+    // And the upper chord track sits clearly above the lower bass track
+    expect(measure1Es[0].y).toBeGreaterThan(bassItems[0].y + 8);
+    // And beat 1, beat 2, beat 3 are evenly spaced horizontally (no repeat-barline crush)
+    const gap12 = bassItems[0].x - measure1Es[0].x;
+    const gap23 = bassItems[1].x - bassItems[0].x;
+    expect(Math.abs(gap12 - gap23)).toBeLessThan(4);
+
+    await loadingTask.destroy();
+  });
 });
