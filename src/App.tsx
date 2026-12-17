@@ -61,7 +61,7 @@ function renderActiveView(view: AppView): JSX.Element {
 export function App(): JSX.Element {
   const currentView = activeView.value;
   const themeSetting = settingsSignal.value.theme;
-  const { needRefresh, applyUpdate, dismissUpdate } = usePwaUpdate();
+  const { needRefresh, applyingUpdate, applyUpdate, dismissUpdate } = usePwaUpdate();
 
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -231,20 +231,24 @@ export function App(): JSX.Element {
           aria-live="polite"
           aria-label="Update notification"
         >
-          <span className={styles.updateText}>Update available</span>
+          <span className={styles.updateText}>
+            {applyingUpdate ? 'Applying update…' : 'Update available'}
+          </span>
           <div className={styles.updateActions}>
             <button
               type="button"
               className={styles.updateReloadBtn}
               onClick={applyUpdate}
+              disabled={applyingUpdate}
               aria-label="Reload to update"
             >
-              Reload
+              {applyingUpdate ? 'Reloading…' : 'Reload'}
             </button>
             <button
               type="button"
               className={styles.updateDismissBtn}
               onClick={dismissUpdate}
+              disabled={applyingUpdate}
               aria-label="Dismiss update for later"
             >
               Later

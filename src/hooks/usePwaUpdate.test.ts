@@ -7,11 +7,13 @@ vi.mock('virtual:pwa-register', () => ({
 
 import { registerSW } from 'virtual:pwa-register';
 import {
+  APPLY_UPDATE_RELOAD_FALLBACK_MS,
   applyPwaUpdate,
   checkForPwaUpdates,
   FOREGROUND_CHECK_INTERVAL_MS,
   initPwaUpdateListener,
   PRELOAD_RELOAD_COOLDOWN_MS,
+  pwaApplyingUpdateSignal,
   pwaCachingOfflineSignal,
   pwaCheckingUpdateSignal,
   pwaLastCheckStatusSignal,
@@ -474,5 +476,194 @@ describe('usePwaUpdate', () => {
       listener(new Event('statechange'));
     }
     expect(pwaCachingOfflineSignal.value).toBe(false);
+  });
+
+  it('reloads immediately on applyPwaUpdate when waiting and installing are both null (e.g. activated in another tab or reader preloadError)', async () => {
+    const mockReg = {
+      waiting: null,
+      installing: null,
+      active: {} as ServiceWorker,
+    } as unknown as ServiceWorkerRegistration;
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: {} as ServiceWorker,
+        getRegistration: vi.fn().mockResolvedValue(mockReg),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+    setSwRegistrationForTests(mockReg);
+    pwaNeedRefreshSignal.value = true;
+
+    applyPwaUpdate();
+    expect(pwaApplyingUpdateSignal.value).toBe(true);
+    await vi.waitFor(() => expect(reloadSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('forces a single fallback reload if SKIP_WAITING never triggers controllerchange', () => {
+    vi.useFakeTimers();
+    try {
+      const postMessageSpy = vi.fn();
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          controller: {} as ServiceWorker,
+          getRegistration: vi.fn().mockResolvedValue(undefined),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        },
+        configurable: true,
+      });
+
+      const reloadSpy = vi.fn();
+      setReloadOverrideForTests(reloadSpy);
+      setSwRegistrationForTests({
+        waiting: { postMessage: postMessageSpy } as unknown as ServiceWorker,
+      } as unknown as ServiceWorkerRegistration);
+
+      applyPwaUpdate();
+      expect(postMessageSpy).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(APPLY_UPDATE_RELOAD_FALLBACK_MS);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for an installing worker to reach waiting before sending SKIP_WAITING on applyPwaUpdate', async () => {
+    const swListeners = new Map<string, Set<EventListener>>();
+    const workerListeners = new Map<string, Set<EventListener>>();
+    const postMessageSpy = vi.fn();
+
+    const installingWorker = {
+      state: 'installing',
+      postMessage: postMessageSpy,
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = workerListeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        workerListeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        workerListeners.get(type)?.delete(listener);
+      },
+    };
+
+    const mockReg = {
+      waiting: null as ServiceWorker | null,
+      installing: installingWorker as unknown as ServiceWorker,
+    };
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: {} as ServiceWorker,
+        getRegistration: vi.fn().mockResolvedValue(mockReg),
+        addEventListener: (type: string, listener: EventListener) => {
+          const set = swListeners.get(type) ?? new Set<EventListener>();
+          set.add(listener);
+          swListeners.set(type, set);
+        },
+        removeEventListener: (type: string, listener: EventListener) => {
+          swListeners.get(type)?.delete(listener);
+        },
+      },
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'loading',
+      configurable: true,
+    });
+
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+    initPwaUpdateListener();
+    setSwRegistrationForTests(mockReg as unknown as ServiceWorkerRegistration);
+
+    applyPwaUpdate();
+    expect(postMessageSpy).not.toHaveBeenCalled();
+
+    // Transition installing -> installed (waiting)
+    installingWorker.state = 'installed';
+    mockReg.waiting = installingWorker as unknown as ServiceWorker;
+    mockReg.installing = null as unknown as ServiceWorker;
+    for (const listener of workerListeners.get('statechange') ?? []) {
+      listener(new Event('statechange'));
+    }
+
+    await vi.waitFor(() => expect(postMessageSpy).toHaveBeenCalledWith({ type: 'SKIP_WAITING' }));
+
+    for (const listener of swListeners.get('controllerchange') ?? []) {
+      listener(new Event('controllerchange'));
+    }
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('flags pwaNeedRefreshSignal directly via registration updatefound even on repeated late updates', async () => {
+    const regListeners = new Map<string, Set<EventListener>>();
+    const workerListeners = new Map<string, Set<EventListener>>();
+
+    const lateWorker = {
+      state: 'installing',
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = workerListeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        workerListeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        workerListeners.get(type)?.delete(listener);
+      },
+    };
+
+    const mockReg = {
+      installing: null as ServiceWorker | null,
+      waiting: null as ServiceWorker | null,
+      active: {} as ServiceWorker,
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = regListeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        regListeners.set(type, set);
+      },
+    };
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: {} as ServiceWorker,
+        getRegistration: vi.fn().mockResolvedValue(mockReg),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'complete',
+      configurable: true,
+    });
+
+    initPwaUpdateListener();
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+
+    const options = vi.mocked(registerSW).mock.calls[0]?.[0];
+    options?.onRegisteredSW?.('/sw.js', mockReg as unknown as ServiceWorkerRegistration);
+    expect(pwaNeedRefreshSignal.value).toBe(false);
+
+    // Simulate a late (>60s) updatefound without relying on workbox-window's onNeedRefresh
+    mockReg.installing = lateWorker as unknown as ServiceWorker;
+    for (const listener of regListeners.get('updatefound') ?? []) {
+      listener(new Event('updatefound'));
+    }
+
+    lateWorker.state = 'installed';
+    mockReg.waiting = lateWorker as unknown as ServiceWorker;
+    mockReg.installing = null;
+    for (const listener of workerListeners.get('statechange') ?? []) {
+      listener(new Event('statechange'));
+    }
+
+    expect(pwaNeedRefreshSignal.value).toBe(true);
   });
 });

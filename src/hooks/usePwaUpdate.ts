@@ -6,6 +6,7 @@ export type PwaUpdateCheckResult = 'up-to-date' | 'update-found' | 'unsupported'
 
 export interface PwaUpdateState {
   needRefresh: boolean;
+  applyingUpdate: boolean;
   offlineReady: boolean;
   cachingOffline: boolean;
   checkingUpdate: boolean;
@@ -17,10 +18,12 @@ export interface PwaUpdateState {
 
 export const FOREGROUND_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 export const PRELOAD_RELOAD_COOLDOWN_MS = 30 * 1000;
+export const APPLY_UPDATE_RELOAD_FALLBACK_MS = 1200;
 const PRELOAD_RELOAD_STORAGE_KEY = 'hipfolio.preload_reload_at';
 const INSTALLING_WAIT_TIMEOUT_MS = 1500;
 
 export const pwaNeedRefreshSignal = signal<boolean>(false);
+export const pwaApplyingUpdateSignal = signal<boolean>(false);
 export const pwaOfflineReadySignal = signal<boolean>(false);
 export const pwaCachingOfflineSignal = signal<boolean>(false);
 export const pwaCheckingUpdateSignal = signal<boolean>(false);
@@ -34,19 +37,47 @@ let visibilityHandler: (() => void) | null = null;
 let controllerChangeHandler: (() => void) | null = null;
 let loadHandler: (() => void) | null = null;
 let preloadErrorHandler: ((event: Event) => void) | null = null;
+let applyUpdateFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingManualUpdateReload = false;
 let hasTriggeredReload = false;
 let reloadOverrideForTests: (() => void) | null = null;
 
+function clearApplyUpdateFallbackTimer(): void {
+  if (applyUpdateFallbackTimer !== null) {
+    clearTimeout(applyUpdateFallbackTimer);
+    applyUpdateFallbackTimer = null;
+  }
+}
+
 function triggerSingleReload(): void {
   if (hasTriggeredReload) return;
   hasTriggeredReload = true;
+  clearApplyUpdateFallbackTimer();
   if (reloadOverrideForTests) {
     reloadOverrideForTests();
     return;
   }
   if (typeof window !== 'undefined') {
     window.location.reload();
+  }
+}
+
+function scheduleReloadFallback(): void {
+  clearApplyUpdateFallbackTimer();
+  applyUpdateFallbackTimer = setTimeout(() => {
+    applyUpdateFallbackTimer = null;
+    pendingManualUpdateReload = false;
+    triggerSingleReload();
+  }, APPLY_UPDATE_RELOAD_FALLBACK_MS);
+}
+
+function activateWaitingWorker(waitingWorker: ServiceWorker): void {
+  pendingManualUpdateReload = true;
+  scheduleReloadFallback();
+  try {
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  } catch {
+    // Fallback timer guarantees reload even if postMessage throws on a redundant worker
   }
 }
 
@@ -187,6 +218,24 @@ export function initPwaUpdateListener(): void {
     worker.addEventListener?.('statechange', onStateChange);
   }
 
+  function trackUpdateWorker(
+    registration: ServiceWorkerRegistration,
+    worker: ServiceWorker | null | undefined,
+  ): void {
+    if (!worker) return;
+    const onStateChange = () => {
+      if (worker.state === 'installed') {
+        worker.removeEventListener?.('statechange', onStateChange);
+        if (navigator.serviceWorker.controller && registration.waiting) {
+          pwaNeedRefreshSignal.value = true;
+        }
+      } else if (worker.state === 'activated' || worker.state === 'redundant') {
+        worker.removeEventListener?.('statechange', onStateChange);
+      }
+    };
+    worker.addEventListener?.('statechange', onStateChange);
+  }
+
   async function initSW(): Promise<void> {
     try {
       const { registerSW } = await import('virtual:pwa-register');
@@ -196,19 +245,27 @@ export function initPwaUpdateListener(): void {
           if (registration) {
             swRegistration = registration;
             lastUpdateCheckAt = Date.now();
+            if (registration.waiting && navigator.serviceWorker.controller) {
+              pwaNeedRefreshSignal.value = true;
+            }
             if (navigator.serviceWorker.controller) {
               pwaOfflineReadySignal.value = true;
               pwaCachingOfflineSignal.value = false;
+              if (registration.installing) {
+                trackUpdateWorker(registration, registration.installing);
+              }
             } else if (registration.installing) {
               trackInstallingWorker(registration.installing);
             } else {
               pwaCachingOfflineSignal.value = false;
-              registration.addEventListener?.('updatefound', () => {
-                if (!navigator.serviceWorker.controller) {
-                  trackInstallingWorker(registration.installing);
-                }
-              });
             }
+            registration.addEventListener?.('updatefound', () => {
+              if (!navigator.serviceWorker.controller) {
+                trackInstallingWorker(registration.installing);
+              } else {
+                trackUpdateWorker(registration, registration.installing);
+              }
+            });
           } else {
             pwaCachingOfflineSignal.value = false;
           }
@@ -295,17 +352,78 @@ export async function checkForPwaUpdates(): Promise<PwaUpdateCheckResult> {
 }
 
 export function applyPwaUpdate(): void {
-  pendingManualUpdateReload = true;
-  if (updateSWFn) {
-    void updateSWFn(true);
+  if (pwaApplyingUpdateSignal.value || hasTriggeredReload) {
     return;
   }
+  pwaApplyingUpdateSignal.value = true;
+
+  // Fast synchronous path inside the user gesture when a waiting worker is already known
   if (swRegistration?.waiting) {
-    swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    activateWaitingWorker(swRegistration.waiting);
+    return;
   }
+
+  void resolveRegistrationAndApplyUpdate();
+}
+
+async function resolveRegistrationAndApplyUpdate(): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    triggerSingleReload();
+    return;
+  }
+
+  let registration = swRegistration;
+  if (!registration && typeof navigator.serviceWorker.getRegistration === 'function') {
+    try {
+      registration = (await navigator.serviceWorker.getRegistration()) ?? null;
+      if (registration) {
+        swRegistration = registration;
+      }
+    } catch {
+      registration = null;
+    }
+  }
+
+  if (hasTriggeredReload) {
+    return;
+  }
+
+  if (registration?.waiting) {
+    activateWaitingWorker(registration.waiting);
+    return;
+  }
+
+  if (registration?.installing) {
+    pendingManualUpdateReload = true;
+    await waitForInstallingWorker(registration.installing);
+    if (hasTriggeredReload) {
+      return;
+    }
+    if (registration.waiting) {
+      activateWaitingWorker(registration.waiting);
+      return;
+    }
+  }
+
+  if (!registration && updateSWFn) {
+    pendingManualUpdateReload = true;
+    scheduleReloadFallback();
+    try {
+      await updateSWFn(true);
+    } catch {
+      // Fallback timer guarantees reload
+    }
+    return;
+  }
+
+  // No waiting or installing worker remains (e.g. another tab already activated the new SW via
+  // clientsClaim(), or StageReader caught a vite:preloadError) -> reload immediately!
+  pendingManualUpdateReload = false;
+  triggerSingleReload();
 }
 
 export function dismissPwaUpdate(): void {
+  if (pwaApplyingUpdateSignal.value) return;
   pwaNeedRefreshSignal.value = false;
 }
 
@@ -340,6 +458,7 @@ export function resetPwaUpdateStateForTests(): void {
     window.removeEventListener('vite:preloadError', preloadErrorHandler);
   }
   preloadErrorHandler = null;
+  clearApplyUpdateFallbackTimer();
   pendingManualUpdateReload = false;
   hasTriggeredReload = false;
   reloadOverrideForTests = null;
@@ -348,6 +467,7 @@ export function resetPwaUpdateStateForTests(): void {
   isListenerInitialized = false;
   lastUpdateCheckAt = 0;
   pwaNeedRefreshSignal.value = false;
+  pwaApplyingUpdateSignal.value = false;
   pwaOfflineReadySignal.value = false;
   pwaCachingOfflineSignal.value = false;
   pwaCheckingUpdateSignal.value = false;
@@ -369,6 +489,7 @@ export function usePwaUpdate(): PwaUpdateState {
 
   return {
     needRefresh: pwaNeedRefreshSignal.value,
+    applyingUpdate: pwaApplyingUpdateSignal.value,
     offlineReady: pwaOfflineReadySignal.value,
     cachingOffline: pwaCachingOfflineSignal.value,
     checkingUpdate: pwaCheckingUpdateSignal.value,

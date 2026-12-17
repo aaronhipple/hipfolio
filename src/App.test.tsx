@@ -9,6 +9,7 @@ const mockCheckForUpdates = vi.fn().mockResolvedValue('up-to-date');
 
 let mockPwaState = {
   needRefresh: false,
+  applyingUpdate: false,
   offlineReady: false,
   cachingOffline: false,
   checkingUpdate: false,
@@ -23,6 +24,7 @@ vi.mock('./hooks/usePwaUpdate', () => ({
   initPwaUpdateListener: vi.fn(),
   checkForPwaUpdates: (...args: unknown[]) => mockCheckForUpdates(...args),
   pwaNeedRefreshSignal: { value: false },
+  pwaApplyingUpdateSignal: { value: false },
   pwaOfflineReadySignal: { value: false },
   pwaCachingOfflineSignal: { value: false },
   pwaCheckingUpdateSignal: { value: false },
@@ -39,6 +41,7 @@ describe('App', () => {
     selectedSetlistId.value = null;
     mockPwaState = {
       needRefresh: false,
+      applyingUpdate: false,
       offlineReady: false,
       cachingOffline: false,
       checkingUpdate: false,
@@ -127,6 +130,26 @@ describe('App', () => {
     expect(laterBtn?.textContent?.trim()).toBe('Later');
     laterBtn?.click();
     expect(mockDismissUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables update banner actions and shows Reloading… while applyingUpdate is true', () => {
+    mockPwaState = {
+      ...mockPwaState,
+      needRefresh: true,
+      applyingUpdate: true,
+    };
+    activeView.value = 'library';
+
+    render(<App />, container);
+
+    const banner = container.querySelector('[aria-label="Update notification"]');
+    expect(banner?.textContent).toContain('Applying update…');
+
+    const reloadBtn = banner?.querySelector('button:nth-of-type(1)') as HTMLButtonElement | null;
+    const laterBtn = banner?.querySelector('button:nth-of-type(2)') as HTMLButtonElement | null;
+    expect(reloadBtn?.textContent?.trim()).toBe('Reloading…');
+    expect(reloadBtn?.disabled).toBe(true);
+    expect(laterBtn?.disabled).toBe(true);
   });
 
   it('never renders PWA update banner in StageReaderView even when needRefresh is true', () => {

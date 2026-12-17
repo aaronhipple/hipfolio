@@ -108,6 +108,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
 
   const {
     needRefresh,
+    applyingUpdate,
     offlineReady,
     checkingUpdate,
     lastCheckStatus,
@@ -388,10 +389,20 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 </p>
               </div>
               <div className={styles.updateActions}>
-                <button type="button" className={styles.btnPrimary} onClick={applyUpdate}>
-                  Reload Now
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  onClick={applyUpdate}
+                  disabled={applyingUpdate}
+                >
+                  {applyingUpdate ? 'Reloading…' : 'Reload Now'}
                 </button>
-                <button type="button" className={styles.btnSecondary} onClick={dismissUpdate}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={dismissUpdate}
+                  disabled={applyingUpdate}
+                >
                   Dismiss
                 </button>
               </div>
