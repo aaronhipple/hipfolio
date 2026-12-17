@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BLOB_URL_REVOKE_DELAY_MS,
+  computeStagingDurationMs,
   deliverPreparedExport,
   formatExportByteSize,
   MAX_APPLE_WEB_SHARE_BYTES,
@@ -46,11 +47,15 @@ describe('exportDelivery', () => {
     vi.restoreAllMocks();
   });
 
-  it('formats byte sizes across B, KB, MB, and GB', () => {
+  it('formats byte sizes across B, KB, MB, and GB and scales staging duration safely between 6s and 16s', () => {
     expect(formatExportByteSize(512)).toBe('512 B');
     expect(formatExportByteSize(2048)).toBe('2.0 KB');
     expect(formatExportByteSize(5 * 1024 * 1024)).toBe('5.0 MB');
     expect(formatExportByteSize(2 * 1024 ** 3)).toBe('2.0 GB');
+
+    expect(computeStagingDurationMs(0)).toBe(6_000);
+    expect(computeStagingDurationMs(60 * 1024 * 1024)).toBe(7_600);
+    expect(computeStagingDurationMs(500 * 1024 * 1024)).toBe(16_000);
   });
 
   it('auto-downloads immediately on Desktop/Android with canShare=false even if navigator.share exists', () => {

@@ -19,6 +19,18 @@ export const BLOB_URL_REVOKE_DELAY_MS = 5 * 60_000;
  * ZIPs, Compact Gig Packets, Setlist Sync bundles, JSON backups, and normal single books.
  */
 export const MAX_APPLE_WEB_SHARE_BYTES = 50 * 1024 * 1024;
+export const STAGING_FLICKER_GUARD_MS = 1_500;
+
+/**
+ * Computes a size-scaled fallback duration (6s–16s) for the iPadOS file-staging
+ * loading indicator so it automatically settles even if UIKit dismisses QuickLook
+ * in-process without firing `visibilitychange` or `window.focus`.
+ */
+export function computeStagingDurationMs(sizeBytes: number): number {
+  const sizeMb = Math.max(0, sizeBytes) / (1024 * 1024);
+  const estimated = Math.round(5_500 + sizeMb * 35);
+  return Math.min(16_000, Math.max(6_000, estimated));
+}
 
 /**
  * Triggers a browser file download for a Blob via a hidden anchor element.

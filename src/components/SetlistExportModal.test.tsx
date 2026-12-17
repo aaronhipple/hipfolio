@@ -291,9 +291,11 @@ describe('SetlistExportModal', () => {
       const card = container.querySelector('[data-testid="export-bundle-success"]');
       expect(card).not.toBeNull();
       expect(card?.textContent).toContain('> 50 MB');
+      expect(card?.textContent).toContain('expect a several-second delay');
     });
 
     expect(container.querySelector('[data-testid="export-share-file-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="export-staging-progress"]')).toBeNull();
 
     const downloadLink = container.querySelector(
       '[data-testid="export-download-file-btn"]',
@@ -303,13 +305,61 @@ describe('SetlistExportModal', () => {
     expect(downloadLink.getAttribute('download')).toBe('friday-gig-c-packet.gigbundle');
     expect(downloadLink.getAttribute('href')).toBe('blob:large-archive');
 
-    downloadLink.addEventListener('click', (e) => e.preventDefault());
-    downloadLink.click();
+    vi.useFakeTimers();
+    try {
+      let defaultPreventedCount = 0;
+      downloadLink.addEventListener('click', (e) => {
+        if (e.defaultPrevented) defaultPreventedCount += 1;
+        e.preventDefault();
+      });
 
-    await vi.waitFor(() => {
-      const card = container.querySelector('[data-testid="export-bundle-success"]');
-      expect(card?.textContent).toContain('Preparing file sheet');
-    });
+      // First tap initiates native download (not prevented by handler) and shows staging progress
+      downloadLink.click();
+      expect(defaultPreventedCount).toBe(0);
+
+      render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+      await Promise.resolve();
+
+      const cardDuringStaging = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(cardDuringStaging?.textContent).toContain('Preparing file sheet');
+      expect(cardDuringStaging?.getAttribute('aria-busy')).toBe('true');
+      expect(container.querySelector('[data-testid="export-staging-progress"]')).not.toBeNull();
+      expect(downloadLink.textContent?.trim()).toBe('Preparing…');
+
+      // Duplicate tap while staging IS prevented
+      downloadLink.click();
+      expect(defaultPreventedCount).toBe(1);
+
+      // Early <1.5s menubar flicker does NOT prematurely dismiss staging
+      vi.advanceTimersByTime(300);
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+      expect(container.querySelector('[data-testid="export-staging-progress"]')).not.toBeNull();
+
+      // Size-scaled fallback timer automatically dismisses staging back to Download Again
+      vi.advanceTimersByTime(8_000);
+      await Promise.resolve();
+      expect(container.querySelector('[data-testid="export-staging-progress"]')).toBeNull();
+      expect(cardDuringStaging?.getAttribute('aria-busy')).toBe('false');
+      expect(downloadLink.textContent?.trim()).toBe('Download Again');
+
+      // Re-clicking Download Again re-enters staging, and blur (>800ms) -> focus (>=1500ms) dismisses early
+      downloadLink.click();
+      render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+      await Promise.resolve();
+      expect(container.querySelector('[data-testid="export-staging-progress"]')).not.toBeNull();
+
+      vi.advanceTimersByTime(1_000);
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(600);
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+      expect(container.querySelector('[data-testid="export-staging-progress"]')).toBeNull();
+      expect(downloadLink.textContent?.trim()).toBe('Download Again');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('on iPadOS Standalone (<= 50 MB): reveals fallback <a download> link if navigator.share throws a non-abort error', async () => {
