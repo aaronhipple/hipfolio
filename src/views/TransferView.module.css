@@ -12,9 +12,9 @@
 .header {
   flex-shrink: 0;
   border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--bg-app);
-  padding: var(--space-3) var(--space-4);
-  padding-top: max(var(--space-3), env(safe-area-inset-top, 0px));
+  background-color: var(--bg-surface);
+  padding: var(--space-2) var(--space-4);
+  padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
 }
 
 .headerInner {
@@ -22,23 +22,31 @@
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .backButton {
   min-height: var(--touch-min);
-  min-width: var(--touch-min);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-3);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   background-color: var(--bg-surface-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
@@ -60,13 +68,43 @@
 .headerTitleWrapper {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .viewTitle {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-bold);
+  font-family: var(--font-display);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.02em;
   margin: 0;
-  line-height: 1.2;
+  line-height: 1.15;
+}
+
+.brandBreadcrumb {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  user-select: none;
+
+  &::after {
+    content: "";
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 1px;
+    background-color: var(--accent-primary);
+  }
+
+  @media (max-width: 420px) {
+    display: none;
+  }
 }
 
 .viewSubtitle {

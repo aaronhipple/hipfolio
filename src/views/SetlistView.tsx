@@ -2001,470 +2001,476 @@ export function SetlistView() {
                 <p>Setlist is empty. Tap + or paste text to add charts.</p>
               </div>
             ) : (
-              (() => {
-                let tuneCounter = 0;
-                return setlist.items.map((item, idx) => {
-                  const isSection = item.kind === 'section';
-                  const isPlaceholder = item.kind === 'placeholder';
-                  const isChart = item.kind === 'chart';
-                  const sectionTitleValue = isSection ? (sectionDrafts[item.id] ?? item.title) : '';
-                  const isSectionEmpty = isSection && sectionTitleValue.trim() === '';
-                  const itemNumber = isSection ? null : ++tuneCounter;
-                  const isEditing = editingItemIndex === idx && !isSection;
-                  const isLinkingThisRow = linkingItemIndex === idx && !isSection;
+              <div className={styles.binderSheet}>
+                {(() => {
+                  let tuneCounter = 0;
+                  return setlist.items.map((item, idx) => {
+                    const isSection = item.kind === 'section';
+                    const isPlaceholder = item.kind === 'placeholder';
+                    const isChart = item.kind === 'chart';
+                    const sectionTitleValue = isSection
+                      ? (sectionDrafts[item.id] ?? item.title)
+                      : '';
+                    const isSectionEmpty = isSection && sectionTitleValue.trim() === '';
+                    const itemNumber = isSection ? null : ++tuneCounter;
+                    const isEditing = editingItemIndex === idx && !isSection;
+                    const isLinkingThisRow = linkingItemIndex === idx && !isSection;
 
-                  const chartObj = isChart ? chartsMap.get(item.chartId) : undefined;
-                  const chartTitle = isChart
-                    ? (songsMap.get(chartObj?.songId ?? '')?.title ?? 'Unknown Chart')
-                    : '';
-                  const chartKeyDisplay = isChart
-                    ? item.targetKey?.display ||
-                      chartObj?.chordChart?.preferredKey?.display ||
-                      chartObj?.key?.display
-                    : undefined;
-                  const summaryParts = isChart
-                    ? [
-                        chartKeyDisplay,
-                        item.instrumentOverride
-                          ? TRANSPOSITION_LABELS[item.instrumentOverride]
-                          : undefined,
-                        item.tempo,
-                        item.note,
-                      ].filter(Boolean)
-                    : isPlaceholder
-                      ? [item.key?.display, item.tempo, item.note].filter(Boolean)
-                      : [];
-                  const inlineSummary = summaryParts.join(' · ');
+                    const chartObj = isChart ? chartsMap.get(item.chartId) : undefined;
+                    const chartTitle = isChart
+                      ? (songsMap.get(chartObj?.songId ?? '')?.title ?? 'Unknown Chart')
+                      : '';
+                    const chartKeyDisplay = isChart
+                      ? item.targetKey?.display ||
+                        chartObj?.chordChart?.preferredKey?.display ||
+                        chartObj?.key?.display
+                      : undefined;
+                    const summaryParts = isChart
+                      ? [
+                          chartKeyDisplay,
+                          item.instrumentOverride
+                            ? TRANSPOSITION_LABELS[item.instrumentOverride]
+                            : undefined,
+                          item.tempo,
+                          item.note,
+                        ].filter(Boolean)
+                      : isPlaceholder
+                        ? [item.key?.display, item.tempo, item.note].filter(Boolean)
+                        : [];
+                    const inlineSummary = summaryParts.join(' · ');
 
-                  return (
-                    <div key={item.id} className={styles.itemWrapper}>
-                      <div
-                        className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
-                        data-testid="setlist-item-row"
-                        draggable
-                        onDragStart={(e) => handleDragStart(e, idx)}
-                        onDragOver={(e) => handleDragOver(e, idx)}
-                        onDrop={(e) => handleDrop(e, idx)}
-                        onDragEnd={handleDragEnd}
-                      >
-                        <span
-                          className={styles.dragHandle}
-                          title="Drag to reorder"
-                          aria-hidden="true"
+                    return (
+                      <div key={item.id} className={styles.itemWrapper}>
+                        <div
+                          className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
+                          data-testid="setlist-item-row"
+                          draggable
+                          onDragStart={(e) => handleDragStart(e, idx)}
+                          onDragOver={(e) => handleDragOver(e, idx)}
+                          onDrop={(e) => handleDrop(e, idx)}
+                          onDragEnd={handleDragEnd}
                         >
-                          <IconGripVertical size={14} />
-                        </span>
-                        {itemNumber !== null && (
-                          <span className={styles.itemNumber}>{itemNumber}</span>
-                        )}
-
-                        {/* Section Item */}
-                        {isSection && (
-                          <div className={styles.itemContent}>
-                            <input
-                              type="text"
-                              className={styles.sectionTitleInput}
-                              value={sectionTitleValue}
-                              onInput={(e) =>
-                                handleSectionTitleInput(item.id, idx, e.currentTarget.value)
-                              }
-                              onBlur={(e) =>
-                                void commitSectionTitle(item.id, idx, e.currentTarget.value)
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') e.currentTarget.blur();
-                              }}
-                              aria-label="Section title"
-                              placeholder="Section Title"
-                            />
-                            <div className={styles.sectionPresets}>
-                              <button
-                                type="button"
-                                className={styles.presetChip}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
-                                title="Convert to Set marker"
-                              >
-                                Set
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.presetChip}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
-                                title="Convert to Encore"
-                              >
-                                Encore
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.presetChip}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
-                                title="Convert to Extras"
-                              >
-                                Extras
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Chart Item — Single Line (wraps to 2 lines on <= 640px mobile) */}
-                        {isChart && (
-                          <div className={styles.singleLineContent}>
-                            <span className={styles.rowTitle}>{chartTitle}</span>
-                            {chartObj?.chordChart && (
-                              <span className={styles.chordBadge}>Chords</span>
-                            )}
-                            {chartObj?.label &&
-                              chartObj.label.trim().toLowerCase() !==
-                                getChartSourceTitle(chartObj).trim().toLowerCase() && (
-                                <span className={styles.editionLabel}>{chartObj.label}</span>
-                              )}
-                            {inlineSummary && (
-                              <span className={styles.rowMetaSummary}>{inlineSummary}</span>
-                            )}
-                            {chartObj && missingPdfItemIds.has(item.id) && (
-                              <span
-                                className={styles.missingPdfPill}
-                                data-testid="row-missing-pdf-pill"
-                                title="PDF file is not stored on this device"
-                              >
-                                PDF missing
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {isChart && chartObj && (
-                          <button
-                            type="button"
-                            className={styles.rowSourceBtn}
-                            data-testid="row-source-btn"
-                            title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
-                            onClick={() => handleStartLinking(idx, chartTitle)}
+                          <span
+                            className={styles.dragHandle}
+                            title="Drag to reorder"
+                            aria-hidden="true"
                           >
-                            {getChartSourceTitle(chartObj)}
-                          </button>
-                        )}
-
-                        {/* Placeholder Item — Single Line */}
-                        {isPlaceholder && (
-                          <div className={styles.singleLineContent}>
-                            <span className={styles.rowTitle}>{item.title}</span>
-                            {inlineSummary && (
-                              <span className={styles.rowMetaSummary}>{inlineSummary}</span>
-                            )}
-                          </div>
-                        )}
-                        {isPlaceholder && (
-                          <button
-                            type="button"
-                            className={styles.chartlessBadgeBtn}
-                            data-testid="link-placeholder-btn"
-                            title="Click to bind a chart from your library"
-                            onClick={() => handleStartLinking(idx, item.title)}
-                          >
-                            Chartless
-                          </button>
-                        )}
-
-                        {/* Action Buttons */}
-                        <div className={styles.rowActions}>
-                          {!isSection && (
-                            <button
-                              type="button"
-                              className={`${styles.actionBtn} ${styles.inlineActionBtn} ${isEditing ? styles.actionBtnActive : ''}`}
-                              data-testid="edit-item-details-btn"
-                              onClick={() => openDetailsEditor(idx)}
-                              aria-label="Edit item details"
-                              aria-expanded={isEditing}
-                              title="Edit details"
-                            >
-                              <IconPencil size={14} />
-                            </button>
+                            <IconGripVertical size={14} />
+                          </span>
+                          {itemNumber !== null && (
+                            <span className={styles.itemNumber}>{itemNumber}</span>
                           )}
-                          <button
-                            type="button"
-                            className={`${styles.actionBtn} ${styles.moveBtn}`}
-                            disabled={idx === 0}
-                            onClick={() => handleMove(idx, idx - 1)}
-                            aria-label="Move item up"
-                            title="Move item up"
-                          >
-                            <IconChevronUp size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className={`${styles.actionBtn} ${styles.moveBtn}`}
-                            disabled={idx === setlist.items.length - 1}
-                            onClick={() => handleMove(idx, idx + 1)}
-                            aria-label="Move item down"
-                            title="Move item down"
-                          >
-                            <IconChevronDown size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className={`${styles.readerBtn} ${styles.inlineActionBtn}`}
-                            onClick={() => openSetlistInReader(setlist.id, idx)}
-                            aria-label="Open in Stage Reader"
-                            title="Open in Stage Reader"
-                          >
-                            <IconPlay size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
-                            onClick={() => handleRemove(idx)}
-                            aria-label="Remove item"
-                            title="Remove item"
-                          >
-                            <IconX size={14} />
-                          </button>
 
-                          {/* Mobile Compact Menu (<= 540px) */}
-                          <div className={styles.itemMenuContainer}>
-                            <button
-                              type="button"
-                              className={styles.itemMenuBtn}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenMenuIndex(openMenuIndex === idx ? null : idx);
-                              }}
-                              aria-label="Item options"
-                              aria-haspopup="true"
-                              aria-expanded={openMenuIndex === idx}
-                              title="Item options"
-                            >
-                              <IconMoreVertical size={16} />
-                            </button>
-                            {openMenuIndex === idx && (
-                              <div className={styles.itemMenuPopover} role="menu">
-                                {!isSection && (
-                                  <button
-                                    type="button"
-                                    className={styles.itemMenuItem}
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuIndex(null);
-                                      openDetailsEditor(idx);
-                                    }}
-                                    aria-label="Edit details"
-                                    title="Edit details"
-                                  >
-                                    <span className={styles.itemMenuIcon} aria-hidden="true">
-                                      <IconPencil size={14} />
-                                    </span>
-                                    <span>Edit details</span>
-                                  </button>
-                                )}
-                                {isChart && (
-                                  <button
-                                    type="button"
-                                    className={styles.itemMenuItem}
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuIndex(null);
-                                      handleStartLinking(idx, chartTitle);
-                                    }}
-                                    aria-label="Swap chart"
-                                    title="Swap linked chart"
-                                  >
-                                    <span className={styles.itemMenuIcon} aria-hidden="true">
-                                      <IconArrowLeftRight size={14} />
-                                    </span>
-                                    <span>Swap chart</span>
-                                  </button>
-                                )}
+                          {/* Section Item */}
+                          {isSection && (
+                            <div className={styles.itemContent}>
+                              <input
+                                type="text"
+                                className={styles.sectionTitleInput}
+                                value={sectionTitleValue}
+                                onInput={(e) =>
+                                  handleSectionTitleInput(item.id, idx, e.currentTarget.value)
+                                }
+                                onBlur={(e) =>
+                                  void commitSectionTitle(item.id, idx, e.currentTarget.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                aria-label="Section title"
+                                placeholder="Section Title"
+                              />
+                              <div className={styles.sectionPresets}>
                                 <button
                                   type="button"
-                                  className={styles.itemMenuItem}
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuIndex(null);
-                                    openSetlistInReader(setlist.id, idx);
-                                  }}
-                                  aria-label="Play from here"
-                                  title="Open in Stage Reader"
+                                  className={styles.presetChip}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
+                                  title="Convert to Set marker"
                                 >
-                                  <span className={styles.itemMenuIcon} aria-hidden="true">
-                                    <IconPlay size={14} />
-                                  </span>
-                                  <span>Play from here</span>
+                                  Set
                                 </button>
                                 <button
                                   type="button"
-                                  className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuIndex(null);
-                                    handleRemove(idx);
-                                  }}
-                                  aria-label="Remove from setlist"
-                                  title="Remove from setlist"
+                                  className={styles.presetChip}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
+                                  title="Convert to Encore"
                                 >
-                                  <span className={styles.itemMenuIcon} aria-hidden="true">
-                                    <IconX size={14} />
-                                  </span>
-                                  <span>Remove from setlist</span>
+                                  Encore
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.presetChip}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
+                                  title="Convert to Extras"
+                                >
+                                  Extras
                                 </button>
                               </div>
+                            </div>
+                          )}
+
+                          {/* Chart Item — Single Line (wraps to 2 lines on <= 640px mobile) */}
+                          {isChart && (
+                            <div className={styles.singleLineContent}>
+                              <span className={styles.rowTitle}>{chartTitle}</span>
+                              {chartObj?.chordChart && (
+                                <span className={styles.chordBadge}>Chords</span>
+                              )}
+                              {chartObj?.label &&
+                                chartObj.label.trim().toLowerCase() !==
+                                  getChartSourceTitle(chartObj).trim().toLowerCase() && (
+                                  <span className={styles.editionLabel}>{chartObj.label}</span>
+                                )}
+                              {inlineSummary && (
+                                <span className={styles.rowMetaSummary}>{inlineSummary}</span>
+                              )}
+                              {chartObj && missingPdfItemIds.has(item.id) && (
+                                <span
+                                  className={styles.missingPdfPill}
+                                  data-testid="row-missing-pdf-pill"
+                                  title="PDF file is not stored on this device"
+                                >
+                                  PDF missing
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {isChart && chartObj && (
+                            <button
+                              type="button"
+                              className={styles.rowSourceBtn}
+                              data-testid="row-source-btn"
+                              title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
+                              onClick={() => handleStartLinking(idx, chartTitle)}
+                            >
+                              {getChartSourceTitle(chartObj)}
+                            </button>
+                          )}
+
+                          {/* Placeholder Item — Single Line */}
+                          {isPlaceholder && (
+                            <div className={styles.singleLineContent}>
+                              <span className={styles.rowTitle}>{item.title}</span>
+                              {inlineSummary && (
+                                <span className={styles.rowMetaSummary}>{inlineSummary}</span>
+                              )}
+                            </div>
+                          )}
+                          {isPlaceholder && (
+                            <button
+                              type="button"
+                              className={styles.chartlessBadgeBtn}
+                              data-testid="link-placeholder-btn"
+                              title="Click to bind a chart from your library"
+                              onClick={() => handleStartLinking(idx, item.title)}
+                            >
+                              Chartless
+                            </button>
+                          )}
+
+                          {/* Action Buttons */}
+                          <div className={styles.rowActions}>
+                            {!isSection && (
+                              <button
+                                type="button"
+                                className={`${styles.actionBtn} ${styles.inlineActionBtn} ${isEditing ? styles.actionBtnActive : ''}`}
+                                data-testid="edit-item-details-btn"
+                                onClick={() => openDetailsEditor(idx)}
+                                aria-label="Edit item details"
+                                aria-expanded={isEditing}
+                                title="Edit details"
+                              >
+                                <IconPencil size={14} />
+                              </button>
                             )}
+                            <button
+                              type="button"
+                              className={`${styles.actionBtn} ${styles.moveBtn}`}
+                              disabled={idx === 0}
+                              onClick={() => handleMove(idx, idx - 1)}
+                              aria-label="Move item up"
+                              title="Move item up"
+                            >
+                              <IconChevronUp size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.actionBtn} ${styles.moveBtn}`}
+                              disabled={idx === setlist.items.length - 1}
+                              onClick={() => handleMove(idx, idx + 1)}
+                              aria-label="Move item down"
+                              title="Move item down"
+                            >
+                              <IconChevronDown size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.readerBtn} ${styles.inlineActionBtn}`}
+                              onClick={() => openSetlistInReader(setlist.id, idx)}
+                              aria-label="Open in Stage Reader"
+                              title="Open in Stage Reader"
+                            >
+                              <IconPlay size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
+                              onClick={() => handleRemove(idx)}
+                              aria-label="Remove item"
+                              title="Remove item"
+                            >
+                              <IconX size={14} />
+                            </button>
+
+                            {/* Mobile Compact Menu (<= 540px) */}
+                            <div className={styles.itemMenuContainer}>
+                              <button
+                                type="button"
+                                className={styles.itemMenuBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuIndex(openMenuIndex === idx ? null : idx);
+                                }}
+                                aria-label="Item options"
+                                aria-haspopup="true"
+                                aria-expanded={openMenuIndex === idx}
+                                title="Item options"
+                              >
+                                <IconMoreVertical size={16} />
+                              </button>
+                              {openMenuIndex === idx && (
+                                <div className={styles.itemMenuPopover} role="menu">
+                                  {!isSection && (
+                                    <button
+                                      type="button"
+                                      className={styles.itemMenuItem}
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuIndex(null);
+                                        openDetailsEditor(idx);
+                                      }}
+                                      aria-label="Edit details"
+                                      title="Edit details"
+                                    >
+                                      <span className={styles.itemMenuIcon} aria-hidden="true">
+                                        <IconPencil size={14} />
+                                      </span>
+                                      <span>Edit details</span>
+                                    </button>
+                                  )}
+                                  {isChart && (
+                                    <button
+                                      type="button"
+                                      className={styles.itemMenuItem}
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuIndex(null);
+                                        handleStartLinking(idx, chartTitle);
+                                      }}
+                                      aria-label="Swap chart"
+                                      title="Swap linked chart"
+                                    >
+                                      <span className={styles.itemMenuIcon} aria-hidden="true">
+                                        <IconArrowLeftRight size={14} />
+                                      </span>
+                                      <span>Swap chart</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className={styles.itemMenuItem}
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuIndex(null);
+                                      openSetlistInReader(setlist.id, idx);
+                                    }}
+                                    aria-label="Play from here"
+                                    title="Open in Stage Reader"
+                                  >
+                                    <span className={styles.itemMenuIcon} aria-hidden="true">
+                                      <IconPlay size={14} />
+                                    </span>
+                                    <span>Play from here</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuIndex(null);
+                                      handleRemove(idx);
+                                    }}
+                                    aria-label="Remove from setlist"
+                                    title="Remove from setlist"
+                                  >
+                                    <span className={styles.itemMenuIcon} aria-hidden="true">
+                                      <IconX size={14} />
+                                    </span>
+                                    <span>Remove from setlist</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* On-Demand Inline Details Editor Drawer */}
-                      {isEditing && (
-                        <form
-                          className={styles.detailsDrawer}
-                          data-testid="item-details-drawer"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void commitDetailsEditor();
-                          }}
-                        >
-                          <div className={styles.detailsDrawerFields}>
-                            {isPlaceholder && (
+                        {/* On-Demand Inline Details Editor Drawer */}
+                        {isEditing && (
+                          <form
+                            className={styles.detailsDrawer}
+                            data-testid="item-details-drawer"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void commitDetailsEditor();
+                            }}
+                          >
+                            <div className={styles.detailsDrawerFields}>
+                              {isPlaceholder && (
+                                <label className={styles.detailsField}>
+                                  <span className={styles.detailsLabel}>Title</span>
+                                  <input
+                                    type="text"
+                                    className={styles.detailsInput}
+                                    value={editDraftTitle}
+                                    placeholder="Title"
+                                    onInput={(e) => setEditDraftTitle(e.currentTarget.value)}
+                                    aria-label="Edit title"
+                                  />
+                                </label>
+                              )}
                               <label className={styles.detailsField}>
-                                <span className={styles.detailsLabel}>Title</span>
+                                <span className={styles.detailsLabel}>Key</span>
                                 <input
                                   type="text"
                                   className={styles.detailsInput}
-                                  value={editDraftTitle}
-                                  placeholder="Title"
-                                  onInput={(e) => setEditDraftTitle(e.currentTarget.value)}
-                                  aria-label="Edit title"
+                                  value={editDraftKey}
+                                  placeholder="e.g. Eb or Gm"
+                                  onInput={(e) => setEditDraftKey(e.currentTarget.value)}
+                                  aria-label="Edit key"
                                 />
                               </label>
-                            )}
-                            <label className={styles.detailsField}>
-                              <span className={styles.detailsLabel}>Key</span>
-                              <input
-                                type="text"
-                                className={styles.detailsInput}
-                                value={editDraftKey}
-                                placeholder="e.g. Eb or Gm"
-                                onInput={(e) => setEditDraftKey(e.currentTarget.value)}
-                                aria-label="Edit key"
-                              />
-                            </label>
-                            {isChart &&
-                              chartObj &&
-                              (() => {
-                                const transpositionSet = new Set<InstrumentTransposition>();
-                                if (chartObj.chordChart) {
-                                  for (const t of CANONICAL_TRANSPOSITION_ORDER) {
-                                    transpositionSet.add(t);
-                                  }
-                                } else if (chartObj.bookId) {
-                                  for (const p of pdfFiles) {
-                                    if (p.bookId === chartObj.bookId && p.writtenFor) {
-                                      transpositionSet.add(p.writtenFor);
+                              {isChart &&
+                                chartObj &&
+                                (() => {
+                                  const transpositionSet = new Set<InstrumentTransposition>();
+                                  if (chartObj.chordChart) {
+                                    for (const t of CANONICAL_TRANSPOSITION_ORDER) {
+                                      transpositionSet.add(t);
                                     }
-                                  }
-                                } else {
-                                  // Standalone chart: check sibling charts for this song
-                                  for (const sibling of charts) {
-                                    if (sibling.songId === chartObj.songId) {
-                                      const siblingPdf = sibling.pdfId
-                                        ? pdfFiles.find((p) => p.id === sibling.pdfId)
-                                        : undefined;
-                                      const horn = sibling.writtenFor ?? siblingPdf?.writtenFor;
-                                      if (horn) transpositionSet.add(horn);
-                                    }
-                                  }
-                                }
-                                if (transpositionSet.size < 2) return null;
-                                const hornOptions = CANONICAL_TRANSPOSITION_ORDER.filter((t) =>
-                                  transpositionSet.has(t),
-                                );
-                                return (
-                                  <label className={styles.detailsField}>
-                                    <span className={styles.detailsLabel}>Horn</span>
-                                    <select
-                                      className={styles.detailsInput}
-                                      data-testid="setlist-item-instrument-override"
-                                      value={editDraftInstrumentOverride}
-                                      onChange={(e) =>
-                                        setEditDraftInstrumentOverride(
-                                          e.currentTarget.value as InstrumentTransposition | '',
-                                        )
+                                  } else if (chartObj.bookId) {
+                                    for (const p of pdfFiles) {
+                                      if (p.bookId === chartObj.bookId && p.writtenFor) {
+                                        transpositionSet.add(p.writtenFor);
                                       }
-                                      aria-label="Edit horn override"
-                                    >
-                                      <option value="">
-                                        Default ({TRANSPOSITION_LABELS[activeInstrument]})
-                                      </option>
-                                      {hornOptions.map((inst) => (
-                                        <option key={inst} value={inst}>
-                                          {TRANSPOSITION_LABELS[inst]}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                );
-                              })()}
-                            <label className={styles.detailsField}>
-                              <span className={styles.detailsLabel}>Tempo</span>
-                              <input
-                                type="text"
-                                className={styles.detailsInput}
-                                value={editDraftTempo}
-                                placeholder="e.g. 140 / Med Swing"
-                                onInput={(e) => setEditDraftTempo(e.currentTarget.value)}
-                                aria-label="Edit tempo"
-                              />
-                            </label>
-                            <label className={`${styles.detailsField} ${styles.detailsFieldWide}`}>
-                              <span className={styles.detailsLabel}>Note</span>
-                              <input
-                                type="text"
-                                className={styles.detailsInput}
-                                value={editDraftNote}
-                                placeholder="e.g. Drum intro"
-                                onInput={(e) => setEditDraftNote(e.currentTarget.value)}
-                                aria-label="Edit note"
-                              />
-                            </label>
-                          </div>
-                          <div className={styles.detailsDrawerActions}>
-                            {isChart && (
-                              <>
-                                <button
-                                  type="button"
-                                  className={styles.detailsSecondaryBtn}
-                                  data-testid="swap-chart-btn"
-                                  onClick={() => handleStartLinking(idx, chartTitle)}
-                                >
-                                  Swap Chart
-                                </button>
-                                <button
-                                  type="button"
-                                  className={styles.detailsSecondaryBtn}
-                                  data-testid="unlink-chart-btn"
-                                  onClick={() =>
-                                    void handleUnlinkChartToPlaceholder(idx, chartTitle)
+                                    }
+                                  } else {
+                                    // Standalone chart: check sibling charts for this song
+                                    for (const sibling of charts) {
+                                      if (sibling.songId === chartObj.songId) {
+                                        const siblingPdf = sibling.pdfId
+                                          ? pdfFiles.find((p) => p.id === sibling.pdfId)
+                                          : undefined;
+                                        const horn = sibling.writtenFor ?? siblingPdf?.writtenFor;
+                                        if (horn) transpositionSet.add(horn);
+                                      }
+                                    }
                                   }
-                                >
-                                  Make Chartless
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="submit"
-                              className={styles.detailsDoneBtn}
-                              data-testid="edit-details-done-btn"
-                            >
-                              Done
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  );
-                });
-              })()
+                                  if (transpositionSet.size < 2) return null;
+                                  const hornOptions = CANONICAL_TRANSPOSITION_ORDER.filter((t) =>
+                                    transpositionSet.has(t),
+                                  );
+                                  return (
+                                    <label className={styles.detailsField}>
+                                      <span className={styles.detailsLabel}>Horn</span>
+                                      <select
+                                        className={styles.detailsInput}
+                                        data-testid="setlist-item-instrument-override"
+                                        value={editDraftInstrumentOverride}
+                                        onChange={(e) =>
+                                          setEditDraftInstrumentOverride(
+                                            e.currentTarget.value as InstrumentTransposition | '',
+                                          )
+                                        }
+                                        aria-label="Edit horn override"
+                                      >
+                                        <option value="">
+                                          Default ({TRANSPOSITION_LABELS[activeInstrument]})
+                                        </option>
+                                        {hornOptions.map((inst) => (
+                                          <option key={inst} value={inst}>
+                                            {TRANSPOSITION_LABELS[inst]}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                  );
+                                })()}
+                              <label className={styles.detailsField}>
+                                <span className={styles.detailsLabel}>Tempo</span>
+                                <input
+                                  type="text"
+                                  className={styles.detailsInput}
+                                  value={editDraftTempo}
+                                  placeholder="e.g. 140 / Med Swing"
+                                  onInput={(e) => setEditDraftTempo(e.currentTarget.value)}
+                                  aria-label="Edit tempo"
+                                />
+                              </label>
+                              <label
+                                className={`${styles.detailsField} ${styles.detailsFieldWide}`}
+                              >
+                                <span className={styles.detailsLabel}>Note</span>
+                                <input
+                                  type="text"
+                                  className={styles.detailsInput}
+                                  value={editDraftNote}
+                                  placeholder="e.g. Drum intro"
+                                  onInput={(e) => setEditDraftNote(e.currentTarget.value)}
+                                  aria-label="Edit note"
+                                />
+                              </label>
+                            </div>
+                            <div className={styles.detailsDrawerActions}>
+                              {isChart && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={styles.detailsSecondaryBtn}
+                                    data-testid="swap-chart-btn"
+                                    onClick={() => handleStartLinking(idx, chartTitle)}
+                                  >
+                                    Swap Chart
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={styles.detailsSecondaryBtn}
+                                    data-testid="unlink-chart-btn"
+                                    onClick={() =>
+                                      void handleUnlinkChartToPlaceholder(idx, chartTitle)
+                                    }
+                                  >
+                                    Make Chartless
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="submit"
+                                className={styles.detailsDoneBtn}
+                                data-testid="edit-details-done-btn"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
             )}
           </div>
         </section>

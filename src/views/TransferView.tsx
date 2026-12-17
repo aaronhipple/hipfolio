@@ -309,18 +309,23 @@ export function TransferView({ onBack }: TransferViewProps) {
     <div className={styles.container}>
       <header className={styles.header}>
         <div className={styles.headerInner}>
-          <button
-            type="button"
-            className={styles.backButton}
-            onClick={handleBack}
-            aria-label="Back to Library"
-          >
-            <IconChevronLeft size={16} />
-            Back to Library
-          </button>
-          <div className={styles.headerTitleWrapper}>
-            <h1 className={styles.viewTitle}>Transfer &amp; Backup</h1>
+          <div className={styles.headerLeft}>
+            <button
+              type="button"
+              className={styles.backButton}
+              onClick={handleBack}
+              aria-label="Back to Library"
+            >
+              <IconChevronLeft size={16} />
+              Back to Library
+            </button>
+            <div className={styles.headerTitleWrapper}>
+              <h1 className={styles.viewTitle}>Transfer &amp; Backup</h1>
+            </div>
           </div>
+          <span className={styles.brandBreadcrumb} aria-hidden="true">
+            HipFolio
+          </span>
         </div>
       </header>
 

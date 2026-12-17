@@ -5,7 +5,7 @@
   padding: var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-medium);
-  background-color: var(--bg-base);
+  background-color: var(--bg-app);
 }
 
 .headerRow {
