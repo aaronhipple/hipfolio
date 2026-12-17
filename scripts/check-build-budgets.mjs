@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import zlib from 'node:zlib';
 
 const ROOT_DIR = process.cwd();
 const SRC_DIR = path.join(ROOT_DIR, 'src');
@@ -42,6 +43,31 @@ const errors = [];
 
 function formatKiB(bytes) {
   return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function formatPct(bytes, budgetBytes) {
+  if (!budgetBytes) return '—';
+  return `${((bytes / budgetBytes) * 100).toFixed(1)}%`;
+}
+
+function gzipSize(buffer) {
+  return zlib.gzipSync(buffer).byteLength;
+}
+
+function walkDistFiles(dir, prefix = '') {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...walkDistFiles(full, rel));
+    } else if (ent.isFile()) {
+      const buf = fs.readFileSync(full);
+      out.push({ rel, full, bytes: buf.byteLength, gzipBytes: gzipSize(buf) });
+    }
+  }
+  return out;
 }
 
 function collectSourceFiles(dir) {
@@ -89,7 +115,9 @@ function checkDistBundles() {
   const indexCssFiles = assetFiles.filter((name) => /^index-[^/]+\.css$/.test(name));
 
   let indexJsBytes = 0;
+  let indexJsGzipBytes = 0;
   let indexCssBytes = 0;
+  let indexCssGzipBytes = 0;
 
   if (indexJsFiles.length !== 1) {
     errors.push(
@@ -97,8 +125,10 @@ function checkDistBundles() {
     );
   } else {
     const jsPath = path.join(assetsDir, indexJsFiles[0]);
-    const jsContent = fs.readFileSync(jsPath, 'utf8');
-    indexJsBytes = fs.statSync(jsPath).size;
+    const jsBuf = fs.readFileSync(jsPath);
+    const jsContent = jsBuf.toString('utf8');
+    indexJsBytes = jsBuf.byteLength;
+    indexJsGzipBytes = gzipSize(jsBuf);
 
     if (indexJsBytes > MAX_INDEX_JS_BYTES) {
       errors.push(
@@ -123,7 +153,9 @@ function checkDistBundles() {
     );
   } else {
     const cssPath = path.join(assetsDir, indexCssFiles[0]);
-    indexCssBytes = fs.statSync(cssPath).size;
+    const cssBuf = fs.readFileSync(cssPath);
+    indexCssBytes = cssBuf.byteLength;
+    indexCssGzipBytes = gzipSize(cssBuf);
 
     if (indexCssBytes > MAX_INDEX_CSS_BYTES) {
       errors.push(
@@ -152,21 +184,37 @@ function checkDistBundles() {
     );
   }
 
-  return { indexJsBytes, indexCssBytes, pdfLibAssetPaths };
+  return {
+    indexJsBytes,
+    indexJsGzipBytes,
+    indexCssBytes,
+    indexCssGzipBytes,
+    pdfLibAssetPaths,
+  };
 }
 
 function checkSwPrecache(pdfLibAssetPaths = []) {
   const swPath = path.join(DIST_DIR, 'sw.js');
   if (!fs.existsSync(swPath)) {
     errors.push(`Missing Service Worker file: ${swPath}. Run "npm run build" first.`);
-    return { precacheCount: 0, precacheTotalBytes: 0 };
+    return {
+      precacheCount: 0,
+      precacheTotalBytes: 0,
+      precacheTotalGzipBytes: 0,
+      precachedFiles: [],
+    };
   }
 
   const swContent = fs.readFileSync(swPath, 'utf8');
   const match = swContent.match(PRECACHE_MANIFEST_RE);
   if (!match) {
     errors.push('Could not extract Workbox precache manifest JSON array from dist/sw.js.');
-    return { precacheCount: 0, precacheTotalBytes: 0 };
+    return {
+      precacheCount: 0,
+      precacheTotalBytes: 0,
+      precacheTotalGzipBytes: 0,
+      precachedFiles: [],
+    };
   }
 
   let manifest;
@@ -174,16 +222,28 @@ function checkSwPrecache(pdfLibAssetPaths = []) {
     manifest = JSON.parse(match[0]);
   } catch (err) {
     errors.push(`Failed to parse Workbox precache manifest JSON in dist/sw.js: ${err.message}`);
-    return { precacheCount: 0, precacheTotalBytes: 0 };
+    return {
+      precacheCount: 0,
+      precacheTotalBytes: 0,
+      precacheTotalGzipBytes: 0,
+      precachedFiles: [],
+    };
   }
 
   if (!Array.isArray(manifest) || manifest.length === 0) {
     errors.push('Workbox precache manifest in dist/sw.js is empty.');
-    return { precacheCount: 0, precacheTotalBytes: 0 };
+    return {
+      precacheCount: 0,
+      precacheTotalBytes: 0,
+      precacheTotalGzipBytes: 0,
+      precachedFiles: [],
+    };
   }
 
   const seenUrls = new Set();
+  const precachedFiles = [];
   let precacheTotalBytes = 0;
+  let precacheTotalGzipBytes = 0;
 
   for (const entry of manifest) {
     const url = typeof entry?.url === 'string' ? entry.url : '';
@@ -203,7 +263,12 @@ function checkSwPrecache(pdfLibAssetPaths = []) {
       errors.push(`Precache entry "${url}" is missing on disk at ${diskPath}`);
       continue;
     }
-    precacheTotalBytes += fs.statSync(diskPath).size;
+    const buf = fs.readFileSync(diskPath);
+    const bytes = buf.byteLength;
+    const gzipBytes = gzipSize(buf);
+    precacheTotalBytes += bytes;
+    precacheTotalGzipBytes += gzipBytes;
+    precachedFiles.push({ url, bytes, gzipBytes });
   }
 
   if (precacheTotalBytes > MAX_PRECACHE_TOTAL_BYTES) {
@@ -241,12 +306,137 @@ function checkSwPrecache(pdfLibAssetPaths = []) {
     }
   }
 
-  return { precacheCount: seenUrls.size, precacheTotalBytes };
+  return {
+    precacheCount: seenUrls.size,
+    precacheTotalBytes,
+    precacheTotalGzipBytes,
+    precachedFiles,
+  };
+}
+
+function writeGithubStepSummary({
+  indexJsBytes,
+  indexJsGzipBytes,
+  indexCssBytes,
+  indexCssGzipBytes,
+  precacheCount,
+  precacheTotalBytes,
+  precacheTotalGzipBytes,
+  precachedFiles,
+}) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+
+  const allDist = walkDistFiles(DIST_DIR);
+  const categories = [
+    {
+      name: 'Initial Boot (HTML + Entry JS/CSS + Latin WOFF2)',
+      match: (r) =>
+        r === 'index.html' ||
+        /^assets\/index-/.test(r) ||
+        /^assets\/oswald-latin-.*\.woff2$/.test(r),
+    },
+    {
+      name: 'Lazy Views, Modals & App Services',
+      match: (r) =>
+        r.startsWith('assets/') &&
+        !/^assets\/(index-|pdf\.worker|pdf-|es-|fontkit|pako-|exportWorker|opfsWorker|oswald-)/.test(
+          r,
+        ),
+    },
+    {
+      name: 'PDF & Export Engines / Web Workers',
+      match: (r) => /^assets\/(pdf\.worker|pdf-|es-|fontkit|pako-|exportWorker|opfsWorker)/.test(r),
+    },
+    {
+      name: 'Static Public Assets (WASM, Curated Indexes, Fonts, Icons)',
+      match: (r) => !r.startsWith('assets/') && r !== 'index.html',
+    },
+  ];
+
+  const statusHeading =
+    errors.length === 0
+      ? '### Bundle & PWA Precache Report — PASS'
+      : '### Bundle & PWA Precache Report — FAIL';
+
+  const lines = [statusHeading, ''];
+
+  if (errors.length > 0) {
+    lines.push('> [!CAUTION]');
+    for (const err of errors) {
+      lines.push(`> - ${err}`);
+    }
+    lines.push('');
+  }
+
+  const jsOk = indexJsBytes > 0 && indexJsBytes <= MAX_INDEX_JS_BYTES ? 'PASS' : 'FAIL';
+  const cssOk = indexCssBytes > 0 && indexCssBytes <= MAX_INDEX_CSS_BYTES ? 'PASS' : 'FAIL';
+  const swOk =
+    precacheTotalBytes > 0 && precacheTotalBytes <= MAX_PRECACHE_TOTAL_BYTES && errors.length === 0
+      ? 'PASS'
+      : errors.some((e) => e.includes('precache') || e.includes('SW'))
+        ? 'FAIL'
+        : 'PASS';
+
+  lines.push(
+    '| Budget Gate | Minified / Raw | Gzipped | Budget Ceiling | Usage | Status |',
+    '| :--- | ---: | ---: | ---: | ---: | :---: |',
+    `| **Entry JS (\`index-*.js\`)** | \`${formatKiB(indexJsBytes)}\` | \`${formatKiB(indexJsGzipBytes)}\` | \`${formatKiB(MAX_INDEX_JS_BYTES)}\` | \`${formatPct(indexJsBytes, MAX_INDEX_JS_BYTES)}\` | **${jsOk}** |`,
+    `| **Entry CSS (\`index-*.css\`)** | \`${formatKiB(indexCssBytes)}\` | \`${formatKiB(indexCssGzipBytes)}\` | \`${formatKiB(MAX_INDEX_CSS_BYTES)}\` | \`${formatPct(indexCssBytes, MAX_INDEX_CSS_BYTES)}\` | **${cssOk}** |`,
+    `| **Tier-1 SW Precache (${precacheCount} files)** | \`${formatKiB(precacheTotalBytes)}\` | \`${formatKiB(precacheTotalGzipBytes)}\` | \`${formatKiB(MAX_PRECACHE_TOTAL_BYTES)}\` | \`${formatPct(precacheTotalBytes, MAX_PRECACHE_TOTAL_BYTES)}\` | **${swOk}** |`,
+    '',
+    '#### Full `dist/` Breakdown by Category',
+    '',
+    '| Category | Files | Raw / Minified | Gzipped |',
+    '| :--- | ---: | ---: | ---: |',
+  );
+
+  for (const cat of categories) {
+    const matched = allDist.filter((f) => cat.match(f.rel));
+    const sumBytes = matched.reduce((a, f) => a + f.bytes, 0);
+    const sumGz = matched.reduce((a, f) => a + f.gzipBytes, 0);
+    lines.push(
+      `| ${cat.name} | ${matched.length} | \`${formatKiB(sumBytes)}\` | \`${formatKiB(sumGz)}\` |`,
+    );
+  }
+
+  const topPrecached = [...precachedFiles].sort((a, b) => b.bytes - a.bytes).slice(0, 12);
+  if (topPrecached.length > 0) {
+    lines.push(
+      '',
+      '<details>',
+      `<summary>Top ${topPrecached.length} Largest Tier-1 Precached Assets</summary>`,
+      '',
+      '| Asset | Minified / Raw | Gzipped |',
+      '| :--- | ---: | ---: |',
+    );
+    for (const item of topPrecached) {
+      lines.push(
+        `| \`${item.url}\` | \`${formatKiB(item.bytes)}\` | \`${formatKiB(item.gzipBytes)}\` |`,
+      );
+    }
+    lines.push('', '</details>', '');
+  }
+
+  fs.appendFileSync(summaryPath, `${lines.join('\n')}\n`, 'utf8');
 }
 
 checkSourceImportHygiene();
-const { indexJsBytes, indexCssBytes, pdfLibAssetPaths } = checkDistBundles();
-const { precacheCount, precacheTotalBytes } = checkSwPrecache(pdfLibAssetPaths);
+const { indexJsBytes, indexJsGzipBytes, indexCssBytes, indexCssGzipBytes, pdfLibAssetPaths } =
+  checkDistBundles();
+const { precacheCount, precacheTotalBytes, precacheTotalGzipBytes, precachedFiles } =
+  checkSwPrecache(pdfLibAssetPaths);
+
+writeGithubStepSummary({
+  indexJsBytes,
+  indexJsGzipBytes,
+  indexCssBytes,
+  indexCssGzipBytes,
+  precacheCount,
+  precacheTotalBytes,
+  precacheTotalGzipBytes,
+  precachedFiles,
+});
 
 if (errors.length > 0) {
   console.error('Build budget / hygiene check FAILED:\n');
@@ -257,7 +447,7 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `Build budgets OK — index.js: ${formatKiB(indexJsBytes)} / ${formatKiB(MAX_INDEX_JS_BYTES)}, ` +
-    `index.css: ${formatKiB(indexCssBytes)} / ${formatKiB(MAX_INDEX_CSS_BYTES)}, ` +
-    `SW precache: ${precacheCount} files (${formatKiB(precacheTotalBytes)} / ${formatKiB(MAX_PRECACHE_TOTAL_BYTES)})`,
+  `Build budgets OK — index.js: ${formatKiB(indexJsBytes)} (gzip ${formatKiB(indexJsGzipBytes)}) / ${formatKiB(MAX_INDEX_JS_BYTES)}, ` +
+    `index.css: ${formatKiB(indexCssBytes)} (gzip ${formatKiB(indexCssGzipBytes)}) / ${formatKiB(MAX_INDEX_CSS_BYTES)}, ` +
+    `SW precache: ${precacheCount} files (${formatKiB(precacheTotalBytes)}, gzip ${formatKiB(precacheTotalGzipBytes)} / ${formatKiB(MAX_PRECACHE_TOTAL_BYTES)})`,
 );
