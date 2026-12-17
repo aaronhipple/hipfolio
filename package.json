@@ -14,8 +14,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "qa:screenshots": "playwright test --config=playwright.screenshots.config.ts && node scripts/build-screenshot-gallery.mjs",
-    "qa:screenshots:baseline": "rm -rf test-results/screenshots-before && cp -r test-results/screenshots test-results/screenshots-before && node scripts/build-screenshot-gallery.mjs"
+    "qa:screenshots": "playwright test --config=playwright.screenshots.config.ts scripts/screenshots.spec.ts && node scripts/build-screenshot-gallery.mjs",
+    "qa:screenshots:baseline": "rm -rf test-results/screenshots-before && cp -r test-results/screenshots test-results/screenshots-before && node scripts/build-screenshot-gallery.mjs",
+    "docs:screenshots": "playwright test --config=playwright.screenshots.config.ts --project=ipad-landscape scripts/readme-screenshots.spec.ts"
   },
   "dependencies": {
     "@fontsource/oswald": "^5.3.1",

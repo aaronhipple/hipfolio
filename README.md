@@ -1,40 +1,47 @@
+<div align="center">
+
 # HipFolio
 
-**A local-first, offline-capable sheet music, fakebook, and chord-chart web app for PC, iPad, and Android.**
+Offline-first sheet music, fakebook, and chord-chart PWA for desktop, iPad, and Android.
 
-[**Launch HipFolio →**](https://aaronhipple.github.io/hipfolio/) · [**Getting Started Guide**](./docs/GETTING_STARTED.md) · [**Use Cases & Roadmap**](./docs/USE_CASES.md)
+[**Launch App →**](https://aaronhipple.github.io/hipfolio/) · [**Getting Started**](./docs/GETTING_STARTED.md) · [**Workflows & Roadmap**](./docs/USE_CASES.md)
 
-> **100% Local & Private:** HipFolio runs entirely in your browser (IndexedDB + OPFS). There are no accounts, no cloud servers, and no tracking—your PDFs and setlists never leave your device unless you export a backup file yourself.
+| Library (Daylight) | Stage Reader (Stage Dark) |
+| :---: | :---: |
+| <img src="./docs/images/library-daylight.png" alt="HipFolio Library in Daylight theme" width="100%" /> | <img src="./docs/images/stage-dark.png" alt="HipFolio Stage Reader in Stage Dark theme" width="100%" /> |
 
----
+</div>
 
-## Why HipFolio?
-
-Built for working sidemen, bandleaders, and doublers who prep on a laptop and perform from an iPad or phone:
-
-- **One Fast Library for Every Band:** Organize charts and books into Projects (`Jazz Quartet`, `Soul Band`) with instant multi-token search across titles, composers, keys, tags, and books.
-- **Built-in Fakebook Indexes & Calibration:** Install curated fakebook indexes, link your own C / B♭ / E♭ / Bass PDF scans, and calibrate scan offsets or missing pages once per PDF.
-- **Interactive Transposing Chord Charts:** Import `irealb://` links and `.html` playlists to read crisp, live-transposing chord charts across all 12 keys and horn transpositions—and export them as vector PDFs.
-- **Effortless Setlist Assembly:** Paste messy text setlists (with keys, tempos, set breaks, and notes), auto-match against your library, swap editions in place, keep chartless tunes as Stage Cards, and export merged Setlist PDFs, 1-page Floor Setlists, or portable `.igbset` packets.
-- **Finger-First Stage Reader:** Dark high-contrast chrome, Daylight theme, 2-page landscape spreads, 1-page portrait with quick rotate, Screen Wake Lock, Bluetooth pedal learning, on-stage Audible search, and a non-blocking Quick-Label dock for tagging keys and metadata while flipping charts.
-- **Offline Device-to-Device Sync:** Export a **Full Library**, single **Project**, single **Setlist**, or selected **Book Indexes** as a `.gigbundle` archive and transfer over AirDrop, LocalSend, or USB without clobbering your iPad's horn settings or page calibrations.
-
-New to HipFolio? Start with the [**5-Minute Getting Started Guide**](./docs/GETTING_STARTED.md).
+HipFolio runs entirely in your browser using IndexedDB and the Origin Private File System (OPFS). There are no accounts or cloud servers. Your PDFs, indexes, and setlists stay on your device unless you export a file yourself.
 
 ---
 
-## Developer Setup
+## Features
 
-See [`PLAN.md`](./PLAN.md) for the full architecture, data model, and roadmap, and [`AGENTS.md`](./AGENTS.md) for strict project conventions.
+- **Local, deduplicated library:** Import loose PDFs, folders, or ZIPs. Identical files are stored once by SHA-256 hash. Group multiple editions (Concert, B♭, E♭, Bass, fakebook pages, and chord charts) under a single song, and organize repertoire into band **Projects**.
+- **Fakebook indexes & scan calibration:** Install curated fakebook indexes, link your own C / B♭ / E♭ / Bass PDF scans, and calibrate page offsets or missing pages per scan.
+- **Transposing chord charts:** Import `irealb://` links or `.html` playlists to render chord charts that transpose live across all 12 keys and horn transpositions, or export them as vector PDFs.
+- **Setlist prep & export:** Build setlists from your library or paste plain-text lists (with set headers, keys, tempos, and stage notes). Override editions or horn transpositions per slot, keep chartless tunes as high-contrast Stage Cards, and export as a `.gigbundle` packet, merged PDF, individual PDF ZIP, 1-page floor setlist, `.igbset` packet, or plain text.
+- **Finger-first Stage Reader:** Stage Dark and Daylight themes, 2-page landscape spreads, 1-page portrait reading, Screen Wake Lock, Bluetooth page-turn pedal learning, mid-set audible search, and a Quick-Label dock for tagging keys and metadata while flipping charts.
+- **Offline device transfer:** Export your full library, a single project, a setlist, or selected book indexes as a `.gigbundle` file and move it between laptop, iPad, and phone over AirDrop, LocalSend, or USB without overwriting recipient device settings or scan calibrations.
 
-### Tech Stack
-- **UI:** Preact + TypeScript (strict) + `@preact/signals` + Vite
-- **Styling:** Native 2026 CSS + CSS Modules (`*.module.css`) + `src/styles/tokens.css` (no Tailwind, no SCSS)
-- **Storage:** Dexie.js (IndexedDB) for metadata + OPFS (with Dedicated Worker `createSyncAccessHandle` for iPadOS Safari and IndexedDB fallback) for content-addressed SHA-256 blobs
-- **Validation & ZIP:** `zod` (canonical schemas & boundary validation) + `fflate` (streaming async `.gigbundle` & ZIP handling)
-- **PDF Rendering & Export:** `pdfjs-dist` (Web Worker) behind `PdfRenderer` (`src/pdf/`) + lazy-loaded `pdf-lib` & `@pdf-lib/fontkit` for merged Setlist PDF & vector chord-chart export
-- **PWA:** `vite-plugin-pwa` (Workbox `injectManifest`, `registerType: 'prompt'`) precaching the app shell, fonts, and `pdf.worker.mjs`
-- **Tooling:** Biome (`@biomejs/biome`), Vitest (`happy-dom` + `fake-indexeddb`), Playwright (Desktop, iPad Portrait/Landscape, Android)
+See [**Getting Started**](./docs/GETTING_STARTED.md) for installation, import, stage controls, and backup tips.
+
+---
+
+## Development
+
+Architecture, data schemas, and storage trade-offs are documented in [`PLAN.md`](./PLAN.md). Code conventions live in [`AGENTS.md`](./AGENTS.md).
+
+### Stack
+
+- **UI:** Preact, TypeScript (strict), `@preact/signals`, Vite
+- **Styling:** Native CSS + CSS Modules (`*.module.css`) + custom properties (`src/styles/tokens.css`)
+- **Storage:** Dexie.js (IndexedDB) for metadata; OPFS (with Dedicated Worker `createSyncAccessHandle` for Safari and IndexedDB fallback) for SHA-256 PDF blobs
+- **Validation & Archives:** `zod` schemas at import/export/write boundaries; `fflate` for streaming `.gigbundle` and ZIP archives
+- **PDFs:** `pdfjs-dist` Web Worker behind `PdfRenderer` (`src/pdf/`); `pdf-lib` + `@pdf-lib/fontkit` for PDF packet and vector chord-chart export
+- **PWA:** `vite-plugin-pwa` (`injectManifest`, `registerType: 'prompt'`)
+- **Testing & Linting:** Biome, Vitest (`happy-dom` + `fake-indexeddb`), Playwright
 
 ### Quick Start
 
@@ -43,7 +50,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. To test the production PWA build locally:
+Open `http://localhost:5173`. For a local production PWA build:
 
 ```bash
 npm run build
@@ -55,45 +62,50 @@ npm run preview
 | Command | Description |
 | :--- | :--- |
 | `npm run dev` | Start Vite dev server (`http://localhost:5173`) |
-| `npm run build` | Typecheck + production Vite & Workbox PWA build (`dist/`) |
-| `npm run preview` | Preview production `dist/` build locally |
+| `npm run build` | Typecheck and build production PWA (`dist/`) |
+| `npm run preview` | Serve `dist/` locally |
 | `npm run typecheck` | Run `tsc --noEmit` |
-| `npm run lint` | Run Biome lint & format checks (`biome check .`) |
-| `npm run format` | Auto-format with Biome (`biome format --write .`) |
-| `npm test` | Run Vitest unit & integration test suite |
+| `npm run lint` | Run Biome checks (`biome check .`) |
+| `npm run format` | Format files with Biome (`biome format --write .`) |
+| `npm test` | Run Vitest unit and integration tests |
 | `npm run test:watch` | Run Vitest in watch mode |
-| `npm run test:e2e` | Run Playwright E2E suite (Desktop, iPad Portrait, iPad Landscape) |
+| `npm run test:e2e` | Run Playwright E2E tests (`e2e/`) |
+| `npm run qa:screenshots` | Capture full light/dark interaction-state gallery into `test-results/screenshots/` |
+| `npm run qa:screenshots:baseline` | Freeze current QA screenshots as a `Before` baseline for visual comparison |
+| `npm run docs:screenshots` | Regenerate public-domain README screenshots in `docs/images/` |
 
-> **First-time Playwright setup:** Run `npx playwright install chromium` (and optionally `npx playwright install webkit` for Safari parity).
+First-time Playwright setup: `npx playwright install chromium`.
 
-### Project Structure
+### Directory Layout
 
 ```text
 ├── src/
-│   ├── model/         # Canonical Zod schemas & inferred TS types (Book, PdfFile, Song, Chart, Setlist, ...)
-│   ├── storage/       # Dexie DB (versioned), Web Crypto SHA-256, OPFS/IDB content-addressed BlobStore
-│   ├── engine/        # Pure domain logic: unified search index, .igbset & irealb:// parsers, piecewise
-│   │                  #   PageAnchor resolver, 12-key transposition, fuzzy matching, Paste-to-Setlist parser
-│   ├── pdf/           # Pluggable PdfRenderer interface, PdfJsRenderer, iPad GPU-safe LRU PageCache
-│   ├── services/      # Import, Setlist PDF/Floor/Packet export, atomic integrity repair, & .gigbundle service
-│   ├── state/         # Reactive @preact/signals store synced via Dexie liveQuery
-│   ├── hooks/         # Screen Wake Lock, PWA update prompt, debounce, & Escape-key hooks
-│   ├── components/    # Shared UI components (ImportModal, BookManagerModal, SetlistExportModal, ChordChartCanvas, ...)
-│   ├── views/         # LibraryView, SetlistView, StageReaderView, TransferView, SettingsView
-│   └── styles/        # tokens.css (dark/light themes, pointer-adaptive touch targets) & global.css
-├── public/indexes/    # Curated fakebook JSON indexes & manifest
-├── docs/              # Getting Started guide & Use Cases / Roadmap
-├── e2e/               # Playwright E2E & visual QA tests
-├── PLAN.md            # Full architecture, data model, PWA trade-offs, and phased roadmap
-└── AGENTS.md          # Strict stack & UX conventions
+│   ├── model/         # Zod schemas and inferred types (Book, PdfFile, Song, Chart, Setlist, ...)
+│   ├── storage/       # Dexie database, Web Crypto SHA-256, OPFS / IndexedDB BlobStore
+│   ├── engine/        # Search index, .igbset & irealb:// parsers, PageAnchor resolver, transposition, text setlist parser
+│   ├── pdf/           # PdfRenderer interface, PdfJsRenderer, LRU PageCache, margin auto-crop
+│   ├── services/      # Import, Setlist export, integrity repair, and .gigbundle transfer services
+│   ├── state/         # @preact/signals store synced via Dexie liveQuery
+│   ├── hooks/         # Wake Lock, PWA update prompt, debounce, Escape key hooks
+│   ├── components/    # Modals, OnboardingGuide, and ChordChartCanvas
+│   ├── views/         # LibraryView, SetlistView, TransferView, SettingsView, and views/stage/ (StageReaderV2)
+│   └── styles/        # tokens.css and global.css
+├── public/indexes/    # Curated fakebook JSON indexes and manifest
+├── scripts/           # Visual QA screenshot specs and HTML gallery builder
+├── docs/              # User guides and public-domain README screenshots
+├── e2e/               # Playwright E2E suite
+├── PLAN.md            # System design, data model, and roadmap
+└── AGENTS.md          # Project stack and UX rules
 ```
 
 ### Local Test Fixtures
-`e2e/hipfolio.spec.ts` and `src/engine/igbsetParser.test.ts` use local sample fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) in the repo root. These files are listed in `.gitignore` so copyrighted sheet music is never committed to git.
+
+`e2e/hipfolio.spec.ts` and `src/engine/igbsetParser.test.ts` read local fixture files (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) from the repo root. Both files are gitignored so copyrighted sheet music is never committed.
 
 ---
 
-## License & Disclaimer
-Licensed under the [MIT License](./LICENSE).
+## License
 
-HipFolio is an independent open-source project and is not affiliated with, endorsed by, or sponsored by any third-party sheet music or chord-chart software. File-format interoperability (`.igbset`, `irealb://`, `.pdf`) is provided solely for user convenience and cross-platform portability.
+[MIT](./LICENSE).
+
+HipFolio is an independent open-source project and is not affiliated with or endorsed by any third-party sheet music or chord-chart software. Support for `.igbset`, `irealb://`, and `.pdf` formats is provided for user interoperability.
