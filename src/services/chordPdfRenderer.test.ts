@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import type { InstrumentTransposition } from '../model/types';
+import { minimalTtfFontkit } from '../workers/minimalTtfFontkit';
 import { type DrawColors, renderIrealChordChartPage } from './chordPdfRenderer';
 
 const AUTUMN_LEAVES_PROGRESSION =
@@ -188,5 +191,48 @@ describe('chordPdfRenderer', () => {
     expect(reloaded.getPageCount()).toBe(1);
     expect(result.rowCount).toBeGreaterThan(0);
     expect(result.effectiveKey).toBe('D (Bb)');
+  });
+
+  it('embeds real condensed Oswald 400/500 TTF fonts via minimalTtfFontkit cleanly', async () => {
+    const fontsDir = path.resolve(process.cwd(), 'public/fonts');
+    const regBytes = new Uint8Array(fs.readFileSync(path.join(fontsDir, 'oswald-latin-400.ttf')));
+    const medBytes = new Uint8Array(fs.readFileSync(path.join(fontsDir, 'oswald-latin-500.ttf')));
+
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(minimalTtfFontkit);
+    const fontRegular = await doc.embedFont(regBytes);
+    const fontBold = await doc.embedFont(medBytes);
+    const page = doc.addPage([612, 792]);
+    const colors: DrawColors = {
+      ink: rgb(0.08, 0.1, 0.14),
+      secondary: rgb(0.28, 0.34, 0.42),
+      muted: rgb(0.45, 0.5, 0.58),
+      rule: rgb(0.82, 0.85, 0.9),
+      surface: rgb(0.96, 0.97, 0.98),
+      accent: rgb(0.01, 0.52, 0.78),
+    };
+
+    const result = renderIrealChordChartPage({
+      page,
+      title: 'Autumn Leaves',
+      composer: 'Kosma Joseph',
+      style: 'Medium Swing',
+      bookTitle: 'Jazz 1460',
+      setlistName: 'Dec 2026 Gig',
+      rawProgression: AUTUMN_LEAVES_PROGRESSION,
+      originalKey: 'G-',
+      instrument: 'Bb',
+      fontRegular,
+      fontBold,
+      colors,
+    });
+
+    const bytes = await doc.save();
+    const reloaded = await PDFDocument.load(bytes);
+
+    expect(bytes.byteLength).toBeGreaterThan(20_000);
+    expect(reloaded.getPageCount()).toBe(1);
+    expect(result.rowCount).toBeGreaterThan(0);
+    expect(result.effectiveKey).toBe('Am (Bb)');
   });
 });

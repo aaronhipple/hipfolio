@@ -33,8 +33,8 @@ export default defineConfig({
       registerType: 'prompt',
       includeManifestIcons: false,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2}'],
-        globIgnores: ['indexes/**', 'fonts/**', '**/pdfjs-wasm/*_nowasm_fallback.js'],
+        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2,ttf}'],
+        globIgnores: ['indexes/**', '**/pdfjs-wasm/*_nowasm_fallback.js'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

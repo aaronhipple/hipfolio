@@ -12,6 +12,30 @@ import type {
   Song,
 } from '../model/types';
 import { type DrawColors, renderIrealChordChartPage } from '../services/chordPdfRenderer';
+import { minimalTtfFontkit } from './minimalTtfFontkit';
+
+let cachedOswaldTtf: { reg: ArrayBuffer; med: ArrayBuffer } | null = null;
+
+async function loadOswaldTtfBytes(): Promise<{ reg: ArrayBuffer; med: ArrayBuffer } | null> {
+  if (cachedOswaldTtf) {
+    return cachedOswaldTtf;
+  }
+  try {
+    const rawBase = import.meta.env?.BASE_URL ?? '/';
+    const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+    const [regRes, medRes] = await Promise.all([
+      fetch(`${baseUrl}fonts/oswald-latin-400.ttf`),
+      fetch(`${baseUrl}fonts/oswald-latin-500.ttf`),
+    ]);
+    if (!regRes.ok || !medRes.ok) return null;
+    const [reg, med] = await Promise.all([regRes.arrayBuffer(), medRes.arrayBuffer()]);
+    if (reg.byteLength < 12 || med.byteLength < 12) return null;
+    cachedOswaldTtf = { reg, med };
+    return cachedOswaldTtf;
+  } catch {
+    return null;
+  }
+}
 
 export type SetlistExportFormat = 'pdf' | 'individual-zip' | 'floor-pdf' | 'igigbook-zip';
 
@@ -716,6 +740,15 @@ export async function buildSetlistPacketCore(
       totalPages += floorRes.totalPages;
     }
 
+    const hasIreal = setlist.items.some((item) => {
+      if (item.kind !== 'chart') return false;
+      const chart = chartsMap.get(item.chartId);
+      return (
+        chart?.chordChart?.sourceFormat === 'ireal' && Boolean(chart.chordChart.rawProgression)
+      );
+    });
+    const oswaldBytes = hasIreal ? await loadOswaldTtfBytes() : null;
+
     let orderNum = 0;
     const totalItems = setlist.items.length;
 
@@ -759,8 +792,21 @@ export async function buildSetlistPacketCore(
         const itemDoc = await PDFDocument.create();
         itemDoc.setTitle(sanitizeWinAnsi(displayTitle));
         itemDoc.setCreator('HipFolio');
-        const fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
-        const fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
+        let fReg: PDFFont;
+        let fBold: PDFFont;
+        if (oswaldBytes) {
+          try {
+            itemDoc.registerFontkit(minimalTtfFontkit);
+            fReg = await itemDoc.embedFont(oswaldBytes.reg);
+            fBold = await itemDoc.embedFont(oswaldBytes.med);
+          } catch {
+            fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
+            fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
+          }
+        } else {
+          fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
+          fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
+        }
         const chordPage = itemDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
         renderIrealChordChartPage({
           page: chordPage,
@@ -1093,6 +1139,28 @@ export async function buildSetlistPacketCore(
     accent: rgb(0.01, 0.52, 0.78),
   };
 
+  const hasIrealCharts = setlist.items.some((item) => {
+    if (item.kind !== 'chart') return false;
+    const chart = chartsMap.get(item.chartId);
+    return chart?.chordChart?.sourceFormat === 'ireal' && Boolean(chart.chordChart.rawProgression);
+  });
+
+  let chordFontRegular = fontRegular;
+  let chordFontBold = fontBold;
+  if (hasIrealCharts) {
+    const oswaldBytes = await loadOswaldTtfBytes();
+    if (oswaldBytes) {
+      try {
+        outDoc.registerFontkit(minimalTtfFontkit);
+        chordFontRegular = await outDoc.embedFont(oswaldBytes.reg);
+        chordFontBold = await outDoc.embedFont(oswaldBytes.med);
+      } catch {
+        chordFontRegular = fontRegular;
+        chordFontBold = fontBold;
+      }
+    }
+  }
+
   const sourceDocCache = createBoundedSourceDocCache();
 
   async function loadSourceDoc(pdfFile: PdfFile): Promise<PDFDocument | null> {
@@ -1213,8 +1281,8 @@ export async function buildSetlistPacketCore(
         targetKey:
           item.targetKey?.display ?? chart.chordChart.preferredKey?.display ?? chart.key?.display,
         instrument: effectiveInstrument,
-        fontRegular,
-        fontBold,
+        fontRegular: chordFontRegular,
+        fontBold: chordFontBold,
         colors,
       });
 

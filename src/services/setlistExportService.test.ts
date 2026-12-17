@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseIgbset } from '../engine/igbsetParser';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../model/types';
 import type { BlobStore } from '../storage/blobStore';
@@ -59,6 +61,29 @@ function createMemoryBlobStore(initial: Record<string, Uint8Array>): BlobStore &
 }
 
 describe('setlistExportService', () => {
+  const fontsDir = path.resolve(process.cwd(), 'public/fonts');
+  const oswald400 = fs.readFileSync(path.join(fontsDir, 'oswald-latin-400.ttf'));
+  const oswald500 = fs.readFileSync(path.join(fontsDir, 'oswald-latin-500.ttf'));
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('oswald-latin-400.ttf')) {
+        return new Response(oswald400, { status: 200 });
+      }
+      if (url.includes('oswald-latin-500.ttf')) {
+        return new Response(oswald500, { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   describe('sanitizeExportSlug', () => {
     it('normalizes names into clean ASCII slugs with fallback', () => {
       expect(sanitizeExportSlug('Dec 2026 Gig!')).toBe('dec-2026-gig');
@@ -704,6 +729,8 @@ describe('setlistExportService', () => {
 
     const mergedPdf = await PDFDocument.load(new Uint8Array(await pdfResult.blob.arrayBuffer()));
     expect(mergedPdf.getPageCount()).toBe(4);
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('fonts/oswald-latin-400.ttf'));
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('fonts/oswald-latin-500.ttf'));
 
     // 2. iGigBook ZIP format (with TOC)
     const zipResult = await exportSetlistPacket({
@@ -1130,6 +1157,7 @@ describe('setlistExportService', () => {
     expect((await PDFDocument.load(unzipped['00 - Setlist.pdf'])).getPageCount()).toBe(1);
     expect((await PDFDocument.load(unzipped['01 - Take The A Train.pdf'])).getPageCount()).toBe(2);
     expect((await PDFDocument.load(unzipped['02 - Blue Bossa.pdf'])).getPageCount()).toBe(1);
+    expect(unzipped['02 - Blue Bossa.pdf'].byteLength).toBeGreaterThan(20_000);
     expect((await PDFDocument.load(unzipped['03 - Encore Blues.pdf'])).getPageCount()).toBe(1);
   });
 });

@@ -25,6 +25,8 @@ const REQUIRED_EXACT_PRECACHE_URLS = [
   'pdfjs-wasm/openjpeg.wasm',
   'pdfjs-wasm/jbig2.wasm',
   'pdfjs-wasm/qcms_bg.wasm',
+  'fonts/oswald-latin-400.ttf',
+  'fonts/oswald-latin-500.ttf',
 ];
 
 const REQUIRED_PATTERN_PRECACHE_URLS = [
