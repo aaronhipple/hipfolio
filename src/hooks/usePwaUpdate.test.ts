@@ -7,14 +7,17 @@ vi.mock('virtual:pwa-register', () => ({
 
 import { registerSW } from 'virtual:pwa-register';
 import {
+  applyPwaUpdate,
   checkForPwaUpdates,
   FOREGROUND_CHECK_INTERVAL_MS,
   initPwaUpdateListener,
+  PRELOAD_RELOAD_COOLDOWN_MS,
   pwaCheckingUpdateSignal,
   pwaLastCheckStatusSignal,
   pwaNeedRefreshSignal,
   pwaOfflineReadySignal,
   resetPwaUpdateStateForTests,
+  setReloadOverrideForTests,
   setSwRegistrationForTests,
 } from './usePwaUpdate';
 
@@ -263,5 +266,89 @@ describe('usePwaUpdate', () => {
 
     window.dispatchEvent(new Event('load'));
     await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+  });
+
+  it('recovers from vite:preloadError with a 30s cooldown outside Stage Reader and never auto-reloads in Stage Reader', () => {
+    window.sessionStorage.clear();
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+
+    initPwaUpdateListener();
+
+    // 1. In Stage Reader -> never auto-reloads mid-song; flags needRefresh instead
+    activeView.value = 'reader';
+    const readerEvent = new Event('vite:preloadError', { cancelable: true });
+    window.dispatchEvent(readerEvent);
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(readerEvent.defaultPrevented).toBe(false);
+    expect(pwaNeedRefreshSignal.value).toBe(true);
+
+    // 2. Outside Stage Reader -> prevents default and triggers single reload
+    activeView.value = 'library';
+    const libraryEvent = new Event('vite:preloadError', { cancelable: true });
+    window.dispatchEvent(libraryEvent);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(libraryEvent.defaultPrevented).toBe(true);
+
+    // 3. Immediate repeat error within 30s cooldown (simulating fresh load via reset) -> suppressed
+    resetPwaUpdateStateForTests();
+    const secondReloadSpy = vi.fn();
+    setReloadOverrideForTests(secondReloadSpy);
+    initPwaUpdateListener();
+    const repeatEvent = new Event('vite:preloadError', { cancelable: true });
+    window.dispatchEvent(repeatEvent);
+    expect(secondReloadSpy).not.toHaveBeenCalled();
+
+    // 4. After cooldown expires -> permitted again
+    window.sessionStorage.setItem(
+      'hipfolio.preload_reload_at',
+      String(Date.now() - PRELOAD_RELOAD_COOLDOWN_MS - 1000),
+    );
+    const expiredEvent = new Event('vite:preloadError', { cancelable: true });
+    window.dispatchEvent(expiredEvent);
+    expect(secondReloadSpy).toHaveBeenCalledTimes(1);
+    window.sessionStorage.clear();
+  });
+
+  it('guarantees a single reload on controllerchange after applyPwaUpdate even when initial controller was null', () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const postMessageSpy = vi.fn();
+    const swContainer = {
+      controller: null as ServiceWorker | null,
+      getRegistration: vi.fn().mockResolvedValue(undefined),
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: swContainer,
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'loading',
+      configurable: true,
+    });
+
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+    initPwaUpdateListener();
+    setSwRegistrationForTests({
+      waiting: { postMessage: postMessageSpy } as unknown as ServiceWorker,
+    } as unknown as ServiceWorkerRegistration);
+
+    applyPwaUpdate();
+    expect(postMessageSpy).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+
+    swContainer.controller = {} as ServiceWorker;
+    for (const listener of listeners.get('controllerchange') ?? []) {
+      listener(new Event('controllerchange'));
+    }
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
   });
 });

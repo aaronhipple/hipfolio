@@ -15,6 +15,8 @@ export interface PwaUpdateState {
 }
 
 export const FOREGROUND_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+export const PRELOAD_RELOAD_COOLDOWN_MS = 30 * 1000;
+const PRELOAD_RELOAD_STORAGE_KEY = 'hipfolio.preload_reload_at';
 const INSTALLING_WAIT_TIMEOUT_MS = 1500;
 
 export const pwaNeedRefreshSignal = signal<boolean>(false);
@@ -29,6 +31,22 @@ let lastUpdateCheckAt = 0;
 let visibilityHandler: (() => void) | null = null;
 let controllerChangeHandler: (() => void) | null = null;
 let loadHandler: (() => void) | null = null;
+let preloadErrorHandler: ((event: Event) => void) | null = null;
+let pendingManualUpdateReload = false;
+let hasTriggeredReload = false;
+let reloadOverrideForTests: (() => void) | null = null;
+
+function triggerSingleReload(): void {
+  if (hasTriggeredReload) return;
+  hasTriggeredReload = true;
+  if (reloadOverrideForTests) {
+    reloadOverrideForTests();
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
+}
 
 function waitForInstallingWorker(worker: ServiceWorker): Promise<void> {
   return new Promise((resolve) => {
@@ -67,10 +85,40 @@ function waitForInstallingWorker(worker: ServiceWorker): Promise<void> {
 
 export function initPwaUpdateListener(): void {
   if (isListenerInitialized) return;
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+  if (typeof window === 'undefined') {
     return;
   }
   isListenerInitialized = true;
+
+  // Recover from stale-deploy lazy chunk 404s (e.g. a second open tab after another tab updated)
+  // with a 30s sessionStorage cooldown guard, and never auto-reload mid-tune in Stage Reader.
+  preloadErrorHandler = (event: Event) => {
+    if (activeView.value === 'reader') {
+      pwaNeedRefreshSignal.value = true;
+      return;
+    }
+    const now = Date.now();
+    try {
+      const lastReloadAt = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY) || '0');
+      if (
+        Number.isFinite(lastReloadAt) &&
+        lastReloadAt > 0 &&
+        now - lastReloadAt < PRELOAD_RELOAD_COOLDOWN_MS
+      ) {
+        return;
+      }
+      window.sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, String(now));
+    } catch {
+      // sessionStorage may throw in restricted/private mode; proceed with single-shot in-memory guard
+    }
+    event.preventDefault();
+    triggerSingleReload();
+  };
+  window.addEventListener('vite:preloadError', preloadErrorHandler);
+
+  if (!('serviceWorker' in navigator)) {
+    return;
+  }
 
   // Repeat launches with an active controller are immediately offline-ready.
   if (navigator.serviceWorker.controller) {
@@ -80,6 +128,10 @@ export function initPwaUpdateListener(): void {
   controllerChangeHandler = () => {
     if (navigator.serviceWorker.controller) {
       pwaOfflineReadySignal.value = true;
+    }
+    if (pendingManualUpdateReload) {
+      pendingManualUpdateReload = false;
+      triggerSingleReload();
     }
   };
   navigator.serviceWorker.addEventListener?.('controllerchange', controllerChangeHandler);
@@ -201,8 +253,13 @@ export async function checkForPwaUpdates(): Promise<PwaUpdateCheckResult> {
 }
 
 export function applyPwaUpdate(): void {
+  pendingManualUpdateReload = true;
   if (updateSWFn) {
     void updateSWFn(true);
+    return;
+  }
+  if (swRegistration?.waiting) {
+    swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
   }
 }
 
@@ -220,6 +277,10 @@ export function setSwRegistrationForTests(
   }
 }
 
+export function setReloadOverrideForTests(fn: (() => void) | null): void {
+  reloadOverrideForTests = fn;
+}
+
 export function resetPwaUpdateStateForTests(): void {
   if (visibilityHandler && typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', visibilityHandler);
@@ -233,6 +294,13 @@ export function resetPwaUpdateStateForTests(): void {
     window.removeEventListener('load', loadHandler);
   }
   loadHandler = null;
+  if (preloadErrorHandler && typeof window !== 'undefined') {
+    window.removeEventListener('vite:preloadError', preloadErrorHandler);
+  }
+  preloadErrorHandler = null;
+  pendingManualUpdateReload = false;
+  hasTriggeredReload = false;
+  reloadOverrideForTests = null;
   updateSWFn = null;
   swRegistration = null;
   isListenerInitialized = false;
