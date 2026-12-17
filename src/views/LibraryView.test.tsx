@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
-import * as importService from '../services/importService';
+import * as integrityService from '../services/integrityService';
 import * as metadataService from '../services/metadataService';
 import {
   activeView,
@@ -1272,10 +1272,10 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
 
   it('renders Chord Book header without PDF controls, clears project assignments, and supports two-step delete', async () => {
     const clearSpy = vi
-      .spyOn(importService, 'clearBookProjectAssignments')
+      .spyOn(integrityService, 'clearBookProjectAssignments')
       .mockResolvedValue({ updatedCharts: 1 });
     const deleteSpy = vi
-      .spyOn(importService, 'deleteChordBook')
+      .spyOn(integrityService, 'deleteChordBook')
       .mockResolvedValue({ deletedCharts: 1, deletedOrphanSongs: 1 });
 
     render(<LibraryView />, container);

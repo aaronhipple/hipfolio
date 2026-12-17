@@ -972,10 +972,35 @@ function getCuratedIndexesBaseUrl(baseUrl?: string): string {
   return `${rawBase}/indexes`;
 }
 
+async function fetchJsonWithOptionalTimeout(
+  url: string,
+  errorPrefix: string,
+  timeoutMs?: number,
+): Promise<unknown> {
+  const controller = timeoutMs !== undefined && timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const response = controller
+      ? await fetch(url, { signal: controller.signal })
+      : await fetch(url);
+    if (!response.ok) {
+      throw new Error(`${errorPrefix}: ${response.status} ${response.statusText}`);
+    }
+    return await response.json();
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * Fetches the curated fakebook index manifest from public/indexes/manifest.json.
  */
-export async function fetchCuratedIndexManifest(baseUrl?: string): Promise<CuratedIndexManifest> {
+export async function fetchCuratedIndexManifest(
+  baseUrl?: string,
+  options?: { timeoutMs?: number },
+): Promise<CuratedIndexManifest> {
   let url: string;
   if (!baseUrl) {
     url = `${getCuratedIndexesBaseUrl()}/manifest.json`;
@@ -985,13 +1010,11 @@ export async function fetchCuratedIndexManifest(baseUrl?: string): Promise<Curat
     url = `${baseUrl.replace(/\/+$/, '')}/manifest.json`;
   }
 
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(
-      `Failed to fetch curated index manifest: ${response.status} ${response.statusText}`,
-    );
-  }
-  const data = await response.json();
+  const data = await fetchJsonWithOptionalTimeout(
+    url,
+    'Failed to fetch curated index manifest',
+    options?.timeoutMs,
+  );
   return CuratedIndexManifestSchema.parse(data);
 }
 
@@ -1001,6 +1024,7 @@ export async function fetchCuratedIndexManifest(baseUrl?: string): Promise<Curat
 export async function fetchCuratedBookIndexFile(
   filenameOrUrl: string,
   baseUrl?: string,
+  options?: { timeoutMs?: number },
 ): Promise<CuratedBookIndexFile> {
   let url: string;
   if (/^https?:\/\//i.test(filenameOrUrl)) {
@@ -1013,13 +1037,11 @@ export async function fetchCuratedBookIndexFile(
     url = `${getCuratedIndexesBaseUrl()}/${filenameOrUrl.replace(/^\/+/, '')}`;
   }
 
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(
-      `Failed to fetch curated book index file: ${response.status} ${response.statusText}`,
-    );
-  }
-  const data = await response.json();
+  const data = await fetchJsonWithOptionalTimeout(
+    url,
+    'Failed to fetch curated book index file',
+    options?.timeoutMs,
+  );
   return CuratedBookIndexFileSchema.parse(data);
 }
 
@@ -1268,16 +1290,18 @@ export async function installOrUpdateCuratedIndex(
 export async function syncInstalledCuratedIndexes(options?: {
   db?: HipFolioDb;
   baseUrl?: string;
+  timeoutMs?: number;
 }): Promise<string[]> {
   const targetDb = options?.db ?? defaultDb;
   const baseUrl = options?.baseUrl;
+  const timeoutMs = options?.timeoutMs ?? 3500;
   const updatedBookIds: string[] = [];
 
   try {
     const installedBooks = await targetDb.books.toArray();
     if (installedBooks.length === 0) return updatedBookIds;
 
-    const manifest = await fetchCuratedIndexManifest(baseUrl);
+    const manifest = await fetchCuratedIndexManifest(baseUrl, { timeoutMs });
     const manifestByBookId = new Map(manifest.indexes.map((m) => [m.bookId, m]));
 
     for (const book of installedBooks) {
@@ -1286,7 +1310,7 @@ export async function syncInstalledCuratedIndexes(options?: {
       if ((book.indexVersion ?? 0) >= entry.indexVersion) continue;
 
       try {
-        const indexFile = await fetchCuratedBookIndexFile(entry.filename, baseUrl);
+        const indexFile = await fetchCuratedBookIndexFile(entry.filename, baseUrl, { timeoutMs });
         await installOrUpdateCuratedIndex(indexFile, { db: targetDb });
         updatedBookIds.push(book.id);
       } catch {

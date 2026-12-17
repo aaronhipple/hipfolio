@@ -27,6 +27,8 @@ let swRegistration: ServiceWorkerRegistration | null = null;
 let isListenerInitialized = false;
 let lastUpdateCheckAt = 0;
 let visibilityHandler: (() => void) | null = null;
+let controllerChangeHandler: (() => void) | null = null;
+let loadHandler: (() => void) | null = null;
 
 function waitForInstallingWorker(worker: ServiceWorker): Promise<void> {
   return new Promise((resolve) => {
@@ -75,6 +77,13 @@ export function initPwaUpdateListener(): void {
     pwaOfflineReadySignal.value = true;
   }
 
+  controllerChangeHandler = () => {
+    if (navigator.serviceWorker.controller) {
+      pwaOfflineReadySignal.value = true;
+    }
+  };
+  navigator.serviceWorker.addEventListener?.('controllerchange', controllerChangeHandler);
+
   visibilityHandler = () => {
     if (typeof document === 'undefined' || document.visibilityState !== 'visible') {
       return;
@@ -108,7 +117,7 @@ export function initPwaUpdateListener(): void {
           if (registration) {
             swRegistration = registration;
             lastUpdateCheckAt = Date.now();
-            if (registration.active) {
+            if (navigator.serviceWorker.controller) {
               pwaOfflineReadySignal.value = true;
             }
           }
@@ -117,7 +126,9 @@ export function initPwaUpdateListener(): void {
           pwaNeedRefreshSignal.value = true;
         },
         onOfflineReady() {
-          pwaOfflineReadySignal.value = true;
+          if (navigator.serviceWorker.controller) {
+            pwaOfflineReadySignal.value = true;
+          }
         },
         onRegisterError(error: unknown) {
           console.error('Service worker registration error:', error);
@@ -128,7 +139,15 @@ export function initPwaUpdateListener(): void {
     }
   }
 
-  void initSW();
+  if (typeof document === 'undefined' || document.readyState === 'complete') {
+    void initSW();
+  } else {
+    loadHandler = () => {
+      loadHandler = null;
+      void initSW();
+    };
+    window.addEventListener('load', loadHandler, { once: true });
+  }
 }
 
 export async function checkForPwaUpdates(): Promise<PwaUpdateCheckResult> {
@@ -206,6 +225,14 @@ export function resetPwaUpdateStateForTests(): void {
     document.removeEventListener('visibilitychange', visibilityHandler);
   }
   visibilityHandler = null;
+  if (controllerChangeHandler && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.removeEventListener?.('controllerchange', controllerChangeHandler);
+  }
+  controllerChangeHandler = null;
+  if (loadHandler && typeof window !== 'undefined') {
+    window.removeEventListener('load', loadHandler);
+  }
+  loadHandler = null;
   updateSWFn = null;
   swRegistration = null;
   isListenerInitialized = false;

@@ -939,3 +939,214 @@ export async function repairDatabaseIntegrity(
 
   return report;
 }
+
+/**
+ * Clears `projectIds` on a Book and all of its Charts in a single Dexie `rw` transaction.
+ */
+export async function clearBookProjectAssignments(
+  bookId: string,
+  db: HipFolioDb = defaultDb,
+): Promise<{ updatedCharts: number }> {
+  let updatedCharts = 0;
+  const now = Date.now();
+
+  await db.transaction('rw', [db.books, db.charts], async () => {
+    const book = await db.books.get(bookId);
+    if (book && book.projectIds.length > 0) {
+      await db.books.put(
+        BookSchema.parse({
+          ...book,
+          projectIds: [],
+          updatedAt: now,
+        }),
+      );
+    }
+
+    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    const chartsToUpdate: Chart[] = [];
+    for (const chart of bookCharts) {
+      if (chart.projectIds.length > 0) {
+        chartsToUpdate.push(
+          ChartSchema.parse({
+            ...chart,
+            projectIds: [],
+            updatedAt: now,
+          }),
+        );
+      }
+    }
+
+    if (chartsToUpdate.length > 0) {
+      await db.charts.bulkPut(chartsToUpdate);
+    }
+    updatedCharts = chartsToUpdate.length;
+  });
+
+  return { updatedCharts };
+}
+
+/**
+ * Deletes a Chord Book, all of its Charts, and any Songs that become orphaned
+ * (preserving shared Songs that still have other charts or setlist placeholder references).
+ * Atomically converts affected setlist chart slots into placeholders, deletes chart annotations,
+ * updates/deletes audioTracks, and prunes `bookId` from `AppSettings.preferredBookIds`.
+ */
+export async function deleteChordBook(
+  bookId: string,
+  db: HipFolioDb = defaultDb,
+): Promise<{
+  deletedCharts: number;
+  deletedOrphanSongs: number;
+}> {
+  let deletedCharts = 0;
+  let deletedOrphanSongs = 0;
+
+  await db.transaction(
+    'rw',
+    [db.books, db.charts, db.songs, db.setlists, db.annotations, db.audioTracks, db.settings],
+    async () => {
+      const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+      const deletedChartIds = bookCharts.map((c) => c.id);
+      const deletedChartIdSet = new Set(deletedChartIds);
+      const chartById = new Map<string, Chart>(bookCharts.map((c) => [c.id, c]));
+      const affectedSongIds = Array.from(new Set(bookCharts.map((c) => c.songId)));
+
+      const loadedSongs = affectedSongIds.length > 0 ? await db.songs.bulkGet(affectedSongIds) : [];
+      const songById = new Map<string, Song>();
+      for (const song of loadedSongs) {
+        if (song) songById.set(song.id, song);
+      }
+
+      // Determine surviving songs (remaining charts or existing setlist placeholder references)
+      const remainingCharts =
+        affectedSongIds.length > 0
+          ? (await db.charts.where('songId').anyOf(affectedSongIds).toArray()).filter(
+              (c) => !deletedChartIdSet.has(c.id),
+            )
+          : [];
+      const survivingSongIds = new Set<string>(remainingCharts.map((c) => c.songId));
+
+      const allSetlists = await db.setlists.toArray();
+      for (const setlist of allSetlists) {
+        for (const item of setlist.items) {
+          if (item.kind === 'placeholder' && item.songId) {
+            survivingSongIds.add(item.songId);
+          }
+        }
+      }
+
+      // Convert affected setlist chart slots into placeholders
+      const now = Date.now();
+      const setlistsToUpdate: Setlist[] = [];
+      for (const setlist of allSetlists) {
+        let modified = false;
+        const nextItems: SetlistItem[] = setlist.items.map((item) => {
+          if (item.kind === 'chart' && deletedChartIdSet.has(item.chartId)) {
+            modified = true;
+            const chart = chartById.get(item.chartId);
+            const song = chart ? songById.get(chart.songId) : undefined;
+            const title = song?.title || chart?.label || '(Deleted Chart)';
+            const key = item.targetKey ?? chart?.key;
+            const placeholder: SetlistPlaceholderItem = {
+              id: item.id,
+              kind: 'placeholder',
+              title,
+              ...(chart && survivingSongIds.has(chart.songId) ? { songId: chart.songId } : {}),
+              ...(key ? { key } : {}),
+              ...(item.tempo ? { tempo: item.tempo } : {}),
+              ...(item.note ? { note: item.note } : {}),
+            };
+            return placeholder;
+          }
+          return item;
+        });
+
+        if (modified) {
+          setlistsToUpdate.push(
+            SetlistSchema.parse({
+              ...setlist,
+              items: nextItems,
+              updatedAt: now,
+            }),
+          );
+        }
+      }
+      if (setlistsToUpdate.length > 0) {
+        await db.setlists.bulkPut(setlistsToUpdate);
+      }
+
+      // Delete annotations tied to deleted charts
+      if (deletedChartIds.length > 0) {
+        const chartAnnotations = await db.annotations
+          .where('chartId')
+          .anyOf(deletedChartIds)
+          .toArray();
+        if (chartAnnotations.length > 0) {
+          await db.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
+        }
+      }
+
+      const orphanSongIds = affectedSongIds.filter((id) => !survivingSongIds.has(id));
+      const orphanSongIdSet = new Set(orphanSongIds);
+
+      // Update or delete audio tracks tied to deleted charts or orphaned songs
+      const chartTracks =
+        deletedChartIds.length > 0
+          ? await db.audioTracks.where('chartId').anyOf(deletedChartIds).toArray()
+          : [];
+      const songTracks =
+        orphanSongIds.length > 0
+          ? await db.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
+          : [];
+
+      const trackIdsToDelete = new Set<string>(songTracks.map((t) => t.id));
+      const tracksToUpdate: AudioTrack[] = [];
+      for (const track of chartTracks) {
+        if (trackIdsToDelete.has(track.id)) continue;
+        if (!track.songId || orphanSongIdSet.has(track.songId)) {
+          trackIdsToDelete.add(track.id);
+        } else {
+          tracksToUpdate.push(
+            AudioTrackSchema.parse({
+              ...track,
+              chartId: undefined,
+            }),
+          );
+        }
+      }
+      if (trackIdsToDelete.size > 0) {
+        await db.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
+      }
+      if (tracksToUpdate.length > 0) {
+        await db.audioTracks.bulkPut(tracksToUpdate);
+      }
+
+      // Delete charts, book, and orphan songs
+      if (deletedChartIds.length > 0) {
+        await db.charts.bulkDelete(deletedChartIds);
+      }
+      deletedCharts = deletedChartIds.length;
+
+      await db.books.delete(bookId);
+
+      if (orphanSongIds.length > 0) {
+        await db.songs.bulkDelete(orphanSongIds);
+      }
+      deletedOrphanSongs = orphanSongIds.length;
+
+      // Prune bookId from AppSettings.preferredBookIds
+      const appSettings = await db.settings.get('app');
+      if (appSettings?.preferredBookIds.includes(bookId)) {
+        await db.settings.put(
+          AppSettingsSchema.parse({
+            ...appSettings,
+            id: 'app',
+            preferredBookIds: appSettings.preferredBookIds.filter((id) => id !== bookId),
+          }),
+        );
+      }
+    },
+  );
+
+  return { deletedCharts, deletedOrphanSongs };
+}

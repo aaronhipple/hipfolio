@@ -38,7 +38,14 @@ export default defineConfig({
         'pwa-maskable-512x512.png',
       ],
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,json,ttf,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,mjs,woff2,webmanifest}'],
+        globIgnores: [
+          'indexes/**',
+          'fonts/**',
+          'pdfjs-wasm/**',
+          '**/fontkit*.js',
+          '**/exportWorker*.js',
+        ],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

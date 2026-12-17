@@ -1,6 +1,13 @@
 /// <reference lib="webworker" />
 
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
+import { clientsClaim } from 'workbox-core';
+import {
+  cleanupOutdatedCaches,
+  createHandlerBoundToURL,
+  precacheAndRoute,
+} from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { CacheFirst } from 'workbox-strategies';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -21,6 +28,48 @@ interface SharedManifest {
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
+clientsClaim();
+
+let navHandler: ReturnType<typeof createHandlerBoundToURL> | null = null;
+try {
+  navHandler = createHandlerBoundToURL('index.html');
+} catch {
+  try {
+    navHandler = createHandlerBoundToURL('/index.html');
+  } catch {
+    navHandler = null;
+  }
+}
+if (navHandler) {
+  registerRoute(new NavigationRoute(navHandler, { denylist: [/\/share-target$/] }));
+}
+
+const OPTIONAL_ASSET_PATH_RE =
+  /\/(indexes|fonts|pdfjs-wasm)\/|\/assets\/(fontkit|exportWorker)[^/]*\.js$/;
+
+registerRoute(
+  ({ request, url }) =>
+    request.method === 'GET' &&
+    url.origin === self.location.origin &&
+    OPTIONAL_ASSET_PATH_RE.test(url.pathname),
+  new CacheFirst({
+    cacheName: 'hipfolio-optional-assets-v1',
+    plugins: [
+      {
+        async cacheWillUpdate({ response }) {
+          if (response?.status !== 200) {
+            return null;
+          }
+          const ct = (response.headers.get('content-type') ?? '').toLowerCase();
+          if (ct.includes('text/html')) {
+            return null;
+          }
+          return response;
+        },
+      },
+    ],
+  }),
+);
 
 self.addEventListener('message', (event: ExtendableMessageEvent) => {
   if (event.data && typeof event.data === 'object' && event.data.type === 'SKIP_WAITING') {

@@ -5,6 +5,7 @@ vi.mock('virtual:pwa-register', () => ({
   registerSW: vi.fn(() => vi.fn().mockResolvedValue(undefined)),
 }));
 
+import { registerSW } from 'virtual:pwa-register';
 import {
   checkForPwaUpdates,
   FOREGROUND_CHECK_INTERVAL_MS,
@@ -20,12 +21,15 @@ import {
 describe('usePwaUpdate', () => {
   let originalServiceWorker: ServiceWorkerContainer | undefined;
   let originalVisibilityState: PropertyDescriptor | undefined;
+  let originalReadyState: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     resetPwaUpdateStateForTests();
+    vi.mocked(registerSW).mockClear();
     activeView.value = 'library';
     originalServiceWorker = navigator.serviceWorker;
     originalVisibilityState = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    originalReadyState = Object.getOwnPropertyDescriptor(document, 'readyState');
   });
 
   afterEach(() => {
@@ -40,6 +44,9 @@ describe('usePwaUpdate', () => {
     }
     if (originalVisibilityState) {
       Object.defineProperty(document, 'visibilityState', originalVisibilityState);
+    }
+    if (originalReadyState) {
+      Object.defineProperty(document, 'readyState', originalReadyState);
     }
     vi.restoreAllMocks();
   });
@@ -182,5 +189,79 @@ describe('usePwaUpdate', () => {
     activeView.value = 'library';
     document.dispatchEvent(new Event('visibilitychange'));
     expect(updateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps offlineReady false while controller is null and sets it true on controllerchange', async () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const swContainer: {
+      controller: ServiceWorker | null;
+      getRegistration: ReturnType<typeof vi.fn>;
+      addEventListener: (type: string, listener: EventListener) => void;
+      removeEventListener: (type: string, listener: EventListener) => void;
+    } = {
+      controller: null,
+      getRegistration: vi.fn().mockResolvedValue(undefined),
+      addEventListener: (type, listener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type, listener) => {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: swContainer,
+      configurable: true,
+    });
+
+    Object.defineProperty(document, 'readyState', {
+      value: 'complete',
+      configurable: true,
+    });
+
+    initPwaUpdateListener();
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+
+    const options = vi.mocked(registerSW).mock.calls[0]?.[0];
+    options?.onRegisteredSW?.('/sw.js', {
+      active: {} as ServiceWorker,
+    } as ServiceWorkerRegistration);
+
+    // Even with registration.active truthy, offlineReady must stay false while controller is null
+    expect(pwaOfflineReadySignal.value).toBe(false);
+
+    // Simulate clientsClaim() taking control of the page
+    swContainer.controller = {} as ServiceWorker;
+    for (const listener of listeners.get('controllerchange') ?? []) {
+      listener(new Event('controllerchange'));
+    }
+
+    expect(pwaOfflineReadySignal.value).toBe(true);
+  });
+
+  it('defers registerSW until window load when document.readyState is loading', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: null,
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    Object.defineProperty(document, 'readyState', {
+      value: 'loading',
+      configurable: true,
+    });
+
+    initPwaUpdateListener();
+    await Promise.resolve();
+    expect(registerSW).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event('load'));
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
   });
 });

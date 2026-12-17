@@ -12,7 +12,6 @@ import {
   IconPlay,
   IconX,
 } from '../components/Icons';
-import { SetlistExportModal } from '../components/SetlistExportModal';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import {
   buildBookPdfsByBookId,
@@ -56,7 +55,12 @@ import {
 } from '../state/appState';
 import { blobStore } from '../storage/blobStore';
 import { putSetlist } from '../storage/db';
+import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './SetlistView.module.css';
+
+const LazySetlistExportModal = createLazyComponent(() =>
+  import('../components/SetlistExportModal').then((m) => m.SetlistExportModal),
+);
 
 const MAX_VISIBLE_PICKER_CHARTS = 100;
 
@@ -2748,7 +2752,7 @@ export function SetlistView() {
         </div>
       )}
       {showExportModal && (
-        <SetlistExportModal setlist={setlist} onClose={() => setShowExportModal(false)} />
+        <LazySetlistExportModal setlist={setlist} onClose={() => setShowExportModal(false)} />
       )}
     </div>
   );

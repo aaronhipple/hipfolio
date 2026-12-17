@@ -1,9 +1,5 @@
-import {
-  GlobalWorkerOptions,
-  getDocument,
-  PDFDataRangeTransport,
-  type PDFDocumentProxy,
-} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { PDFDataRangeTransport, PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { loadPdfJs } from './pdfJsLoader';
 import type {
   PdfDocumentHandle,
   PdfOutlineItem,
@@ -11,14 +7,6 @@ import type {
   PdfRenderer,
   RenderPageOptions,
 } from './types';
-
-// Ensure the PDF.js worker is configured cleanly for Vite bundling.
-if (!GlobalWorkerOptions.workerSrc) {
-  GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/legacy/build/pdf.worker.mjs',
-    import.meta.url,
-  ).toString();
-}
 
 type DocumentRef = Parameters<PDFDocumentProxy['getPageIndex']>[0];
 
@@ -232,43 +220,65 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
   }
 }
 
-class BlobRangeTransport extends PDFDataRangeTransport {
-  private blob: Blob;
-  private isAborted = false;
-  private onReadError?: (err: unknown) => void;
+type RangeTransportConstructor = typeof PDFDataRangeTransport;
 
-  constructor(blob: Blob, onReadError?: (err: unknown) => void) {
-    super(blob.size, null);
-    this.blob = blob;
-    this.onReadError = onReadError;
-  }
+interface AbortableRangeTransport extends PDFDataRangeTransport {
+  abort(): void;
+}
 
-  override requestDataRange(begin: number, end: number): void {
-    if (this.isAborted) {
-      return;
-    }
-    this.blob
-      .slice(begin, end)
-      .arrayBuffer()
-      .then((buf) => {
-        if (!this.isAborted) {
-          this.onDataRange(begin, new Uint8Array(buf));
-        }
-      })
-      .catch((err: unknown) => {
+let CachedBlobRangeTransport:
+  | (new (
+      blob: Blob,
+      onReadError?: (err: unknown) => void,
+    ) => AbortableRangeTransport)
+  | null = null;
+
+function createBlobRangeTransport(
+  RangeTransportBase: RangeTransportConstructor,
+  blob: Blob,
+  onReadError?: (err: unknown) => void,
+): AbortableRangeTransport {
+  if (!CachedBlobRangeTransport) {
+    CachedBlobRangeTransport = class BlobRangeTransport extends RangeTransportBase {
+      private blob: Blob;
+      private isAborted = false;
+      private onReadError?: (err: unknown) => void;
+
+      constructor(targetBlob: Blob, readErrorCb?: (err: unknown) => void) {
+        super(targetBlob.size, null);
+        this.blob = targetBlob;
+        this.onReadError = readErrorCb;
+      }
+
+      override requestDataRange(begin: number, end: number): void {
         if (this.isAborted) {
           return;
         }
-        console.error('BlobRangeTransport failed to read data range:', err);
-        this.abort();
-        this.onReadError?.(err);
-      });
-  }
+        this.blob
+          .slice(begin, end)
+          .arrayBuffer()
+          .then((buf) => {
+            if (!this.isAborted) {
+              this.onDataRange(begin, new Uint8Array(buf));
+            }
+          })
+          .catch((err: unknown) => {
+            if (this.isAborted) {
+              return;
+            }
+            console.error('BlobRangeTransport failed to read data range:', err);
+            this.abort();
+            this.onReadError?.(err);
+          });
+      }
 
-  override abort(): void {
-    this.isAborted = true;
-    super.abort();
+      override abort(): void {
+        this.isAborted = true;
+        super.abort();
+      }
+    };
   }
+  return new CachedBlobRangeTransport(blob, onReadError);
 }
 
 function getPdfJsWasmUrl(): string {
@@ -280,6 +290,7 @@ export class PdfJsRenderer implements PdfRenderer {
   readonly name = 'pdfjs';
 
   async openDocument(bytes: Uint8Array): Promise<PdfDocumentHandle> {
+    const { getDocument } = await loadPdfJs();
     // Copy bytes slice so worker transfer does not detach caller's Uint8Array
     const data = bytes.slice();
     const loadingTask = getDocument({ data, wasmUrl: getPdfJsWasmUrl() });
@@ -293,8 +304,9 @@ export class PdfJsRenderer implements PdfRenderer {
   }
 
   async openBlob(blob: Blob): Promise<PdfDocumentHandle> {
+    const { getDocument, PDFDataRangeTransport: RangeTransportBase } = await loadPdfJs();
     let loadingTask: ReturnType<typeof getDocument> | null = null;
-    const transport = new BlobRangeTransport(blob, () => {
+    const transport = createBlobRangeTransport(RangeTransportBase, blob, () => {
       if (loadingTask) {
         void loadingTask.destroy().catch(() => {});
       }

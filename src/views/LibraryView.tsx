@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { BookManagerModal } from '../components/BookManagerModal';
-import { DuplicateTriageModal } from '../components/DuplicateTriageModal';
 import {
   IconArrowLeftRight,
   IconBookOpen,
@@ -14,8 +12,6 @@ import {
   IconSettings,
   IconX,
 } from '../components/Icons';
-import { ImportModal } from '../components/ImportModal';
-import { MetadataModal } from '../components/MetadataModal';
 import {
   dismissOnboarding,
   isOnboardingDismissed,
@@ -41,9 +37,10 @@ import type {
   Setlist,
   Song,
 } from '../model/types';
-import { clearBookProjectAssignments, deleteChordBook } from '../services/importService';
 import {
+  clearBookProjectAssignments,
   deleteChartsAtomically,
+  deleteChordBook,
   deleteFlattenedPacketAtomically,
   deleteProjectAtomically,
 } from '../services/integrityService';
@@ -71,7 +68,21 @@ import {
   songsSignal,
 } from '../state/appState';
 import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
+import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './LibraryView.module.css';
+
+const LazyImportModal = createLazyComponent(() =>
+  import('../components/ImportModal').then((m) => m.ImportModal),
+);
+const LazyMetadataModal = createLazyComponent(() =>
+  import('../components/MetadataModal').then((m) => m.MetadataModal),
+);
+const LazyBookManagerModal = createLazyComponent(() =>
+  import('../components/BookManagerModal').then((m) => m.BookManagerModal),
+);
+const LazyDuplicateTriageModal = createLazyComponent(() =>
+  import('../components/DuplicateTriageModal').then((m) => m.DuplicateTriageModal),
+);
 
 const PALETTE = [
   '#38bdf8',
@@ -3653,34 +3664,45 @@ export function LibraryView() {
       </main>
 
       {/* Import Modal */}
-      <ImportModal
-        open={isImportOpen}
-        onClose={() => {
-          setIsImportOpen(false);
-          setSharedImportPayload(null);
-        }}
-        defaultProjectId={currentProjectId}
-        initialFiles={sharedImportPayload?.files}
-        initialIrealLink={sharedImportPayload?.irealLink}
-        onInitialConsumed={() => setSharedImportPayload(null)}
-      />
+      {isImportOpen && (
+        <LazyImportModal
+          open={isImportOpen}
+          onClose={() => {
+            setIsImportOpen(false);
+            setSharedImportPayload(null);
+          }}
+          defaultProjectId={currentProjectId}
+          initialFiles={sharedImportPayload?.files}
+          initialIrealLink={sharedImportPayload?.irealLink}
+          onInitialConsumed={() => setSharedImportPayload(null)}
+        />
+      )}
 
       {/* Metadata Modal */}
-      <MetadataModal
-        open={editingTarget !== null}
-        songId={editingTarget?.songId ?? null}
-        chartId={editingTarget?.chartId ?? null}
-        onClose={closeMetadataModal}
-      />
+      {editingTarget !== null && (
+        <LazyMetadataModal
+          open
+          songId={editingTarget.songId}
+          chartId={editingTarget.chartId}
+          onClose={closeMetadataModal}
+        />
+      )}
 
       {/* Book Manager Modal */}
-      <BookManagerModal open={isBookManagerOpen} onClose={() => setIsBookManagerOpen(false)} />
+      {isBookManagerOpen && (
+        <LazyBookManagerModal
+          open={isBookManagerOpen}
+          onClose={() => setIsBookManagerOpen(false)}
+        />
+      )}
 
       {/* Duplicate Triage Modal */}
-      <DuplicateTriageModal
-        open={isDuplicateTriageOpen}
-        onClose={() => setIsDuplicateTriageOpen(false)}
-      />
+      {isDuplicateTriageOpen && (
+        <LazyDuplicateTriageModal
+          open={isDuplicateTriageOpen}
+          onClose={() => setIsDuplicateTriageOpen(false)}
+        />
+      )}
 
       {/* Merge Songs Confirmation Modal */}
       {isMergeModalOpen && (

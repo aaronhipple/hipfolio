@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Book,
   CuratedBookIndexFile,
@@ -14,6 +14,7 @@ import {
   installOrUpdateCuratedIndex,
   linkPdfToBook,
   matchFilenameToCuratedBook,
+  syncInstalledCuratedIndexes,
 } from './bookIndexService';
 
 describe('bookIndexService', () => {
@@ -566,6 +567,42 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       expect(secondLink.appliedKnownScan).toBeUndefined();
       expect(secondLink.pdfFile.pageAnchors).toEqual([{ bookPage: 1, pdfPage: 11 }]);
       expect(secondLink.pdfFile.missingBookPages).toEqual([200]);
+    });
+  });
+
+  describe('syncInstalledCuratedIndexes', () => {
+    it('aborts a hanging fetch cleanly via timeout and resolves [] without throwing', async () => {
+      await db.books.put({
+        id: 'book:crealbk1',
+        title: 'Real Book Vol 1',
+        indexVersion: 1,
+        projectIds: [],
+        updatedAt: Date.now(),
+      });
+
+      vi.useFakeTimers();
+      let capturedSignal: AbortSignal | undefined;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+      });
+
+      try {
+        const syncPromise = syncInstalledCuratedIndexes({ db });
+        await vi.advanceTimersByTimeAsync(3500);
+        const result = await syncPromise;
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(result).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+        fetchSpy.mockRestore();
+      }
     });
   });
 });

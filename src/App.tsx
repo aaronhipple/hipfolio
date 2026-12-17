@@ -14,23 +14,33 @@ import {
   settingsSignal,
   startAppStateSync,
 } from './state/appState';
+import { createLazyComponent } from './utils/lazyComponent';
 import { LibraryView } from './views/LibraryView';
-import { SetlistView } from './views/SetlistView';
-import { SettingsView } from './views/SettingsView';
-import { StageReaderV2 } from './views/stage/StageReaderV2';
-import { TransferView } from './views/TransferView';
+
+const LazySetlistView = createLazyComponent(() =>
+  import('./views/SetlistView').then((m) => m.SetlistView),
+);
+const LazyStageReaderV2 = createLazyComponent(() =>
+  import('./views/stage/StageReaderV2').then((m) => m.StageReaderV2),
+);
+const LazyTransferView = createLazyComponent(() =>
+  import('./views/TransferView').then((m) => m.TransferView),
+);
+const LazySettingsView = createLazyComponent(() =>
+  import('./views/SettingsView').then((m) => m.SettingsView),
+);
 
 function renderActiveView(view: AppView): JSX.Element {
   switch (view) {
     case 'library':
       return <LibraryView />;
     case 'setlist':
-      return <SetlistView />;
+      return <LazySetlistView />;
     case 'reader':
-      return <StageReaderV2 />;
+      return <LazyStageReaderV2 />;
     case 'transfer':
       return (
-        <TransferView
+        <LazyTransferView
           onBack={() => {
             openLibrary();
           }}
@@ -38,7 +48,7 @@ function renderActiveView(view: AppView): JSX.Element {
       );
     case 'settings':
       return (
-        <SettingsView
+        <LazySettingsView
           onBack={() => {
             openLibrary();
           }}
