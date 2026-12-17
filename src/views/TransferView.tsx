@@ -572,7 +572,9 @@ export function TransferView({ onBack }: TransferViewProps) {
             </div>
 
             {/* Export Feedback */}
-            {preparedExport && <ExportDeliveryCard item={preparedExport} />}
+            {preparedExport && (
+              <ExportDeliveryCard item={preparedExport} className={styles.deliveryCard} />
+            )}
             {exportError && (
               <div className={`${styles.callout} ${styles.calloutError}`}>{exportError}</div>
             )}

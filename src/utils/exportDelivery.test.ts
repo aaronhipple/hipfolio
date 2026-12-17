@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  canShareExportFile,
+  BLOB_URL_REVOKE_DELAY_MS,
   deliverPreparedExport,
   formatExportByteSize,
-  sharePreparedExport,
   shouldDeferAutoDownload,
+  triggerBlobDownload,
 } from './exportDelivery';
 
 describe('exportDelivery', () => {
@@ -16,8 +16,6 @@ describe('exportDelivery', () => {
   const originalStandalone = (navigator as { standalone?: boolean }).standalone;
   const originalUserActivation = (navigator as { userActivation?: { isActive: boolean } })
     .userActivation;
-  const originalShare = navigator.share;
-  const originalCanShare = navigator.canShare;
 
   const setNavigatorProp = (key: string, value: unknown) => {
     Object.defineProperty(navigator, key, {
@@ -33,8 +31,6 @@ describe('exportDelivery', () => {
     setNavigatorProp('maxTouchPoints', originalMaxTouchPoints);
     setNavigatorProp('standalone', originalStandalone);
     setNavigatorProp('userActivation', originalUserActivation);
-    setNavigatorProp('share', originalShare);
-    setNavigatorProp('canShare', originalCanShare);
     window.matchMedia = originalMatchMedia;
     vi.restoreAllMocks();
   });
@@ -113,60 +109,26 @@ describe('exportDelivery', () => {
     expect(shouldDeferAutoDownload()).toBe(true);
   });
 
-  it('probes canShare accurately for Chromium (rejects .gigbundle) vs WebKit (accepts .gigbundle)', () => {
-    setNavigatorProp('share', vi.fn());
+  it('triggerBlobDownload clicks a hidden download anchor and revokes object URL after 5 minutes', () => {
+    vi.useFakeTimers();
+    try {
+      const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-export');
+      const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    // Chromium-like: allows .pdf and .zip, rejects .gigbundle
-    setNavigatorProp('canShare', (data?: ShareData) => {
-      const f = data?.files?.[0];
-      if (!f) return false;
-      return f.name.endsWith('.pdf') || f.name.endsWith('.zip');
-    });
+      const blob = new Blob(['archive-bytes'], { type: 'application/octet-stream' });
+      triggerBlobDownload(blob, 'hipfolio-books.gigbundle');
 
-    expect(canShareExportFile('setlist.pdf')).toBe(true);
-    expect(canShareExportFile('charts.zip')).toBe(true);
-    expect(canShareExportFile('backup.gigbundle')).toBe(false);
+      expect(createSpy).toHaveBeenCalledWith(blob);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
 
-    // WebKit-like: accepts .gigbundle with application/octet-stream
-    setNavigatorProp('canShare', (data?: ShareData) => {
-      const f = data?.files?.[0];
-      return Boolean(f && f.type === 'application/octet-stream');
-    });
+      vi.advanceTimersByTime(60_000);
+      expect(revokeSpy).not.toHaveBeenCalled();
 
-    expect(canShareExportFile('backup.gigbundle')).toBe(true);
-  });
-
-  it('sharePreparedExport calls navigator.share with ONLY { files: [File] }, handles AbortError, and rethrows other errors', async () => {
-    const shareMock = vi.fn().mockResolvedValue(undefined);
-    setNavigatorProp('share', shareMock);
-    setNavigatorProp('canShare', () => true);
-
-    const blob = new Blob(['pdf-bytes'], { type: 'application/pdf' });
-    const res = await sharePreparedExport({ blob, filename: 'gig.pdf' });
-
-    expect(res).toBe('shared');
-    expect(shareMock).toHaveBeenCalledTimes(1);
-    const shareArg = shareMock.mock.calls[0][0] as ShareData;
-    expect(Object.keys(shareArg)).toEqual(['files']);
-    expect(shareArg.title).toBeUndefined();
-    expect(shareArg.text).toBeUndefined();
-    expect(shareArg.files).toHaveLength(1);
-    expect(shareArg.files?.[0]).toBeInstanceOf(File);
-    expect(shareArg.files?.[0].name).toBe('gig.pdf');
-
-    // AbortError & InvalidStateError -> 'cancelled'
-    const abortErr = new DOMException('Share cancelled', 'AbortError');
-    shareMock.mockRejectedValueOnce(abortErr);
-    await expect(sharePreparedExport({ blob, filename: 'gig.pdf' })).resolves.toBe('cancelled');
-
-    const invalidStateErr = new DOMException('Share already in progress', 'InvalidStateError');
-    shareMock.mockRejectedValueOnce(invalidStateErr);
-    await expect(sharePreparedExport({ blob, filename: 'gig.pdf' })).resolves.toBe('cancelled');
-
-    // Non-abort error -> rethrown
-    shareMock.mockRejectedValueOnce(new Error('Share failed'));
-    await expect(sharePreparedExport({ blob, filename: 'gig.pdf' })).rejects.toThrow(
-      'Share failed',
-    );
+      vi.advanceTimersByTime(BLOB_URL_REVOKE_DELAY_MS - 60_000);
+      expect(revokeSpy).toHaveBeenCalledWith('blob:test-export');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

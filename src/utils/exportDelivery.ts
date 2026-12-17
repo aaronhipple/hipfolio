@@ -2,15 +2,17 @@ export interface PreparedExport {
   blob: Blob;
   filename: string;
   sizeBytes: number;
-  canShare: boolean;
-  shareMimeType?: string | null;
   autoDownloaded: boolean;
   detail?: string;
   testId?: string;
 }
 
+export const BLOB_URL_REVOKE_DELAY_MS = 5 * 60_000;
+
 /**
  * Triggers a browser file download for a Blob via a hidden anchor element.
+ * Keeps the object URL alive for 5 minutes so iPadOS download confirmation prompts
+ * and large multi-hundred-MB archive streams complete cleanly before revocation.
  */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -24,7 +26,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.removeChild(anchor);
   setTimeout(() => {
     URL.revokeObjectURL(url);
-  }, 60_000);
+  }, BLOB_URL_REVOKE_DELAY_MS);
 }
 
 /**
@@ -74,7 +76,10 @@ export function isStandalonePwa(): boolean {
 
 /**
  * Determines whether automatic post-await anchor download should be deferred
- * in favor of an explicit fresh-gesture Share / Download UI.
+ * in favor of an explicit fresh-gesture Download tap.
+ *
+ * On iPadOS/iOS WebKit, transient user activation expires ~5s after a tap, causing
+ * programmatic post-worker `anchor.click()` downloads to be silently dropped.
  */
 export function shouldDeferAutoDownload(): boolean {
   if (isAppleTouchDevice()) {
@@ -93,67 +98,13 @@ export function shouldDeferAutoDownload(): boolean {
 }
 
 /**
- * Probes `navigator.canShare` with a 1-byte dummy File to find the first
- * MIME type accepted by the host platform for this filename extension.
- */
-export function resolveAcceptedShareMimeType(
-  filename: string,
-  fallbackType?: string,
-): string | null {
-  if (
-    typeof navigator === 'undefined' ||
-    typeof navigator.share !== 'function' ||
-    typeof navigator.canShare !== 'function' ||
-    typeof File === 'undefined'
-  ) {
-    return null;
-  }
-
-  const lower = filename.toLowerCase();
-  let candidates: string[];
-  if (lower.endsWith('.pdf')) {
-    candidates = ['application/pdf'];
-  } else if (lower.endsWith('.zip')) {
-    candidates = ['application/zip'];
-  } else if (lower.endsWith('.json')) {
-    candidates = ['application/json', 'text/plain'];
-  } else if (lower.endsWith('.gigbundle')) {
-    candidates = ['application/octet-stream', 'application/zip', ''];
-  } else {
-    candidates = Array.from(new Set([fallbackType || 'application/octet-stream', '']));
-  }
-
-  for (const candidate of candidates) {
-    const probe = new File(['0'], filename, candidate ? { type: candidate } : undefined);
-    try {
-      if (navigator.canShare({ files: [probe] })) {
-        return candidate;
-      }
-    } catch {
-      // Try next candidate MIME type
-    }
-  }
-
-  return null;
-}
-
-/**
- * Returns true if the current browser/device supports sharing this file via Web Share API.
- */
-export function canShareExportFile(filename: string, fallbackType?: string): boolean {
-  return resolveAcceptedShareMimeType(filename, fallbackType) !== null;
-}
-
-/**
  * Prepares an exported Blob for delivery: auto-downloads immediately on Desktop/Android,
- * or defers to an explicit fresh-gesture action card on iPadOS/iOS and expired standalone PWAs.
+ * or defers to an explicit fresh-gesture Download card on iPadOS/iOS and expired standalone PWAs.
  */
 export function deliverPreparedExport(
   input: { blob: Blob; filename: string; detail?: string; testId?: string },
   downloadFn?: (blob: Blob, filename: string) => void,
 ): PreparedExport {
-  const shareMimeType = resolveAcceptedShareMimeType(input.filename, input.blob.type);
-  const canShare = shareMimeType !== null;
   const defer = shouldDeferAutoDownload();
 
   if (!defer) {
@@ -164,55 +115,8 @@ export function deliverPreparedExport(
     blob: input.blob,
     filename: input.filename,
     sizeBytes: input.blob.size,
-    canShare,
-    shareMimeType,
     autoDownloaded: !defer,
     detail: input.detail,
     testId: input.testId,
   };
-}
-
-function getErrorName(err: unknown): string | null {
-  if (err instanceof Error) {
-    return err.name;
-  }
-  if (typeof err === 'object' && err !== null && 'name' in err) {
-    const name = (err as { name?: unknown }).name;
-    return typeof name === 'string' ? name : null;
-  }
-  return null;
-}
-
-/**
- * Shares a prepared export via the native Share Sheet (`navigator.share`).
- * Passes ONLY `{ files: [file] }` so iOS/iPadOS UIActivityViewController
- * reliably exposes "Save to Files" and AirDrop.
- */
-export async function sharePreparedExport(
-  item: Pick<PreparedExport, 'blob' | 'filename' | 'shareMimeType'>,
-): Promise<'shared' | 'cancelled' | 'unsupported'> {
-  const acceptedMime =
-    item.shareMimeType !== undefined
-      ? item.shareMimeType
-      : resolveAcceptedShareMimeType(item.filename, item.blob.type);
-  if (acceptedMime === null) {
-    return 'unsupported';
-  }
-
-  const file = new File(
-    [item.blob],
-    item.filename,
-    acceptedMime ? { type: acceptedMime } : undefined,
-  );
-
-  try {
-    await navigator.share({ files: [file] });
-    return 'shared';
-  } catch (err) {
-    const errName = getErrorName(err);
-    if (errName === 'AbortError' || errName === 'InvalidStateError') {
-      return 'cancelled';
-    }
-    throw err;
-  }
 }
