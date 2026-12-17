@@ -4,6 +4,11 @@ import {
   extractGigPagesToPdf,
   type ZipBlobEntry,
 } from './pdfPackerCore';
+import {
+  type BuildSetlistPacketCoreInput,
+  buildSetlistPacketCore,
+  type SetlistExportProgress,
+} from './setlistPacketCore';
 
 export type ExportWorkerRequest =
   | {
@@ -18,6 +23,11 @@ export type ExportWorkerRequest =
         manifestJson: string;
         entries: ZipBlobEntry[];
       };
+    }
+  | {
+      id: number;
+      op: 'buildSetlistPacket';
+      payload: Omit<BuildSetlistPacketCoreInput, 'getPdfBytes'>;
     };
 
 export type ExportWorkerResponse =
@@ -25,6 +35,11 @@ export type ExportWorkerResponse =
       id: number;
       kind: 'progress';
       message: string;
+    }
+  | {
+      id: number;
+      kind: 'packetProgress';
+      progress: SetlistExportProgress;
     }
   | {
       id: number;
@@ -64,6 +79,14 @@ ctx.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
         sendProgress,
       );
       ctx.postMessage({ id: req.id, kind: 'result', data: blob });
+      return;
+    }
+
+    if (req.op === 'buildSetlistPacket') {
+      const result = await buildSetlistPacketCore(req.payload, (progress) => {
+        ctx.postMessage({ id: req.id, kind: 'packetProgress', progress });
+      });
+      ctx.postMessage({ id: req.id, kind: 'result', data: result });
       return;
     }
 

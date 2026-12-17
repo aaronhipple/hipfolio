@@ -1,5 +1,10 @@
 import type { ExportWorkerRequest, ExportWorkerResponse } from './exportWorker';
 import type { ExtractGigPagesInput, ExtractGigPagesOutput, ZipBlobEntry } from './pdfPackerCore';
+import type {
+  BuildSetlistPacketCoreInput,
+  SetlistExportProgress,
+  SetlistExportResult,
+} from './setlistPacketCore';
 
 const IDLE_TERMINATE_MS = 30_000;
 
@@ -11,6 +16,7 @@ interface PendingJob {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
   onProgress?: (message: string) => void;
+  onPacketProgress?: (progress: SetlistExportProgress) => void;
 }
 
 const pendingJobs = new Map<number, PendingJob>();
@@ -50,6 +56,10 @@ function getOrCreateWorker(): Worker | null {
         job.onProgress?.(msg.message);
         return;
       }
+      if (msg.kind === 'packetProgress') {
+        job.onPacketProgress?.(msg.progress);
+        return;
+      }
       pendingJobs.delete(msg.id);
       scheduleIdleTerminate();
       if (msg.kind === 'result') {
@@ -67,6 +77,14 @@ function getOrCreateWorker(): Worker | null {
       worker.terminate();
       workerInstance = null;
     };
+    worker.onmessageerror = () => {
+      const err = new Error('Failed to deserialize export worker message');
+      for (const job of pendingJobs.values()) {
+        job.reject(err);
+      }
+      pendingJobs.clear();
+      scheduleIdleTerminate();
+    };
     workerInstance = worker;
     return worker;
   } catch {
@@ -74,14 +92,24 @@ function getOrCreateWorker(): Worker | null {
   }
 }
 
+const WORKER_UNAVAILABLE_CODE = 'WORKER_UNAVAILABLE';
+
+function toPublicWorkerError(err: unknown): unknown {
+  if (err instanceof Error && err.message === WORKER_UNAVAILABLE_CODE) {
+    return new Error('Background export worker is unavailable in this browser.');
+  }
+  return err;
+}
+
 function runWorkerOp<T>(
   op: ExportWorkerRequest['op'],
   payload: ExportWorkerRequest['payload'],
   onProgress?: (message: string) => void,
+  onPacketProgress?: (progress: SetlistExportProgress) => void,
 ): Promise<T> {
   const worker = getOrCreateWorker();
   if (!worker) {
-    return Promise.reject(new Error('WORKER_UNAVAILABLE'));
+    return Promise.reject(new Error(WORKER_UNAVAILABLE_CODE));
   }
   const id = nextRequestId++;
   return new Promise<T>((resolve, reject) => {
@@ -89,14 +117,21 @@ function runWorkerOp<T>(
       resolve: (data) => resolve(data as T),
       reject,
       onProgress,
+      onPacketProgress,
     });
-    worker.postMessage({ id, op, payload } as ExportWorkerRequest);
+    try {
+      worker.postMessage({ id, op, payload } as ExportWorkerRequest);
+    } catch (postErr) {
+      pendingJobs.delete(id);
+      scheduleIdleTerminate();
+      reject(postErr instanceof Error ? postErr : new Error(String(postErr)));
+    }
   });
 }
 
 /**
  * Extracts requested pages into a compact PDF off the main thread when Dedicated Workers
- * are available, with transparent main-thread fallback for test/restricted environments.
+ * are available, with transparent main-thread fallback for test environments.
  */
 export async function extractGigPagesOffThread(
   input: ExtractGigPagesInput,
@@ -105,20 +140,22 @@ export async function extractGigPagesOffThread(
   try {
     return await runWorkerOp<ExtractGigPagesOutput>('extractGigPages', input, onProgress);
   } catch (err) {
-    if (err instanceof Error && err.message === 'WORKER_UNAVAILABLE') {
-      return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
+    if (import.meta.env.MODE === 'test') {
+      if (err instanceof Error && err.message === WORKER_UNAVAILABLE_CODE) {
+        return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
+      }
+      // If worker failed to spin up in a restricted environment, fall back safely
+      if (!workerInstance) {
+        return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
+      }
     }
-    // If worker failed to spin up in a restricted environment, fall back safely
-    if (!workerInstance) {
-      return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
-    }
-    throw err;
+    throw toPublicWorkerError(err);
   }
 }
 
 /**
  * Builds a `.gigbundle` ZIP off the main thread (streaming 2 MB blob slices in the Worker)
- * with transparent main-thread fallback.
+ * with transparent main-thread fallback in test environments.
  */
 export async function buildZipOffThread(
   manifestJson: string,
@@ -128,12 +165,50 @@ export async function buildZipOffThread(
   try {
     return await runWorkerOp<Blob>('buildZip', { manifestJson, entries }, onProgress);
   } catch (err) {
-    if (err instanceof Error && err.message === 'WORKER_UNAVAILABLE') {
-      return (await import('./pdfPackerCore')).buildZipFromBlobs(manifestJson, entries, onProgress);
+    if (import.meta.env.MODE === 'test') {
+      if (err instanceof Error && err.message === WORKER_UNAVAILABLE_CODE) {
+        return (await import('./pdfPackerCore')).buildZipFromBlobs(
+          manifestJson,
+          entries,
+          onProgress,
+        );
+      }
+      if (!workerInstance) {
+        return (await import('./pdfPackerCore')).buildZipFromBlobs(
+          manifestJson,
+          entries,
+          onProgress,
+        );
+      }
     }
-    if (!workerInstance) {
-      return (await import('./pdfPackerCore')).buildZipFromBlobs(manifestJson, entries, onProgress);
+    throw toPublicWorkerError(err);
+  }
+}
+
+/**
+ * Builds a setlist export packet (Merged PDF, Floor PDF, Individual PDFs ZIP, or iGigBook ZIP)
+ * off the main thread in `exportWorker.ts`, with in-process fallback in Vitest.
+ */
+export async function buildSetlistPacketOffThread(
+  payload: Omit<BuildSetlistPacketCoreInput, 'getPdfBytes'>,
+  onProgress?: (progress: SetlistExportProgress) => void,
+): Promise<SetlistExportResult> {
+  try {
+    return await runWorkerOp<SetlistExportResult>(
+      'buildSetlistPacket',
+      payload,
+      undefined,
+      onProgress,
+    );
+  } catch (err) {
+    if (import.meta.env.MODE === 'test') {
+      if (err instanceof Error && err.message === WORKER_UNAVAILABLE_CODE) {
+        return (await import('./setlistPacketCore')).buildSetlistPacketCore(payload, onProgress);
+      }
+      if (!workerInstance) {
+        return (await import('./setlistPacketCore')).buildSetlistPacketCore(payload, onProgress);
+      }
     }
-    throw err;
+    throw toPublicWorkerError(err);
   }
 }

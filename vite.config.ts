@@ -19,6 +19,7 @@ function resolveGitSha(): string {
 
 export default defineConfig({
   base,
+  worker: { format: 'es' },
   define: {
     __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     __APP_GIT_SHA__: JSON.stringify(resolveGitSha()),
@@ -33,7 +34,7 @@ export default defineConfig({
       includeManifestIcons: false,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2}'],
-        globIgnores: ['indexes/**', 'fonts/**', '**/fontkit*.js', '**/exportWorker*.js'],
+        globIgnores: ['indexes/**', 'fonts/**', '**/fontkit*.js'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

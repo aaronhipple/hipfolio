@@ -44,8 +44,7 @@ if (navHandler) {
   registerRoute(new NavigationRoute(navHandler, { denylist: [/\/share-target$/] }));
 }
 
-const OPTIONAL_ASSET_PATH_RE =
-  /(?:^|\/)(?:indexes|fonts)\/|\/assets\/(?:fontkit|exportWorker)[^/]*\.js$/;
+const OPTIONAL_ASSET_PATH_RE = /(?:^|\/)(?:indexes|fonts)\/|\/assets\/fontkit[^/]*\.js$/;
 
 registerRoute(
   ({ request, url }) =>

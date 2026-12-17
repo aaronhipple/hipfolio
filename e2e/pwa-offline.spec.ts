@@ -47,6 +47,21 @@ test.describe('Production PWA Service Worker & Offline Guarantees', () => {
 
     await page.locator('[data-testid="nav-transfer-btn"]').click();
     await expect(page.locator('[data-testid="export-bundle-btn"]')).toBeVisible();
+    await page.getByRole('button', { name: /Back to Library/i }).click();
+
+    // Verify off-thread ES module exportWorker + precached pdf-lib generates a real PDF completely offline
+    await page.getByRole('button', { name: '+ New Setlist' }).click();
+    await page.getByPlaceholder('Setlist name...').fill('Offline Gig');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.locator('[data-testid="add-placeholder-btn"]').click();
+    await page.getByLabel('Placeholder Title').fill('St. Louis Blues');
+    await page.getByLabel('Placeholder Title').press('Enter');
+    await page.locator('[data-testid="export-setlist-btn"]').click();
+    await page.locator('[data-testid="export-format-floor"]').click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('[data-testid="export-confirm-btn"]').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('offline-gig-floor.pdf');
 
     expect(pageErrors).toEqual([]);
   });

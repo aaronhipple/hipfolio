@@ -153,7 +153,7 @@ describe('pdfPackerCore (Worker-safe PDF extraction & ZIP packing)', () => {
       scope: 'library',
       count: 2,
     });
-    expect(unzipped['blobs/large.pdf']).toEqual(largePayload);
+    expect(Buffer.compare(unzipped['blobs/large.pdf'], largePayload)).toBe(0);
     expect(unzipped['blobs/small.pdf']).toEqual(smallPayload);
 
     // 2. Verify via streaming fflate.Unzip (UnzipInflate + UnzipPassThrough)
@@ -188,7 +188,9 @@ describe('pdfPackerCore (Worker-safe PDF extraction & ZIP packing)', () => {
       scope: 'library',
       count: 2,
     });
-    expect(streamedFiles.get('blobs/large.pdf')).toEqual(largePayload);
+    const streamedLarge = streamedFiles.get('blobs/large.pdf') ?? new Uint8Array(0);
+    expect(streamedLarge.byteLength).toBe(largePayload.byteLength);
+    expect(Buffer.compare(streamedLarge, largePayload)).toBe(0);
     expect(streamedFiles.get('blobs/small.pdf')).toEqual(smallPayload);
   });
 

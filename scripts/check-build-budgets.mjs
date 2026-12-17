@@ -30,10 +30,12 @@ const REQUIRED_PATTERN_PRECACHE_URLS = [
   { label: 'minified pdf.worker', regex: /^assets\/pdf\.worker\.min-[^/]+\.mjs$/ },
   { label: 'StageReaderV2 lazy chunk', regex: /^assets\/StageReaderV2-[^/]+\.js$/ },
   { label: 'SetlistView lazy chunk', regex: /^assets\/SetlistView-[^/]+\.js$/ },
+  { label: 'exportWorker chunk', regex: /^assets\/exportWorker-[^/]+\.js$/ },
 ];
 
 const FORBIDDEN_PATTERN_PRECACHE_URLS = [
   { label: 'unminified pdf.worker', regex: /^assets\/pdf\.worker-[^/]+\.mjs$/ },
+  { label: 'Tier-2 runtime-only fontkit chunk', regex: /^assets\/fontkit[^/]*\.js$/ },
 ];
 
 const errors = [];
@@ -130,10 +132,30 @@ function checkDistBundles() {
     }
   }
 
-  return { indexJsBytes, indexCssBytes };
+  const largePdfLibChunks = [];
+  const pdfLibAssetPaths = [];
+  for (const file of assetFiles) {
+    if (!file.endsWith('.js')) continue;
+    const fullPath = path.join(assetsDir, file);
+    const size = fs.statSync(fullPath).size;
+    if (size > 300 * 1024) {
+      const content = fs.readFileSync(fullPath, 'utf8');
+      if (content.includes('PDFDocument') && content.includes('pdf-lib')) {
+        largePdfLibChunks.push(`${file} (${formatKiB(size)})`);
+        pdfLibAssetPaths.push(`assets/${file}`);
+      }
+    }
+  }
+  if (largePdfLibChunks.length > 1) {
+    errors.push(
+      `Expected at most 1 JS chunk > 300 KiB containing PDFDocument (pdf-lib), found ${largePdfLibChunks.length}: ${largePdfLibChunks.join(', ')}`,
+    );
+  }
+
+  return { indexJsBytes, indexCssBytes, pdfLibAssetPaths };
 }
 
-function checkSwPrecache() {
+function checkSwPrecache(pdfLibAssetPaths = []) {
   const swPath = path.join(DIST_DIR, 'sw.js');
   if (!fs.existsSync(swPath)) {
     errors.push(`Missing Service Worker file: ${swPath}. Run "npm run build" first.`);
@@ -211,12 +233,20 @@ function checkSwPrecache() {
     }
   }
 
+  for (const pdfLibUrl of pdfLibAssetPaths) {
+    if (!seenUrls.has(pdfLibUrl)) {
+      errors.push(
+        `Missing consolidated pdf-lib worker chunk in SW precache manifest: ${pdfLibUrl}`,
+      );
+    }
+  }
+
   return { precacheCount: seenUrls.size, precacheTotalBytes };
 }
 
 checkSourceImportHygiene();
-const { indexJsBytes, indexCssBytes } = checkDistBundles();
-const { precacheCount, precacheTotalBytes } = checkSwPrecache();
+const { indexJsBytes, indexCssBytes, pdfLibAssetPaths } = checkDistBundles();
+const { precacheCount, precacheTotalBytes } = checkSwPrecache(pdfLibAssetPaths);
 
 if (errors.length > 0) {
   console.error('Build budget / hygiene check FAILED:\n');
