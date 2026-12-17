@@ -139,12 +139,12 @@ describe('LibraryView - Phase 2 Wave 2C features', () => {
     (checkboxes[1] as HTMLInputElement).click();
     await new Promise((r) => setTimeout(r, 20));
 
-    // Merge into 1 Song button should appear
+    // Merge button should appear
     const mergeBtn = container.querySelector(
       '[data-testid="merge-songs-btn"]',
     ) as HTMLButtonElement;
     expect(mergeBtn).not.toBeNull();
-    expect(mergeBtn.textContent).toBe('Merge into 1 Song');
+    expect(mergeBtn.textContent).toBe('Merge');
 
     // Click merge button -> opens confirmation modal
     mergeBtn.click();
@@ -1661,37 +1661,51 @@ describe('LibraryView - Tags Popover & #tag Search', () => {
       searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     };
 
-    // #ballad matches Misty (tag: ballad), NOT "Ballad for Trane" (tag: swing)
-    setSearch('#ballad');
-    await vi.waitFor(() => {
-      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
-      expect(rows).toHaveLength(1);
-      expect(rows[0].textContent).toContain('Misty');
-    });
+    try {
+      // #ballad matches Misty (tag: ballad), NOT "Ballad for Trane" (tag: swing)
+      setSearch('#ballad');
+      await vi.waitFor(
+        () => {
+          const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+          expect(rows).toHaveLength(1);
+          expect(rows[0].textContent).toContain('Misty');
+        },
+        { timeout: 3000 },
+      );
 
-    // Prefix #bass-c matches chart.tags ['bass-clef'] on Misty
-    setSearch('#bass-c');
-    await vi.waitFor(() => {
-      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
-      expect(rows).toHaveLength(1);
-      expect(rows[0].textContent).toContain('Misty');
-    });
+      // Prefix #bass-c matches chart.tags ['bass-clef'] on Misty
+      setSearch('#bass-c');
+      await vi.waitFor(
+        () => {
+          const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+          expect(rows).toHaveLength(1);
+          expect(rows[0].textContent).toContain('Misty');
+        },
+        { timeout: 3000 },
+      );
 
-    // Combined text + #tag: "autumn #swing" matches only Autumn Leaves
-    setSearch('autumn #swing');
-    await vi.waitFor(() => {
-      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
-      expect(rows).toHaveLength(1);
-      expect(rows[0].textContent).toContain('Autumn Leaves');
-    });
-
-    // Reset search so persistedLibrarySearchQuery stays clean for subsequent tests
-    setSearch('');
-    await vi.waitFor(() => {
-      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
-      expect(rows).toHaveLength(3);
-    });
-  });
+      // Combined text + #tag: "autumn #swing" matches only Autumn Leaves
+      setSearch('autumn #swing');
+      await vi.waitFor(
+        () => {
+          const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+          expect(rows).toHaveLength(1);
+          expect(rows[0].textContent).toContain('Autumn Leaves');
+        },
+        { timeout: 3000 },
+      );
+    } finally {
+      // Reset search so persistedLibrarySearchQuery stays clean for subsequent tests
+      setSearch('');
+      await vi.waitFor(
+        () => {
+          const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+          expect(rows).toHaveLength(3);
+        },
+        { timeout: 3000 },
+      );
+    }
+  }, 15_000);
 
   it('restores library scroll position when unmounting and remounting (returning from Stage Reader)', async () => {
     const manySongs: Song[] = [];
@@ -1754,5 +1768,329 @@ describe('LibraryView - Tags Popover & #tag Search', () => {
       (restoredTableBody as HTMLDivElement).scrollTop = 0;
       (restoredTableBody as HTMLDivElement).dispatchEvent(new Event('scroll'));
     }
+  });
+});
+
+describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
+  let container: HTMLDivElement;
+
+  const songSingle: Song = {
+    id: 'song-single',
+    title: 'Sweet Georgia Brown',
+    normalizedTitle: 'sweet georgia brown',
+    composer: 'Ben Bernie, Maceo Pinkard',
+    year: 1925,
+    aliases: [],
+    tags: ['swing', 'trad'],
+    updatedAt: 1000,
+  };
+
+  const songMulti: Song = {
+    id: 'song-multi',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    composer: 'Joseph Kosma',
+    year: 1945,
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+
+  const chartSingle: Chart = {
+    id: 'chart-single',
+    songId: 'song-single',
+    label: 'Lead Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartMultiA: Chart = {
+    id: 'chart-multi-a',
+    songId: 'song-multi',
+    label: 'Edition A',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  const chartMultiB: Chart = {
+    id: 'chart-multi-b',
+    songId: 'song-multi',
+    label: 'Edition B',
+    pageCount: 2,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    isHydratedSignal.value = true;
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+
+    songsSignal.value = [songSingle, songMulti];
+    chartsSignal.value = [chartSingle, chartMultiA, chartMultiB];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('includes enabled "+ New Project…" option in both desktop and mobile Assign to Project selects when projects is empty and creates/assigns project', async () => {
+    const putProjectSpy = vi.spyOn(dbModule, 'putProject').mockResolvedValue('new-proj-id');
+    const bulkGetSpy = vi.spyOn(dbModule.db.charts, 'bulkGet').mockResolvedValue([chartSingle]);
+    const bulkPutSpy = vi.spyOn(dbModule.db.charts, 'bulkPut').mockResolvedValue('chart-single');
+
+    render(<LibraryView />, container);
+
+    // Select the single chart
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
+    ) as HTMLInputElement;
+    expect(checkbox).not.toBeNull();
+    checkbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const desktopSelect = container.querySelector(
+      '[data-testid="bulk-assign-project-select"]',
+    ) as HTMLSelectElement;
+    const mobileSelect = container.querySelector(
+      '[data-testid="bulk-mobile-assign-project-select"]',
+    ) as HTMLSelectElement;
+
+    expect(desktopSelect).not.toBeNull();
+    expect(mobileSelect).not.toBeNull();
+
+    const desktopNewOpt = Array.from(desktopSelect.options).find((o) => o.value === '__new__');
+    const mobileNewOpt = Array.from(mobileSelect.options).find((o) => o.value === '__new__');
+    expect(desktopNewOpt).toBeDefined();
+    expect(desktopNewOpt?.disabled).toBe(false);
+    expect(desktopNewOpt?.textContent).toBe('+ New Project…');
+    expect(mobileNewOpt).toBeDefined();
+    expect(mobileNewOpt?.disabled).toBe(false);
+    expect(mobileNewOpt?.textContent).toBe('+ New Project…');
+
+    // Trigger "+ New Project…" from desktop select
+    desktopSelect.value = '__new__';
+    desktopSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const modal = container.querySelector('[data-testid="bulk-new-project-modal"]');
+    expect(modal).not.toBeNull();
+
+    const nameInput = container.querySelector(
+      '[data-testid="bulk-new-project-input"]',
+    ) as HTMLInputElement;
+    nameInput.value = 'Quartet Standards';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const createBtn = container.querySelector(
+      '[data-testid="bulk-new-project-create-btn"]',
+    ) as HTMLButtonElement;
+    expect(createBtn.disabled).toBe(false);
+    createBtn.click();
+
+    await vi.waitFor(() => {
+      expect(putProjectSpy).toHaveBeenCalledTimes(1);
+      expect(bulkGetSpy).toHaveBeenCalledWith(['chart-single']);
+      expect(bulkPutSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const createdProj = putProjectSpy.mock.calls[0][0];
+    expect(createdProj.name).toBe('Quartet Standards');
+    expect(bulkPutSpy.mock.calls[0][0][0].projectIds).toContain(createdProj.id);
+  });
+
+  it('resets bulk select DOM value synchronously after picking "+ New Project…" or "+ New Setlist…" and cancelling', async () => {
+    render(<LibraryView />, container);
+
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const desktopProjectSelect = container.querySelector(
+      '[data-testid="bulk-assign-project-select"]',
+    ) as HTMLSelectElement;
+    const mobileProjectSelect = container.querySelector(
+      '[data-testid="bulk-mobile-assign-project-select"]',
+    ) as HTMLSelectElement;
+
+    // Trigger "+ New Project…" on desktop select
+    desktopProjectSelect.value = '__new__';
+    desktopProjectSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(desktopProjectSelect.value).toBe('');
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Cancel modal
+    const modal = container.querySelector('[data-testid="bulk-new-project-modal"]');
+    expect(modal).not.toBeNull();
+    const cancelBtn = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent === 'Cancel',
+    ) as HTMLButtonElement;
+    cancelBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).toBeNull();
+    expect(desktopProjectSelect.value).toBe('');
+
+    // Trigger "+ New Project…" on mobile select
+    mobileProjectSelect.value = '__new__';
+    mobileProjectSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(mobileProjectSelect.value).toBe('');
+    await new Promise((r) => setTimeout(r, 20));
+
+    const modal2 = container.querySelector('[data-testid="bulk-new-project-modal"]');
+    expect(modal2).not.toBeNull();
+    const cancelBtn2 = Array.from(modal2?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent === 'Cancel',
+    ) as HTMLButtonElement;
+    cancelBtn2.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mobileProjectSelect.value).toBe('');
+
+    // Trigger "+ New Setlist…" on desktop & mobile setlist selects
+    const setlistSelects = Array.from(
+      container.querySelectorAll('select[aria-label="Add selected to Setlist"]'),
+    ) as HTMLSelectElement[];
+    expect(setlistSelects).toHaveLength(2);
+
+    for (const sel of setlistSelects) {
+      sel.value = '__new__';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(sel.value).toBe('');
+      await new Promise((r) => setTimeout(r, 20));
+
+      const setlistModal = container.querySelector('[data-testid="bulk-new-setlist-modal"]');
+      expect(setlistModal).not.toBeNull();
+      const sCancel = Array.from(setlistModal?.querySelectorAll('button') ?? []).find(
+        (b) => b.textContent === 'Cancel',
+      ) as HTMLButtonElement;
+      sCancel.click();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sel.value).toBe('');
+    }
+  });
+
+  it('auto-focuses bulk-new-project-input, guards against double-submit, and runs project creation in an atomic transaction', async () => {
+    let resolveTx!: () => void;
+    const txSpy = vi.spyOn(dbModule.db, 'transaction').mockImplementation((...args: unknown[]) => {
+      const cb = args[args.length - 1] as () => Promise<unknown>;
+      return new Promise<void>((resolve) => {
+        resolveTx = () => {
+          void cb().then(() => resolve());
+        };
+      }) as unknown as ReturnType<typeof dbModule.db.transaction>;
+    });
+    const putProjectSpy = vi.spyOn(dbModule, 'putProject').mockResolvedValue('proj-atomic');
+    vi.spyOn(dbModule.db.charts, 'bulkGet').mockResolvedValue([chartSingle]);
+    vi.spyOn(dbModule.db.charts, 'bulkPut').mockResolvedValue('chart-single');
+
+    render(<LibraryView />, container);
+
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const desktopProjectSelect = container.querySelector(
+      '[data-testid="bulk-assign-project-select"]',
+    ) as HTMLSelectElement;
+    desktopProjectSelect.value = '__new__';
+    desktopProjectSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const nameInput = container.querySelector(
+      '[data-testid="bulk-new-project-input"]',
+    ) as HTMLInputElement;
+    expect(document.activeElement).toBe(nameInput);
+
+    nameInput.value = 'Atomic Band';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const createBtn = container.querySelector(
+      '[data-testid="bulk-new-project-create-btn"]',
+    ) as HTMLButtonElement;
+    expect(createBtn.disabled).toBe(false);
+
+    // Click twice rapidly
+    createBtn.click();
+    createBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(createBtn.disabled).toBe(true);
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(txSpy).toHaveBeenCalledWith(
+      'rw',
+      dbModule.db.projects,
+      dbModule.db.charts,
+      expect.any(Function),
+    );
+
+    resolveTx();
+    await vi.waitFor(() => {
+      expect(putProjectSpy).toHaveBeenCalledTimes(1);
+      const toast = container.querySelector('[data-testid="library-toast"]');
+      expect(toast?.textContent).toBe('Created "Atomic Band" and assigned 1 chart');
+    });
+  });
+
+  it('applies rowSelected class to selected single rows, multi-edition parent rows, and expanded child rows', async () => {
+    render(<LibraryView />, container);
+
+    // 1. Single-chart row selection
+    const singleRowCheckbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
+    ) as HTMLInputElement;
+    const singleRow = singleRowCheckbox.closest('[data-testid="song-row"]') as HTMLElement;
+    expect(singleRow.className).not.toContain('rowSelected');
+
+    singleRowCheckbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(singleRow.className).toContain('rowSelected');
+
+    // 2. Multi-edition parent row selection
+    const multiCheckbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select all editions of Autumn Leaves"]',
+    ) as HTMLInputElement;
+    const parentRow = multiCheckbox.closest('[data-testid="song-row"]') as HTMLElement;
+    expect(parentRow.className).not.toContain('rowSelected');
+
+    multiCheckbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(parentRow.className).toContain('rowSelected');
+
+    // 3. Expand multi-edition row and check child rows also have rowSelected
+    const expandBtn = parentRow.querySelector(
+      '[data-testid="song-expand-btn"]',
+    ) as HTMLButtonElement;
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const childRows = Array.from(
+      container.querySelectorAll('[data-parent-song-id="song-multi"]'),
+    ) as HTMLElement[];
+    expect(childRows).toHaveLength(2);
+    expect(childRows[0].className).toContain('rowSelected');
+    expect(childRows[1].className).toContain('rowSelected');
   });
 });

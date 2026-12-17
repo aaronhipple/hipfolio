@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BookManagerModal } from '../components/BookManagerModal';
 import { DuplicateTriageModal } from '../components/DuplicateTriageModal';
 import {
@@ -316,6 +316,11 @@ export function LibraryView() {
   const suppressNextRowClickRef = useRef(false);
   const [isBulkNewSetlistOpen, setIsBulkNewSetlistOpen] = useState(false);
   const [bulkNewSetlistName, setBulkNewSetlistName] = useState('');
+  const [isBulkNewProjectOpen, setIsBulkNewProjectOpen] = useState(false);
+  const [bulkNewProjectName, setBulkNewProjectName] = useState('');
+  const [isCreatingBulkProject, setIsCreatingBulkProject] = useState(false);
+  const isCreatingBulkProjectRef = useRef(false);
+  const bulkNewProjectInputRef = useRef<HTMLInputElement | null>(null);
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
@@ -505,7 +510,14 @@ export function LibraryView() {
   useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
   useEscapeKey(() => setIsBulkNewSetlistOpen(false), isBulkNewSetlistOpen);
+  useEscapeKey(() => setIsBulkNewProjectOpen(false), isBulkNewProjectOpen);
   useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
+
+  useEffect(() => {
+    if (isBulkNewProjectOpen) {
+      bulkNewProjectInputRef.current?.focus();
+    }
+  }, [isBulkNewProjectOpen]);
 
   const isMobileSelecting = mobileSelectionMode || selectedChartIds.size > 0;
 
@@ -1392,6 +1404,11 @@ export function LibraryView() {
 
   const handleAssignToProject = async (projId: string) => {
     if (!projId || selectedChartIds.size === 0) return;
+    if (projId === '__new__') {
+      setBulkNewProjectName('');
+      setIsBulkNewProjectOpen(true);
+      return;
+    }
     const ids = Array.from(selectedChartIds);
     await db.transaction('rw', db.charts, async () => {
       const freshCharts = await db.charts.bulkGet(ids);
@@ -1413,6 +1430,55 @@ export function LibraryView() {
       }
     });
     setSelectedChartIds(new Set());
+  };
+
+  const handleCreateProjectFromSelection = async () => {
+    if (isCreatingBulkProjectRef.current || isCreatingBulkProject) return;
+    const name = bulkNewProjectName.trim();
+    if (!name || selectedChartIds.size === 0) return;
+    isCreatingBulkProjectRef.current = true;
+    setIsCreatingBulkProject(true);
+    try {
+      const color = PALETTE[projects.length % PALETTE.length];
+      const newProj: Project = {
+        id: crypto.randomUUID(),
+        name,
+        color,
+        updatedAt: Date.now(),
+      };
+      const ids = Array.from(selectedChartIds);
+      let updatedCount = 0;
+      await db.transaction('rw', db.projects, db.charts, async () => {
+        await putProject(newProj);
+        const freshCharts = await db.charts.bulkGet(ids);
+        const now = Date.now();
+        const chartsToUpdate: Chart[] = [];
+        for (const chart of freshCharts) {
+          if (chart && !chart.projectIds.includes(newProj.id)) {
+            chartsToUpdate.push(
+              ChartSchema.parse({
+                ...chart,
+                projectIds: [...chart.projectIds, newProj.id],
+                updatedAt: now,
+              }),
+            );
+          }
+        }
+        if (chartsToUpdate.length > 0) {
+          await db.charts.bulkPut(chartsToUpdate);
+        }
+        updatedCount = chartsToUpdate.length;
+      });
+      setIsBulkNewProjectOpen(false);
+      setBulkNewProjectName('');
+      setSelectedChartIds(new Set());
+      showToast(
+        `Created "${name}" and assigned ${updatedCount} ${updatedCount === 1 ? 'chart' : 'charts'}`,
+      );
+    } finally {
+      isCreatingBulkProjectRef.current = false;
+      setIsCreatingBulkProject(false);
+    }
   };
 
   const existingComposers = useMemo(() => {
@@ -1693,14 +1759,14 @@ export function LibraryView() {
     };
   }, [hasMainTable]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     persistedLibrarySearchQuery = searchQuery;
     persistedLibrarySelectedTag = selectedTag;
     persistedLibraryBookSortMode = bookSortMode;
     persistedLibraryChartTypeFilter = chartTypeFilter;
   }, [searchQuery, selectedTag, bookSortMode, chartTypeFilter]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     persistedExpandedSongIds = new Set(expandedSongIds);
   }, [expandedSongIds]);
 
@@ -1787,7 +1853,7 @@ export function LibraryView() {
       return (
         <div
           key={row.key}
-          className={`${styles.row} ${styles.songRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
+          className={`${styles.row} ${styles.songRow} ${isSelected ? styles.rowSelected : ''} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
           data-testid="song-row"
           onPointerDown={(e) => handleRowPointerDown(e, () => handleToggleSelectChart(chart.id))}
           onPointerMove={handleRowPointerMove}
@@ -1919,7 +1985,7 @@ export function LibraryView() {
       return (
         <div
           key={row.key}
-          className={`${styles.row} ${styles.parentRow} ${styles.clickableRow}`}
+          className={`${styles.row} ${styles.parentRow} ${allGroupSelected ? styles.rowSelected : ''} ${styles.clickableRow}`}
           data-testid="song-row"
           data-song-id={group.song.id}
           aria-expanded={isExpanded}
@@ -2063,7 +2129,7 @@ export function LibraryView() {
     return (
       <div
         key={row.key}
-        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
+        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isSelected ? styles.rowSelected : ''} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
         data-parent-song-id={group.song.id}
         onClick={() => {
           if (!isMissingInScan) openChartInReader(chart.id, { fromBook: isBookFilterActive });
@@ -2851,10 +2917,7 @@ export function LibraryView() {
         {selectedChartIds.size > 0 && (
           <div className={styles.bulkActionBar}>
             <div className={styles.bulkInfo}>
-              <span className={styles.bulkCount}>
-                {selectedChartIds.size} chart
-                {selectedChartIds.size === 1 ? '' : 's'} selected
-              </span>
+              <span className={styles.bulkCount}>{selectedChartIds.size} selected</span>
               <button type="button" className={styles.bulkTextBtn} onClick={handleSelectAll}>
                 Select All
               </button>
@@ -2871,7 +2934,7 @@ export function LibraryView() {
                 className={styles.mergeBtn}
                 onClick={handleOpenBulkMetadata}
               >
-                Edit Metadata…
+                Edit…
               </button>
 
               <button
@@ -2880,7 +2943,7 @@ export function LibraryView() {
                 className={styles.mergeBtn}
                 onClick={handleOpenQuickLabel}
               >
-                Quick Label
+                Label
               </button>
 
               {selectedDistinctSongIds.length >= 2 && (
@@ -2890,19 +2953,22 @@ export function LibraryView() {
                   className={styles.mergeBtn}
                   onClick={handleOpenMergeModal}
                 >
-                  Merge into 1 Song
+                  Merge
                 </button>
               )}
 
               <select
                 className={styles.bulkSelect}
+                aria-label="Add selected to Setlist"
                 value=""
                 onChange={(e) => {
-                  handleAddToSetlist(e.currentTarget.value);
+                  const val = e.currentTarget.value;
+                  e.currentTarget.value = '';
+                  void handleAddToSetlist(val);
                 }}
               >
                 <option value="" disabled>
-                  Add to Setlist...
+                  + Setlist…
                 </option>
                 <option value="__new__">+ New Setlist…</option>
                 {setlists.map((s) => (
@@ -2914,14 +2980,19 @@ export function LibraryView() {
 
               <select
                 className={styles.bulkSelect}
+                aria-label="Assign selected to Project"
+                data-testid="bulk-assign-project-select"
                 value=""
                 onChange={(e) => {
-                  handleAssignToProject(e.currentTarget.value);
+                  const val = e.currentTarget.value;
+                  e.currentTarget.value = '';
+                  void handleAssignToProject(val);
                 }}
               >
                 <option value="" disabled>
-                  Assign to Project...
+                  Project…
                 </option>
+                <option value="__new__">+ New Project…</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -2930,7 +3001,7 @@ export function LibraryView() {
               </select>
 
               <button type="button" className={styles.deleteBtn} onClick={handleDeleteSelected}>
-                Delete Selected
+                Delete
               </button>
             </div>
 
@@ -2941,12 +3012,14 @@ export function LibraryView() {
                 aria-label="Add selected to Setlist"
                 value=""
                 onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  e.currentTarget.value = '';
                   setBulkMoreOpen(false);
-                  handleAddToSetlist(e.currentTarget.value);
+                  void handleAddToSetlist(val);
                 }}
               >
                 <option value="" disabled>
-                  Setlist ▾
+                  + Setlist
                 </option>
                 <option value="__new__">+ New Setlist…</option>
                 {setlists.map((s) => (
@@ -2959,15 +3032,19 @@ export function LibraryView() {
               <select
                 className={styles.bulkMobileSelect}
                 aria-label="Assign selected to Project"
+                data-testid="bulk-mobile-assign-project-select"
                 value=""
                 onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  e.currentTarget.value = '';
                   setBulkMoreOpen(false);
-                  handleAssignToProject(e.currentTarget.value);
+                  void handleAssignToProject(val);
                 }}
               >
                 <option value="" disabled>
-                  Project ▾
+                  Project
                 </option>
+                <option value="__new__">+ New Project…</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -2995,7 +3072,7 @@ export function LibraryView() {
                   aria-expanded={bulkMoreOpen}
                   onClick={() => setBulkMoreOpen((prev) => !prev)}
                 >
-                  More ⋯
+                  More
                 </button>
                 {bulkMoreOpen && (
                   <>
@@ -3053,9 +3130,7 @@ export function LibraryView() {
         )}
 
         {/* Song-Grouped List Area */}
-        <div
-          className={`${styles.listContainer} ${selectedChartIds.size > 0 ? styles.listContainerWithBulk : ''}`}
-        >
+        <div className={styles.listContainer}>
           {selectedPacketPdf && !selectedBook && (
             <section className={styles.bookBanner} data-testid="packet-view-banner">
               <div className={styles.bookBannerTop}>
@@ -4009,6 +4084,74 @@ export function LibraryView() {
                 onClick={() => void handleCreateSetlistFromSelection()}
               >
                 Create &amp; Add
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline New Project from Selection Modal */}
+      {isBulkNewProjectOpen && (
+        <div
+          className={styles.mergeBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-new-project-title"
+          data-testid="bulk-new-project-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsBulkNewProjectOpen(false);
+          }}
+        >
+          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.mergeHeader}>
+              <h2 id="bulk-new-project-title" className={styles.mergeTitle}>
+                New Project ({selectedChartIds.size}{' '}
+                {selectedChartIds.size === 1 ? 'chart' : 'charts'})
+              </h2>
+              <button
+                type="button"
+                className={styles.mergeCloseBtn}
+                onClick={() => setIsBulkNewProjectOpen(false)}
+                aria-label="Close modal"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <div className={styles.mergeBody}>
+              <label className={styles.modalFieldLabel}>
+                <span>Project Name</span>
+                <input
+                  ref={bulkNewProjectInputRef}
+                  type="text"
+                  className={styles.inlineInput}
+                  data-testid="bulk-new-project-input"
+                  placeholder="e.g. Quartet Standards"
+                  value={bulkNewProjectName}
+                  onInput={(e) => setBulkNewProjectName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && bulkNewProjectName.trim() && !isCreatingBulkProject) {
+                      void handleCreateProjectFromSelection();
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className={styles.mergeFooter}>
+              <button
+                type="button"
+                className={styles.mergeCancelBtn}
+                onClick={() => setIsBulkNewProjectOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={styles.mergeConfirmBtn}
+                data-testid="bulk-new-project-create-btn"
+                disabled={isCreatingBulkProject || !bulkNewProjectName.trim()}
+                onClick={() => void handleCreateProjectFromSelection()}
+              >
+                {isCreatingBulkProject ? 'Creating…' : 'Create & Assign'}
               </button>
             </div>
           </div>
