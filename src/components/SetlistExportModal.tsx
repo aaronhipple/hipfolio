@@ -5,7 +5,6 @@ import {
   exportSetlistPacket,
   previewSetlistExportPlan,
   type SetlistExportFormat,
-  type SetlistExportResult,
   triggerBlobDownload,
 } from '../services/setlistExportService';
 import {
@@ -15,7 +14,9 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
-import { IconCheck, IconDownload, IconX } from './Icons';
+import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
+import { ExportDeliveryCard } from './ExportDeliveryCard';
+import { IconDownload, IconX } from './Icons';
 import styles from './SetlistExportModal.module.css';
 
 interface SetlistExportModalProps {
@@ -49,8 +50,8 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
     label: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<SetlistExportResult | null>(null);
-  const [bundleExportFilename, setBundleExportFilename] = useState<string | null>(null);
+  const [preparedExport, setPreparedExport] = useState<PreparedExport | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [copiedText, setCopiedText] = useState(false);
   const [showSourceList, setShowSourceList] = useState(false);
 
@@ -208,10 +209,14 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
   }
   summaryParts.push(`~${stats.estimatedPages} ${stats.estimatedPages === 1 ? 'page' : 'pages'}`);
 
-  const handleExport = async () => {
+  const clearExportOutput = () => {
+    setPreparedExport(null);
+    setWarnings([]);
     setError(null);
-    setResult(null);
-    setBundleExportFilename(null);
+  };
+
+  const handleExport = async () => {
+    clearExportOutput();
     setIsExporting(true);
     setProgress({ current: 0, total: Math.max(1, setlist.items.length), label: 'Preparing...' });
 
@@ -223,8 +228,17 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           onProgress: (label) => setProgress({ current: 1, total: 2, label }),
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
-        triggerBlobDownload(dlBlob, res.filename);
-        setBundleExportFilename(res.filename);
+        setPreparedExport(
+          deliverPreparedExport(
+            {
+              blob: dlBlob,
+              filename: res.filename,
+              detail: 'Drop onto any HipFolio device to preview and import.',
+              testId: 'export-bundle-success',
+            },
+            triggerBlobDownload,
+          ),
+        );
         return;
       }
 
@@ -237,8 +251,17 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           asGigbundleZip: true,
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
-        triggerBlobDownload(dlBlob, res.filename);
-        setBundleExportFilename(res.filename);
+        setPreparedExport(
+          deliverPreparedExport(
+            {
+              blob: dlBlob,
+              filename: res.filename,
+              detail: 'Drop onto any HipFolio device to preview and import.',
+              testId: 'export-bundle-success',
+            },
+            triggerBlobDownload,
+          ),
+        );
         return;
       }
 
@@ -253,8 +276,18 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         onProgress: (p) => setProgress(p),
       });
 
-      triggerBlobDownload(exportResult.blob, exportResult.filename);
-      setResult(exportResult);
+      setWarnings(exportResult.warnings);
+      setPreparedExport(
+        deliverPreparedExport(
+          {
+            blob: exportResult.blob,
+            filename: exportResult.filename,
+            detail: `${exportResult.totalPages} ${exportResult.totalPages === 1 ? 'page' : 'pages'}`,
+            testId: 'export-success',
+          },
+          triggerBlobDownload,
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to export setlist.');
     } finally {
@@ -314,8 +347,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('hipfolio-packet');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Compact Gig Packet
@@ -329,8 +361,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('hipfolio-sync');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Setlist Sync
@@ -351,8 +382,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('pdf');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Merged PDF
@@ -366,8 +396,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('individual-zip');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Individual PDFs (.zip)
@@ -381,8 +410,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('floor-pdf');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Floor Setlist
@@ -396,8 +424,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                 disabled={isExporting}
                 onClick={() => {
                   setFormat('igigbook-zip');
-                  setResult(null);
-                  setBundleExportFilename(null);
+                  clearExportOutput();
                 }}
               >
                 Merged PDF + .igbset (.zip)
@@ -435,7 +462,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                         disabled={isExporting}
                         onClick={() => {
                           setInstrument(opt.value);
-                          setResult(null);
+                          clearExportOutput();
                         }}
                       >
                         <span>{opt.label}</span>
@@ -531,7 +558,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                         data-testid="export-opt-toc"
                         onChange={(e) => {
                           setIncludeCoverToc(e.currentTarget.checked);
-                          setResult(null);
+                          clearExportOutput();
                         }}
                       />
                       <span>
@@ -551,7 +578,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                           data-testid="export-opt-placeholders"
                           onChange={(e) => {
                             setIncludePlaceholders(e.currentTarget.checked);
-                            setResult(null);
+                            clearExportOutput();
                           }}
                         />
                         <span>Include chartless tunes as stage cards</span>
@@ -568,7 +595,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                           data-testid="export-opt-dividers"
                           onChange={(e) => {
                             setIncludeSectionDividers(e.currentTarget.checked);
-                            setResult(null);
+                            clearExportOutput();
                           }}
                         />
                         <span>Include section divider pages</span>
@@ -585,7 +612,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
                           data-testid="export-opt-slot-overrides"
                           onChange={(e) => {
                             setRespectSlotOverrides(e.currentTarget.checked);
-                            setResult(null);
+                            clearExportOutput();
                           }}
                         />
                         <span>Keep per-slot horn overrides</span>
@@ -637,34 +664,18 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           )}
 
           {/* Completion State */}
-          {result && (
-            <div className={styles.successBanner} data-testid="export-success">
-              <IconCheck size={16} className={styles.successIcon} />
-              <span>
-                Downloaded {result.filename} ({result.totalPages}{' '}
-                {result.totalPages === 1 ? 'page' : 'pages'})
-              </span>
-            </div>
+          {preparedExport && (
+            <ExportDeliveryCard item={preparedExport} downloadFn={triggerBlobDownload} />
           )}
 
           {/* Non-blocking Warnings */}
-          {bundleExportFilename && (
-            <div className={styles.successBox} data-testid="export-bundle-success">
-              <IconCheck size={16} />
-              <span>
-                Downloaded <strong>{bundleExportFilename}</strong>. Drop this file onto any HipFolio
-                device to preview and import.
-              </span>
-            </div>
-          )}
-
-          {result && result.warnings.length > 0 && (
+          {warnings.length > 0 && (
             <div className={styles.warningBox} data-testid="export-warnings">
               <span className={styles.warningTitle}>
-                Skipped or partial items ({result.warnings.length})
+                Skipped or partial items ({warnings.length})
               </span>
               <ul className={styles.warningList}>
-                {result.warnings.map((warning) => (
+                {warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
               </ul>
@@ -673,7 +684,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         </div>
 
         <div className={styles.footer}>
-          {result || bundleExportFilename ? (
+          {preparedExport ? (
             <button
               type="button"
               className={styles.primaryBtn}

@@ -9,6 +9,10 @@ import { SetlistExportModal } from './SetlistExportModal';
 describe('SetlistExportModal', () => {
   let container: HTMLDivElement;
 
+  const originalUserAgent = navigator.userAgent;
+  const originalShare = navigator.share;
+  const originalCanShare = navigator.canShare;
+
   beforeEach(() => {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -17,6 +21,21 @@ describe('SetlistExportModal', () => {
   afterEach(() => {
     render(null, container);
     container.remove();
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      writable: true,
+      value: originalUserAgent,
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      writable: true,
+      value: originalShare,
+    });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      writable: true,
+      value: originalCanShare,
+    });
     vi.restoreAllMocks();
   });
 
@@ -92,6 +111,98 @@ describe('SetlistExportModal', () => {
         asGigbundleZip: true,
       });
       expect(dlSpy).toHaveBeenCalledWith(expect.any(Blob), 'friday-gig-sync.gigbundle');
+    });
+  });
+
+  it('defers auto-download on iPadOS, shows Ready to save, and supports fresh-gesture Share and Download', async () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      writable: true,
+      value: 'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    });
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      writable: true,
+      value: shareMock,
+    });
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      writable: true,
+      value: () => true,
+    });
+
+    const dlSpy = vi
+      .spyOn(setlistExportService, 'triggerBlobDownload')
+      .mockImplementation(() => {});
+    vi.spyOn(bundleService, 'exportCompactSetlistPacket').mockResolvedValue({
+      filename: 'friday-gig-c-packet.gigbundle',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1, 2, 3]),
+      blob: new Blob([new Uint8Array([1, 2, 3])]),
+    });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+
+    const packetBtn = container.querySelector(
+      '[data-testid="export-format-hipfolio-packet"]',
+    ) as HTMLButtonElement;
+    packetBtn.click();
+
+    await vi.waitFor(() => {
+      expect(packetBtn.getAttribute('aria-checked')).toBe('true');
+    });
+
+    const confirmBtn = container.querySelector(
+      '[data-testid="export-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card).not.toBeNull();
+      expect(card?.textContent).toContain('Ready to save:');
+      expect(card?.textContent).toContain('friday-gig-c-packet.gigbundle');
+    });
+
+    // No auto-download happened on iPadOS
+    expect(dlSpy).not.toHaveBeenCalled();
+
+    // Fresh-gesture Share button invokes navigator.share and ignores rapid double-taps while open
+    let resolveShare!: () => void;
+    shareMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveShare = resolve;
+        }),
+    );
+
+    const shareBtn = container.querySelector(
+      '[data-testid="export-share-file-btn"]',
+    ) as HTMLButtonElement;
+    expect(shareBtn).not.toBeNull();
+    shareBtn.click();
+    shareBtn.click();
+    expect(shareMock).toHaveBeenCalledTimes(1);
+
+    resolveShare();
+
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card?.textContent).toContain('Saved / shared');
+    });
+
+    // Fresh-gesture Download button triggers triggerBlobDownload
+    const downloadBtn = container.querySelector(
+      '[data-testid="export-download-file-btn"]',
+    ) as HTMLButtonElement;
+    expect(downloadBtn).not.toBeNull();
+    downloadBtn.click();
+
+    expect(dlSpy).toHaveBeenCalledWith(expect.any(Blob), 'friday-gig-c-packet.gigbundle');
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card?.textContent).toContain('Downloaded');
     });
   });
 });

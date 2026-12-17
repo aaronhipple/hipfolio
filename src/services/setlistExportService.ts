@@ -2,6 +2,7 @@ import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPage
 import type { Book, Chart, InstrumentTransposition, PdfFile, Setlist, Song } from '../model/types';
 import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state/appState';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import { triggerBlobDownload as downloadBlobWithAnchor } from '../utils/exportDelivery';
 import { buildSetlistPacketOffThread } from '../workers/exportWorkerClient';
 import {
   resolveStandaloneSiblingForExport,
@@ -300,15 +301,5 @@ export async function exportSetlistPacket(
  * Triggers a browser file download for a Blob.
  */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 60_000);
+  downloadBlobWithAnchor(blob, filename);
 }

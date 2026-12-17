@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { BundleImportPreview, getBundleKindMeta } from '../components/BundleImportPreview';
-import { IconCheck, IconChevronLeft, IconPackage } from '../components/Icons';
+import { ExportDeliveryCard } from '../components/ExportDeliveryCard';
+import { IconChevronLeft, IconPackage } from '../components/Icons';
 import type { BundleScope } from '../model/types';
 import {
   type BundleInspection,
@@ -20,6 +21,7 @@ import {
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
+import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
 import styles from './TransferView.module.css';
 
 export interface TransferViewProps {
@@ -64,7 +66,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const [preparedExport, setPreparedExport] = useState<PreparedExport | null>(null);
 
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +118,8 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   const toggleBookSelection = (bookId: string) => {
     setHasCustomizedBooks(true);
+    setPreparedExport(null);
+    setExportError(null);
     setSelectedBookIds((prev) => {
       const next = new Set(prev);
       if (next.has(bookId)) {
@@ -129,11 +133,15 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   const selectAllBooks = () => {
     setHasCustomizedBooks(false);
+    setPreparedExport(null);
+    setExportError(null);
     setSelectedBookIds(new Set(books.map((b) => b.id)));
   };
 
   const clearBookSelection = () => {
     setHasCustomizedBooks(true);
+    setPreparedExport(null);
+    setExportError(null);
     setSelectedBookIds(new Set());
   };
 
@@ -181,7 +189,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const handleExport = async () => {
     setIsExporting(true);
     setExportError(null);
-    setExportSuccess(null);
+    setPreparedExport(null);
 
     try {
       const targetId =
@@ -211,16 +219,13 @@ export function TransferView({ onBack }: TransferViewProps) {
       });
 
       const blob = result.blob ?? new Blob([result.data as BlobPart], { type: result.mimeType });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = result.filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-
-      setExportSuccess(`Downloaded "${result.filename}" successfully.`);
+      setPreparedExport(
+        deliverPreparedExport({
+          blob,
+          filename: result.filename,
+          testId: 'transfer-export-ready',
+        }),
+      );
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -360,6 +365,8 @@ export function TransferView({ onBack }: TransferViewProps) {
                     }`}
                     onClick={() => {
                       setExportScope(opt.id);
+                      setPreparedExport(null);
+                      setExportError(null);
                       if (opt.id === 'books') {
                         setIncludeBlobs(false);
                       }
@@ -385,7 +392,11 @@ export function TransferView({ onBack }: TransferViewProps) {
                     id="export-project-select"
                     className={styles.selectInput}
                     value={selectedProjectId}
-                    onChange={(e) => setSelectedProjectId((e.target as HTMLSelectElement).value)}
+                    onChange={(e) => {
+                      setSelectedProjectId((e.target as HTMLSelectElement).value);
+                      setPreparedExport(null);
+                      setExportError(null);
+                    }}
                   >
                     {projects.map((proj) => (
                       <option key={proj.id} value={proj.id}>
@@ -412,7 +423,11 @@ export function TransferView({ onBack }: TransferViewProps) {
                     id="export-setlist-select"
                     className={styles.selectInput}
                     value={selectedSetlistId}
-                    onChange={(e) => setSelectedSetlistId((e.target as HTMLSelectElement).value)}
+                    onChange={(e) => {
+                      setSelectedSetlistId((e.target as HTMLSelectElement).value);
+                      setPreparedExport(null);
+                      setExportError(null);
+                    }}
                   >
                     {setlists.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -514,7 +529,11 @@ export function TransferView({ onBack }: TransferViewProps) {
               <button
                 type="button"
                 className={styles.toggleRow}
-                onClick={() => setIncludeBlobs((prev) => !prev)}
+                onClick={() => {
+                  setIncludeBlobs((prev) => !prev);
+                  setPreparedExport(null);
+                  setExportError(null);
+                }}
                 aria-pressed={includeBlobs}
                 aria-label="Include PDF & Audio files (.gigbundle ZIP)"
               >
@@ -553,12 +572,7 @@ export function TransferView({ onBack }: TransferViewProps) {
             </div>
 
             {/* Export Feedback */}
-            {exportSuccess && (
-              <div className={`${styles.callout} ${styles.calloutSuccess}`}>
-                <IconCheck size={15} />
-                <span>{exportSuccess}</span>
-              </div>
-            )}
+            {preparedExport && <ExportDeliveryCard item={preparedExport} />}
             {exportError && (
               <div className={`${styles.callout} ${styles.calloutError}`}>{exportError}</div>
             )}
