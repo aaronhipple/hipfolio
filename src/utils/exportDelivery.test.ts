@@ -4,18 +4,27 @@ import {
   BLOB_URL_REVOKE_DELAY_MS,
   deliverPreparedExport,
   formatExportByteSize,
+  MAX_APPLE_WEB_SHARE_BYTES,
+  resolveAppleShareMimeType,
+  sharePreparedExport,
   shouldDeferAutoDownload,
   triggerBlobDownload,
 } from './exportDelivery';
 
 describe('exportDelivery', () => {
-  const originalUserAgent = navigator.userAgent;
-  const originalPlatform = navigator.platform;
-  const originalMaxTouchPoints = navigator.maxTouchPoints;
+  const navKeys = [
+    'userAgent',
+    'platform',
+    'maxTouchPoints',
+    'standalone',
+    'userActivation',
+    'share',
+    'canShare',
+  ] as const;
+  const originalDescriptors = new Map<string, PropertyDescriptor | undefined>(
+    navKeys.map((k) => [k, Object.getOwnPropertyDescriptor(navigator, k)]),
+  );
   const originalMatchMedia = window.matchMedia;
-  const originalStandalone = (navigator as { standalone?: boolean }).standalone;
-  const originalUserActivation = (navigator as { userActivation?: { isActive: boolean } })
-    .userActivation;
 
   const setNavigatorProp = (key: string, value: unknown) => {
     Object.defineProperty(navigator, key, {
@@ -26,11 +35,13 @@ describe('exportDelivery', () => {
   };
 
   afterEach(() => {
-    setNavigatorProp('userAgent', originalUserAgent);
-    setNavigatorProp('platform', originalPlatform);
-    setNavigatorProp('maxTouchPoints', originalMaxTouchPoints);
-    setNavigatorProp('standalone', originalStandalone);
-    setNavigatorProp('userActivation', originalUserActivation);
+    for (const [k, desc] of originalDescriptors) {
+      if (desc) {
+        Object.defineProperty(navigator, k, desc);
+      } else {
+        Reflect.deleteProperty(navigator, k);
+      }
+    }
     window.matchMedia = originalMatchMedia;
     vi.restoreAllMocks();
   });
@@ -42,26 +53,41 @@ describe('exportDelivery', () => {
     expect(formatExportByteSize(2 * 1024 ** 3)).toBe('2.0 GB');
   });
 
-  it('auto-downloads immediately on Desktop/Android when deferral is not needed', () => {
-    setNavigatorProp('userAgent', 'Mozilla/5.0 (X11; Linux x86_64) Chrome/126.0.0.0');
-    setNavigatorProp('platform', 'Linux x86_64');
-    setNavigatorProp('maxTouchPoints', 0);
+  it('auto-downloads immediately on Desktop/Android with canShare=false even if navigator.share exists', () => {
+    setNavigatorProp('userAgent', 'Mozilla/5.0 (Linux; Android 14) Chrome/126.0.0.0');
+    setNavigatorProp('platform', 'Linux armv8l');
+    setNavigatorProp('maxTouchPoints', 5);
+    setNavigatorProp('share', vi.fn().mockResolvedValue(undefined));
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
 
     expect(shouldDeferAutoDownload()).toBe(false);
+    expect(resolveAppleShareMimeType('library.gigbundle')).toBeNull();
 
     const downloadSpy = vi.fn();
-    const blob = new Blob(['hello'], { type: 'application/pdf' });
-    const prepared = deliverPreparedExport({ blob, filename: 'charts.pdf' }, downloadSpy);
+    const blob = new Blob(['hello'], { type: 'application/octet-stream' });
+    const prepared = deliverPreparedExport({ blob, filename: 'library.gigbundle' }, downloadSpy);
 
     expect(prepared.autoDownloaded).toBe(true);
-    expect(downloadSpy).toHaveBeenCalledWith(blob, 'charts.pdf');
+    expect(prepared.canShare).toBe(false);
+    expect(prepared.shareMimeType).toBeNull();
+    expect(prepared.exceedsShareSizeLimit).toBe(false);
+    expect(prepared.isAppleStandalone).toBe(false);
+    expect(downloadSpy).toHaveBeenCalledWith(blob, 'library.gigbundle');
   });
 
-  it('defers auto-download on iPadOS Safari (iPad UA)', () => {
+  it('defers auto-download and enables Web Share on iPadOS when size <= 50 MB', async () => {
     setNavigatorProp(
       'userAgent',
       'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
     );
+    const shareSpy = vi.fn().mockResolvedValue(undefined);
+    const canShareSpy = vi.fn().mockImplementation((data?: ShareData) => {
+      const file = data?.files?.[0];
+      return Boolean(file && file.type === 'application/pdf');
+    });
+    setNavigatorProp('share', shareSpy);
+    setNavigatorProp('canShare', canShareSpy);
+
     expect(shouldDeferAutoDownload()).toBe(true);
 
     const downloadSpy = vi.fn();
@@ -69,7 +95,94 @@ describe('exportDelivery', () => {
     const prepared = deliverPreparedExport({ blob, filename: 'charts.pdf' }, downloadSpy);
 
     expect(prepared.autoDownloaded).toBe(false);
+    expect(prepared.canShare).toBe(true);
+    expect(prepared.shareMimeType).toBe('application/pdf');
+    expect(prepared.exceedsShareSizeLimit).toBe(false);
     expect(downloadSpy).not.toHaveBeenCalled();
+
+    const outcome = await sharePreparedExport(prepared);
+    expect(outcome).toBe('shared');
+    expect(shareSpy).toHaveBeenCalledTimes(1);
+    const shareArg = shareSpy.mock.calls[0][0] as ShareData;
+    expect(Object.keys(shareArg)).toEqual(['files']);
+    expect(shareArg.files).toHaveLength(1);
+    expect(shareArg.files?.[0]).toBeInstanceOf(File);
+    expect(shareArg.files?.[0].name).toBe('charts.pdf');
+    expect(shareArg.files?.[0].type).toBe('application/pdf');
+  });
+
+  it('handles AbortError and InvalidStateError in sharePreparedExport and rethrows other errors', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+
+    const blob = new Blob(['packet'], { type: 'application/octet-stream' });
+
+    const abortErr = new Error('User cancelled');
+    abortErr.name = 'AbortError';
+    setNavigatorProp('share', vi.fn().mockRejectedValue(abortErr));
+    expect(
+      await sharePreparedExport({
+        blob,
+        filename: 'gig.gigbundle',
+        shareMimeType: 'application/octet-stream',
+      }),
+    ).toBe('cancelled');
+
+    setNavigatorProp('share', vi.fn().mockRejectedValue({ name: 'InvalidStateError' }));
+    expect(
+      await sharePreparedExport({
+        blob,
+        filename: 'gig.gigbundle',
+        shareMimeType: 'application/octet-stream',
+      }),
+    ).toBe('cancelled');
+
+    setNavigatorProp('share', vi.fn().mockRejectedValue(new Error('Share failed')));
+    await expect(
+      sharePreparedExport({
+        blob,
+        filename: 'gig.gigbundle',
+        shareMimeType: 'application/octet-stream',
+      }),
+    ).rejects.toThrow('Share failed');
+  });
+
+  it('disables Web Share and sets exceedsShareSizeLimit=true on iPadOS when size > 50 MB', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('share', vi.fn().mockResolvedValue(undefined));
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+
+    const downloadSpy = vi.fn();
+    const blob = new Blob(['large-archive-placeholder'], { type: 'application/octet-stream' });
+    Object.defineProperty(blob, 'size', { value: 60 * 1024 * 1024 });
+
+    expect(blob.size).toBeGreaterThan(MAX_APPLE_WEB_SHARE_BYTES);
+
+    const prepared = deliverPreparedExport(
+      { blob, filename: 'full-library.gigbundle' },
+      downloadSpy,
+    );
+
+    expect(prepared.autoDownloaded).toBe(false);
+    expect(prepared.canShare).toBe(false);
+    expect(prepared.shareMimeType).toBeNull();
+    expect(prepared.exceedsShareSizeLimit).toBe(true);
+    expect(downloadSpy).not.toHaveBeenCalled();
+
+    // Direct call to sharePreparedExport also enforces the 50 MB size ceiling
+    await expect(
+      sharePreparedExport({
+        blob,
+        filename: 'full-library.gigbundle',
+        shareMimeType: 'application/octet-stream',
+      }),
+    ).resolves.toBe('unsupported');
   });
 
   it('defers auto-download on iPadOS desktop-class UA (MacIntel + maxTouchPoints > 1)', () => {

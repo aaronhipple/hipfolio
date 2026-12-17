@@ -8,7 +8,18 @@ import { SetlistExportModal } from './SetlistExportModal';
 
 describe('SetlistExportModal', () => {
   let container: HTMLDivElement;
-  const originalUserAgent = navigator.userAgent;
+  const navKeys = ['userAgent', 'standalone', 'share', 'canShare'] as const;
+  const originalDescriptors = new Map<string, PropertyDescriptor | undefined>(
+    navKeys.map((k) => [k, Object.getOwnPropertyDescriptor(navigator, k)]),
+  );
+
+  const setNavigatorProp = (key: string, value: unknown) => {
+    Object.defineProperty(navigator, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  };
 
   beforeEach(() => {
     container = document.createElement('div');
@@ -18,11 +29,13 @@ describe('SetlistExportModal', () => {
   afterEach(() => {
     render(null, container);
     container.remove();
-    Object.defineProperty(navigator, 'userAgent', {
-      configurable: true,
-      writable: true,
-      value: originalUserAgent,
-    });
+    for (const [k, desc] of originalDescriptors) {
+      if (desc) {
+        Object.defineProperty(navigator, k, desc);
+      } else {
+        Reflect.deleteProperty(navigator, k);
+      }
+    }
     vi.restoreAllMocks();
   });
 
@@ -101,12 +114,15 @@ describe('SetlistExportModal', () => {
     });
   });
 
-  it('defers auto-download on iPadOS, shows Ready to download, and triggers download on fresh tap', async () => {
-    Object.defineProperty(navigator, 'userAgent', {
-      configurable: true,
-      writable: true,
-      value: 'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
-    });
+  it('defers auto-download on iPadOS without Web Share, renders native <a download>, and transitions on click', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('share', undefined);
+    setNavigatorProp('canShare', undefined);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:ipad-packet');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
     const dlSpy = vi
       .spyOn(setlistExportService, 'triggerBlobDownload')
@@ -141,23 +157,208 @@ describe('SetlistExportModal', () => {
       expect(card?.textContent).toContain('friday-gig-c-packet.gigbundle');
     });
 
-    // No gestureless auto-download happened on iPadOS
     expect(dlSpy).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="export-share-file-btn"]')).toBeNull();
 
-    // Fresh-gesture Download button triggers triggerBlobDownload and transitions to Download Again
-    const downloadBtn = container.querySelector(
+    const downloadLink = container.querySelector(
       '[data-testid="export-download-file-btn"]',
-    ) as HTMLButtonElement;
-    expect(downloadBtn).not.toBeNull();
-    expect(downloadBtn.textContent?.trim()).toBe('Download');
-    downloadBtn.click();
+    ) as HTMLAnchorElement;
+    expect(downloadLink).not.toBeNull();
+    expect(downloadLink.tagName).toBe('A');
+    expect(downloadLink.getAttribute('download')).toBe('friday-gig-c-packet.gigbundle');
+    expect(downloadLink.getAttribute('href')).toBe('blob:ipad-packet');
 
-    expect(dlSpy).toHaveBeenCalledWith(expect.any(Blob), 'friday-gig-c-packet.gigbundle');
+    downloadLink.addEventListener('click', (e) => e.preventDefault());
+    downloadLink.click();
+
     await vi.waitFor(() => {
       const card = container.querySelector('[data-testid="export-bundle-success"]');
       expect(card?.textContent).toContain('Downloaded');
-      expect(downloadBtn.textContent?.trim()).toBe('Download Again');
+      expect(downloadLink.textContent?.trim()).toBe('Download Again');
+    });
+  });
+
+  it('on iPadOS Standalone (<= 50 MB): shows Save to Files…, hides <a download>, ignores double-taps, and transitions to Saved', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('standalone', true);
+
+    let resolveShare!: () => void;
+    const shareSpy = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveShare = resolve;
+        }),
+    );
+    setNavigatorProp('share', shareSpy);
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+
+    vi.spyOn(bundleService, 'exportCompactSetlistPacket').mockResolvedValue({
+      filename: 'friday-gig-c-packet.gigbundle',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1, 2, 3]),
+      blob: new Blob([new Uint8Array([1, 2, 3])]),
+    });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+
+    const packetBtn = container.querySelector(
+      '[data-testid="export-format-hipfolio-packet"]',
+    ) as HTMLButtonElement;
+    packetBtn.click();
+
+    await vi.waitFor(() => {
+      expect(packetBtn.getAttribute('aria-checked')).toBe('true');
+    });
+
+    const confirmBtn = container.querySelector(
+      '[data-testid="export-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="export-share-file-btn"]')).not.toBeNull();
+    });
+
+    // Hides export-download-file-btn in standalone so WebKit Bug #290847 isn't triggered
+    expect(container.querySelector('[data-testid="export-download-file-btn"]')).toBeNull();
+
+    const shareBtn = container.querySelector(
+      '[data-testid="export-share-file-btn"]',
+    ) as HTMLButtonElement;
+    expect(shareBtn.textContent?.trim()).toBe('Save to Files…');
+
+    // Double-tap while pending should only invoke navigator.share once
+    shareBtn.click();
+    shareBtn.click();
+    expect(shareSpy).toHaveBeenCalledTimes(1);
+
+    await vi.waitFor(() => {
+      expect(shareBtn.disabled).toBe(true);
+      expect(shareBtn.textContent?.trim()).toBe('Opening…');
+    });
+
+    resolveShare();
+
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card?.textContent).toContain('Saved');
+      expect(shareBtn.disabled).toBe(false);
+      expect(shareBtn.textContent?.trim()).toBe('Save to Files…');
+    });
+  });
+
+  it('on iPadOS Standalone (> 50 MB): hides Save to Files…, renders <a download> with blob URL, shows > 50 MB guidance, and transitions to Preparing file sheet on click', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('standalone', true);
+    setNavigatorProp('share', vi.fn().mockResolvedValue(undefined));
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:large-archive');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    const largeBlob = new Blob(['large-placeholder'], { type: 'application/octet-stream' });
+    Object.defineProperty(largeBlob, 'size', { value: 60 * 1024 * 1024 });
+
+    vi.spyOn(bundleService, 'exportCompactSetlistPacket').mockResolvedValue({
+      filename: 'friday-gig-c-packet.gigbundle',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1, 2, 3]),
+      blob: largeBlob,
+    });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+
+    const packetBtn = container.querySelector(
+      '[data-testid="export-format-hipfolio-packet"]',
+    ) as HTMLButtonElement;
+    packetBtn.click();
+
+    await vi.waitFor(() => {
+      expect(packetBtn.getAttribute('aria-checked')).toBe('true');
+    });
+
+    const confirmBtn = container.querySelector(
+      '[data-testid="export-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card).not.toBeNull();
+      expect(card?.textContent).toContain('> 50 MB');
+    });
+
+    expect(container.querySelector('[data-testid="export-share-file-btn"]')).toBeNull();
+
+    const downloadLink = container.querySelector(
+      '[data-testid="export-download-file-btn"]',
+    ) as HTMLAnchorElement;
+    expect(downloadLink).not.toBeNull();
+    expect(downloadLink.tagName).toBe('A');
+    expect(downloadLink.getAttribute('download')).toBe('friday-gig-c-packet.gigbundle');
+    expect(downloadLink.getAttribute('href')).toBe('blob:large-archive');
+
+    downloadLink.addEventListener('click', (e) => e.preventDefault());
+    downloadLink.click();
+
+    await vi.waitFor(() => {
+      const card = container.querySelector('[data-testid="export-bundle-success"]');
+      expect(card?.textContent).toContain('Preparing file sheet');
+    });
+  });
+
+  it('on iPadOS Standalone (<= 50 MB): reveals fallback <a download> link if navigator.share throws a non-abort error', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('standalone', true);
+    setNavigatorProp('share', vi.fn().mockRejectedValue(new Error('Share sheet blocked')));
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fallback-archive');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    vi.spyOn(bundleService, 'exportCompactSetlistPacket').mockResolvedValue({
+      filename: 'friday-gig-c-packet.gigbundle',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1, 2, 3]),
+      blob: new Blob([new Uint8Array([1, 2, 3])]),
+    });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+
+    const packetBtn = container.querySelector(
+      '[data-testid="export-format-hipfolio-packet"]',
+    ) as HTMLButtonElement;
+    packetBtn.click();
+
+    const confirmBtn = container.querySelector(
+      '[data-testid="export-confirm-btn"]',
+    ) as HTMLButtonElement;
+    confirmBtn.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="export-share-file-btn"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-testid="export-download-file-btn"]')).toBeNull();
+
+    (container.querySelector('[data-testid="export-share-file-btn"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      const fallbackLink = container.querySelector(
+        '[data-testid="export-download-file-btn"]',
+      ) as HTMLAnchorElement | null;
+      expect(fallbackLink).not.toBeNull();
+      expect(fallbackLink?.tagName).toBe('A');
+      expect(fallbackLink?.getAttribute('href')).toBe('blob:fallback-archive');
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        'Share sheet blocked',
+      );
     });
   });
 });
