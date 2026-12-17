@@ -2124,3 +2124,189 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
     expect(checkbox.checked).toBe(false);
   });
 });
+
+describe('LibraryView - Context-Aware Reader Queue', () => {
+  let container: HTMLDivElement;
+
+  const bookA: Book = {
+    id: 'book-a',
+    title: 'Real Book Vol. 1',
+    igbBookCode: 'realbk1',
+    projectIds: ['proj-1'],
+    updatedAt: 1000,
+  };
+
+  const bookB: Book = {
+    id: 'book-b',
+    title: 'New Real Book Vol. 1',
+    igbBookCode: 'nrealbk1',
+    projectIds: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    isHydratedSignal.value = true;
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+
+    projectsSignal.value = [{ id: 'proj-1', name: 'Jazz Combo', color: '#3b82f6', updatedAt: 1 }];
+    booksSignal.value = [bookA, bookB];
+    pdfFilesSignal.value = [];
+    songsSignal.value = [
+      {
+        id: 'song-alpha',
+        title: 'Alpha Blues',
+        normalizedTitle: 'alpha blues',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-beta',
+        title: 'Blue Bossa',
+        normalizedTitle: 'blue bossa',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-gamma',
+        title: 'Caravan',
+        normalizedTitle: 'caravan',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    chartsSignal.value = [
+      {
+        id: 'chart-alpha-1',
+        songId: 'song-alpha',
+        bookId: 'book-a',
+        bookPage: 10,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-alpha-2',
+        songId: 'song-alpha',
+        bookId: 'book-b',
+        bookPage: 12,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-beta',
+        songId: 'song-beta',
+        bookId: 'book-a',
+        bookPage: 20,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['proj-1'],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-gamma',
+        songId: 'song-gamma',
+        bookId: 'book-b',
+        bookPage: 30,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      preferredBookIds: ['book-a', 'book-b'],
+      multiEditionClickAction: 'open-preferred',
+    };
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      preferredBookIds: [],
+      multiEditionClickAction: 'expand',
+    };
+    vi.restoreAllMocks();
+  });
+
+  it('populates queueChartIds, queueLabel, and fromBook when opening from Book/Project/Search context', async () => {
+    selectedBookId.value = 'book-a';
+    render(<LibraryView />, container);
+    await new Promise((r) => setTimeout(r, 20));
+
+    const rows = Array.from(
+      container.querySelectorAll('[data-testid="song-row"]'),
+    ) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+
+    // Click second row (Blue Bossa)
+    rows[1].click();
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('chart-beta');
+    expect(readerState.value.itemIndex).toBe(1);
+    expect(readerState.value.queueChartIds).toEqual(['chart-alpha-1', 'chart-beta']);
+    expect(readerState.value.fromBook).toBe(true);
+    expect(readerState.value.queueLabel).toBe('Real Book Vol. 1');
+  });
+
+  it('contributes 1 preferred chart per collapsed multi-edition song and all editions when expanded', async () => {
+    render(<LibraryView />, container);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Collapsed: Alpha Blues contributes only chart-alpha-1
+    const betaRow = Array.from(container.querySelectorAll('[data-testid="song-row"]')).find((el) =>
+      el.textContent?.includes('Blue Bossa'),
+    ) as HTMLElement;
+    expect(betaRow).toBeTruthy();
+    betaRow.click();
+
+    expect(readerState.value.queueChartIds).toEqual(['chart-alpha-1', 'chart-beta', 'chart-gamma']);
+    expect(readerState.value.itemIndex).toBe(1);
+    expect(readerState.value.queueLabel).toBe('All Charts');
+
+    // Expand Alpha Blues -> both editions included in queue
+    resetNavigationState();
+    const alphaRow = container.querySelector(
+      '[data-testid="song-row"][data-song-id="song-alpha"]',
+    ) as HTMLElement;
+    const expandBtn = alphaRow.querySelector(
+      '[data-testid="song-expand-btn"]',
+    ) as HTMLButtonElement;
+    expandBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const subRows = Array.from(
+      container.querySelectorAll('[data-parent-song-id="song-alpha"]'),
+    ) as HTMLElement[];
+    expect(subRows).toHaveLength(2);
+    subRows[1].click();
+
+    expect(readerState.value.queueChartIds).toEqual([
+      'chart-alpha-1',
+      'chart-alpha-2',
+      'chart-beta',
+      'chart-gamma',
+    ]);
+    expect(readerState.value.itemIndex).toBe(1);
+    expect(readerState.value.chartId).toBe('chart-alpha-2');
+  });
+});

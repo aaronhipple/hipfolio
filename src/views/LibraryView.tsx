@@ -1846,7 +1846,61 @@ export function LibraryView() {
   const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * rowHeight);
   const visibleRows = flatRows.slice(startIndex, endIndex);
 
-  const renderFlatRow = (row: FlatRow) => {
+  const openChartFromLibraryContext = (targetChartId: string, groupsSource: typeof mainGroups) => {
+    const isChartPlayable = (c: Chart) =>
+      !(
+        !c.chordChart &&
+        selectedBook &&
+        isBookPageMissingInPdf(c.bookPage, activeBookPdf ?? undefined)
+      );
+
+    const queueIds: string[] = [];
+    for (const group of groupsSource) {
+      const playable = group.charts.filter(isChartPlayable);
+      if (playable.length === 0) continue;
+      if (
+        expandedSongIds.has(group.song.id) ||
+        playable.some((c) => c.id === targetChartId && c.id !== playable[0].id)
+      ) {
+        for (const c of playable) {
+          queueIds.push(c.id);
+        }
+      } else {
+        queueIds.push(playable[0].id);
+      }
+    }
+
+    const startIndex = queueIds.indexOf(targetChartId);
+    const activeProject = currentProjectId
+      ? projects.find((p) => p.id === currentProjectId)
+      : undefined;
+    const scopeName = selectedBook
+      ? selectedBook.title
+      : groupsSource === otherGroups
+        ? 'Other Projects'
+        : activeProject
+          ? activeProject.name
+          : 'All Charts';
+    const filterSuffix = [
+      searchQuery.trim() ? `"${searchQuery.trim()}"` : '',
+      selectedTag ? `#${selectedTag}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const queueLabel = filterSuffix ? `${scopeName} · ${filterSuffix}` : scopeName;
+
+    if (startIndex >= 0 && queueIds.length > 0) {
+      openQueueInReader(queueIds, {
+        startIndex,
+        fromBook: isBookFilterActive,
+        queueLabel,
+      });
+    } else {
+      openChartInReader(targetChartId, { fromBook: isBookFilterActive });
+    }
+  };
+
+  const renderFlatRow = (row: FlatRow, groupsSource: typeof mainGroups = mainGroups) => {
     const { group } = row;
     const composerPart = group.song.composer
       ? `${group.song.composer}${group.song.year ? ` (${group.song.year})` : ''}`
@@ -1901,7 +1955,7 @@ export function LibraryView() {
               handleToggleSelectChart(chart.id);
               return;
             }
-            if (!isMissingInScan) openChartInReader(chart.id, { fromBook: isBookFilterActive });
+            if (!isMissingInScan) openChartFromLibraryContext(chart.id, groupsSource);
           }}
         >
           <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
@@ -2038,7 +2092,7 @@ export function LibraryView() {
               return;
             }
             if (multiEditionClickAction === 'open-preferred' && preferredChart) {
-              openChartInReader(preferredChart.id, { fromBook: isBookFilterActive });
+              openChartFromLibraryContext(preferredChart.id, groupsSource);
             } else {
               toggleSongExpand(group.song.id);
             }
@@ -2165,7 +2219,7 @@ export function LibraryView() {
         className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isSelected ? styles.rowSelected : ''} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
         data-parent-song-id={group.song.id}
         onClick={() => {
-          if (!isMissingInScan) openChartInReader(chart.id, { fromBook: isBookFilterActive });
+          if (!isMissingInScan) openChartFromLibraryContext(chart.id, groupsSource);
         }}
       >
         <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
@@ -3644,7 +3698,7 @@ export function LibraryView() {
                       aria-hidden="true"
                     />
                   )}
-                  {visibleRows.map(renderFlatRow)}
+                  {visibleRows.map((row) => renderFlatRow(row, mainGroups))}
                   {bottomSpacerHeight > 0 && (
                     <div
                       className={styles.virtualFlowSpacer}
@@ -3666,7 +3720,9 @@ export function LibraryView() {
                   </div>
                   <div className={styles.otherTableWrapper}>
                     <div className={styles.otherTableBody}>
-                      {otherFlatRows.slice(0, MAX_OTHER_PROJECT_ROWS).map(renderFlatRow)}
+                      {otherFlatRows
+                        .slice(0, MAX_OTHER_PROJECT_ROWS)
+                        .map((row) => renderFlatRow(row, otherGroups))}
                       {otherFlatRows.length > MAX_OTHER_PROJECT_ROWS && (
                         <div
                           data-testid="other-projects-truncated"

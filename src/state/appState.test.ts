@@ -12,6 +12,7 @@ import {
   openAudibleInReader,
   openChartInReader,
   openLibrary,
+  openQueueInReader,
   openSetlist,
   openSetlistInReader,
   openSettings,
@@ -348,5 +349,73 @@ describe('availableTranspositionsSignal', () => {
     ];
 
     expect(availableTranspositionsSignal.value).toEqual(['C', 'Bb', 'Eb', 'Bass']);
+  });
+});
+
+describe('appState Context-Aware Queue & Large-Queue History', () => {
+  let cleanupSync: () => void;
+
+  beforeEach(() => {
+    resetNavigationState();
+    cleanupSync = initHistorySync();
+  });
+
+  afterEach(() => {
+    cleanupSync();
+    resetNavigationState();
+    vi.restoreAllMocks();
+  });
+
+  it('preserves queueLabel, fromBook, and queueId in openQueueInReader', () => {
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    openQueueInReader(['c1', 'c2', 'c3'], {
+      startIndex: 1,
+      fromBook: true,
+      queueLabel: 'Real Book · "Blue"',
+    });
+
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('c2');
+    expect(readerState.value.itemIndex).toBe(1);
+    expect(readerState.value.queueChartIds).toEqual(['c1', 'c2', 'c3']);
+    expect(readerState.value.fromBook).toBe(true);
+    expect(readerState.value.queueLabel).toBe('Real Book · "Blue"');
+    expect(readerState.value.queueId).toBeTruthy();
+
+    const pushed = pushSpy.mock.calls.at(-1)?.[0] as NavigationHistoryState;
+    expect(pushed.reader.queueChartIds).toEqual(['c1', 'c2', 'c3']);
+    expect(pushed.reader.queueLabel).toBe('Real Book · "Blue"');
+  });
+
+  it('omits >100-item queueChartIds from history snapshot while restoring them on popstate', () => {
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    const largeIds = Array.from({ length: 250 }, (_, i) => `chart-${i}`);
+
+    openQueueInReader(largeIds, {
+      startIndex: 10,
+      fromBook: false,
+      queueLabel: 'All Charts',
+    });
+
+    const snapshot = currentNavigationSnapshot();
+    expect(snapshot.reader.queueChartIds).toBeUndefined();
+    expect(snapshot.reader.queueId).toBeTruthy();
+    expect(snapshot.reader.itemIndex).toBe(10);
+    expect(snapshot.reader.chartId).toBe('chart-10');
+    expect(snapshot.reader.queueLabel).toBe('All Charts');
+
+    const pushed = pushSpy.mock.calls.at(-1)?.[0] as NavigationHistoryState;
+    expect(pushed.reader.queueChartIds).toBeUndefined();
+
+    // Navigate away then popstate back to the large queue snapshot
+    openLibrary();
+    expect(activeView.value).toBe('library');
+
+    window.dispatchEvent(new PopStateEvent('popstate', { state: pushed }));
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('chart-10');
+    expect(readerState.value.itemIndex).toBe(10);
+    expect(readerState.value.queueLabel).toBe('All Charts');
+    expect(readerState.value.queueChartIds).toEqual(largeIds);
   });
 });

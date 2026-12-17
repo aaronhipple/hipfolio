@@ -639,7 +639,7 @@ async function captureAllViewsForTheme(
     .first();
   await expect(autumnLeavesRow).toBeVisible();
   await autumnLeavesRow.click();
-  await expect(page.getByTestId('chord-chart-canvas')).toBeVisible();
+  await expect(page.getByTestId('chord-chart-canvas').first()).toBeVisible();
   await ensureStageHudVisible(page);
   await snap('05g-stage-reader-chord-chart', true);
 

@@ -124,7 +124,7 @@ test('Generate public-domain README hero screenshots (ipad-landscape)', async ({
     .first();
   await stLouisParent.click();
   await page.locator('div[class*="subRow"]', { hasText: 'Trad & Early Jazz' }).first().click();
-  await expect(page.getByTestId('chord-chart-canvas')).toBeVisible();
+  await expect(page.getByTestId('chord-chart-canvas').first()).toBeVisible();
   await page.waitForTimeout(350);
   const stageBox = await page.getByTestId('stage-reader-container').boundingBox();
   await page.mouse.click(

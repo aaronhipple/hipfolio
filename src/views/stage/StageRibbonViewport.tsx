@@ -24,8 +24,10 @@ import {
   renderPageToOffscreenAndCache,
 } from './pdfCanvasHelpers';
 
-const RIBBON_GAP_PX = 8;
-const RIBBON_PADDING_PX = 8;
+const RIBBON_GAP_PX = 1;
+const RIBBON_PADDING_PX = 0;
+const VIRTUAL_SLIDE_THRESHOLD = 60;
+const VIRTUAL_WINDOW_RADIUS = 24;
 
 export interface RibbonViewportHandle {
   scrollToSlide(idx: number, behavior?: 'smooth' | 'auto'): void;
@@ -549,9 +551,16 @@ export function StageRibbonViewport({
   const tileWidth = isTwoUpRibbon ? Math.max(100, (availW - RIBBON_GAP_PX) / 2) : availW;
   const tileHeight = Math.max(100, containerSize.height - RIBBON_PADDING_PX * 2);
 
+  const isVirtualized = slides.length > VIRTUAL_SLIDE_THRESHOLD;
+  const domStart = isVirtualized ? Math.max(0, activeSlideIndex - VIRTUAL_WINDOW_RADIUS) : 0;
+  const domEnd = isVirtualized
+    ? Math.min(slides.length, activeSlideIndex + VIRTUAL_WINDOW_RADIUS + 1)
+    : slides.length;
+
   const renderedSlides = useMemo(
     () =>
-      slides.map((slide, idx) => {
+      slides.slice(domStart, domEnd).map((slide, offset) => {
+        const idx = domStart + offset;
         const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, isLandscape);
         const isActiveSlide = idx === activeSlideIndex;
         const zoomStyle =
@@ -681,6 +690,8 @@ export function StageRibbonViewport({
       }),
     [
       slides,
+      domStart,
+      domEnd,
       activeSlideIndex,
       isLandscape,
       isTwoUpRibbon,
@@ -709,10 +720,38 @@ export function StageRibbonViewport({
       data-testid="horizontal-scroll-container"
       data-landscape={isLandscape ? 'true' : 'false'}
     >
+      {domStart > 0 && (
+        <div
+          key="virtual-lead"
+          aria-hidden="true"
+          style={{
+            flex: isTwoUpRibbon
+              ? `0 0 calc(${domStart} * (100% + ${RIBBON_GAP_PX}px) / 2 - ${RIBBON_GAP_PX}px)`
+              : `0 0 calc(${domStart} * (100% + ${RIBBON_GAP_PX}px) - ${RIBBON_GAP_PX}px)`,
+            height: '100%',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {renderedSlides}
+      {domEnd < slides.length && (
+        <div
+          key="virtual-trail"
+          aria-hidden="true"
+          style={{
+            flex: isTwoUpRibbon
+              ? `0 0 calc(${slides.length - domEnd} * (100% + ${RIBBON_GAP_PX}px) / 2 - ${RIBBON_GAP_PX}px)`
+              : `0 0 calc(${slides.length - domEnd} * (100% + ${RIBBON_GAP_PX}px) - ${RIBBON_GAP_PX}px)`,
+            height: '100%',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {isTwoUpRibbon && (
         <div
-          className={styles.reelTrailingSpacer}
+          className={`${styles.reelTrailingSpacer} ${
+            slides[slides.length - 1]?.kind === 'pdf-pages' ? styles.reelTrailingSpacerPdf : ''
+          }`}
           data-testid="reel-trailing-spacer"
           aria-hidden="true"
         />

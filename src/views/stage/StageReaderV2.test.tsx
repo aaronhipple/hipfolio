@@ -390,8 +390,8 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         'Autumn Leaves',
       );
 
-      // Simulate native user scroll to slide 2 (Blue Bossa, index 2 -> ~2 * 496px)
-      const stepPx = (1000 - 16 - 8) / 2 + 8; // 496
+      // Simulate native user scroll to slide 2 (Blue Bossa, index 2 -> ~2 * 500.5px)
+      const stepPx = (1000 - 0 - 1) / 2 + 1; // 500.5
       let scrollLeftVal = Math.round(stepPx * 2);
       const scrollLeftSetter = vi.fn((v: number) => {
         scrollLeftVal = v;
@@ -420,7 +420,7 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         '[data-testid="horizontal-scroll-container"]',
       ) as HTMLDivElement;
       Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
-      const stepPx = (1000 - 16 - 8) / 2 + 8; // 496
+      const stepPx = (1000 - 0 - 1) / 2 + 1; // 500.5
 
       const scrollToSpy = vi.fn();
       scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
@@ -1114,6 +1114,171 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await flushMicrotasks();
       expect(activeView.value).toBe('library');
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 5. CONTEXT-AWARE QUEUE & LARGE-QUEUE RIBBON VIRTUALIZATION
+  // ──────────────────────────────────────────────────────────────────────────
+  describe('5. Context-Aware Queue & Large-Queue Ribbon Virtualization', () => {
+    it('virtualizes StageRibbonViewport DOM nodes for > 200-chart queues (<= 60 mounted slides)', async () => {
+      const bulkSongs: Song[] = [];
+      const bulkCharts: Chart[] = [];
+      const queueIds: string[] = [];
+
+      for (let i = 0; i < 220; i++) {
+        const songId = `q-song-${i}`;
+        const chartId = `q-chart-${i}`;
+        bulkSongs.push({
+          id: songId,
+          title: `Queue Tune ${i}`,
+          normalizedTitle: `queue tune ${i}`,
+          aliases: [],
+          tags: [],
+          updatedAt: 1,
+        });
+        bulkCharts.push({
+          id: chartId,
+          songId,
+          pdfId: 'pdf-1',
+          pdfStartPage: 1,
+          pageCount: 1,
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: 1,
+        });
+        queueIds.push(chartId);
+      }
+
+      songsSignal.value = bulkSongs;
+      chartsSignal.value = bulkCharts;
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'horizontal' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 50,
+        chartId: 'q-chart-50',
+        audibleChartId: null,
+        queueChartIds: queueIds,
+        queueId: 'q-large-test',
+        queueLabel: 'All Charts',
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const mountedSlides = container.querySelectorAll('[data-reel-slide-index]');
+      expect(mountedSlides.length).toBeGreaterThan(0);
+      expect(mountedSlides.length).toBeLessThanOrEqual(60);
+
+      // True slide indices are preserved on mounted slides
+      const indices = Array.from(mountedSlides).map((el) =>
+        Number(el.getAttribute('data-reel-slide-index')),
+      );
+      expect(indices).toContain(50);
+    });
+
+    it('renders Current Queue and queueLabel in StageDrawer and supports advancing to next queue tune', async () => {
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'paged' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        queueChartIds: ['chart-1', 'chart-2'],
+        queueId: 'q-drawer-test',
+        queueLabel: 'All Charts · "Blue"',
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      // Open drawer via Setlist/Queue button
+      const drawerBtn = container.querySelector(
+        '[data-testid="setlist-button"]',
+      ) as HTMLButtonElement;
+      expect(drawerBtn).not.toBeNull();
+      expect(drawerBtn.textContent).toContain('Queue (1/2)');
+      drawerBtn.click();
+      await flushMicrotasks();
+
+      const drawer = container.querySelector('[data-testid="setlist-drawer"]') as HTMLElement;
+      expect(drawer).not.toBeNull();
+      expect(drawer.textContent).toContain('All Charts · "Blue"');
+      expect(drawer.textContent).toContain('Current Queue');
+      expect(drawer.textContent).toContain('Blue Bossa');
+
+      // Close drawer and advance to next tune in queue via ArrowRight
+      const closeBtn = container.querySelector(
+        '[data-testid="stage-drawer-close-btn"]',
+      ) as HTMLButtonElement;
+      closeBtn.click();
+      await flushMicrotasks();
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
+    });
+
+    it('preserves Fix Page button for Book queues (fromBook: true) and switches editions via Edition Picker in Queue Mode', async () => {
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'paged' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        queueChartIds: ['chart-1', 'chart-2'],
+        queueId: 'q-book-editions-test',
+        queueLabel: 'Real Book Vol 1',
+        fromBook: true,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      // Fix Page button MUST be available when opened from a Book queue
+      expect(container.querySelector('[data-testid="fix-page-button"]')).not.toBeNull();
+
+      // Edition Picker MUST switch active chart variant in Queue Mode
+      const editionBtn = container.querySelector(
+        '[data-testid="edition-picker-button"]',
+      ) as HTMLButtonElement;
+      expect(editionBtn).not.toBeNull();
+      editionBtn.click();
+      await flushMicrotasks();
+
+      const variantItems = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('[data-testid^="variant-row-"]'),
+      );
+      const ebOption = variantItems.find((btn) =>
+        btn.textContent?.includes('Autumn Leaves (Eb Lead)'),
+      );
+      expect(ebOption).toBeDefined();
+      ebOption?.click();
+      await flushMicrotasks();
+
+      // Now active edition is standalone pdf-stand-1 (not fakebook), so Fix Page hides and Eb badge shows
+      expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
+      expect(container.textContent).toContain('Eb');
     });
   });
 });

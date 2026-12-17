@@ -1664,8 +1664,8 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
     filmstrip.scrollTo = scrollToSpy;
 
-    // In Landscape at clientWidth=1000, stepPx = (1000 - 16 - 8) / 2 + 8 = 496
-    const stepPx = 496;
+    // In Landscape at clientWidth=1000, stepPx = (1000 - 0 - 1) / 2 + 1 = 500.5
+    const stepPx = 500.5;
     const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
     await flush();
 
@@ -1740,11 +1740,11 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       ).toContain('2p');
     });
 
-    const stepPx = 496;
+    const stepPx = 500.5;
     const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
     await flush();
 
-    // Slide 0 -> Slide 2 (left = 2 * 496 = 992)
+    // Slide 0 -> Slide 2 (left = 2 * 500.5 = 1001)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await vi.waitFor(() => {
       expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 2, behavior: 'smooth' });
@@ -1775,8 +1775,8 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     ) as HTMLElement;
     Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
 
-    // In Landscape at clientWidth=1000, stepPx = 496 -> slide 4 (placeholder) is at scrollLeft = 4 * 496 = 1984
-    filmstrip.scrollLeft = 4 * 496;
+    // In Landscape at clientWidth=1000, stepPx = 500.5 -> slide 4 (placeholder) is at scrollLeft = 4 * 500.5 = 2002
+    filmstrip.scrollLeft = 4 * 500.5;
     filmstrip.dispatchEvent(new Event('scroll'));
 
     await vi.waitFor(() => {
@@ -1950,8 +1950,8 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
 
     // Simulate user scrolling mid-gesture past slide 4 (into placeholder itemIndex=1)
-    // with a non-snapped sub-slide offset (e.g. momentum glide at 4 * 496 + 37 = 2021)
-    currentScrollLeft = 4 * 496 + 37;
+    // with a non-snapped sub-slide offset (e.g. momentum glide at 4 * 500.5 + 37 = 2039)
+    currentScrollLeft = 4 * 500.5 + 37;
     filmstrip.dispatchEvent(new Event('scroll'));
 
     await vi.waitFor(() => {
@@ -1960,11 +1960,11 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
 
     // React must NEVER write back to container.scrollLeft during scroll or song transitions
     expect(scrollLeftSetter).not.toHaveBeenCalled();
-    expect(currentScrollLeft).toBe(4 * 496 + 37);
+    expect(currentScrollLeft).toBe(4 * 500.5 + 37);
 
     // Scrolling back into page 2 (slide index 1, pageOffset=1) of the 4-page chart
     // must also preserve scrollLeft and must NOT reset chartPageIndex to 0
-    currentScrollLeft = 496 + 15;
+    currentScrollLeft = 500.5 + 15;
     filmstrip.dispatchEvent(new Event('scroll'));
 
     await vi.waitFor(() => {
@@ -1972,7 +1972,7 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
 
     expect(scrollLeftSetter).not.toHaveBeenCalled();
-    expect(currentScrollLeft).toBe(496 + 15);
+    expect(currentScrollLeft).toBe(500.5 + 15);
   });
 
   it('reads live container.scrollLeft in goToNext / goToPrev so pedal and tap-to-advance step from the visible page', async () => {
@@ -1989,7 +1989,7 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
     filmstrip.scrollTo = scrollToSpy;
 
-    const stepPx = 496;
+    const stepPx = 500.5;
     await new Promise((resolve) => setTimeout(resolve, 10));
     // Move scrollLeft directly to slide 2 WITHOUT firing an onScroll event first
     filmstrip.scrollLeft = stepPx * 2;

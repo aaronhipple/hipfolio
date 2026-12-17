@@ -13,6 +13,7 @@ import styles from '../StageReaderView.module.css';
 
 export interface StageDrawerProps {
   currentSetlist?: Setlist;
+  isQueueMode?: boolean;
   itemIndex: number;
   isAudible: boolean;
   charts: Chart[];
@@ -27,6 +28,7 @@ export interface StageDrawerProps {
 
 export function StageDrawer({
   currentSetlist,
+  isQueueMode = false,
   itemIndex,
   isAudible,
   charts,
@@ -41,6 +43,7 @@ export function StageDrawer({
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 120);
   const [showAllLibraryMatches, setShowAllLibraryMatches] = useState(false);
+  const [showAllQueueItems, setShowAllQueueItems] = useState(false);
   const drawerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const searchIndex = searchIndexSignal.value;
@@ -272,10 +275,12 @@ export function StageDrawer({
         <div className={styles.drawerList}>
           {searchQuery.trim().length > 0 ? (
             <>
-              {/* Matches in current setlist */}
+              {/* Matches in current setlist / queue */}
               {setlistMatches.length > 0 && (
                 <>
-                  <div className={styles.drawerSectionHeader}>In This Setlist</div>
+                  <div className={styles.drawerSectionHeader}>
+                    {isQueueMode ? 'In This Queue' : 'In This Setlist'}
+                  </div>
                   {setlistMatches.map((match) => (
                     <button
                       key={`setlist-${match.itemIndex}`}
@@ -292,7 +297,9 @@ export function StageDrawer({
                           <div className={styles.drawerItemSubtitle}>{match.subtitle}</div>
                         )}
                       </div>
-                      <span className={styles.badgeSetlist}>Setlist</span>
+                      <span className={styles.badgeSetlist}>
+                        {isQueueMode ? 'Queue' : 'Setlist'}
+                      </span>
                     </button>
                   ))}
 
@@ -339,7 +346,9 @@ export function StageDrawer({
                 <>
                   <div className={styles.drawerSectionHeader}>Full Library</div>
                   {currentSetlist && (
-                    <div className={styles.searchSubNote}>No matches in current setlist</div>
+                    <div className={styles.searchSubNote}>
+                      No matches in current {isQueueMode ? 'queue' : 'setlist'}
+                    </div>
                   )}
                   {libraryMatches.length === 0 ? (
                     <div className={styles.emptyStateMessage}>No matches found</div>
@@ -366,65 +375,93 @@ export function StageDrawer({
               )}
             </>
           ) : currentSetlist ? (
-            currentSetlist.items.map((item, idx) => {
-              if (item.kind === 'section') {
-                return (
-                  <div key={item.id} className={styles.drawerSectionHeader}>
-                    — {item.title} —
-                  </div>
-                );
-              }
-
-              const isCurrent = !isAudible && itemIndex === idx;
-
-              if (item.kind === 'placeholder') {
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
-                    onClick={() => {
-                      onJumpToSetlistItem(idx, null);
-                      onClose();
-                    }}
-                  >
-                    <div className={styles.drawerItemContent}>
-                      <div className={styles.drawerItemTitle}>{item.title}</div>
-                      <div className={styles.drawerItemSubtitle}>
-                        {item.key ? `Key: ${item.key.display}` : ''}
-                        {item.tempo ? ` · ${item.tempo}` : ''}
-                      </div>
-                    </div>
-                    <span className={styles.badgePlaceholder}>Card</span>
-                  </button>
-                );
-              }
-
-              const c = chartsById.get(item.chartId);
-              const s = c ? songsById.get(c.songId) : undefined;
-              const chartKey = item.targetKey ?? c?.chordChart?.preferredKey ?? c?.key;
+            (() => {
+              const items = currentSetlist.items;
+              const isWindowed = !showAllQueueItems && items.length > 150;
+              const sliceStart = isWindowed
+                ? Math.max(0, Math.min(items.length - 150, itemIndex - 50))
+                : 0;
+              const sliceEnd = isWindowed ? Math.min(items.length, sliceStart + 150) : items.length;
+              const visibleItems = items.slice(sliceStart, sliceEnd);
 
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
-                  onClick={() => {
-                    onJumpToSetlistItem(idx, item.chartId);
-                    onClose();
-                  }}
-                >
-                  <div className={styles.drawerItemContent}>
-                    <div className={styles.drawerItemTitle}>{s?.title ?? c?.label ?? 'Chart'}</div>
-                    <div className={styles.drawerItemSubtitle}>
-                      {chartKey ? `Key: ${chartKey.display}` : ''}
-                      {item.note ? ` · ${item.note}` : ''}
-                    </div>
-                  </div>
-                  {isCurrent && <span className={styles.placeholderBadge}>Now</span>}
-                </button>
+                <>
+                  {isQueueMode && <div className={styles.drawerSectionHeader}>Current Queue</div>}
+                  {visibleItems.map((item, offset) => {
+                    const idx = sliceStart + offset;
+                    if (item.kind === 'section') {
+                      return (
+                        <div key={item.id} className={styles.drawerSectionHeader}>
+                          — {item.title} —
+                        </div>
+                      );
+                    }
+
+                    const isCurrent = !isAudible && itemIndex === idx;
+
+                    if (item.kind === 'placeholder') {
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
+                          onClick={() => {
+                            onJumpToSetlistItem(idx, null);
+                            onClose();
+                          }}
+                        >
+                          <div className={styles.drawerItemContent}>
+                            <div className={styles.drawerItemTitle}>{item.title}</div>
+                            <div className={styles.drawerItemSubtitle}>
+                              {item.key ? `Key: ${item.key.display}` : ''}
+                              {item.tempo ? ` · ${item.tempo}` : ''}
+                            </div>
+                          </div>
+                          <span className={styles.badgePlaceholder}>Card</span>
+                        </button>
+                      );
+                    }
+
+                    const c = chartsById.get(item.chartId);
+                    const s = c ? songsById.get(c.songId) : undefined;
+                    const chartKey = item.targetKey ?? c?.chordChart?.preferredKey ?? c?.key;
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ''}`}
+                        onClick={() => {
+                          onJumpToSetlistItem(idx, item.chartId);
+                          onClose();
+                        }}
+                      >
+                        <div className={styles.drawerItemContent}>
+                          <div className={styles.drawerItemTitle}>
+                            {s?.title ?? c?.label ?? 'Chart'}
+                          </div>
+                          <div className={styles.drawerItemSubtitle}>
+                            {chartKey ? `Key: ${chartKey.display}` : ''}
+                            {item.note ? ` · ${item.note}` : ''}
+                          </div>
+                        </div>
+                        {isCurrent && <span className={styles.placeholderBadge}>Now</span>}
+                      </button>
+                    );
+                  })}
+                  {isWindowed && (
+                    <button
+                      type="button"
+                      className={styles.showMoreButton}
+                      onClick={() => setShowAllQueueItems(true)}
+                    >
+                      Show all {items.length} items
+                      <IconChevronDown size={15} />
+                    </button>
+                  )}
+                </>
               );
-            })
+            })()
           ) : (
             <div className={styles.emptyStateMessage}>
               Standalone chart mode. Search library above to jump to any tune.

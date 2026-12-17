@@ -178,9 +178,9 @@ export function StagePagedViewport({
     }
 
     let isEffectActive = true;
-    const availW = Math.max(100, containerSize.width - 16);
-    const availH = Math.max(100, containerSize.height - 16);
-    const targetPageW = isLandscapeSpread ? Math.max(100, (availW - 16) / 2) : availW;
+    const availW = Math.max(100, containerSize.width);
+    const availH = Math.max(100, containerSize.height);
+    const targetPageW = isLandscapeSpread ? Math.max(100, availW / 2) : availW;
     const targetPageH = availH;
     const effectiveDpr = Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
@@ -399,7 +399,7 @@ export function StagePagedViewport({
               !signal.aborted
             ) {
               const nextIsSpread = isLandscape && nextChartPrefetch.pages.length >= 2;
-              const nextTargetW = nextIsSpread ? Math.max(100, (availW - 16) / 2) : availW;
+              const nextTargetW = nextIsSpread ? Math.max(100, availW / 2) : availW;
               const nextBucket = makeQuantizedBucket(nextTargetW, targetPageH, effectiveDpr);
               const pagesToPreRender = nextIsSpread
                 ? [nextChartPrefetch.pages[0], nextChartPrefetch.pages[1]]
@@ -487,9 +487,9 @@ export function StagePagedViewport({
   useEffect(() => {
     if (isChordChart || isSectionLanding || isPlaceholder || !currentPdfFile) return;
 
-    const availW = Math.max(100, containerSize.width - 16);
-    const availH = Math.max(100, containerSize.height - 16);
-    const targetPageW = isLandscapeSpread ? Math.max(100, (availW - 16) / 2) : availW;
+    const availW = Math.max(100, containerSize.width);
+    const availH = Math.max(100, containerSize.height);
+    const targetPageW = isLandscapeSpread ? Math.max(100, availW / 2) : availW;
     const targetPageH = availH;
     const effectiveDpr = Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
@@ -618,11 +618,16 @@ export function StagePagedViewport({
           transformOrigin: 'center center',
         };
 
+  const isPdfSheetView =
+    !isSectionLanding && !isPlaceholder && !isChordChart && !isMissingPdf && !errorMsg;
+
   return (
     <div
       ref={viewportRef}
       onClick={onContainerClick}
-      className={`${styles.stageCanvasArea} ${styles.stageCanvasAreaPaged}`}
+      className={`${styles.stageCanvasArea} ${styles.stageCanvasAreaPaged} ${
+        isPdfSheetView ? styles.stageCanvasAreaSheet : ''
+      }`}
     >
       {isSectionLanding && currentItem?.kind === 'section' ? (
         <div className={styles.intermissionCard} data-testid="intermission-card">

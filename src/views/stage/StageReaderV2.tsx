@@ -11,6 +11,7 @@ import type {
   InstrumentTransposition,
   MusicalKey,
   PdfFile,
+  Setlist,
   SetlistItem,
 } from '../../model/types';
 import {
@@ -85,9 +86,8 @@ export function StageReaderV2(): JSX.Element {
     ? setlists.find((s) => s.id === reader.setlistId)
     : undefined;
   const queueChartIds = reader.queueChartIds;
-  const isQueueMode = Boolean(
-    !currentSetlist && !isAudible && queueChartIds && queueChartIds.length > 0,
-  );
+  const hasQueue = Boolean(!currentSetlist && queueChartIds && queueChartIds.length > 0);
+  const isQueueMode = Boolean(hasQueue && !isAudible);
 
   // Viewport orientation
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
@@ -292,7 +292,14 @@ export function StageReaderV2(): JSX.Element {
   // Re-anchor ribbon when opening a new setlist / audible / standalone chart / queue
   const reelSourceKey = `${reader.setlistId ?? ''}|${reader.audibleChartId ?? ''}|${
     reelSetlistItems ? '' : (reader.chartId ?? '')
-  }|${isQueueMode ? (queueChartIds?.join(',') ?? '') : ''}`;
+  }|${
+    isQueueMode
+      ? (reader.queueId ??
+        (queueChartIds
+          ? `${queueChartIds.length}:${queueChartIds[0] ?? ''}:${queueChartIds[queueChartIds.length - 1] ?? ''}`
+          : ''))
+      : ''
+  }`;
   const lastReelSourceKeyRef = useRef<string | null>(null);
 
   // Reset ephemeral per-item overrides whenever the reel source changes (e.g., Audible / Book Mode / new setlist)
@@ -331,9 +338,14 @@ export function StageReaderV2(): JSX.Element {
     activeSlideIndexRef.current = nextIdx;
     const slide = reelSlidesRef.current[nextIdx];
     if (slide && !isAudibleRef.current && slide.setlistItemIndex !== readerState.value.itemIndex) {
+      const nextChartId =
+        'chartId' in slide && typeof slide.chartId === 'string'
+          ? slide.chartId
+          : readerState.value.chartId;
       readerState.value = {
         ...readerState.value,
         itemIndex: slide.setlistItemIndex,
+        chartId: nextChartId,
       };
     }
     if (zoomRef.current > 1.05) {
@@ -832,9 +844,9 @@ export function StageReaderV2(): JSX.Element {
 
   // Next chart prefetch hint for Paged mode
   const nextChartPrefetch = useMemo<{ pdfId: string; pages: number[] } | null>(() => {
-    if (isHorizontalMode || !currentSetlist || isAudible) return null;
-    for (let i = effectiveItemIndex + 1; i < currentSetlist.items.length; i++) {
-      const it = currentSetlist.items[i];
+    if (isHorizontalMode || !reelSetlistItems || isAudible) return null;
+    for (let i = effectiveItemIndex + 1; i < reelSetlistItems.length; i++) {
+      const it = reelSetlistItems[i];
       if (it.kind !== 'chart') continue;
       const c = charts.find((ch) => ch.id === it.chartId);
       if (!c || c.chordChart) return null;
@@ -853,7 +865,7 @@ export function StageReaderV2(): JSX.Element {
     return null;
   }, [
     isHorizontalMode,
-    currentSetlist,
+    reelSetlistItems,
     isAudible,
     effectiveItemIndex,
     charts,
@@ -1172,7 +1184,7 @@ export function StageReaderV2(): JSX.Element {
   // Editions selection
   const handleSelectVariant = useCallback(
     (variant: ChartVariantOption) => {
-      if (currentSetlist && !isAudible) {
+      if ((currentSetlist || isQueueMode) && !isAudible) {
         setSessionVariant({ itemIndex: effectiveItemIndex, chartId: variant.chart.id });
       } else if (isAudible) {
         readerState.value = { ...readerState.value, audibleChartId: variant.chart.id };
@@ -1190,7 +1202,7 @@ export function StageReaderV2(): JSX.Element {
       setIsEditionPickerOpen(false);
       showToast(`Switched to ${variant.title}`);
     },
-    [currentSetlist, isAudible, effectiveItemIndex, showToast],
+    [currentSetlist, isQueueMode, isAudible, effectiveItemIndex, showToast],
   );
 
   // Fix Page calibration handlers
@@ -1857,10 +1869,10 @@ export function StageReaderV2(): JSX.Element {
   // Derived HUD flags
   const canFixPage = Boolean(
     reader.fromBook &&
-      isBookMode &&
+      !currentSetlist &&
       !isAudible &&
       !isChordChart &&
-      currentChart &&
+      currentChart?.bookId &&
       currentPdfFile &&
       currentPdfFile.kind === 'fakebook',
   );
@@ -1873,7 +1885,27 @@ export function StageReaderV2(): JSX.Element {
   );
   const setlistButtonLabel = currentSetlist
     ? `Setlist (${effectiveItemIndex + 1}/${currentSetlist.items.length})`
-    : 'Setlist / Library';
+    : hasQueue && queueChartIds
+      ? `Queue (${effectiveItemIndex + 1}/${queueChartIds.length})`
+      : 'Setlist / Library';
+
+  const drawerSetlist = useMemo<Setlist | undefined>(
+    () =>
+      currentSetlist ??
+      (hasQueue && queueChartIds
+        ? {
+            id: reader.queueId ?? 'library-queue',
+            name: reader.queueLabel ?? 'Library Queue',
+            items: queueChartIds.map((cid, idx) => ({
+              id: `queue-${idx}-${cid}`,
+              kind: 'chart' as const,
+              chartId: cid,
+            })),
+            updatedAt: 0,
+          }
+        : undefined),
+    [currentSetlist, hasQueue, queueChartIds, reader.queueId, reader.queueLabel],
+  );
 
   const canGoPrevPaged = canGoPrevTune || chartPageIndex > 0;
   const canGoNextPaged =
@@ -2177,7 +2209,8 @@ export function StageReaderV2(): JSX.Element {
       {/* 6. Setlist & Audible Library Drawer (only mounted when open) */}
       {isDrawerOpen && (
         <StageDrawer
-          currentSetlist={currentSetlist}
+          currentSetlist={drawerSetlist}
+          isQueueMode={isQueueMode}
           itemIndex={effectiveItemIndex}
           isAudible={isAudible}
           charts={charts}

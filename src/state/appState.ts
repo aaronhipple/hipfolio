@@ -112,8 +112,26 @@ export interface ReaderState {
   chartId: string | null;
   audibleChartId: string | null;
   queueChartIds?: string[];
+  queueId?: string;
+  queueLabel?: string;
   openLabelDock?: boolean;
   fromBook?: boolean;
+}
+
+const MAX_SESSION_QUEUES = 20;
+const sessionQueuesById = new Map<string, string[]>();
+
+function rememberSessionQueue(queueId: string, chartIds: string[]): void {
+  if (sessionQueuesById.has(queueId)) {
+    sessionQueuesById.delete(queueId);
+  }
+  sessionQueuesById.set(queueId, chartIds);
+  if (sessionQueuesById.size > MAX_SESSION_QUEUES) {
+    const oldestKey = sessionQueuesById.keys().next().value;
+    if (oldestKey !== undefined) {
+      sessionQueuesById.delete(oldestKey);
+    }
+  }
 }
 
 export const defaultReaderState: ReaderState = {
@@ -133,10 +151,20 @@ export interface NavigationHistoryState {
 }
 
 export function currentNavigationSnapshot(): NavigationHistoryState {
+  const currentReader = readerState.value;
+  const shouldOmitQueueIds = Boolean(
+    currentReader.queueChartIds && currentReader.queueChartIds.length > 100,
+  );
+  const snapshotReader: ReaderState = shouldOmitQueueIds
+    ? (() => {
+        const { queueChartIds: _omitted, ...rest } = currentReader;
+        return rest;
+      })()
+    : { ...currentReader };
   return {
     view: activeView.value,
     activeSetlistId: selectedSetlistId.value,
-    reader: { ...readerState.value },
+    reader: snapshotReader,
   };
 }
 
@@ -182,13 +210,19 @@ function handlePopState(event: PopStateEvent): void {
     if (raw && typeof raw === 'object' && isValidView(raw.view)) {
       activeView.value = raw.view;
       selectedSetlistId.value = raw.activeSetlistId ?? null;
+      const restoredQueueChartIds = raw.reader
+        ? (raw.reader.queueChartIds ??
+          (raw.reader.queueId ? sessionQueuesById.get(raw.reader.queueId) : undefined))
+        : undefined;
       readerState.value = raw.reader
         ? {
             setlistId: raw.reader.setlistId ?? null,
             itemIndex: raw.reader.itemIndex ?? 0,
             chartId: raw.reader.chartId ?? null,
             audibleChartId: raw.reader.audibleChartId ?? null,
-            ...(raw.reader.queueChartIds ? { queueChartIds: raw.reader.queueChartIds } : {}),
+            ...(restoredQueueChartIds ? { queueChartIds: restoredQueueChartIds } : {}),
+            ...(raw.reader.queueId ? { queueId: raw.reader.queueId } : {}),
+            ...(raw.reader.queueLabel !== undefined ? { queueLabel: raw.reader.queueLabel } : {}),
             ...(raw.reader.openLabelDock !== undefined
               ? { openLabelDock: raw.reader.openLabelDock }
               : {}),
@@ -279,18 +313,27 @@ export function openChartInReader(chartId: string, options?: { fromBook?: boolea
 
 export function openQueueInReader(
   chartIds: string[],
-  options?: { startIndex?: number; openLabelDock?: boolean },
+  options?: {
+    startIndex?: number;
+    openLabelDock?: boolean;
+    fromBook?: boolean;
+    queueLabel?: string;
+  },
 ): void {
   if (chartIds.length === 0) return;
   const startIndex = Math.max(0, Math.min(options?.startIndex ?? 0, chartIds.length - 1));
+  const queueId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  rememberSessionQueue(queueId, chartIds);
   readerState.value = {
     setlistId: null,
     itemIndex: startIndex,
     chartId: chartIds[startIndex],
     audibleChartId: null,
     queueChartIds: chartIds,
+    queueId,
+    queueLabel: options?.queueLabel,
     openLabelDock: options?.openLabelDock ?? false,
-    fromBook: undefined,
+    fromBook: options?.fromBook ? true : undefined,
   };
   activeView.value = 'reader';
   pushHistoryState();
