@@ -144,10 +144,12 @@ describe('minimalTtfFontkit', () => {
     const extracted = textContent.items.map((item) => ('str' in item ? item.str : '')).join(' ');
 
     expect(extracted).toContain('Autumn Leaves');
-    expect(extracted).toContain('Cm7');
-    expect(extracted).toContain('F7');
-    expect(extracted).toContain('Bbmaj7');
-    expect(extracted).toContain('Ebmaj7');
+    expect(extracted).toContain('C m7');
+    expect(extracted).toContain('F 7');
+    expect(extracted).toContain('A ø7');
+    expect(extracted).toContain('G m6');
+    expect(extracted).not.toContain('m7b5');
+    expect(extracted).not.toContain('maj7');
 
     await loadingTask.destroy();
   });
