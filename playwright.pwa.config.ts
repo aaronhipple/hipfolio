@@ -1,0 +1,39 @@
+declare const process: { env: Record<string, string | undefined> };
+
+import { defineConfig, devices } from '@playwright/test';
+
+const rawBase = process.env.VITE_BASE || '/hipfolio/';
+const trimmedBase = rawBase.replace(/^\/+|\/+$/g, '');
+const normalizedBase = trimmedBase ? `/${trimmedBase}/` : '/';
+const baseURL = `http://localhost:4174${normalizedBase}`;
+
+export default defineConfig({
+  testDir: './e2e',
+  testMatch: /pwa-offline\.spec\.ts$/,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 1 : 0,
+  workers: 1,
+  reporter: 'list',
+  use: {
+    baseURL,
+    trace: 'on-first-retry',
+    serviceWorkers: 'allow',
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1280, height: 800 },
+      },
+    },
+  ],
+  webServer: {
+    command: 'npx vite preview --port 4174 --strictPort',
+    url: baseURL,
+    reuseExistingServer: !process.env.CI,
+    env: {
+      VITE_BASE: normalizedBase,
+    },
+  },
+});
