@@ -34,7 +34,7 @@ export default defineConfig({
       includeManifestIcons: false,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2}'],
-        globIgnores: ['indexes/**', 'fonts/**', '**/fontkit*.js'],
+        globIgnores: ['indexes/**', 'fonts/**', '**/pdfjs-wasm/*_nowasm_fallback.js'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

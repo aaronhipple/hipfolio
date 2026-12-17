@@ -36,7 +36,8 @@ const REQUIRED_PATTERN_PRECACHE_URLS = [
 
 const FORBIDDEN_PATTERN_PRECACHE_URLS = [
   { label: 'unminified pdf.worker', regex: /^assets\/pdf\.worker-[^/]+\.mjs$/ },
-  { label: 'Tier-2 runtime-only fontkit chunk', regex: /^assets\/fontkit[^/]*\.js$/ },
+  { label: 'removed fontkit chunk', regex: /^assets\/fontkit[^/]*\.js$/ },
+  { label: 'Tier-2 pdfjs nowasm JS fallback', regex: /^pdfjs-wasm\/[^/]*_nowasm_fallback\.js$/ },
 ];
 
 const errors = [];
@@ -340,13 +341,11 @@ function writeGithubStepSummary({
       name: 'Lazy Views, Modals & App Services',
       match: (r) =>
         r.startsWith('assets/') &&
-        !/^assets\/(index-|pdf\.worker|pdf-|es-|fontkit|pako-|exportWorker|opfsWorker|oswald-)/.test(
-          r,
-        ),
+        !/^assets\/(index-|pdf\.worker|pdf-|es-|pako-|exportWorker|opfsWorker|oswald-)/.test(r),
     },
     {
       name: 'PDF & Export Engines / Web Workers',
-      match: (r) => /^assets\/(pdf\.worker|pdf-|es-|fontkit|pako-|exportWorker|opfsWorker)/.test(r),
+      match: (r) => /^assets\/(pdf\.worker|pdf-|es-|pako-|exportWorker|opfsWorker)/.test(r),
     },
     {
       name: 'Static Public Assets (WASM, Curated Indexes, Fonts, Icons)',

@@ -1,8 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseIgbset } from '../engine/igbsetParser';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../model/types';
 import type { BlobStore } from '../storage/blobStore';
@@ -12,27 +10,6 @@ import {
   sanitizeExportSlug,
   sanitizeWinAnsi,
 } from './setlistExportService';
-
-const originalFetch = globalThis.fetch;
-
-beforeAll(() => {
-  const regBytes = readFileSync(resolve(process.cwd(), 'public/fonts/oswald-latin-400.ttf'));
-  const medBytes = readFileSync(resolve(process.cwd(), 'public/fonts/oswald-latin-500.ttf'));
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input.toString();
-    if (url.endsWith('oswald-latin-400.ttf')) {
-      return new Response(new Uint8Array(regBytes), { status: 200 });
-    }
-    if (url.endsWith('oswald-latin-500.ttf')) {
-      return new Response(new Uint8Array(medBytes), { status: 200 });
-    }
-    return originalFetch(input, init);
-  }) as typeof fetch;
-});
-
-afterAll(() => {
-  globalThis.fetch = originalFetch;
-});
 
 async function createSyntheticPdf(pageCount: number, labelPrefix: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();

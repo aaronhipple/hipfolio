@@ -666,34 +666,6 @@ export async function buildSetlistPacketCore(
       accent: rgb(0.01, 0.52, 0.78),
     };
 
-    // Optional Oswald TrueType fonts for vector chord charts
-    let oswaldRegBytes: ArrayBuffer | null = null;
-    let oswaldMedBytes: ArrayBuffer | null = null;
-    const hasIreal = setlist.items.some((it) => {
-      if (it.kind !== 'chart') return false;
-      const c = chartsMap.get(it.chartId);
-      return Boolean(c?.chordChart?.sourceFormat === 'ireal' && c.chordChart.rawProgression);
-    });
-    if (hasIreal) {
-      try {
-        const baseUrl = import.meta.env.BASE_URL ?? '/';
-        const [regRes, medRes] = await Promise.all([
-          fetch(`${baseUrl}fonts/oswald-latin-400.ttf`),
-          fetch(`${baseUrl}fonts/oswald-latin-500.ttf`),
-        ]);
-        if (regRes.ok && medRes.ok) {
-          [oswaldRegBytes, oswaldMedBytes] = await Promise.all([
-            regRes.arrayBuffer(),
-            medRes.arrayBuffer(),
-          ]);
-        }
-      } catch {
-        oswaldRegBytes = null;
-        oswaldMedBytes = null;
-      }
-    }
-
-    const fontkitMod = oswaldRegBytes && oswaldMedBytes ? await import('@pdf-lib/fontkit') : null;
     const sourceDocCache = createBoundedSourceDocCache();
     async function loadSourcePdf(pdfFile: PdfFile): Promise<PDFDocument | null> {
       const cached = sourceDocCache.get(pdfFile.id);
@@ -789,13 +761,6 @@ export async function buildSetlistPacketCore(
         itemDoc.setCreator('HipFolio');
         const fReg = await itemDoc.embedFont(StandardFonts.Helvetica);
         const fBold = await itemDoc.embedFont(StandardFonts.HelveticaBold);
-        let cReg = fReg;
-        let cBold = fBold;
-        if (fontkitMod && oswaldRegBytes && oswaldMedBytes) {
-          itemDoc.registerFontkit(fontkitMod.default);
-          cReg = await itemDoc.embedFont(oswaldRegBytes);
-          cBold = await itemDoc.embedFont(oswaldMedBytes);
-        }
         const chordPage = itemDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
         renderIrealChordChartPage({
           page: chordPage,
@@ -809,8 +774,8 @@ export async function buildSetlistPacketCore(
           targetKey:
             item.targetKey?.display ?? chart.chordChart.preferredKey?.display ?? chart.key?.display,
           instrument: effectiveInstrument,
-          fontRegular: cReg,
-          fontBold: cBold,
+          fontRegular: fReg,
+          fontBold: fBold,
           colors,
         });
         addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
@@ -1119,38 +1084,6 @@ export async function buildSetlistPacketCore(
     };
   }
 
-  const hasIrealCharts = setlist.items.some((item) => {
-    if (item.kind !== 'chart') return false;
-    const chart = chartsMap.get(item.chartId);
-    return Boolean(chart?.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression);
-  });
-
-  let chordFontRegular = fontRegular;
-  let chordFontBold = fontBold;
-
-  if (hasIrealCharts) {
-    try {
-      const baseUrl = import.meta.env.BASE_URL ?? '/';
-      const oswaldRegularUrl = `${baseUrl}fonts/oswald-latin-400.ttf`;
-      const oswaldMediumUrl = `${baseUrl}fonts/oswald-latin-500.ttf`;
-      const { default: fontkit } = await import('@pdf-lib/fontkit');
-      outDoc.registerFontkit(fontkit);
-      const [regRes, medRes] = await Promise.all([fetch(oswaldRegularUrl), fetch(oswaldMediumUrl)]);
-      if (regRes.ok && medRes.ok) {
-        const [regBytes, medBytes] = await Promise.all([
-          regRes.arrayBuffer(),
-          medRes.arrayBuffer(),
-        ]);
-        chordFontRegular = await outDoc.embedFont(regBytes);
-        chordFontBold = await outDoc.embedFont(medBytes);
-      }
-    } catch {
-      // Safe fallback to StandardFonts (e.g. unit test environments without a fetch server)
-      chordFontRegular = fontRegular;
-      chordFontBold = fontBold;
-    }
-  }
-
   const colors: DrawColors = {
     ink: rgb(0.08, 0.1, 0.14),
     secondary: rgb(0.28, 0.34, 0.42),
@@ -1280,8 +1213,8 @@ export async function buildSetlistPacketCore(
         targetKey:
           item.targetKey?.display ?? chart.chordChart.preferredKey?.display ?? chart.key?.display,
         instrument: effectiveInstrument,
-        fontRegular: chordFontRegular,
-        fontBold: chordFontBold,
+        fontRegular,
+        fontBold,
         colors,
       });
 
