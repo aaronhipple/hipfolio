@@ -819,3 +819,29 @@
     padding-bottom: max(var(--space-4), env(safe-area-inset-bottom, 0px));
   }
 }
+
+@media (pointer: coarse) {
+  .slotBtn,
+  .installedBtn {
+    min-height: 44px;
+  }
+
+  .slotUnlinkBtn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (pointer: fine) and (hover: hover) {
+  .slotBtn {
+    min-height: 36px;
+  }
+
+  .slotUnlinkBtn {
+    min-width: 34px;
+  }
+
+  .installedBtn {
+    min-height: 40px;
+  }
+}

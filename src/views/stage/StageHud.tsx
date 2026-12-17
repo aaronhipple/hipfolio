@@ -233,7 +233,9 @@ export function StageHud({
           data-testid="stage-hud"
           data-interactive="true"
           onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') e.stopPropagation();
+          }}
           role="toolbar"
           aria-label="Stage HUD"
         >
@@ -320,7 +322,7 @@ export function StageHud({
                   title="Transpose Key & Horn"
                 >
                   <span className={styles.transpositionText}>{chordKeyHudLabel}</span>
-                  <span className={styles.transpositionSubtleIndicator}> ▾</span>
+                  <IconChevronDown size={12} className={styles.transpositionSubtleIndicator} />
                 </button>
               )}
 
@@ -356,7 +358,7 @@ export function StageHud({
                     </span>
                   )}
                   {chartVariantsCount > 1 && (
-                    <span className={styles.transpositionSubtleIndicator}>▾</span>
+                    <IconChevronDown size={12} className={styles.transpositionSubtleIndicator} />
                   )}
                 </button>
               )}

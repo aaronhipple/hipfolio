@@ -1446,26 +1446,27 @@ export function StageReaderV2(): JSX.Element {
   useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
+      const isEditableTarget = Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable),
+      );
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (isFixPageOpen) {
+        if (isEditableTarget && target) {
+          target.blur();
+        }
+        if (isChordKeyPickerOpen) {
+          setIsChordKeyPickerOpen(false);
+        } else if (isEditionPickerOpen) {
+          setIsEditionPickerOpen(false);
+        } else if (isFixPageOpen) {
           handleCancelFixPage();
         } else if (isLabelDockOpen) {
           setIsLabelDockOpen(false);
-        } else if (isEditionPickerOpen) {
-          setIsEditionPickerOpen(false);
-        } else if (isChordKeyPickerOpen) {
-          setIsChordKeyPickerOpen(false);
         } else if (isDrawerOpen) {
           setIsDrawerOpen(false);
         } else if (isFullscreen && typeof document !== 'undefined' && document.fullscreenElement) {
@@ -1473,6 +1474,10 @@ export function StageReaderV2(): JSX.Element {
         } else {
           closeReader();
         }
+        return;
+      }
+
+      if (isEditableTarget) {
         return;
       }
 

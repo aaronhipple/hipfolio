@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../../model/types';
 import {
+  activeView,
   booksSignal,
   chartsSignal,
   pdfFilesSignal,
@@ -1027,6 +1028,92 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(savedChart?.key?.display).toBe('C');
       expect(savedChart?.chordChart?.preferredKey?.display).toBe('Eb');
       expect(container.textContent).toContain('Saved default key: Eb');
+    });
+
+    it('Escape closes quick-label-dock (even from HUD or input) before closing the reader', async () => {
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      // Open Quick-Label Dock via HUD button
+      const labelBtn = container.querySelector(
+        '[data-testid="label-dock-toggle-btn"]',
+      ) as HTMLButtonElement;
+      expect(labelBtn).not.toBeNull();
+      labelBtn.click();
+      await flushMicrotasks();
+
+      const dock = container.querySelector('[data-testid="quick-label-dock"]');
+      expect(dock).not.toBeNull();
+
+      // Pressing Escape from inside an input in quick-label-dock closes the dock, NOT the reader
+      const dockInput = dock?.querySelector('input') as HTMLInputElement | null;
+      expect(dockInput).not.toBeNull();
+      dockInput?.focus();
+      dockInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="quick-label-dock"]')).toBeNull();
+      expect(activeView.value).toBe('reader');
+
+      // Pressing Escape again closes the reader
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushMicrotasks();
+      expect(activeView.value).toBe('library');
+    });
+
+    it('Escape closes chord-key-popover (even when dispatched from HUD button) before closing the reader', async () => {
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-3-chord',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      const keyBtn = container.querySelector('[data-testid="chord-key-btn"]') as HTMLButtonElement;
+      expect(keyBtn).not.toBeNull();
+      keyBtn.click();
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="chord-key-popover"]')).not.toBeNull();
+
+      // Pressing Escape from the HUD button closes chord-key-popover, NOT the reader
+      keyBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="chord-key-popover"]')).toBeNull();
+      expect(activeView.value).toBe('reader');
+
+      // Pressing Escape again closes the reader
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushMicrotasks();
+      expect(activeView.value).toBe('library');
     });
   });
 });

@@ -209,7 +209,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
             message: `Matched & linked "${file.name}"${tag} → ${matchedBook.title} (${totalCharts} charts)`,
           });
         } else {
-          const defaultKey = knownBooks[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';
+          const defaultKey = pdfBooks[0]?.id ?? currentManifest?.indexes[0]?.bookId ?? '';
           newUnmatched.push({
             id: crypto.randomUUID(),
             file,
@@ -235,8 +235,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   };
 
   const handleManualLink = async (item: UnmatchedPdfItem) => {
-    const targetKey =
-      item.selectedBookKey || booksSignal.value[0]?.id || manifest?.indexes[0]?.bookId;
+    const targetKey = item.selectedBookKey || pdfBooks[0]?.id || manifest?.indexes[0]?.bookId;
     if (!targetKey) return;
 
     setProcessingActionId(item.id);
@@ -434,82 +433,89 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
   };
 
   const handleFileChange = async (e: TargetedEvent<HTMLInputElement>) => {
-    const file = e.currentTarget.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     const target = targetSlotForFile;
-    if (file && target && file.name.toLowerCase().endsWith('.pdf')) {
-      const { bookId, writtenFor } = target;
-      const existingLinked = pdfFilesSignal.value.find(
-        (p) => p.bookId === bookId && p.writtenFor === writtenFor,
-      );
-      if (
-        existingLinked &&
-        !window.confirm(
-          `Replace linked ${writtenFor} scan "${existingLinked.filename}" with "${file.name}"?`,
-        )
-      ) {
-        e.currentTarget.value = '';
-        return;
-      }
-      const slotKey = `${bookId}:${writtenFor}`;
-      setLinkingSlotKey(slotKey);
-      setBookLinkErrors((prev) => {
-        const next = { ...prev };
-        delete next[bookId];
-        return next;
-      });
-      try {
-        const buffer = await file.arrayBuffer();
-        const pdfBytes = new Uint8Array(buffer);
-
-        let knownScans: KnownPdfScan[] | undefined;
-        try {
-          let currentManifest = manifest;
-          if (!currentManifest) {
-            currentManifest = await fetchCuratedIndexManifest();
-            setManifest(currentManifest);
-          }
-          const manifestItem = currentManifest.indexes.find((idx) => idx.bookId === bookId);
-          if (manifestItem) {
-            const indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
-            knownScans = indexFile.knownScans;
-          }
-        } catch {
-          // Non-fatal: proceed without knownScans if offline or non-curated
+    try {
+      if (file && target && file.name.toLowerCase().endsWith('.pdf')) {
+        const { bookId, writtenFor } = target;
+        const existingLinked = pdfFilesSignal.value.find(
+          (p) => p.bookId === bookId && p.writtenFor === writtenFor,
+        );
+        if (
+          existingLinked &&
+          !window.confirm(
+            `Replace linked ${writtenFor} scan "${existingLinked.filename}" with "${file.name}"?`,
+          )
+        ) {
+          return;
         }
-
-        await linkPdfToBook({
-          bookId,
-          pdfBytes,
-          pdfFilename: file.name,
-          writtenFor,
-          replaceExistingForInstrument: true,
-          knownScans,
+        const slotKey = `${bookId}:${writtenFor}`;
+        setLinkingSlotKey(slotKey);
+        setBookLinkErrors((prev) => {
+          const next = { ...prev };
+          delete next[bookId];
+          return next;
         });
-      } catch (err) {
-        console.error('Link PDF error:', err);
-        setBookLinkErrors((prev) => ({
-          ...prev,
-          [bookId]: err instanceof Error ? err.message : 'Failed to link PDF scan',
-        }));
-      } finally {
-        setLinkingSlotKey(null);
+        try {
+          const buffer = await file.arrayBuffer();
+          const pdfBytes = new Uint8Array(buffer);
+
+          let knownScans: KnownPdfScan[] | undefined;
+          try {
+            let currentManifest = manifest;
+            if (!currentManifest) {
+              currentManifest = await fetchCuratedIndexManifest();
+              setManifest(currentManifest);
+            }
+            const manifestItem = currentManifest.indexes.find((idx) => idx.bookId === bookId);
+            if (manifestItem) {
+              const indexFile = await fetchCuratedBookIndexFile(manifestItem.filename);
+              knownScans = indexFile.knownScans;
+            }
+          } catch {
+            // Non-fatal: proceed without knownScans if offline or non-curated
+          }
+
+          await linkPdfToBook({
+            bookId,
+            pdfBytes,
+            pdfFilename: file.name,
+            writtenFor,
+            replaceExistingForInstrument: true,
+            knownScans,
+          });
+        } catch (err) {
+          console.error('Link PDF error:', err);
+          setBookLinkErrors((prev) => ({
+            ...prev,
+            [bookId]: err instanceof Error ? err.message : 'Failed to link PDF scan',
+          }));
+        } finally {
+          setLinkingSlotKey(null);
+        }
       }
+    } finally {
+      inputEl.value = '';
     }
-    e.currentTarget.value = '';
   };
 
   const books = booksSignal.value;
   const charts = chartsSignal.value;
   const pdfFiles = pdfFilesSignal.value;
 
-  const chartCountByBookId = useMemo(() => {
+  const { chartCountByBookId, chordChartCountByBookId } = useMemo(() => {
     const counts = new Map<string, number>();
+    const chordCounts = new Map<string, number>();
     for (const c of charts) {
       if (c.bookId) {
         counts.set(c.bookId, (counts.get(c.bookId) ?? 0) + 1);
+        if (c.chordChart) {
+          chordCounts.set(c.bookId, (chordCounts.get(c.bookId) ?? 0) + 1);
+        }
       }
     }
-    return counts;
+    return { chartCountByBookId: counts, chordChartCountByBookId: chordCounts };
   }, [charts]);
 
   const pdfsByBookId = useMemo(() => {
@@ -526,6 +532,19 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
     }
     return map;
   }, [pdfFiles]);
+
+  const pdfBooks = useMemo(() => {
+    return books.filter((b) => {
+      if (b.id.startsWith('book:ireal-')) return false;
+      const totalCharts = chartCountByBookId.get(b.id) ?? 0;
+      const chordCharts = chordChartCountByBookId.get(b.id) ?? 0;
+      const linkedPdfs = pdfsByBookId.get(b.id)?.length ?? 0;
+      if (totalCharts > 0 && chordCharts === totalCharts && linkedPdfs === 0) {
+        return false;
+      }
+      return true;
+    });
+  }, [books, chartCountByBookId, chordChartCountByBookId, pdfsByBookId]);
 
   if (!open) return null;
 
@@ -569,7 +588,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
             className={`${styles.tabBtn} ${activeTab === 'my-books' ? styles.tabBtnActive : ''}`}
             onClick={() => setActiveTab('my-books')}
           >
-            My Books ({books.length})
+            My Books ({pdfBooks.length})
           </button>
           <button
             type="button"
@@ -614,13 +633,12 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                   data-testid="book-automatch-input"
                   className={styles.fileInput}
                   onChange={(e) => {
-                    const files = e.currentTarget.files
-                      ? Array.from<File>(e.currentTarget.files)
-                      : [];
+                    const inputEl = e.currentTarget;
+                    const files = inputEl.files ? Array.from<File>(inputEl.files) : [];
                     if (files.length > 0) {
                       handleAutoMatchFiles(files);
                     }
-                    e.currentTarget.value = '';
+                    inputEl.value = '';
                   }}
                 />
                 <div className={styles.autoMatchDropzoneContent}>
@@ -746,9 +764,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                     );
                                   }}
                                 >
-                                  {books.length > 0 && (
+                                  {pdfBooks.length > 0 && (
                                     <optgroup label="Installed Books">
-                                      {books.map((b) => (
+                                      {pdfBooks.map((b) => (
                                         <option key={b.id} value={b.id}>
                                           {b.title} {b.igbBookCode ? `[${b.igbBookCode}]` : ''}
                                         </option>
@@ -797,7 +815,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                                 disabled={
                                   isBusy ||
                                   (!item.selectedBookKey &&
-                                    books.length === 0 &&
+                                    pdfBooks.length === 0 &&
                                     availableCurated.length === 0)
                                 }
                               >
@@ -857,7 +875,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                 </div>
               )}
 
-              {books.length === 0 ? (
+              {pdfBooks.length === 0 ? (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIcon} aria-hidden="true">
                     <IconBookOpen size={32} />
@@ -878,7 +896,7 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
                 </div>
               ) : (
                 <div className={styles.bookList}>
-                  {books.map((book) => {
+                  {pdfBooks.map((book) => {
                     const bookChartCount = chartCountByBookId.get(book.id) ?? 0;
                     const bookPdfs = pdfsByBookId.get(book.id) ?? [];
 

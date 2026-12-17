@@ -878,5 +878,64 @@ describe('BookManagerModal & Pilot Index', () => {
         }),
       );
     });
+
+    it('excludes iReal and chord-only books from My Books while keeping PDF fakebooks', () => {
+      const pdfFakebook: Book = {
+        id: 'book:realbk1',
+        title: 'Real Book Vol 1',
+        igbBookCode: 'realbk1',
+        projectIds: [],
+        updatedAt: Date.now(),
+      };
+      const irealBook: Book = {
+        id: 'book:ireal-jazz1350',
+        title: 'iReal Pro Jazz 1350',
+        projectIds: [],
+        updatedAt: Date.now(),
+      };
+      const customChordBook: Book = {
+        id: 'book:custom-chord-only',
+        title: 'Custom Chord Book',
+        projectIds: [],
+        updatedAt: Date.now(),
+      };
+
+      booksSignal.value = [irealBook, customChordBook, pdfFakebook];
+      chartsSignal.value = [
+        {
+          id: 'chart-chord-1',
+          songId: 'song-1',
+          bookId: 'book:custom-chord-only',
+          pageCount: 1,
+          chordChart: {
+            sourceFormat: 'ireal',
+            rawProgression: '[T44Cm7 |F7 |Bbmaj7 |Bbmaj7 ]',
+          },
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: Date.now(),
+        },
+        {
+          id: 'chart-pdf-1',
+          songId: 'song-2',
+          bookId: 'book:realbk1',
+          bookPage: 10,
+          pageCount: 1,
+          supersededPdfHashes: [],
+          projectIds: [],
+          tags: [],
+          updatedAt: Date.now(),
+        },
+      ];
+
+      render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+      const myBooksTab = container.querySelector('[role="tab"][aria-selected="true"]');
+      expect(myBooksTab?.textContent).toContain('My Books (1)');
+      expect(container.textContent).toContain('Real Book Vol 1');
+      expect(container.textContent).not.toContain('iReal Pro Jazz 1350');
+      expect(container.textContent).not.toContain('Custom Chord Book');
+    });
   });
 });

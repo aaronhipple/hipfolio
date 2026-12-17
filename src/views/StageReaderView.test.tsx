@@ -452,7 +452,7 @@ describe('StageReaderView - Smooth Touch Gestures & Zoom', () => {
       '[data-testid="transposition-edition-btn"]',
     ) as HTMLButtonElement;
     expect(variantBtn.textContent).toContain('C');
-    expect(variantBtn.textContent).toContain('▾');
+    expect(variantBtn.querySelector('svg')).not.toBeNull();
     variantBtn.click();
 
     await vi.waitFor(() => {
