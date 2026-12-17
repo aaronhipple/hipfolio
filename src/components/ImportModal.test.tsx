@@ -444,4 +444,54 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     expect(await db.setlists.get('set-sync-1')).toBeDefined();
     expect(container.querySelector('[data-testid="bundle-open-setlist-btn"]')).not.toBeNull();
   });
+
+  it('pre-populates iReal input from initialFiles (.html with irealb://) without auto-importing until user clicks import', async () => {
+    const importIrealSpy = vi.spyOn(importService, 'importIrealPlaylist').mockResolvedValue({
+      playlistCount: 1,
+      songCount: 1,
+      matchedExistingSongs: 0,
+      newSongs: 1,
+      bookTitles: ['Shared Tunes (iReal)'],
+    });
+
+    const htmlContent =
+      '<a href="irealb://Autumn%20Leaves=Kosma==Swing=G-==[T44C-7|F7|Bb^7Z===Shared%20Tunes">Shared Tunes</a>';
+    const sharedFile = new File([htmlContent], 'shared-ireal.html', { type: 'text/html' });
+    const onInitialConsumed = vi.fn();
+
+    render(
+      <ImportModal
+        open={true}
+        onClose={vi.fn()}
+        defaultProjectId={null}
+        initialFiles={[sharedFile]}
+        onInitialConsumed={onInitialConsumed}
+      />,
+      container,
+    );
+
+    await vi.waitFor(() => {
+      const linkInput = container.querySelector(
+        '[data-testid="ireal-link-input"]',
+      ) as HTMLInputElement | null;
+      expect(linkInput).not.toBeNull();
+      expect(linkInput?.value).toBe(htmlContent);
+    });
+
+    // Must NOT auto-write to DB on external launch
+    expect(importIrealSpy).not.toHaveBeenCalled();
+    expect(onInitialConsumed).toHaveBeenCalledTimes(1);
+
+    // User clicks the Import Link button to confirm
+    const importBtn = container.querySelector(
+      '[data-testid="ireal-import-btn"]',
+    ) as HTMLButtonElement;
+    expect(importBtn.disabled).toBe(false);
+    importBtn.click();
+
+    await vi.waitFor(() => {
+      expect(importIrealSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(importIrealSpy).toHaveBeenCalledWith(htmlContent, { projectId: null });
+  });
 });

@@ -10,6 +10,9 @@ import type {
 
 type DocumentRef = Parameters<PDFDocumentProxy['getPageIndex']>[0];
 
+const MAX_OUTLINE_DEPTH = 16;
+const MAX_OUTLINE_NODES = 5_000;
+
 /**
  * Raw outline node returned by pdfjs-dist's doc.getOutline().
  */
@@ -181,9 +184,22 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
   private async parseOutlineItems(
     doc: PDFDocumentProxy,
     rawItems: readonly RawOutlineItem[],
+    depth = 0,
+    state: { count: number } = { count: 0 },
   ): Promise<PdfOutlineItem[]> {
+    if (depth >= MAX_OUTLINE_DEPTH || state.count >= MAX_OUTLINE_NODES) {
+      return [];
+    }
+
+    const itemsToProcess: RawOutlineItem[] = [];
+    for (const item of rawItems) {
+      if (state.count >= MAX_OUTLINE_NODES) break;
+      state.count += 1;
+      itemsToProcess.push(item);
+    }
+
     return Promise.all(
-      rawItems.map(async (rawItem) => {
+      itemsToProcess.map(async (rawItem) => {
         let pageNumber: number | null = null;
         try {
           let dest = rawItem.dest;
@@ -206,8 +222,11 @@ export class PdfJsDocumentHandle implements PdfDocumentHandle {
         }
 
         const childItems =
-          Array.isArray(rawItem.items) && rawItem.items.length > 0
-            ? await this.parseOutlineItems(doc, rawItem.items)
+          Array.isArray(rawItem.items) &&
+          rawItem.items.length > 0 &&
+          depth + 1 < MAX_OUTLINE_DEPTH &&
+          state.count < MAX_OUTLINE_NODES
+            ? await this.parseOutlineItems(doc, rawItem.items, depth + 1, state)
             : [];
 
         return {
@@ -293,7 +312,10 @@ export class PdfJsRenderer implements PdfRenderer {
     const { getDocument } = await loadPdfJs();
     // Copy bytes slice so worker transfer does not detach caller's Uint8Array
     const data = bytes.slice();
-    const loadingTask = getDocument({ data, wasmUrl: getPdfJsWasmUrl() });
+    const loadingTask = getDocument({
+      data,
+      wasmUrl: getPdfJsWasmUrl(),
+    });
     try {
       const doc = await loadingTask.promise;
       return new PdfJsDocumentHandle(doc);

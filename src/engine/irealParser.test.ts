@@ -196,6 +196,49 @@ describe('irealParser', () => {
       expect(parseIrealChord('W/G')).toEqual({ raw: 'W/G', bass: 'G', kind: 'chord' });
       expect(parseIrealChord('')).toBeNull();
     });
+
+    it('parses all common chord qualities accurately without ReDoS on pathological inputs', () => {
+      const qualities = [
+        'C69',
+        'Cmaj7',
+        'Cmaj9',
+        'Cmaj13',
+        'Cmin7',
+        'Cmin9',
+        'Cmin11',
+        'Cmin13',
+        'Cdim7',
+        'Csus4',
+        'Csus2',
+        'Cadd9',
+        'C-7',
+        'C-9',
+        'C-11',
+        'C-13',
+        'C^7',
+        'Ch7',
+        'Co7',
+        'C+7',
+        'C7alt',
+        'C7b9#11',
+      ];
+      for (const q of qualities) {
+        const parsed = parseIrealChord(q);
+        expect(parsed).not.toBeNull();
+        expect(parsed?.root).toBe('C');
+        expect(parsed?.quality).toBe(q.slice(1));
+      }
+
+      const start = performance.now();
+      expect(parseIrealChord('C69696969696969696969696969X')).toBeNull();
+      expect(parseIrealChord(`C${'69'.repeat(40)}X`)).toBeNull();
+      expect(parseIrealChord(`C${'maj7'.repeat(20)}X`)).toBeNull();
+      const prog = `[*AT44(C${'69'.repeat(40)}X)|C^7 Z`;
+      const measures = parseIrealProgression(prog);
+      expect(measures.length).toBeGreaterThan(0);
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeLessThan(25);
+    });
   });
 
   describe('parseIrealProgression', () => {

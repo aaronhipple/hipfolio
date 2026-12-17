@@ -12,6 +12,8 @@ import { CacheFirst } from 'workbox-strategies';
 declare const self: ServiceWorkerGlobalScope;
 
 const SHARE_INBOX_CACHE = 'hipfolio-share-inbox';
+const MAX_SHARED_FILES = 25;
+const MAX_SHARED_TOTAL_BYTES = 200 * 1024 * 1024; // 200 MB
 
 interface SharedFileManifestEntry {
   key: string;
@@ -44,7 +46,7 @@ if (navHandler) {
   registerRoute(new NavigationRoute(navHandler, { denylist: [/\/share-target$/] }));
 }
 
-const OPTIONAL_ASSET_PATH_RE = /(?:^|\/)(?:indexes|fonts)\/|\/assets\/fontkit[^/]*\.js$/;
+const OPTIONAL_ASSET_PATH_RE = /(?:^|\/)(?:indexes|fonts)\/|pdfjs-wasm\/[^/]*_nowasm_fallback\.js$/;
 
 registerRoute(
   ({ request, url }) =>
@@ -84,13 +86,19 @@ async function handleShareTarget(request: Request): Promise<Response> {
     const rawUrl = formData.get('url');
     const rawFiles = formData.getAll('files');
 
+    await caches.delete(SHARE_INBOX_CACHE);
     const cache = await caches.open(SHARE_INBOX_CACHE);
     const fileEntries: SharedFileManifestEntry[] = [];
 
     let fileIndex = 0;
+    let totalBytes = 0;
     for (const entry of rawFiles) {
       if (typeof entry === 'string') continue;
+      if (fileIndex >= MAX_SHARED_FILES) break;
       const file = entry as File;
+      if (totalBytes + file.size > MAX_SHARED_TOTAL_BYTES) break;
+      totalBytes += file.size;
+
       const key = `/__share_inbox__/file-${fileIndex}`;
       fileIndex += 1;
 
@@ -131,7 +139,18 @@ async function handleShareTarget(request: Request): Promise<Response> {
 
 self.addEventListener('fetch', (event: FetchEvent) => {
   const url = new URL(event.request.url);
-  if (event.request.method === 'POST' && url.pathname.endsWith('/share-target')) {
+  if (
+    event.request.method === 'POST' &&
+    url.origin === self.location.origin &&
+    url.pathname.endsWith('/share-target')
+  ) {
+    const secFetchSite = (event.request.headers.get('sec-fetch-site') ?? '').toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      event.respondWith(
+        new Response('Cross-site share target requests are not allowed.', { status: 403 }),
+      );
+      return;
+    }
     event.respondWith(handleShareTarget(event.request));
   }
 });

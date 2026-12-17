@@ -79,7 +79,7 @@ const TIME_SIGNATURE_MAP: Record<string, string> = {
 };
 
 const CHORD_QUALITY_PART =
-  '(?:add(?:13|11|9|4|2)|sus(?:4|2)?|alt|maj(?:13|11|9|7)?|min(?:13|11|9|7|6)?|dim(?:7)?|aug|\\^|[-+ho]|b(?:13|9|6|5)|#(?:11|9|5)|69|13|11|9|7|6|5|2|m)';
+  '(?:add(?:13|11|9|4|2)|sus4?|alt|maj|min|dim|aug|\\^|[-+ho]|b(?:13|9|6|5)|#(?:11|9|5)|13|11|9|7|6|5|2|m)';
 
 const FULL_CHORD_REGEX = new RegExp(
   `^([A-G][#b]?)((?:${CHORD_QUALITY_PART})*)(?:\\/([A-G][#b]?))?$`,
@@ -316,7 +316,7 @@ export function parseIrealInput(input: string): ParsedIrealPlaylist[] {
  */
 export function parseIrealChord(token: string, small?: boolean): ParsedIrealChord | null {
   const trimmed = token.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 32) return null;
 
   const smallProp = small ? { small: true } : {};
 

@@ -54,15 +54,42 @@ interface LoadedFile {
   relativePath?: string;
 }
 
+const MAX_ZIP_ENTRIES = 500;
+const MAX_ZIP_DECOMPRESSED_BYTES = 250 * 1024 * 1024;
+
 function asyncUnzip(data: Uint8Array): Promise<Unzipped> {
   return new Promise((resolve, reject) => {
-    unzip(data, (err, unzipped) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(unzipped);
-      }
-    });
+    let entryCount = 0;
+    let totalOriginalBytes = 0;
+    let limitError: Error | null = null;
+
+    unzip(
+      data,
+      {
+        filter(file) {
+          entryCount += 1;
+          totalOriginalBytes += file.originalSize ?? 0;
+          if (entryCount > MAX_ZIP_ENTRIES) {
+            limitError = new Error(`ZIP archive exceeds maximum entry count (${MAX_ZIP_ENTRIES}).`);
+            return false;
+          }
+          if (totalOriginalBytes > MAX_ZIP_DECOMPRESSED_BYTES) {
+            limitError = new Error('ZIP archive exceeds maximum decompressed size limit (250 MB).');
+            return false;
+          }
+          return true;
+        },
+      },
+      (err, unzipped) => {
+        if (limitError) {
+          reject(limitError);
+        } else if (err) {
+          reject(err);
+        } else {
+          resolve(unzipped);
+        }
+      },
+    );
   });
 }
 
@@ -408,7 +435,7 @@ export function ImportModal({
   }, [entries]);
 
   const processFileList = useCallback(
-    async (fileList: FileList | File[]) => {
+    async (fileList: FileList | File[], options?: { fromExternalLaunch?: boolean }) => {
       setIsLoading(true);
       setError(null);
       try {
@@ -486,6 +513,12 @@ export function ImportModal({
           const decoder = new TextDecoder();
           const combinedText = irealFiles.map((f) => decoder.decode(f.bytes)).join('\n');
           if (/irealb(?:ook)?:\/\//i.test(combinedText)) {
+            if (options?.fromExternalLaunch) {
+              setIrealLinkInput(combinedText);
+              setImportProgress(null);
+              setIsLoading(false);
+              return;
+            }
             setImportProgress('Importing chord charts...');
             const res = await importIrealPlaylist(combinedText, {
               projectId: defaultProjectId ?? null,
@@ -623,7 +656,7 @@ export function ImportModal({
   useEffect(() => {
     if (!open) return;
     if (initialFiles && initialFiles.length > 0) {
-      void processFileList(initialFiles);
+      void processFileList(initialFiles, { fromExternalLaunch: true });
       onInitialConsumed?.();
     } else if (initialIrealLink) {
       setIrealLinkInput(initialIrealLink);

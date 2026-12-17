@@ -55,7 +55,10 @@ export async function extractPdfFirstPageText(
     const { getDocument } = await loadPdfJs();
     const base = import.meta.env?.BASE_URL ?? '/';
     const wasmUrl = `${base.endsWith('/') ? base : `${base}/`}pdfjs-wasm/`;
-    const loadingTask = getDocument({ data: bytes.slice(), wasmUrl });
+    const loadingTask = getDocument({
+      data: bytes.slice(),
+      wasmUrl,
+    });
     const doc = await loadingTask.promise;
     try {
       if (doc.numPages < 1) return '';
