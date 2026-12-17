@@ -1,10 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import {
+  concatTransformationMatrix,
+  PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+  StandardFonts,
+} from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import type { InstrumentTransposition } from '../model/types';
 import { minimalTtfFontkit } from '../workers/minimalTtfFontkit';
 import {
+  createPdfLibHorizontalScale,
   type DrawColors,
   drawMusicRun,
   drawStackedChord,
@@ -13,6 +21,12 @@ import {
   normalizeMusicalAnnotationText,
   renderIrealChordChartPage,
 } from './chordPdfRenderer';
+
+const horizontalScale = createPdfLibHorizontalScale({
+  pushGraphicsState,
+  popGraphicsState,
+  concatTransformationMatrix,
+});
 
 const AUTUMN_LEAVES_PROGRESSION =
   '*A{T44C-7   |F7   |Bb^7   |Eb^7   |Ah7   |D7b9 (Ab7) |G-6   |x  N1|G-7/F   }N2|G-6   Y' +
@@ -52,6 +66,7 @@ async function renderToPdfBytes(
     fontRegular,
     fontBold,
     colors,
+    horizontalScale,
     ...overrides,
   });
 
@@ -190,6 +205,7 @@ describe('chordPdfRenderer', () => {
       fontRegular,
       fontBold,
       colors,
+      horizontalScale,
     });
 
     const bytes = await doc.save();
@@ -233,6 +249,7 @@ describe('chordPdfRenderer', () => {
       fontRegular,
       fontBold,
       colors,
+      horizontalScale,
     });
 
     const bytes = await doc.save();
@@ -354,6 +371,7 @@ describe('chordPdfRenderer', () => {
         surface: rgb(0.96, 0.97, 0.98),
         accent: rgb(0.01, 0.52, 0.78),
       },
+      horizontalScale,
     });
     const oswaldBytes = await doc.save();
     expect(oswaldBytes.byteLength).toBeGreaterThan(20_000);

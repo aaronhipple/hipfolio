@@ -1,8 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import {
+  concatTransformationMatrix,
+  PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+  StandardFonts,
+} from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { type DrawColors, renderIrealChordChartPage } from '../services/chordPdfRenderer';
+import {
+  createPdfLibHorizontalScale,
+  type DrawColors,
+  renderIrealChordChartPage,
+} from '../services/chordPdfRenderer';
 import { minimalTtfFontkit } from './minimalTtfFontkit';
 
 const FONTS_DIR = path.resolve(process.cwd(), 'public/fonts');
@@ -126,6 +137,11 @@ describe('minimalTtfFontkit', () => {
       fontRegular,
       fontBold,
       colors,
+      horizontalScale: createPdfLibHorizontalScale({
+        pushGraphicsState,
+        popGraphicsState,
+        concatTransformationMatrix,
+      }),
     });
 
     expect(result.rowCount).toBeGreaterThan(0);

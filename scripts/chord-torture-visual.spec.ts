@@ -1,13 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { PDFDocument, rgb } from 'pdf-lib';
+import {
+  concatTransformationMatrix,
+  PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from 'pdf-lib';
+import { parseIrealGrid } from '../src/engine/irealParser';
 import {
   buildTortureIrealPlaylistUrl,
   CHORD_CHART_TORTURE_FIXTURES,
   type ChordChartTortureFixture,
 } from '../src/fixtures/chordChartTortureFixtures';
-import { type DrawColors, renderIrealChordChartPage } from '../src/services/chordPdfRenderer';
+import {
+  createPdfLibHorizontalScale,
+  type DrawColors,
+  renderIrealChordChartPage,
+} from '../src/services/chordPdfRenderer';
 import { minimalTtfFontkit } from '../src/workers/minimalTtfFontkit';
 
 interface ViewportSpec {
@@ -84,7 +95,23 @@ interface FixtureViewportMetrics {
     colB: number;
     overlapPx: number;
   }>;
+  webMainRootPositions: Array<{ row: number; normX: number }>;
   screenshotRelPath: string;
+}
+
+interface PdfParityMetrics {
+  fixtureId: string;
+  pdfMainRootCount: number;
+  pdfMainRootMinPt: number;
+  pdfMainRootMaxPt: number;
+  pdfAltRootCount: number;
+  pdfAltRootMinPt: number | null;
+  pdfAltRootMaxPt: number | null;
+  webMainRootCount: number;
+  rootCountMatch: boolean;
+  pdfHeightVariancePt: number;
+  maxNormalizedXDrift: number;
+  maxNormXDriftPct: number;
 }
 
 const OUT_DIR = path.resolve('test-results/chord-torture');
@@ -291,6 +318,24 @@ async function measureChordCanvas(page: Page) {
       .map((el) => el.getBoundingClientRect().height)
       .filter((h) => h > 0);
 
+    const webMainRootPositions: Array<{ row: number; normX: number }> = [];
+    rows.forEach((rowEl, rowIdx) => {
+      const rowRect = rowEl.getBoundingClientRect();
+      if (rowRect.width <= 0) return;
+      const rowRoots = Array.from(
+        rowEl.querySelectorAll('[data-testid="chord-grid"] [data-testid="chord-root-letter"]'),
+      ) as HTMLElement[];
+      const withX = rowRoots
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left, normX: (r.left - rowRect.left) / rowRect.width };
+        })
+        .sort((a, b) => a.x - b.x);
+      for (const item of withX) {
+        webMainRootPositions.push({ row: rowIdx, normX: Math.round(item.normX * 10000) / 10000 });
+      }
+    });
+
     return {
       sheetWidthPx: Math.round(sheetWidthPx * 10) / 10,
       scrollWidthPx: container.scrollWidth,
@@ -318,6 +363,7 @@ async function measureChordCanvas(page: Page) {
       minInterChordGapPx:
         minInterChordGapPx !== null ? Math.round(minInterChordGapPx * 100) / 100 : null,
       overlaps,
+      webMainRootPositions,
     };
   });
 }
@@ -355,43 +401,143 @@ async function renderFixturePdfPng(
     fontRegular,
     fontBold,
     colors,
+    horizontalScale: createPdfLibHorizontalScale({
+      pushGraphicsState,
+      popGraphicsState,
+      concatTransformationMatrix,
+    }),
   });
+
+  const expectedAltCount = parseIrealGrid(fixture.rawProgression).reduce(
+    (sum, r) =>
+      sum +
+      r.cells.filter((c) => c.alternateChord?.kind === 'chord' && Boolean(c.alternateChord.root))
+        .length,
+    0,
+  );
 
   const pdfBytes = await doc.save();
   const base64Pdf = Buffer.from(pdfBytes).toString('base64');
 
-  const pngDataUrl = await page.evaluate(async (b64) => {
-    const raw = atob(b64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      bytes[i] = raw.charCodeAt(i);
-    }
-    // @ts-expect-error runtime browser import from Vite dev server
-    const pdfjs = await import('/node_modules/pdfjs-dist/build/pdf.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = '/node_modules/pdfjs-dist/build/pdf.worker.mjs';
-    const task = pdfjs.getDocument({ data: bytes });
-    const pdfDoc = await task.promise;
-    const p = await pdfDoc.getPage(1);
-    const viewport = p.getViewport({ scale: 2 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2D context unavailable');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await p.render({ canvasContext: ctx, viewport }).promise;
-    const url = canvas.toDataURL('image/png');
-    await task.destroy();
-    return url;
-  }, base64Pdf);
+  const evaluated = await page.evaluate(
+    async ({ b64, hasAlternates }) => {
+      const raw = atob(b64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) {
+        bytes[i] = raw.charCodeAt(i);
+      }
+      // @ts-expect-error runtime browser import from Vite dev server
+      const pdfjs = await import('/node_modules/pdfjs-dist/build/pdf.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = '/node_modules/pdfjs-dist/build/pdf.worker.mjs';
+      const task = pdfjs.getDocument({ data: bytes });
+      const pdfDoc = await task.promise;
+      const p = await pdfDoc.getPage(1);
+      const viewport = p.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('2D context unavailable');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await p.render({ canvasContext: ctx, viewport }).promise;
+      const url = canvas.toDataURL('image/png');
 
-  const base64Png = pngDataUrl.replace(/^data:image\/png;base64,/, '');
+      const textContent = await p.getTextContent();
+      type RawPdfItem = { str: string; transform: number[] };
+      const textItems = (textContent.items as RawPdfItem[]).filter(
+        (it) =>
+          typeof it.str === 'string' && Array.isArray(it.transform) && it.str.trim().length > 0,
+      );
+
+      const pdfGridLeft = 60;
+      const pdfGridWidth = 518;
+
+      const mainRootItems = textItems.filter(
+        (it) =>
+          /^[A-G]$/.test(it.str) &&
+          it.transform[5] > 54 &&
+          it.transform[5] < 676 &&
+          Math.abs(it.transform[3]) >= 16.5,
+      );
+      const mainHeights = mainRootItems.map((it) => Math.abs(it.transform[3]));
+      const pdfMainRootMinPt =
+        mainHeights.length > 0 ? Math.round(Math.min(...mainHeights) * 1000) / 1000 : 0;
+      const pdfMainRootMaxPt =
+        mainHeights.length > 0 ? Math.round(Math.max(...mainHeights) * 1000) / 1000 : 0;
+
+      // Group main roots into rows by descending Y (tolerance 2pt)
+      const sortedByY = [...mainRootItems].sort((a, b) => b.transform[5] - a.transform[5]);
+      const rowGroups: RawPdfItem[][] = [];
+      for (const it of sortedByY) {
+        const lastGroup = rowGroups[rowGroups.length - 1];
+        if (!lastGroup || Math.abs(lastGroup[0].transform[5] - it.transform[5]) > 2) {
+          rowGroups.push([it]);
+        } else {
+          lastGroup.push(it);
+        }
+      }
+      const pdfMainRootPositions: Array<{ row: number; normX: number }> = [];
+      const mainRowYs: number[] = [];
+      rowGroups.forEach((grp, rowIdx) => {
+        mainRowYs.push(grp[0].transform[5]);
+        grp.sort((a, b) => a.transform[4] - b.transform[4]);
+        for (const it of grp) {
+          const normX = (it.transform[4] - pdfGridLeft) / pdfGridWidth;
+          pdfMainRootPositions.push({ row: rowIdx, normX: Math.round(normX * 10000) / 10000 });
+        }
+      });
+
+      // Alt chord roots (only extracted when parsed grid actually contains alternate chords)
+      let altRootItems: RawPdfItem[] = [];
+      if (hasAlternates) {
+        const topTrackCandidates = textItems.filter(
+          (it) =>
+            /^[A-G]$/.test(it.str) &&
+            it.transform[5] > 54 &&
+            it.transform[5] < 676 &&
+            Math.abs(it.transform[3]) >= 9 &&
+            Math.abs(it.transform[3]) <= 15.5,
+        );
+        const withDy = topTrackCandidates
+          .map((it) => {
+            const y = it.transform[5];
+            const rowY = mainRowYs.filter((ry) => y > ry + 10).sort((a, b) => b - a)[0];
+            return rowY !== undefined ? { it, dy: y - rowY } : null;
+          })
+          .filter((x): x is { it: RawPdfItem; dy: number } => x !== null);
+        const minDy = withDy.length > 0 ? Math.min(...withDy.map((x) => x.dy)) : 0;
+        altRootItems = withDy.filter((x) => Math.abs(x.dy - minDy) < 0.08).map((x) => x.it);
+      }
+      const altHeights = altRootItems.map((it) => Math.abs(it.transform[3]));
+
+      await task.destroy();
+      return {
+        url,
+        pdfMainRootCount: mainRootItems.length,
+        pdfMainRootMinPt,
+        pdfMainRootMaxPt,
+        pdfAltRootCount: altRootItems.length,
+        pdfAltRootMinPt:
+          altHeights.length > 0 ? Math.round(Math.min(...altHeights) * 1000) / 1000 : null,
+        pdfAltRootMaxPt:
+          altHeights.length > 0 ? Math.round(Math.max(...altHeights) * 1000) / 1000 : null,
+        pdfMainRootPositions,
+      };
+    },
+    { b64: base64Pdf, hasAlternates: expectedAltCount > 0 },
+  );
+
+  const base64Png = evaluated.url.replace(/^data:image\/png;base64,/, '');
   fs.mkdirSync(path.dirname(outPngPath), { recursive: true });
   fs.writeFileSync(outPngPath, Buffer.from(base64Png, 'base64'));
+  return evaluated;
 }
 
-function buildComparisonHtml(metrics: FixtureViewportMetrics[]): string {
+function buildComparisonHtml(
+  metrics: FixtureViewportMetrics[],
+  pdfParityList: PdfParityMetrics[],
+): string {
   const rows = CHORD_CHART_TORTURE_FIXTURES.map((fixture) => {
     const cards = VIEWPORTS.map((vp) => {
       const m = metrics.find((x) => x.fixtureId === fixture.id && x.viewportId === vp.id);
@@ -419,14 +565,24 @@ function buildComparisonHtml(metrics: FixtureViewportMetrics[]): string {
     }).join('');
 
     const pdfRel = `pdf/${fixture.id}.png`;
+    const parity = pdfParityList.find((p) => p.fixtureId === fixture.id);
+    const parityBadge =
+      parity?.rootCountMatch &&
+      parity.pdfHeightVariancePt <= 0.1 &&
+      parity.maxNormalizedXDrift <= 0.045
+        ? '<span class="badge ok">PARITY PASS</span>'
+        : '<span class="badge fail">PARITY FAIL</span>';
+    const parityMeta = parity
+      ? `Roots: ${parity.pdfMainRootCount}/${parity.webMainRootCount} (${parity.rootCountMatch ? 'match' : 'mismatch'}) | Height Δ: ${parity.pdfHeightVariancePt}pt | Max X Drift: ${parity.maxNormXDriftPct}%`
+      : 'Oswald 400/500 TTF · 1-page output';
     return `
       <section class="fixture">
         <h2>${fixture.title} <span>(${fixture.id} · ${fixture.style} · Key ${fixture.key})</span></h2>
         <div class="grid">
           ${cards}
           <div class="card">
-            <div class="card-head"><strong>Exported PDF (US Letter)</strong> <span class="badge ok">PDF</span></div>
-            <div class="meta">Oswald 400/500 TTF · 1-page output</div>
+            <div class="card-head"><strong>Exported PDF (US Letter)</strong> ${parityBadge}</div>
+            <div class="meta">${parityMeta}</div>
             <a href="${pdfRel}" target="_blank">
               <img src="${pdfRel}" alt="${fixture.title} - PDF" />
             </a>
@@ -584,17 +740,89 @@ test('Chord Chart Torture Suite: multi-viewport readability, zero overlap, and P
     fs.readFileSync(path.join(fontsDir, 'oswald-latin-500.ttf')),
   );
 
+  const pdfParityList: PdfParityMetrics[] = [];
   for (const fixture of CHORD_CHART_TORTURE_FIXTURES) {
-    await renderFixturePdfPng(
+    const pdfEval = await renderFixturePdfPng(
       page,
       fixture,
       oswald400Bytes,
       oswald500Bytes,
       path.join(OUT_DIR, 'pdf', `${fixture.id}.png`),
     );
+
+    const pdfHeightVariancePt =
+      Math.round((pdfEval.pdfMainRootMaxPt - pdfEval.pdfMainRootMinPt) * 1000) / 1000;
+    expect(
+      pdfHeightVariancePt,
+      `PDF ${fixture.id}: main chord root height variance (${pdfEval.pdfMainRootMinPt}pt..${pdfEval.pdfMainRootMaxPt}pt)`,
+    ).toBeLessThanOrEqual(0.1);
+
+    if (
+      pdfEval.pdfAltRootCount >= 2 &&
+      pdfEval.pdfAltRootMinPt !== null &&
+      pdfEval.pdfAltRootMaxPt !== null
+    ) {
+      expect(
+        pdfEval.pdfAltRootMaxPt - pdfEval.pdfAltRootMinPt,
+        `PDF ${fixture.id}: alt chord root height variance (${pdfEval.pdfAltRootMinPt}pt..${pdfEval.pdfAltRootMaxPt}pt)`,
+      ).toBeLessThanOrEqual(0.1);
+    }
+
+    const webRef =
+      allMetrics.find(
+        (m) => m.fixtureId === fixture.id && m.viewportId === 'ipad-pro-landscape-1up',
+      ) ?? allMetrics.find((m) => m.fixtureId === fixture.id);
+    if (!webRef) {
+      throw new Error(`Missing web metrics for ${fixture.id}`);
+    }
+
+    const webMainRootCount = webRef.webMainRootPositions.length;
+    const rootCountMatch = webMainRootCount === pdfEval.pdfMainRootCount;
+    expect(
+      pdfEval.pdfMainRootCount,
+      `Web↔PDF ${fixture.id}: root count mismatch (web=${webMainRootCount}, pdf=${pdfEval.pdfMainRootCount})`,
+    ).toBe(webMainRootCount);
+
+    let maxNormalizedXDrift = 0;
+    for (let i = 0; i < webMainRootCount; i++) {
+      const w = webRef.webMainRootPositions[i];
+      const p = pdfEval.pdfMainRootPositions[i];
+      expect(p.row, `Web↔PDF ${fixture.id} chord #${i}: row index mismatch`).toBe(w.row);
+      const drift = Math.abs(w.normX - p.normX);
+      if (drift > maxNormalizedXDrift) {
+        maxNormalizedXDrift = drift;
+      }
+    }
+    maxNormalizedXDrift = Math.round(maxNormalizedXDrift * 10000) / 10000;
+    const maxNormXDriftPct = Math.round(maxNormalizedXDrift * 10000) / 100;
+    expect(
+      maxNormalizedXDrift,
+      `Web↔PDF ${fixture.id}: normalized X drift ${maxNormXDriftPct}% > 4.5%`,
+    ).toBeLessThanOrEqual(0.045);
+
+    pdfParityList.push({
+      fixtureId: fixture.id,
+      pdfMainRootCount: pdfEval.pdfMainRootCount,
+      pdfMainRootMinPt: pdfEval.pdfMainRootMinPt,
+      pdfMainRootMaxPt: pdfEval.pdfMainRootMaxPt,
+      pdfAltRootCount: pdfEval.pdfAltRootCount,
+      pdfAltRootMinPt: pdfEval.pdfAltRootMinPt,
+      pdfAltRootMaxPt: pdfEval.pdfAltRootMaxPt,
+      webMainRootCount,
+      rootCountMatch,
+      pdfHeightVariancePt,
+      maxNormalizedXDrift,
+      maxNormXDriftPct,
+    });
   }
 
   // 4. Write metrics.json + index.html comparison sheet
-  fs.writeFileSync(path.join(OUT_DIR, 'metrics.json'), JSON.stringify(allMetrics, null, 2));
-  fs.writeFileSync(path.join(OUT_DIR, 'index.html'), buildComparisonHtml(allMetrics));
+  fs.writeFileSync(
+    path.join(OUT_DIR, 'metrics.json'),
+    JSON.stringify({ viewports: allMetrics, pdfParity: pdfParityList }, null, 2),
+  );
+  fs.writeFileSync(
+    path.join(OUT_DIR, 'index.html'),
+    buildComparisonHtml(allMetrics, pdfParityList),
+  );
 });

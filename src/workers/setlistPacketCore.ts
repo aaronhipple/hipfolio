@@ -11,7 +11,11 @@ import type {
   SetlistPlaceholderItem,
   Song,
 } from '../model/types';
-import { type DrawColors, renderIrealChordChartPage } from '../services/chordPdfRenderer';
+import {
+  createPdfLibHorizontalScale,
+  type DrawColors,
+  renderIrealChordChartPage,
+} from '../services/chordPdfRenderer';
 import { minimalTtfFontkit } from './minimalTtfFontkit';
 
 let cachedOswaldTtf: { reg: ArrayBuffer; med: ArrayBuffer } | null = null;
@@ -654,7 +658,20 @@ export async function buildSetlistPacketCore(
         ? `${baseName}-charts.zip`
         : pdfFilename;
 
-  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
+  const {
+    PDFDocument,
+    StandardFonts,
+    rgb,
+    pushGraphicsState,
+    popGraphicsState,
+    concatTransformationMatrix,
+  } = await import('pdf-lib');
+
+  const horizontalScale = createPdfLibHorizontalScale({
+    pushGraphicsState,
+    popGraphicsState,
+    concatTransformationMatrix,
+  });
 
   // Individual PDFs (.zip): one numbered PDF per tune in exact setlist order
   if (format === 'individual-zip') {
@@ -823,6 +840,7 @@ export async function buildSetlistPacketCore(
           fontRegular: fReg,
           fontBold: fBold,
           colors,
+          horizontalScale,
         });
         addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
         totalPages += itemDoc.getPageCount();
@@ -1284,6 +1302,7 @@ export async function buildSetlistPacketCore(
         fontRegular: chordFontRegular,
         fontBold: chordFontBold,
         colors,
+        horizontalScale,
       });
 
       igbsetEntries.push({

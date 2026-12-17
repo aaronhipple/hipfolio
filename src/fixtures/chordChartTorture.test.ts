@@ -1,13 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PDFDocument, rgb } from 'pdf-lib';
+import {
+  concatTransformationMatrix,
+  PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from 'pdf-lib';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { h, render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ChordChartCanvas, formatChordChartKeyLabels } from '../components/ChordChartCanvas';
 import { parseIrealGrid } from '../engine/irealParser';
 import type { ChordChart, InstrumentTransposition } from '../model/types';
-import { type DrawColors, renderIrealChordChartPage } from '../services/chordPdfRenderer';
+import {
+  createPdfLibHorizontalScale,
+  type DrawColors,
+  renderIrealChordChartPage,
+} from '../services/chordPdfRenderer';
 import { minimalTtfFontkit } from '../workers/minimalTtfFontkit';
 import {
   buildTortureIrealPlaylistUrl,
@@ -16,6 +26,12 @@ import {
 } from './chordChartTortureFixtures';
 
 const TRANSPOSITIONS: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb'];
+
+const horizontalScale = createPdfLibHorizontalScale({
+  pushGraphicsState,
+  popGraphicsState,
+  concatTransformationMatrix,
+});
 
 const PDF_COLORS: DrawColors = {
   ink: rgb(0.08, 0.1, 0.14),
@@ -155,6 +171,7 @@ describe('Chord Chart Torture Suite', () => {
             fontRegular,
             fontBold,
             colors: PDF_COLORS,
+            horizontalScale,
           });
 
           expect(result.rowCount).toBeGreaterThanOrEqual(fixture.expectedMinRows);
@@ -210,6 +227,70 @@ describe('Chord Chart Torture Suite', () => {
               }
             }
             expect(severeCollisions).toBe(0);
+
+            // Typographic & geometric parity invariants:
+            // 1. 100% uniform main chord root vertical height on PDF
+            const mainRootItems = textItems.filter(
+              (item) =>
+                /^[A-G]$/.test(item.str) &&
+                item.transform[5] > 54 &&
+                item.transform[5] < 676 &&
+                Math.abs(item.transform[3]) >= 16.5,
+            );
+            expect(mainRootItems.length).toBeGreaterThanOrEqual(10);
+            const mainHeights = mainRootItems.map((it) => Math.abs(it.transform[3]));
+            const mainHeightSpan = Math.max(...mainHeights) - Math.min(...mainHeights);
+            expect(mainHeightSpan).toBeLessThan(0.1);
+
+            // 2. 100% uniform alternate chord root vertical height on PDF (when present)
+            const expectedAltCount = parseIrealGrid(fixture.rawProgression).reduce(
+              (sum, r) =>
+                sum +
+                r.cells.filter(
+                  (c) => c.alternateChord?.kind === 'chord' && Boolean(c.alternateChord.root),
+                ).length,
+              0,
+            );
+
+            if (expectedAltCount > 0) {
+              const mainRowYs = Array.from(
+                new Set(mainRootItems.map((it) => Math.round(it.transform[5] * 100) / 100)),
+              );
+              const topTrackCandidateRoots = textItems.filter(
+                (item) =>
+                  /^[A-G]$/.test(item.str) &&
+                  item.transform[5] > 54 &&
+                  item.transform[5] < 676 &&
+                  Math.abs(item.transform[3]) >= 9 &&
+                  Math.abs(item.transform[3]) <= 15.5,
+              );
+              const withRowOffset = topTrackCandidateRoots
+                .map((item) => {
+                  const y = item.transform[5];
+                  const rowY = mainRowYs.filter((ry) => y > ry + 10).sort((a, b) => b - a)[0];
+                  return rowY !== undefined ? { item, dy: y - rowY } : null;
+                })
+                .filter((x): x is { item: TextItem; dy: number } => x !== null);
+              const minDy =
+                withRowOffset.length > 0 ? Math.min(...withRowOffset.map((x) => x.dy)) : 0;
+              const altRootItems = withRowOffset
+                .filter((x) => Math.abs(x.dy - minDy) < 0.08)
+                .map((x) => x.item);
+
+              expect(altRootItems.length).toBe(expectedAltCount);
+              const altHeights = altRootItems.map((it) => Math.abs(it.transform[3]));
+              const altHeightSpan = Math.max(...altHeights) - Math.min(...altHeights);
+              expect(altHeightSpan).toBeLessThan(0.1);
+            }
+
+            if (fixture.id === 'bass-walks-and-alternates') {
+              // 3. Horizontal-only CTM compression on 's'-mode chords (scaleX < 0.80, full vertical height)
+              const compressedMainRoots = mainRootItems.filter((it) => {
+                const scaleX = Math.abs(it.transform[0]) / Math.abs(it.transform[3]);
+                return scaleX < 0.8;
+              });
+              expect(compressedMainRoots.length).toBeGreaterThanOrEqual(1);
+            }
           } finally {
             await loadingTask.destroy();
           }

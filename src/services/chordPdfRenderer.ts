@@ -39,6 +39,7 @@ export interface RenderIrealChordChartPageParams {
   fontRegular: PDFFont;
   fontBold: PDFFont;
   colors: DrawColors;
+  horizontalScale?: (page: PDFPage, anchorX: number, scaleX: number, draw: () => void) => void;
 }
 
 export interface RenderIrealChordChartResult {
@@ -46,12 +47,52 @@ export interface RenderIrealChordChartResult {
   rowCount: number;
 }
 
+export interface PdfLibHorizontalScaleOps<TOp = unknown> {
+  pushGraphicsState: () => TOp;
+  popGraphicsState: () => TOp;
+  concatTransformationMatrix: (
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+    e: number,
+    f: number,
+  ) => TOp;
+}
+
+/**
+ * Creates a graphics-state-safe CTM horizontal-condense callback (`q ... cm ... Q`)
+ * without introducing any static runtime `pdf-lib` import into `chordPdfRenderer.ts`.
+ */
+export function createPdfLibHorizontalScale<TOp>(
+  ops: PdfLibHorizontalScaleOps<TOp>,
+): NonNullable<RenderIrealChordChartPageParams['horizontalScale']> {
+  return (page, anchorX, scaleX, draw) => {
+    const pushOp = ops.pushGraphicsState() as unknown as Parameters<PDFPage['pushOperators']>[0];
+    const ctmOp = ops.concatTransformationMatrix(
+      scaleX,
+      0,
+      0,
+      1,
+      anchorX * (1 - scaleX),
+      0,
+    ) as unknown as Parameters<PDFPage['pushOperators']>[0];
+    const popOp = ops.popGraphicsState() as unknown as Parameters<PDFPage['pushOperators']>[0];
+
+    page.pushOperators(pushOp, ctmOp);
+    try {
+      draw();
+    } finally {
+      page.pushOperators(popOp);
+    }
+  };
+}
+
 const DEFAULT_PAGE_WIDTH = 612;
 const DEFAULT_PAGE_HEIGHT = 792;
 const MARGIN_X = 34;
 const TIME_SIG_GUTTER = 26;
 const GRID_COLUMNS = 16;
-const MIN_ROW_HEIGHT = 32;
 const MAX_ROW_HEIGHT = 86;
 // Pure type-only pdf-lib object literal so chordPdfRenderer never statically pulls pdf-lib into main-thread chunks
 const WHITE = { type: 'RGB', red: 1, green: 1, blue: 1 } as RGB;
@@ -406,7 +447,7 @@ export function measureStackedChordWidth(
       const bass = chord.bass ? splitNoteParts(chord.bass) : null;
 
       if (!root.letter && bass) {
-        const bassOnlySize = trackLayout?.bassSize ?? size * 0.58;
+        const bassOnlySize = trackLayout?.bassSize ?? size * 0.46;
         const letterW = fontBold.widthOfTextAtSize(`/${bass.letter}`, bassOnlySize);
         const accW = bass.accidental
           ? measureMusicRunWidth(bass.accidental, fontBold, bassOnlySize * 0.88)
@@ -414,7 +455,7 @@ export function measureStackedChordWidth(
         return letterW + accW;
       }
 
-      const effSize = bass ? size * 0.9 : size;
+      const effSize = size;
       const rootW = root.letter ? fontBold.widthOfTextAtSize(root.letter, effSize) : 0;
       const accSize = effSize * 0.46;
       const qualSize = effSize * 0.53;
@@ -425,7 +466,7 @@ export function measureStackedChordWidth(
 
       let bassRowWidth = 0;
       if (bass) {
-        const bassSize = trackLayout?.bassSize ?? effSize * 0.52;
+        const bassSize = trackLayout?.bassSize ?? effSize * 0.46;
         const bassLetterW = fontBold.widthOfTextAtSize(`/${bass.letter}`, bassSize);
         const bassAccW = bass.accidental
           ? measureMusicRunWidth(bass.accidental, fontBold, bassSize * 0.88)
@@ -484,9 +525,9 @@ export function drawStackedChord(
       const bass = chord.bass ? splitNoteParts(chord.bass) : null;
 
       if (!root.letter && bass) {
-        const bassOnlySize = trackLayout?.bassSize ?? size * 0.58;
+        const bassOnlySize = trackLayout?.bassSize ?? size * 0.46;
         const bassText = `/${bass.letter}`;
-        const bassY = trackLayout?.bassBaselineY ?? baselineY - size * 0.34;
+        const bassY = trackLayout?.bassBaselineY ?? baselineY - bassOnlySize * 0.88;
         page.drawText(bassText, {
           x,
           y: bassY,
@@ -510,8 +551,8 @@ export function drawStackedChord(
         return letterW + accW;
       }
 
-      const effSize = bass ? size * 0.9 : size;
-      const mainY = trackLayout?.upperBaselineY ?? (bass ? baselineY + effSize * 0.24 : baselineY);
+      const effSize = size;
+      const mainY = trackLayout?.upperBaselineY ?? baselineY;
       let rootW = 0;
       if (root.letter) {
         page.drawText(root.letter, {
@@ -548,9 +589,9 @@ export function drawStackedChord(
 
       let bassRowWidth = 0;
       if (bass) {
-        const bassSize = trackLayout?.bassSize ?? effSize * 0.52;
+        const bassSize = trackLayout?.bassSize ?? effSize * 0.46;
         const bassX = x + effSize * 0.02;
-        const bassY = trackLayout?.bassBaselineY ?? mainY - effSize * 0.48;
+        const bassY = trackLayout?.bassBaselineY ?? mainY - bassSize * 0.88;
         const bassText = `/${bass.letter}`;
         page.drawText(bassText, {
           x: bassX,
@@ -578,22 +619,6 @@ export function drawStackedChord(
       return Math.max(topZoneWidth, bassRowWidth);
     }
   }
-}
-
-function fitStackedChordSize(
-  chord: ParsedIrealChord,
-  baseSize: number,
-  minSize: number,
-  maxWidth: number,
-  fontRegular: PDFFont,
-  fontBold: PDFFont,
-  trackLayout?: StackedChordTrackLayout,
-): number {
-  if (maxWidth <= 0) return minSize;
-  const width = measureStackedChordWidth(chord, baseSize, fontRegular, fontBold, trackLayout);
-  if (width <= maxWidth) return baseSize;
-  const scaled = baseSize * (maxWidth / width) * 0.96;
-  return Math.max(minSize, Math.min(baseSize, scaled));
 }
 
 function formatSectionLabel(section: string): string {
@@ -1010,7 +1035,14 @@ interface RowHeightProfile {
 function computeRowHeightProfile(row: IrealGridRow): RowHeightProfile {
   const hasTop = rowHasTopTrackContent(row);
   const hasBottom = rowHasBottomTrackContent(row);
+  const hasBassAndBelow = row.cells.some(
+    (c) =>
+      c.chord?.kind === 'chord' &&
+      Boolean(c.chord.bass) &&
+      c.texts.some((t) => t.position === 'below'),
+  );
   const hasEnding = row.cells.some((c) => Boolean(c.ending));
+  const hasAlt = row.cells.some((c) => Boolean(c.alternateChord));
   const hasCrowdedTop =
     hasEnding &&
     row.cells.some((c) =>
@@ -1024,8 +1056,8 @@ function computeRowHeightProfile(row: IrealGridRow): RowHeightProfile {
       ),
     );
 
-  const topRatio = hasCrowdedTop ? 0.42 : hasEnding ? 0.38 : hasTop ? 0.34 : 0.1;
-  const bottomRatio = hasBottom ? 0.3 : 0.06;
+  const topRatio = hasCrowdedTop ? 0.5 : hasAlt ? 0.46 : hasEnding ? 0.4 : hasTop ? 0.36 : 0.1;
+  const bottomRatio = hasBassAndBelow ? 0.72 : hasBottom ? 0.48 : 0.42;
   const barRatio = 1.0;
 
   return {
@@ -1106,6 +1138,7 @@ export function renderIrealChordChartPage(
     fontRegular,
     fontBold,
     colors,
+    horizontalScale,
   } = params;
 
   const pageWidth = page.getWidth() || DEFAULT_PAGE_WIDTH;
@@ -1294,21 +1327,20 @@ export function renderIrealChordChartPage(
     const gapWeight = 0.28;
     const barUnitHeight = clamp(
       availableHeight / (totalRowWeight + gapCount * gapWeight),
-      MIN_ROW_HEIGHT * 0.68,
+      18,
       MAX_ROW_HEIGHT * 0.68,
     );
     const verticalGap = clamp(barUnitHeight * gapWeight, 7, 18);
 
-    // Proportional typography sizes for this chart's density
-    const baseNormalChordSize = clamp(Math.round(barUnitHeight * 0.62), 16, 28);
-    const baseSmallChordSize = Math.round(baseNormalChordSize * 0.78);
-    const repeatSignSize = clamp(Math.round(barUnitHeight * 0.48), 14, 21);
-    const timeSigFontSize = clamp(Math.round(barUnitHeight * 0.4), 12, 17);
-    const sectionFontSize = clamp(Math.round(barUnitHeight * 0.26), 11, 13.5);
-    const endingFontSize = clamp(Math.round(barUnitHeight * 0.22), 10, 11.5);
-    const altChordBaseSize = Math.max(8.5, Math.round(baseNormalChordSize * 0.52));
-    const annotationFontSize = clamp(Math.round(barUnitHeight * 0.2), 9.5, 11);
-    const navFontSize = clamp(Math.round(barUnitHeight * 0.22), 9.5, 11.5);
+    // Proportional typography sizes for this chart's density (100% uniform main & alt heights)
+    const baseNormalChordSize = clamp(Math.round(barUnitHeight * 0.86), 17, 30);
+    const repeatSignSize = clamp(Math.round(barUnitHeight * 0.56), 14, 23);
+    const timeSigFontSize = clamp(Math.round(barUnitHeight * 0.44), 12, 18);
+    const sectionFontSize = clamp(Math.round(barUnitHeight * 0.28), 11, 13.5);
+    const endingFontSize = clamp(Math.round(barUnitHeight * 0.24), 10, 11.5);
+    const altChordBaseSize = clamp(Math.round(baseNormalChordSize * 0.5), 9.5, 15);
+    const annotationFontSize = clamp(Math.round(barUnitHeight * 0.22), 9.5, 11);
+    const navFontSize = clamp(Math.round(barUnitHeight * 0.24), 9.5, 11.5);
 
     let rowTop = gridTop;
 
@@ -1331,9 +1363,15 @@ export function renderIrealChordChartPage(
       const barTop = rowTop - topReserve;
       const barBottom = barTop - barHeight;
       const barMidY = (barTop + barBottom) / 2;
-      const chordBaselineY = barMidY - baseNormalChordSize * 0.36;
+      const chordBaselineY = barBottom + barHeight * 0.11;
+      const bassSize = baseNormalChordSize * 0.46;
+      const bassBaselineY = barBottom - bassSize * 0.88;
+      const trackLayout: StackedChordTrackLayout = {
+        upperBaselineY: chordBaselineY,
+        bassBaselineY,
+        bassSize,
+      };
       const topTrackY = barTop + 3;
-      const bottomTrackY = rowBottom + 1;
       const rowCols = Math.min(row.cells.length, GRID_COLUMNS);
       const cellMeasures = computeRowMeasures(row, rowCols);
 
@@ -1469,30 +1507,62 @@ export function renderIrealChordChartPage(
           topCursorX += fermataW + 4;
         }
 
-        // Alternate chord above cell (no parentheses, stacked jazz typography)
+        // Alternate chord above cell (no parentheses, stacked jazz typography, uniform height)
         if (cell.alternateChord) {
+          const altChord = cell.alternateChord;
           const altSpan = computeTopTrackSpan(row, colIdx);
           const altMaxW = Math.max(10, altSpan * colWidth - (topCursorX - cellLeft) - 2);
-          const altSize = fitStackedChordSize(
-            cell.alternateChord,
+          const altNaturalW = measureStackedChordWidth(
+            altChord,
             altChordBaseSize,
-            8.5,
-            altMaxW,
             fontRegular,
             fontBold,
           );
-          const altW = drawStackedChord(
-            page,
-            cell.alternateChord,
-            topCursorX,
-            topTrackY + 1,
-            altSize,
-            fontRegular,
-            fontBold,
-            colors,
-            colors.secondary,
-          );
-          topCursorX += altW + 4;
+          const altScaleX =
+            altNaturalW > 0 ? clamp(Math.min(1.0, (altMaxW * 0.96) / altNaturalW), 0.45, 1.0) : 1.0;
+
+          if (altScaleX < 0.995) {
+            if (horizontalScale) {
+              horizontalScale(page, topCursorX, altScaleX, () => {
+                drawStackedChord(
+                  page,
+                  altChord,
+                  topCursorX,
+                  topTrackY + 1,
+                  altChordBaseSize,
+                  fontRegular,
+                  fontBold,
+                  colors,
+                  colors.secondary,
+                );
+              });
+            } else {
+              drawStackedChord(
+                page,
+                altChord,
+                topCursorX,
+                topTrackY + 1,
+                altChordBaseSize * altScaleX,
+                fontRegular,
+                fontBold,
+                colors,
+                colors.secondary,
+              );
+            }
+          } else {
+            drawStackedChord(
+              page,
+              altChord,
+              topCursorX,
+              topTrackY + 1,
+              altChordBaseSize,
+              fontRegular,
+              fontBold,
+              colors,
+              colors.secondary,
+            );
+          }
+          topCursorX += altNaturalW * altScaleX + 3.5;
         }
 
         // Above texts (`<*NN...>` with NN >= 50)
@@ -1638,64 +1708,74 @@ export function renderIrealChordChartPage(
             const innerWidth = Math.max(mCols * 10, measureRight - measureCloseInset - innerLeft);
             const beatSlotWidth = innerWidth / mCols;
 
+            const mainChord = cell.chord;
             const rawSpanCols = computeCellChordSpan(row, colIdx);
             const clampedSpanCols = Math.max(1, Math.min(rawSpanCols, measure.end - colIdx + 1));
             const chordX = innerLeft + (colIdx - measure.start) * beatSlotWidth;
             const maxChordWidth = Math.max(12, clampedSpanCols * beatSlotWidth - 2);
 
-            const measureChords = measure.chordCount;
-            const densityCap =
-              measureChords >= 4
-                ? Math.round(baseNormalChordSize * 0.76)
-                : measureChords === 3
-                  ? Math.round(baseNormalChordSize * 0.86)
-                  : baseNormalChordSize;
-
-            const trackLayout: StackedChordTrackLayout | undefined = measure.hasBassTrack
-              ? (() => {
-                  const bassSize = Math.max(8.5, Math.round(densityCap * 0.49));
-                  const bassBaselineY = barBottom + Math.max(1.5, barHeight * 0.05);
-                  const upperBaselineY = Math.max(chordBaselineY, bassBaselineY + bassSize * 1.02);
-                  return {
-                    upperBaselineY,
-                    bassBaselineY,
-                    bassSize,
-                  };
-                })()
-              : undefined;
-
-            const targetChordSize = cell.chord.small
-              ? Math.min(baseSmallChordSize, densityCap)
-              : densityCap;
-            const chordFontSize = fitStackedChordSize(
-              cell.chord,
-              targetChordSize,
-              9.5,
-              maxChordWidth,
+            const baseScale = mainChord.small ? 0.76 : 1.0;
+            const naturalWidth = measureStackedChordWidth(
+              mainChord,
+              baseNormalChordSize,
               fontRegular,
               fontBold,
               trackLayout,
             );
+            const fitScale = naturalWidth > 0 ? (maxChordWidth * 0.96) / naturalWidth : 1.0;
+            const scaleX = clamp(Math.min(baseScale, fitScale), 0.42, 1.0);
 
             const chordColor =
-              cell.chord.kind === 'no-chord'
+              mainChord.kind === 'no-chord'
                 ? colors.secondary
-                : cell.chord.kind === 'slash'
+                : mainChord.kind === 'slash'
                   ? colors.muted
                   : colors.ink;
 
-            drawStackedChord(
-              page,
-              cell.chord,
-              chordX,
-              chordBaselineY,
-              chordFontSize,
-              fontRegular,
-              fontBold,
-              colors,
-              chordColor,
-              trackLayout,
-            );
+            if (scaleX < 0.995) {
+              if (horizontalScale) {
+                horizontalScale(page, chordX, scaleX, () => {
+                  drawStackedChord(
+                    page,
+                    mainChord,
+                    chordX,
+                    chordBaselineY,
+                    baseNormalChordSize,
+                    fontRegular,
+                    fontBold,
+                    colors,
+                    chordColor,
+                    trackLayout,
+                  );
+                });
+              } else {
+                drawStackedChord(
+                  page,
+                  mainChord,
+                  chordX,
+                  chordBaselineY,
+                  baseNormalChordSize * scaleX,
+                  fontRegular,
+                  fontBold,
+                  colors,
+                  chordColor,
+                  trackLayout,
+                );
+              }
+            } else {
+              drawStackedChord(
+                page,
+                mainChord,
+                chordX,
+                chordBaselineY,
+                baseNormalChordSize,
+                fontRegular,
+                fontBold,
+                colors,
+                chordColor,
+                trackLayout,
+              );
+            }
           }
         }
 
@@ -1707,11 +1787,15 @@ export function renderIrealChordChartPage(
           const maxW = Math.max(18, gridRight - textX);
           const safeBelow = truncateMusicRunToWidth(joined, fontRegular, annotationFontSize, maxW);
           if (safeBelow) {
+            const hasCellBass = Boolean(cell.chord?.kind === 'chord' && cell.chord.bass);
+            const cellBelowY = hasCellBass
+              ? bassBaselineY - annotationFontSize * 0.96 - 1
+              : barBottom - annotationFontSize * 0.92 - 1.5;
             drawMusicRun(
               page,
               safeBelow,
               textX,
-              bottomTrackY,
+              cellBelowY,
               fontRegular,
               annotationFontSize,
               colors.secondary,
