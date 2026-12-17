@@ -2,7 +2,6 @@ import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import styles from './App.module.css';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
-import { syncInstalledCuratedIndexes } from './services/bookIndexService';
 import { consumeSharedInbox, extractIrealLink } from './services/shareTargetService';
 import {
   type AppView,
@@ -14,7 +13,7 @@ import {
   settingsSignal,
   startAppStateSync,
 } from './state/appState';
-import { createLazyComponent } from './utils/lazyComponent';
+import { createLazyComponent, preloadAllLazyComponents } from './utils/lazyComponent';
 import { LibraryView } from './views/LibraryView';
 
 const LazySetlistView = createLazyComponent(() =>
@@ -74,7 +73,9 @@ export function App(): JSX.Element {
   useEffect(() => {
     initPwaUpdateListener();
     const cleanup = startAppStateSync();
-    void syncInstalledCuratedIndexes();
+    void import('./services/bookIndexService')
+      .then((m) => m.syncInstalledCuratedIndexes())
+      .catch(() => {});
     void consumeSharedInbox().then((shared) => {
       if (!shared) return;
       const irealLink = extractIrealLink(shared);
@@ -118,7 +119,69 @@ export function App(): JSX.Element {
           });
       });
     }
-    return cleanup;
+    let disposed = false;
+    let stage1Timer: ReturnType<typeof setTimeout> | undefined;
+    let stage2Timer: ReturnType<typeof setTimeout> | undefined;
+    let stage1IdleId: number | undefined;
+    let stage2IdleId: number | undefined;
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    if (import.meta.env.MODE !== 'test') {
+      const scheduleIdle = (cb: () => void, timeout: number, assignId: (id: number) => void) => {
+        if (typeof winWithIdle.requestIdleCallback === 'function') {
+          assignId(
+            winWithIdle.requestIdleCallback(
+              () => {
+                if (!disposed) cb();
+              },
+              { timeout },
+            ),
+          );
+        } else {
+          if (!disposed) cb();
+        }
+      };
+
+      stage1Timer = setTimeout(() => {
+        if (disposed) return;
+        scheduleIdle(
+          () => {
+            void LazyStageReaderV2.preload().catch(() => {});
+            void LazySetlistView.preload().catch(() => {});
+            void import('./pdf/pdfJsLoader').then((m) => m.loadPdfJs()).catch(() => {});
+          },
+          1000,
+          (id) => {
+            stage1IdleId = id;
+          },
+        );
+      }, 350);
+
+      stage2Timer = setTimeout(() => {
+        if (disposed) return;
+        scheduleIdle(
+          () => {
+            void preloadAllLazyComponents().catch(() => {});
+          },
+          2000,
+          (id) => {
+            stage2IdleId = id;
+          },
+        );
+      }, 900);
+    }
+
+    return () => {
+      disposed = true;
+      if (stage1Timer !== undefined) clearTimeout(stage1Timer);
+      if (stage2Timer !== undefined) clearTimeout(stage2Timer);
+      if (stage1IdleId !== undefined) winWithIdle.cancelIdleCallback?.(stage1IdleId);
+      if (stage2IdleId !== undefined) winWithIdle.cancelIdleCallback?.(stage2IdleId);
+      cleanup();
+    };
   }, []);
 
   useEffect(() => {

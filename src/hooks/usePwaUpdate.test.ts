@@ -12,6 +12,7 @@ import {
   FOREGROUND_CHECK_INTERVAL_MS,
   initPwaUpdateListener,
   PRELOAD_RELOAD_COOLDOWN_MS,
+  pwaCachingOfflineSignal,
   pwaCheckingUpdateSignal,
   pwaLastCheckStatusSignal,
   pwaNeedRefreshSignal,
@@ -350,5 +351,128 @@ describe('usePwaUpdate', () => {
       listener(new Event('controllerchange'));
     }
     expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('tracks pwaCachingOfflineSignal as true while an unclaimed first-install SW is installing and clears it on controllerchange', async () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const workerListeners = new Map<string, Set<EventListener>>();
+    const swContainer: {
+      controller: ServiceWorker | null;
+      getRegistration: ReturnType<typeof vi.fn>;
+      addEventListener: (type: string, listener: EventListener) => void;
+      removeEventListener: (type: string, listener: EventListener) => void;
+    } = {
+      controller: null,
+      getRegistration: vi.fn().mockResolvedValue(undefined),
+      addEventListener: (type, listener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type, listener) => {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+
+    const installingWorker = {
+      state: 'installing',
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = workerListeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        workerListeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        workerListeners.get(type)?.delete(listener);
+      },
+    } as unknown as ServiceWorker;
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: swContainer,
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'complete',
+      configurable: true,
+    });
+
+    initPwaUpdateListener();
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+
+    const options = vi.mocked(registerSW).mock.calls[0]?.[0];
+    options?.onRegisteredSW?.('/sw.js', {
+      installing: installingWorker,
+      waiting: null,
+      active: null,
+    } as unknown as ServiceWorkerRegistration);
+
+    expect(pwaCachingOfflineSignal.value).toBe(true);
+    expect(pwaOfflineReadySignal.value).toBe(false);
+
+    // Simulate controllerchange claiming the page
+    swContainer.controller = {} as ServiceWorker;
+    for (const listener of listeners.get('controllerchange') ?? []) {
+      listener(new Event('controllerchange'));
+    }
+
+    expect(pwaCachingOfflineSignal.value).toBe(false);
+    expect(pwaOfflineReadySignal.value).toBe(true);
+  });
+
+  it('keeps pwaCachingOfflineSignal false on dev no-op registerSW, uncontrolled hard reload, and redundant install', async () => {
+    const workerListeners = new Map<string, Set<EventListener>>();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: null,
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'complete',
+      configurable: true,
+    });
+
+    vi.mocked(registerSW).mockClear();
+    initPwaUpdateListener();
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+
+    // 1. Dev mode no-op registerSW (no callbacks fired) -> must remain false
+    expect(pwaCachingOfflineSignal.value).toBe(false);
+
+    // 2. Hard reload (Cmd+Shift+R): registration.active exists while controller is null -> must stay false
+    const options = vi.mocked(registerSW).mock.calls[0]?.[0];
+    options?.onRegisteredSW?.('/sw.js', {
+      installing: null,
+      waiting: null,
+      active: {} as ServiceWorker,
+    } as unknown as ServiceWorkerRegistration);
+    expect(pwaCachingOfflineSignal.value).toBe(false);
+
+    // 3. Installing worker fails into 'redundant' -> clears back to false
+    const failingWorker = {
+      state: 'installing',
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = workerListeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        workerListeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        workerListeners.get(type)?.delete(listener);
+      },
+    };
+    options?.onRegisteredSW?.('/sw.js', {
+      installing: failingWorker as unknown as ServiceWorker,
+      waiting: null,
+      active: null,
+    } as unknown as ServiceWorkerRegistration);
+    expect(pwaCachingOfflineSignal.value).toBe(true);
+
+    failingWorker.state = 'redundant';
+    for (const listener of workerListeners.get('statechange') ?? []) {
+      listener(new Event('statechange'));
+    }
+    expect(pwaCachingOfflineSignal.value).toBe(false);
   });
 });

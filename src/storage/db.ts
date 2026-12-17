@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { z } from 'zod';
+import type * as z from 'zod/mini';
 import {
   AppSettingsSchema,
   AudioTrackSchema,

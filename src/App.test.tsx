@@ -10,6 +10,7 @@ const mockCheckForUpdates = vi.fn().mockResolvedValue('up-to-date');
 let mockPwaState = {
   needRefresh: false,
   offlineReady: false,
+  cachingOffline: false,
   checkingUpdate: false,
   lastCheckStatus: null,
   applyUpdate: mockApplyUpdate,
@@ -23,6 +24,7 @@ vi.mock('./hooks/usePwaUpdate', () => ({
   checkForPwaUpdates: (...args: unknown[]) => mockCheckForUpdates(...args),
   pwaNeedRefreshSignal: { value: false },
   pwaOfflineReadySignal: { value: false },
+  pwaCachingOfflineSignal: { value: false },
   pwaCheckingUpdateSignal: { value: false },
   pwaLastCheckStatusSignal: { value: null },
 }));
@@ -38,6 +40,7 @@ describe('App', () => {
     mockPwaState = {
       needRefresh: false,
       offlineReady: false,
+      cachingOffline: false,
       checkingUpdate: false,
       lastCheckStatus: null,
       applyUpdate: mockApplyUpdate,

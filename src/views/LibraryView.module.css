@@ -3136,3 +3136,64 @@
     font-weight: var(--font-weight-bold);
   }
 }
+
+.offlineStatusRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 12px 6px;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.2;
+  user-select: none;
+}
+
+.offlineStatusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.offlineStatusDotCaching {
+  background-color: var(--color-warning, #f0a830);
+  animation: offlinePulse 1.5s ease-in-out infinite;
+}
+
+.offlineStatusDotReady {
+  background-color: var(--color-success, #22c55e);
+}
+
+@keyframes offlinePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .offlineStatusDotCaching {
+    animation: none;
+  }
+}
+
+.topBarCachingIndicator {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+
+  @media (max-width: 960px) {
+    display: inline-flex;
+  }
+}

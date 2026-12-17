@@ -7,6 +7,7 @@ export type PwaUpdateCheckResult = 'up-to-date' | 'update-found' | 'unsupported'
 export interface PwaUpdateState {
   needRefresh: boolean;
   offlineReady: boolean;
+  cachingOffline: boolean;
   checkingUpdate: boolean;
   lastCheckStatus: PwaUpdateCheckResult | null;
   applyUpdate: () => void;
@@ -21,6 +22,7 @@ const INSTALLING_WAIT_TIMEOUT_MS = 1500;
 
 export const pwaNeedRefreshSignal = signal<boolean>(false);
 export const pwaOfflineReadySignal = signal<boolean>(false);
+export const pwaCachingOfflineSignal = signal<boolean>(false);
 export const pwaCheckingUpdateSignal = signal<boolean>(false);
 export const pwaLastCheckStatusSignal = signal<PwaUpdateCheckResult | null>(null);
 
@@ -123,11 +125,13 @@ export function initPwaUpdateListener(): void {
   // Repeat launches with an active controller are immediately offline-ready.
   if (navigator.serviceWorker.controller) {
     pwaOfflineReadySignal.value = true;
+    pwaCachingOfflineSignal.value = false;
   }
 
   controllerChangeHandler = () => {
     if (navigator.serviceWorker.controller) {
       pwaOfflineReadySignal.value = true;
+      pwaCachingOfflineSignal.value = false;
     }
     if (pendingManualUpdateReload) {
       pendingManualUpdateReload = false;
@@ -160,6 +164,29 @@ export function initPwaUpdateListener(): void {
     document.addEventListener('visibilitychange', visibilityHandler);
   }
 
+  function trackInstallingWorker(worker: ServiceWorker | null | undefined): void {
+    if (!worker || navigator.serviceWorker.controller) {
+      return;
+    }
+    if (worker.state === 'activated' || worker.state === 'redundant') {
+      pwaCachingOfflineSignal.value = false;
+      return;
+    }
+    pwaCachingOfflineSignal.value = true;
+    const onStateChange = () => {
+      if (navigator.serviceWorker.controller) {
+        pwaCachingOfflineSignal.value = false;
+        worker.removeEventListener?.('statechange', onStateChange);
+        return;
+      }
+      if (worker.state === 'redundant' || worker.state === 'activated') {
+        pwaCachingOfflineSignal.value = false;
+        worker.removeEventListener?.('statechange', onStateChange);
+      }
+    };
+    worker.addEventListener?.('statechange', onStateChange);
+  }
+
   async function initSW(): Promise<void> {
     try {
       const { registerSW } = await import('virtual:pwa-register');
@@ -171,22 +198,37 @@ export function initPwaUpdateListener(): void {
             lastUpdateCheckAt = Date.now();
             if (navigator.serviceWorker.controller) {
               pwaOfflineReadySignal.value = true;
+              pwaCachingOfflineSignal.value = false;
+            } else if (registration.installing) {
+              trackInstallingWorker(registration.installing);
+            } else {
+              pwaCachingOfflineSignal.value = false;
+              registration.addEventListener?.('updatefound', () => {
+                if (!navigator.serviceWorker.controller) {
+                  trackInstallingWorker(registration.installing);
+                }
+              });
             }
+          } else {
+            pwaCachingOfflineSignal.value = false;
           }
         },
         onNeedRefresh() {
           pwaNeedRefreshSignal.value = true;
         },
         onOfflineReady() {
+          pwaCachingOfflineSignal.value = false;
           if (navigator.serviceWorker.controller) {
             pwaOfflineReadySignal.value = true;
           }
         },
         onRegisterError(error: unknown) {
+          pwaCachingOfflineSignal.value = false;
           console.error('Service worker registration error:', error);
         },
       });
     } catch {
+      pwaCachingOfflineSignal.value = false;
       // Graceful no-op fallback in test/non-PWA environments
     }
   }
@@ -307,6 +349,7 @@ export function resetPwaUpdateStateForTests(): void {
   lastUpdateCheckAt = 0;
   pwaNeedRefreshSignal.value = false;
   pwaOfflineReadySignal.value = false;
+  pwaCachingOfflineSignal.value = false;
   pwaCheckingUpdateSignal.value = false;
   pwaLastCheckStatusSignal.value = null;
 }
@@ -327,6 +370,7 @@ export function usePwaUpdate(): PwaUpdateState {
   return {
     needRefresh: pwaNeedRefreshSignal.value,
     offlineReady: pwaOfflineReadySignal.value,
+    cachingOffline: pwaCachingOfflineSignal.value,
     checkingUpdate: pwaCheckingUpdateSignal.value,
     lastCheckStatus: pwaLastCheckStatusSignal.value,
     applyUpdate,

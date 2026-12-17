@@ -8,7 +8,7 @@ export async function loadPdfJs(): Promise<PdfJsModule> {
       .then((mod) => {
         if (typeof window !== 'undefined' && !mod.GlobalWorkerOptions.workerSrc) {
           mod.GlobalWorkerOptions.workerSrc = new URL(
-            'pdfjs-dist/legacy/build/pdf.worker.mjs',
+            'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
             import.meta.url,
           ).toString();
         }

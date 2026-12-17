@@ -26,6 +26,7 @@ import {
 import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useEscapeKey } from '../hooks/useEscapeKey';
+import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import { ChartSchema, SongSchema } from '../model/schemas';
 import type {
   Book,
@@ -301,6 +302,7 @@ const matchTagToken = (rawTag: string, token: string): boolean => {
 
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
+  const { offlineReady, cachingOffline } = usePwaUpdate();
   const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
   const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
@@ -2710,6 +2712,21 @@ export function LibraryView() {
 
         {/* Bottom Nav */}
         <div className={styles.sidebarFooter}>
+          {(cachingOffline || offlineReady) && (
+            <div
+              className={styles.offlineStatusRow}
+              data-testid="library-offline-status"
+              aria-live="polite"
+            >
+              <span
+                className={`${styles.offlineStatusDot} ${
+                  cachingOffline ? styles.offlineStatusDotCaching : styles.offlineStatusDotReady
+                }`}
+                aria-hidden="true"
+              />
+              <span>{cachingOffline ? 'Caching for offline use…' : 'Offline ready'}</span>
+            </div>
+          )}
           <button
             type="button"
             data-testid="open-duplicate-triage-btn"
@@ -2928,6 +2945,16 @@ export function LibraryView() {
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {cachingOffline && (
+            <div className={styles.topBarCachingIndicator} data-testid="topbar-caching-indicator">
+              <span
+                className={`${styles.offlineStatusDot} ${styles.offlineStatusDotCaching}`}
+                aria-hidden="true"
+              />
+              <span>Caching offline…</span>
             </div>
           )}
 

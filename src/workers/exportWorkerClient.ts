@@ -1,11 +1,5 @@
 import type { ExportWorkerRequest, ExportWorkerResponse } from './exportWorker';
-import {
-  buildZipFromBlobs,
-  type ExtractGigPagesInput,
-  type ExtractGigPagesOutput,
-  extractGigPagesToPdf,
-  type ZipBlobEntry,
-} from './pdfPackerCore';
+import type { ExtractGigPagesInput, ExtractGigPagesOutput, ZipBlobEntry } from './pdfPackerCore';
 
 const IDLE_TERMINATE_MS = 30_000;
 
@@ -112,11 +106,11 @@ export async function extractGigPagesOffThread(
     return await runWorkerOp<ExtractGigPagesOutput>('extractGigPages', input, onProgress);
   } catch (err) {
     if (err instanceof Error && err.message === 'WORKER_UNAVAILABLE') {
-      return extractGigPagesToPdf(input, onProgress);
+      return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
     }
     // If worker failed to spin up in a restricted environment, fall back safely
     if (!workerInstance) {
-      return extractGigPagesToPdf(input, onProgress);
+      return (await import('./pdfPackerCore')).extractGigPagesToPdf(input, onProgress);
     }
     throw err;
   }
@@ -135,10 +129,10 @@ export async function buildZipOffThread(
     return await runWorkerOp<Blob>('buildZip', { manifestJson, entries }, onProgress);
   } catch (err) {
     if (err instanceof Error && err.message === 'WORKER_UNAVAILABLE') {
-      return buildZipFromBlobs(manifestJson, entries, onProgress);
+      return (await import('./pdfPackerCore')).buildZipFromBlobs(manifestJson, entries, onProgress);
     }
     if (!workerInstance) {
-      return buildZipFromBlobs(manifestJson, entries, onProgress);
+      return (await import('./pdfPackerCore')).buildZipFromBlobs(manifestJson, entries, onProgress);
     }
     throw err;
   }

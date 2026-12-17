@@ -7,5 +7,6 @@ import './styles/global.css';
 
 const container = document.getElementById('app');
 if (container) {
+  container.replaceChildren();
   render(<App />, container);
 }

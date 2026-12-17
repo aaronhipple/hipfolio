@@ -45,7 +45,7 @@ if (navHandler) {
 }
 
 const OPTIONAL_ASSET_PATH_RE =
-  /\/(indexes|fonts|pdfjs-wasm)\/|\/assets\/(fontkit|exportWorker)[^/]*\.js$/;
+  /(?:^|\/)(?:indexes|fonts)\/|\/assets\/(?:fontkit|exportWorker)[^/]*\.js$/;
 
 registerRoute(
   ({ request, url }) =>

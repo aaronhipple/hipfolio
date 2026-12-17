@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { AppSettings } from '../model/types';
-import { importBundle } from '../services/bundleService';
 import {
   openLibrary,
   pendingLibraryModalSignal,
@@ -154,6 +153,7 @@ export function OnboardingGuide({
 
     setRestoreState({ status: 'importing', message: `Reading ${file.name}...` });
     try {
+      const { importBundle } = await import('../services/bundleService');
       const result = await importBundle(file, {
         onProgress: (msg) => {
           setRestoreState({ status: 'importing', message: msg });

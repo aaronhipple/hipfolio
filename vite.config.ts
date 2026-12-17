@@ -30,22 +30,9 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       registerType: 'prompt',
-      includeAssets: [
-        'favicon.svg',
-        'apple-touch-icon.png',
-        'pwa-192x192.png',
-        'pwa-512x512.png',
-        'pwa-maskable-512x512.png',
-      ],
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,mjs,woff2,webmanifest}'],
-        globIgnores: [
-          'indexes/**',
-          'fonts/**',
-          'pdfjs-wasm/**',
-          '**/fontkit*.js',
-          '**/exportWorker*.js',
-        ],
+        globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2,webmanifest}'],
+        globIgnores: ['indexes/**', 'fonts/**', '**/fontkit*.js', '**/exportWorker*.js'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {

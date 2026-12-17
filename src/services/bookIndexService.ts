@@ -33,7 +33,17 @@ import {
   putSong,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
-import { extractPdfPageCount } from './importService';
+
+async function resolvePdfPageCount(
+  bytes: Uint8Array,
+  getPageCount?: (bytes: Uint8Array) => Promise<number>,
+): Promise<number> {
+  if (getPageCount) {
+    return await getPageCount(bytes);
+  }
+  const { extractPdfPageCount } = await import('./importService');
+  return await extractPdfPageCount(bytes);
+}
 
 export interface ImportFakebookFromCsvParams {
   bookTitle: string;
@@ -312,7 +322,7 @@ export async function importFakebookFromCsv({
     if (!(await blobStore.has(pdfHash))) {
       await blobStore.put(pdfHash, pdfFile.bytes);
     }
-    pdfPageCount = await extractPdfPageCount(pdfFile.bytes, getPageCount);
+    pdfPageCount = await resolvePdfPageCount(pdfFile.bytes, getPageCount);
   }
 
   let book!: Book;
@@ -848,7 +858,7 @@ export async function linkPdfToBook({
   if (!(await blobStore.has(pdfHash))) {
     await blobStore.put(pdfHash, pdfBytes);
   }
-  const pageCount = await extractPdfPageCount(pdfBytes, getPageCount);
+  const pageCount = await resolvePdfPageCount(pdfBytes, getPageCount);
 
   const matchedKnownScan = findMatchingKnownScan(knownScans, writtenFor, pageCount);
   const seeded = resolveSeededCalibration({
@@ -1090,7 +1100,7 @@ export async function importUnindexedBook({
   if (!(await blobStore.has(pdfHash))) {
     await blobStore.put(pdfHash, pdfBytes);
   }
-  const rawPageCount = await extractPdfPageCount(pdfBytes, getPageCount);
+  const rawPageCount = await resolvePdfPageCount(pdfBytes, getPageCount);
   const pageCount = Math.max(1, rawPageCount);
 
   let book!: Book;
