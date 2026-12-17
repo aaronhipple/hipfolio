@@ -1192,11 +1192,11 @@
   }
 
   @media (max-width: 640px) {
-    margin-left: auto;
-    padding: 3px 8px;
-    border-radius: var(--radius-full);
-    background-color: var(--bg-surface-elevated);
-    border-color: var(--border-subtle);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-xs);
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
   }
 
   @media (pointer: coarse) {
@@ -3022,17 +3022,30 @@
     align-items: center;
   }
 
+  .tableHeader .headerAction {
+    display: none;
+  }
+
   .tableWrapper[data-mobile-selecting="false"] .checkboxCell {
     display: none;
   }
 
-  .tableWrapper[data-mobile-selecting="false"] .tableHeader,
+  .tableWrapper[data-mobile-selecting="false"] .tableHeader {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: var(--space-3);
+    padding-right: var(--space-2);
+  }
+
   .tableWrapper[data-mobile-selecting="false"] .row {
     grid-template-columns: minmax(0, 1fr) 48px;
     padding-left: var(--space-3);
   }
 
-  .tableWrapper[data-mobile-selecting="true"] .tableHeader,
+  .tableWrapper[data-mobile-selecting="true"] .tableHeader {
+    grid-template-columns: 44px minmax(0, 1fr);
+    padding-right: var(--space-2);
+  }
+
   .tableWrapper[data-mobile-selecting="true"] .row {
     grid-template-columns: 44px minmax(0, 1fr) 48px;
   }
@@ -3101,19 +3114,25 @@
     display: none;
   }
 
-  /* Group Select + Expand All cleanly on the right of the header */
+  /* Group Expand All + Select cleanly flush-right in the mobile table header */
   .headerTitle {
     padding-left: 0;
-    gap: 6px;
+    gap: 4px;
+  }
+
+  .headerTitle > span:first-child {
+    margin-right: auto;
   }
 
   .mobileSelectToggleBtn {
-    margin-left: auto;
-    min-width: 64px;
     justify-content: center;
+    padding: 0 var(--space-2);
+    color: var(--accent-primary);
+    font-weight: var(--font-weight-semibold);
   }
 
-  .mobileSelectToggleBtn + .expandAllBtn {
-    margin-left: 0;
+  .mobileSelectToggleBtnActive {
+    color: var(--accent-primary);
+    font-weight: var(--font-weight-bold);
   }
 }

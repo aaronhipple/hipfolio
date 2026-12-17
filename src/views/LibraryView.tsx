@@ -513,6 +513,26 @@ export function LibraryView() {
   useEscapeKey(() => setIsBulkNewProjectOpen(false), isBulkNewProjectOpen);
   useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
 
+  const hasActiveOverlay =
+    confirmDeletePacketId !== null ||
+    bulkMoreOpen ||
+    isBulkNewSetlistOpen ||
+    isBulkNewProjectOpen ||
+    isTagPopoverOpen ||
+    isImportOpen ||
+    isBookManagerOpen ||
+    isDuplicateTriageOpen ||
+    editingTarget !== null ||
+    isDrawerOpen ||
+    isMergeModalOpen ||
+    editingProject !== null ||
+    isBulkMetadataOpen;
+
+  useEscapeKey(
+    () => handleClearSelection(),
+    (selectedChartIds.size > 0 || mobileSelectionMode) && !hasActiveOverlay,
+  );
+
   useEffect(() => {
     if (isBulkNewProjectOpen) {
       bulkNewProjectInputRef.current?.focus();
@@ -3531,20 +3551,6 @@ export function LibraryView() {
                   </label>
                   <div className={styles.headerTitle}>
                     <span>Title</span>
-                    <button
-                      type="button"
-                      data-testid="mobile-select-mode-btn"
-                      className={`${styles.expandAllBtn} ${styles.mobileSelectToggleBtn}`}
-                      onClick={() => {
-                        if (isMobileSelecting) {
-                          handleClearSelection();
-                        } else {
-                          setMobileSelectionMode(true);
-                        }
-                      }}
-                    >
-                      {isMobileSelecting ? 'Done' : 'Select'}
-                    </button>
                     {multiEditionSongIds.length > 0 && (
                       <button
                         type="button"
@@ -3555,6 +3561,20 @@ export function LibraryView() {
                         {allExpanded ? 'Collapse All' : 'Expand All'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      data-testid="mobile-select-mode-btn"
+                      className={`${styles.expandAllBtn} ${styles.mobileSelectToggleBtn} ${isMobileSelecting ? styles.mobileSelectToggleBtnActive : ''}`}
+                      onClick={() => {
+                        if (isMobileSelecting) {
+                          handleClearSelection();
+                        } else {
+                          setMobileSelectionMode(true);
+                        }
+                      }}
+                    >
+                      {isMobileSelecting ? 'Done' : 'Select'}
+                    </button>
                   </div>
                   <div className={styles.headerKey}>Key</div>
                   <div className={styles.headerPages}>Pages</div>

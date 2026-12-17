@@ -2093,4 +2093,34 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
     expect(childRows[0].className).toContain('rowSelected');
     expect(childRows[1].className).toContain('rowSelected');
   });
+
+  it('clears bulk selection on Escape only when no overlay/modal is open', async () => {
+    render(<LibraryView />, container);
+
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(checkbox.checked).toBe(true);
+
+    // Open bulk-new-project-modal -> first Escape closes modal while keeping selection
+    const desktopSelect = container.querySelector(
+      '[data-testid="bulk-assign-project-select"]',
+    ) as HTMLSelectElement;
+    desktopSelect.value = '__new__';
+    desktopSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).toBeNull();
+    expect(checkbox.checked).toBe(true);
+
+    // Second Escape (no active overlay) clears bulk selection
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(checkbox.checked).toBe(false);
+  });
 });
