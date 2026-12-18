@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
 import * as integrityService from '../services/integrityService';
@@ -2283,32 +2284,38 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
   });
 
   it('clears bulk selection on Escape only when no overlay/modal is open', async () => {
-    render(<LibraryView />, container);
+    await act(() => {
+      render(<LibraryView />, container);
+    });
 
     const checkbox = container.querySelector(
       'input[type="checkbox"][aria-label="Select chart Sweet Georgia Brown"]',
     ) as HTMLInputElement;
-    checkbox.click();
-    await new Promise((r) => setTimeout(r, 20));
+    await act(() => {
+      checkbox.click();
+    });
     expect(checkbox.checked).toBe(true);
 
     // Open bulk-new-project-modal -> first Escape closes modal while keeping selection
     const desktopSelect = container.querySelector(
       '[data-testid="bulk-assign-project-select"]',
     ) as HTMLSelectElement;
-    desktopSelect.value = '__new__';
-    desktopSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(() => {
+      desktopSelect.value = '__new__';
+      desktopSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).not.toBeNull();
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
     expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).toBeNull();
     expect(checkbox.checked).toBe(true);
 
     // Second Escape (no active overlay) clears bulk selection
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
     expect(checkbox.checked).toBe(false);
   });
 });
@@ -3834,24 +3841,39 @@ describe('LibraryView - Spec 10 characterization: Escape gating', () => {
     vi.restoreAllMocks();
   });
 
-  const pressEscape = () => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  };
+  async function renderLibrary() {
+    await act(() => {
+      render(<LibraryView />, container);
+    });
+  }
+
+  async function clickElement(element: HTMLElement) {
+    await act(() => {
+      element.click();
+    });
+  }
+
+  // Flush the opening interaction before Escape so useEscapeKey has installed its
+  // listener; flush Escape separately so the resulting render is observable.
+  const pressEscape = () =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
 
   it('closes the tag popover while keeping the active selection', async () => {
-    render(<LibraryView />, container);
+    await renderLibrary();
     const checkbox = container.querySelector(
       'input[type="checkbox"][aria-label="Select chart Escape Tune"]',
     ) as HTMLInputElement;
-    checkbox.click();
-    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+    await clickElement(checkbox);
+    expect(checkbox.checked).toBe(true);
 
-    (container.querySelector('[data-testid="tag-filter-btn"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="tag-filter-popover"]')).not.toBeNull();
-    });
+    await clickElement(
+      container.querySelector('[data-testid="tag-filter-btn"]') as HTMLButtonElement,
+    );
+    expect(container.querySelector('[data-testid="tag-filter-popover"]')).not.toBeNull();
 
-    pressEscape();
+    await pressEscape();
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
     });
@@ -3860,19 +3882,19 @@ describe('LibraryView - Spec 10 characterization: Escape gating', () => {
   });
 
   it('closes the bulk More menu while keeping the active selection', async () => {
-    render(<LibraryView />, container);
+    await renderLibrary();
     const checkbox = container.querySelector(
       'input[type="checkbox"][aria-label="Select chart Escape Tune"]',
     ) as HTMLInputElement;
-    checkbox.click();
-    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+    await clickElement(checkbox);
+    expect(checkbox.checked).toBe(true);
 
-    (container.querySelector('[data-testid="bulk-more-btn"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="bulk-more-menu"]')).not.toBeNull();
-    });
+    await clickElement(
+      container.querySelector('[data-testid="bulk-more-btn"]') as HTMLButtonElement,
+    );
+    expect(container.querySelector('[data-testid="bulk-more-menu"]')).not.toBeNull();
 
-    pressEscape();
+    await pressEscape();
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="bulk-more-menu"]')).toBeNull();
     });
@@ -3916,22 +3938,20 @@ describe('LibraryView - Spec 10 characterization: Escape gating', () => {
     songsSignal.value = [packetSong];
     chartsSignal.value = [packetChart];
 
-    render(<LibraryView />, container);
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="delete-packet-btn"]')).not.toBeNull();
-    });
+    await renderLibrary();
+    expect(container.querySelector('[data-testid="delete-packet-btn"]')).not.toBeNull();
     const checkbox = container.querySelector(
       'input[type="checkbox"][aria-label="Select chart Packet Tune"]',
     ) as HTMLInputElement;
-    checkbox.click();
-    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+    await clickElement(checkbox);
+    expect(checkbox.checked).toBe(true);
 
-    (container.querySelector('[data-testid="delete-packet-btn"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="delete-packet-modal"]')).not.toBeNull();
-    });
+    await clickElement(
+      container.querySelector('[data-testid="delete-packet-btn"]') as HTMLButtonElement,
+    );
+    expect(container.querySelector('[data-testid="delete-packet-modal"]')).not.toBeNull();
 
-    pressEscape();
+    await pressEscape();
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="delete-packet-modal"]')).toBeNull();
     });
