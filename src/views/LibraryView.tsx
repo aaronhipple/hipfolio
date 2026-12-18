@@ -55,10 +55,8 @@ import { LibraryRow, type LibraryRowSourceKind } from './library/LibraryRow';
 import { LibrarySidebar } from './library/LibrarySidebar';
 import type { LibraryBookSortMode, LibraryChartTypeFilter } from './library/libraryConstants';
 import {
-  FALLBACK_VIEWPORT_HEIGHT,
   FINE_POINTER_QUERY,
   MAX_OTHER_PROJECT_ROWS,
-  OVERSCAN,
   ROW_HEIGHT_COARSE,
   ROW_HEIGHT_FINE,
   titleCollator,
@@ -73,6 +71,9 @@ import {
   sortTagsCanonical,
 } from './library/libraryModel';
 import { buildLibraryRowView } from './library/libraryRowModel';
+import { libraryViewMemory } from './library/libraryViewMemory';
+import { useLibrarySelection } from './library/useLibrarySelection';
+import { useLibraryWindowing } from './library/useLibraryWindowing';
 
 const LazyImportModal = createLazyComponent(() =>
   import('../components/ImportModal').then((m) => m.ImportModal),
@@ -116,38 +117,25 @@ function usePointerRowHeight(): number {
   return isFinePointer ? ROW_HEIGHT_FINE : ROW_HEIGHT_COARSE;
 }
 
-let persistedLibraryScrollTop = 0;
-let persistedLibraryScrollKey: string | null = null;
-let persistedLibrarySearchQuery = '';
-let persistedLibrarySelectedTag: string | null = null;
-let persistedLibraryBookSortMode: LibraryBookSortMode = 'page';
-let persistedLibraryChartTypeFilter: LibraryChartTypeFilter = 'all';
-let persistedExpandedSongIds: Set<string> = new Set();
-
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
   const { offlineReady, cachingOffline } = usePwaUpdate();
-  const [searchQuery, setSearchQuery] = useState(persistedLibrarySearchQuery);
+  const [searchQuery, setSearchQuery] = useState(libraryViewMemory.searchQuery);
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
-  const [selectedTag, setSelectedTag] = useState<string | null>(persistedLibrarySelectedTag);
+  const [selectedTag, setSelectedTag] = useState<string | null>(libraryViewMemory.selectedTag);
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
   const [chartTypeFilter, setChartTypeFilter] = useState<LibraryChartTypeFilter>(
-    persistedLibraryChartTypeFilter,
+    libraryViewMemory.chartTypeFilter,
   );
   const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
   const [bookSortMode, setBookSortMode] = useState<LibraryBookSortMode>(
-    persistedLibraryBookSortMode,
+    libraryViewMemory.bookSortMode,
   );
   const [showMissing, setShowMissing] = useState(false);
   const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<LibraryDialog | null>(null);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
-  const [mobileSelectionMode, setMobileSelectionMode] = useState(false);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
-  const suppressNextRowClickRef = useRef(false);
-  const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [sharedImportPayload, setSharedImportPayload] = useState<{
     files: File[];
@@ -184,25 +172,8 @@ export function LibraryView() {
   } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [expandedSongIds, setExpandedSongIds] = useState<Set<string>>(
-    () => new Set(persistedExpandedSongIds),
+    () => new Set(libraryViewMemory.expandedSongIds),
   );
-
-  // Virtual windowing state
-  const listScrollRef = useRef<HTMLDivElement | null>(null);
-  const initialScrollResetKey = makeLibraryScrollResetKey(
-    selectedProjectId.value,
-    selectedBookId.value,
-    persistedLibrarySearchQuery,
-    persistedLibrarySelectedTag,
-    persistedLibraryBookSortMode,
-    persistedLibraryChartTypeFilter,
-  );
-  const prevScrollResetKeyRef = useRef<string>(initialScrollResetKey);
-  const hasRestoredScrollRef = useRef<boolean>(false);
-  const [scrollTop, setScrollTop] = useState(
-    persistedLibraryScrollKey === initialScrollResetKey ? persistedLibraryScrollTop : 0,
-  );
-  const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
 
   // Toast notification state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -261,6 +232,19 @@ export function LibraryView() {
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
   useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
 
+  const {
+    selectedChartIds,
+    setSelectedChartIds,
+    mobileSelectionMode,
+    setMobileSelectionMode,
+    cancelLongPress,
+    handleRowPointerDown,
+    handleRowPointerMove,
+    consumeSuppressedRowClick,
+    handleToggleSelectChart,
+    handleClearSelection,
+  } = useLibrarySelection({ currentProjectId, currentBookId });
+
   const hasActiveOverlay =
     openDialog !== null ||
     bulkMoreOpen ||
@@ -278,59 +262,11 @@ export function LibraryView() {
 
   const isMobileSelecting = mobileSelectionMode || selectedChartIds.size > 0;
 
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    longPressStartRef.current = null;
-  }, []);
-
-  const handleRowPointerDown = useCallback(
-    (e: PointerEvent, onLongPress: () => void) => {
-      if (e.pointerType !== 'touch') return;
-      cancelLongPress();
-      longPressStartRef.current = { x: e.clientX, y: e.clientY };
-      longPressTimerRef.current = window.setTimeout(() => {
-        longPressTimerRef.current = null;
-        longPressStartRef.current = null;
-        suppressNextRowClickRef.current = true;
-        try {
-          navigator.vibrate?.(15);
-        } catch {
-          // ignore vibration errors
-        }
-        setMobileSelectionMode(true);
-        onLongPress();
-      }, 420);
-    },
-    [cancelLongPress],
-  );
-
-  const handleRowPointerMove = useCallback(
-    (e: PointerEvent) => {
-      const start = longPressStartRef.current;
-      if (!start) return;
-      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
-        cancelLongPress();
-      }
-    },
-    [cancelLongPress],
-  );
-
-  const consumeSuppressedRowClick = useCallback(() => {
-    if (!suppressNextRowClickRef.current) return false;
-    suppressNextRowClickRef.current = false;
-    return true;
-  }, []);
-
   useEffect(() => {
     if (selectedChartIds.size === 0) {
       setBulkMoreOpen(false);
     }
   }, [selectedChartIds.size]);
-
-  useEffect(() => cancelLongPress, [cancelLongPress]);
 
   const preferredBookIds = settingsSignal.value.preferredBookIds;
   const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
@@ -411,18 +347,6 @@ export function LibraryView() {
   useEffect(() => {
     setShowMissing(false);
   }, [currentBookId]);
-
-  const prevSelectionScopeRef = useRef<{ projectId: string | null; bookId: string | null } | null>(
-    null,
-  );
-  useEffect(() => {
-    const prev = prevSelectionScopeRef.current;
-    prevSelectionScopeRef.current = { projectId: currentProjectId, bookId: currentBookId };
-    if (prev === null) return;
-    if (prev.projectId !== currentProjectId || prev.bookId !== currentBookId) {
-      setSelectedChartIds(new Set());
-    }
-  }, [currentProjectId, currentBookId]);
 
   const openMetadataModal = useCallback(
     (target: { songId: string | null; chartId: string | null }) => {
@@ -705,18 +629,6 @@ export function LibraryView() {
   ]);
 
   // Bulk actions handlers
-  const handleToggleSelectChart = (chartId: string) => {
-    setSelectedChartIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(chartId)) {
-        next.delete(chartId);
-      } else {
-        next.add(chartId);
-      }
-      return next;
-    });
-  };
-
   const handleToggleSelectGroup = (songId: string, sourceKind: LibraryRowSourceKind) => {
     const groupsSource = sourceKind === 'other' ? otherGroups : mainGroups;
     const group = groupsSource.find((candidate) => candidate.song.id === songId);
@@ -770,11 +682,6 @@ export function LibraryView() {
       }
     }
     setSelectedChartIds(allIds);
-  };
-
-  const handleClearSelection = () => {
-    setSelectedChartIds(new Set());
-    setMobileSelectionMode(false);
   };
 
   const selectedDistinctSongIds = useMemo(() => {
@@ -863,36 +770,15 @@ export function LibraryView() {
 
   const hasMainTable = totalMainChartCount > 0 || otherGroups.length > 0;
 
-  useEffect(() => {
-    const el = listScrollRef.current;
-    if (!el) return;
-
-    const measure = () => {
-      const h = el.clientHeight;
-      setViewportHeight(h > 0 ? h : FALLBACK_VIEWPORT_HEIGHT);
-    };
-    measure();
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(measure);
-      observer.observe(el);
-    }
-
-    return () => {
-      observer?.disconnect();
-    };
-  }, [hasMainTable]);
-
   useLayoutEffect(() => {
-    persistedLibrarySearchQuery = searchQuery;
-    persistedLibrarySelectedTag = selectedTag;
-    persistedLibraryBookSortMode = bookSortMode;
-    persistedLibraryChartTypeFilter = chartTypeFilter;
+    libraryViewMemory.searchQuery = searchQuery;
+    libraryViewMemory.selectedTag = selectedTag;
+    libraryViewMemory.bookSortMode = bookSortMode;
+    libraryViewMemory.chartTypeFilter = chartTypeFilter;
   }, [searchQuery, selectedTag, bookSortMode, chartTypeFilter]);
 
   useLayoutEffect(() => {
-    persistedExpandedSongIds = new Set(expandedSongIds);
+    libraryViewMemory.expandedSongIds = new Set(expandedSongIds);
   }, [expandedSongIds]);
 
   const scrollResetKey = makeLibraryScrollResetKey(
@@ -904,39 +790,13 @@ export function LibraryView() {
     chartTypeFilter,
   );
 
-  // Restore saved scroll position once on mount when returning from Stage Reader
-  useEffect(() => {
-    if (hasRestoredScrollRef.current || !hasMainTable || !listScrollRef.current) return;
-    hasRestoredScrollRef.current = true;
-    if (persistedLibraryScrollKey === scrollResetKey && persistedLibraryScrollTop > 0) {
-      listScrollRef.current.scrollTop = persistedLibraryScrollTop;
-      setScrollTop(persistedLibraryScrollTop);
-    } else {
-      persistedLibraryScrollKey = scrollResetKey;
-    }
-  }, [hasMainTable, scrollResetKey]);
-
-  // Reset scroll position to top when user actively changes project/book/search/sort
-  useEffect(() => {
-    if (prevScrollResetKeyRef.current === scrollResetKey) return;
-    prevScrollResetKeyRef.current = scrollResetKey;
-    persistedLibraryScrollKey = scrollResetKey;
-    persistedLibraryScrollTop = 0;
-    setScrollTop(0);
-    if (listScrollRef.current) {
-      listScrollRef.current.scrollTop = 0;
-    }
-  }, [scrollResetKey]);
-
-  const totalHeight = flatRows.length * rowHeight;
-  const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
-  const clampedScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
-  const startIndex = Math.max(0, Math.floor(clampedScrollTop / rowHeight) - OVERSCAN);
-  const visibleCount = Math.ceil(viewportHeight / rowHeight) + OVERSCAN * 2;
-  const endIndex = Math.min(flatRows.length, startIndex + visibleCount);
-  const topSpacerHeight = startIndex * rowHeight;
-  const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * rowHeight);
-  const visibleRows = flatRows.slice(startIndex, endIndex);
+  const { listScrollRef, onScroll, visibleRows, topSpacerHeight, bottomSpacerHeight } =
+    useLibraryWindowing({
+      flatRows,
+      rowHeight,
+      hasMainTable,
+      scrollResetKey,
+    });
 
   const openChartFromLibraryContext = (targetChartId: string, sourceKind: LibraryRowSourceKind) => {
     const groupsSource = sourceKind === 'other' ? otherGroups : mainGroups;
@@ -1426,17 +1286,7 @@ export function LibraryView() {
                   ref={listScrollRef}
                   className={styles.tableBody}
                   data-testid="library-table-body"
-                  onScroll={(e) => {
-                    const nextTop = e.currentTarget.scrollTop;
-                    if (!hasRestoredScrollRef.current && nextTop === 0) return;
-                    persistedLibraryScrollTop = nextTop;
-                    if (
-                      (nextTop === 0 && scrollTop !== 0) ||
-                      Math.floor(nextTop / rowHeight) !== Math.floor(scrollTop / rowHeight)
-                    ) {
-                      setScrollTop(nextTop);
-                    }
-                  }}
+                  onScroll={onScroll}
                 >
                   {topSpacerHeight > 0 && (
                     <div
