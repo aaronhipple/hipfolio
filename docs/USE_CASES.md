@@ -53,9 +53,6 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 1. **[Fix book-scan relink (`linkPdfToBook`)](./specs/01-book-scan-superseded-hashes.md).** Replacing a Book scan must record the old PDF hash in affected Charts' `supersededPdfHashes`, preserve Chart IDs, setlist references, and calibration, and include a regression test proving stale re-import detection. The current test title claims this but does not assert it; the behavior is not done.
 2. **[Guarantee placeholder activation in every reading mode](./specs/02-placeholder-navigation.md).** Next/previous stepping must activate every `placeholder`, including an intervening placeholder during a landscape 2-page horizontal turn, and render its Stage Card without skipping sections or charts. Add regression tests for portrait, landscape, 1-page and 2-page turn steps, then update the Stage docs. Until this ships, Phase 1 remains open.
 
-### P0 engineering enabler (can run in parallel)
-3. **[Synthetic/open E2E fixtures](./specs/03-synthetic-e2e-fixtures-ci.md).** Committed synthetic PDF and `.igbset` fixtures, a read-only byte checker, and parser/import unit coverage are in place. Playwright migration and CI wiring remain open; done when CI runs the full E2E suite on Chromium + WebKit.
-
 ### Next features
 - **4. [Stage annotation MVP](./specs/04-stage-annotations.md).** Deliver a normalized SVG overlay with highlighter, text, musical stamps, and freehand ink; finger-first controls; zoom/pan coexistence; per-chart/per-page persistence; non-destructive `.gigbundle` round-trip; tests; and docs. Existing schema/DB/bundle fields are only a foundation. Done when all listed interactions and round-trips work on desktop and iPad.
 - **7. [Persistent chart-level arrangement notes and reference links](./specs/07-chart-arrangement-notes-links.md).** Add canonical Chart fields, metadata editing UI, Stage display, versioned schema/bundle migration, and merge tests; keep these distinct from one-off setlist notes. Arbitrary absolute HTTP(S) links, including external music-service URLs such as YouTube Music and Spotify, are the lightweight alternative to local reference audio. Done when the fields are editable, visible on Stage, migrated/merged safely, and covered by tests/docs.
@@ -69,6 +66,7 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 6. **[Static 12-key PDF Stage support](./specs/06-static-twelve-key-pdf-stage.md).** Further static PDF work is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata is opaque foundation only, and limited resolver/export behavior stays as-is.
 
 ### Recently shipped (not all Phase 1 closure criteria are met)
+- **[Spec 03 — Synthetic E2E fixtures and CI](./specs/03-synthetic-e2e-fixtures-ci.md).** Required, byte-verified synthetic PDF and `.igbset` fixtures cover parser/import units and the full CI Playwright suite on desktop Chromium and iPad WebKit. The production offline smoke stays Chromium-only.
 - Core Gig MVP workflows; Phase 1 remains open until the two P0 correctness items above close.
 - Batch diff and same-horn standalone/project chart revision replacement.
 - Bluetooth pedal Learn mode.

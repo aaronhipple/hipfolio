@@ -3,12 +3,12 @@
 ## 1. Handoff summary
 
 - **Priority:** P0 engineering enabler.
-- **Status:** Ready to implement.
+- **Status:** Implemented and verified locally; hosted CI timing is pending the first PR run.
 - **Dependencies:** None; base synthetic fixtures and CI wiring are reused by active Specs 04, 07, and 08.
 - **Risk:** Medium — fixture determinism, cross-browser WebKit behavior, and CI runtime.
 - **Roadmap:** [`docs/USE_CASES.md`](../USE_CASES.md) P0 engineering item 3.
 
-The full fixture-dependent Playwright suite currently reads gitignored copyrighted files from the repository root and therefore cannot run in CI. Commit small, original synthetic PDF and `.igbset` fixtures with provenance/license notes and a deterministic generator/checker, migrate the main E2E spec to equivalent synthetic assertions, and make CI install Chromium and WebKit and run the full Playwright suite. The production PWA offline smoke spec may remain Chromium-only.
+Before this work, the full fixture-dependent Playwright suite read gitignored copyrighted files from the repository root and could not run in CI. Commit small, original synthetic PDF and `.igbset` fixtures with provenance/license notes and a deterministic generator/checker, migrate the main E2E spec to equivalent synthetic assertions, and make CI install Chromium and WebKit and run the full Playwright suite. The production PWA offline smoke spec may remain Chromium-only.
 
 ## 2. Required outcomes (normative)
 
@@ -95,7 +95,7 @@ This section is a snapshot of the baseline repository, not a required file layou
 These concrete file/count/command choices are options, not acceptance mandates. If chosen, they become the repository automation contract and must be reflected consistently in docs, tests, and CI.
 
 - Candidate committed fixture set: `e2e/fixtures/synthetic-gig.pdf` (18 letter pages, synthetic staff lines/shapes/notation marks/page labels, dark pixels, small size), `e2e/fixtures/synthetic-gig.igbset` (17 entries: 15 PDF-backed charts covering pages 1–18 including a 2-page chart at entry index 4 and a 3-page odd chart at entry index 6, a duplicate-title pair at pages 12 and 13, a final `Last Call` tune, plus 2 unmatched entries referencing a missing PDF such as `missing-encore-sheet.pdf`, one with a subtitle/note), and `e2e/fixtures/README.md` with provenance/license/page-map notes. Suggested original titles: `Call Time Blues`, `Lobby Shuffle`, `Green Room Bossa`, `Soundcheck Swing`, `Two-Page Feature`, `One Page Interlude`, `Three-Page Suite`, `Almost There`, `Duplicate Theme`, `Duplicate Theme||Alternate Edition`, `Nightcap Waltz`, `Encore Blues`, `Finale Rag`, `Slow Cadence`, `Last Call`, `Impromptu Encore||By Ear`, `House Lights`.
-- Candidate generator/checker: `scripts/generate-e2e-fixtures.mjs` using `pdf-lib`, fixed metadata (for example `D:20260101000000Z`) and fixed drawing/text content, default write mode and `--check` mode. A disposable-checkout negative verification can append one newline to the `.igbset` and confirm it still parses to the same entries before expecting the check, unit suites, and E2E to fail.
+- Generator/checker: `scripts/generate-e2e-fixtures.mjs` uses `pdf-lib`, fixed metadata dates (`D:20260101000000Z`), and fixed drawing/text content. `--write` regenerates the fixtures; `--check` is read-only. A disposable-checkout negative verification can append one newline to the `.igbset` and confirm it still parses to the same entries before expecting the check, unit suites, and E2E to fail.
 - Candidate shared unit helper: `src/test/checkSyntheticE2eFixtures.ts` with `checkSyntheticE2eFixtures()` invoking the generator/check script via `execFileSync(process.execPath, [absoluteGeneratorPath, '--check'], { stdio: 'inherit' })`, registered as a `beforeAll` in the synthetic parser/import suites. Candidate Playwright setup: `e2e/global-setup.ts` registered in `playwright.config.ts`.
 - In `e2e/hipfolio.spec.ts`, use constants for the chosen fixture paths; implement the landscape painted-pane check by enumerating mounted page canvases, filtering for non-zero dimensions and visible in-viewport bounding rect intersection, then running a per-canvas dark-pixel check. For desktop Library overflow, either seed additional rows after count/grouping assertions or constrain the viewport/table height so the table genuinely overflows before scrolling to the final tune.
 - Add a required CI step running the chosen check command after `npm ci`, install `chromium webkit`, and run full `npx playwright test` alongside the existing verify/build/budget/PWA steps.
@@ -150,6 +150,18 @@ Negative-path verification in a disposable checkout: append one newline to the c
 
 CI verification must include the explicit non-writing check and the full main `npx playwright test` command across all configured projects (desktop Chromium plus iPad portrait/landscape WebKit), and the separate Chromium-only `npx playwright test --config=playwright.pwa.config.ts` smoke. Required synthetic fixtures are fail-fast: missing/drifted files must fail the check, unit tests, and E2E rather than skipping. Landscape checks verify exactly 2 in-viewport painted panes (not mounted canvas count), and the desktop overflow scenario must seed rows or constrain the viewport/table height rather than assuming the reduced fixture overflows.
 
+### CI runtime estimate
+
+Compared with the previous Chromium-only PWA smoke job, the new costs are the fixture check, the WebKit install, and 12 main-suite cases (four workflows across three projects). The Chromium install and the separate PWA smoke were already required.
+
+| Work | Local measurement |
+| --- | --- |
+| Required main suite, 1 worker (current CI setting) | 1m 55s–2m 04s, 12 passed with no retries, including a clean copy without local copyrighted fixtures |
+| Same suite, 2 workers (comparison only) | 1m 20s, 12 passed with no retries |
+| Cold browser download and extraction | 21s for the 106.9 MiB WebKit archive plus FFmpeg (already required by Chromium) |
+
+Budget **roughly 2½–3½ additional minutes per PR run** at one worker, allowing for hosted runner speed and incremental Ubuntu package installation. This is a local Linux estimate, not a GitHub Actions measurement, and excludes test retries. Keep the existing one-worker CI setting until hosted timings and stability are known; two workers saved 35s locally.
+
 ## 7. Documentation updates and definition of done
 
 When implemented, update fixture and CI claims in:
@@ -162,11 +174,11 @@ When implemented, update fixture and CI claims in:
 
 Definition of done:
 
-- [ ] Deterministic generator/check automation and original synthetic PDF + matching `.igbset` + provenance/license README are committed with documented original content and page/entry map.
-- [ ] The non-writing fixture check passes on committed bytes and is enforced in Playwright global setup, the targeted fixture unit suites, and CI; byte-only drift and missing/unreadable files fail without writes or repairs.
-- [ ] Main E2E uses only synthetic fixtures, has no silent skips, uses in-viewport painted-pane assertions for landscape (not mounted canvas count), makes desktop overflow/virtualization deterministic by seeding rows or constraining the viewport/table height, and covers multi-page charts, explicit browser next/previous coverage of the odd 3-page chart, placeholders, and sections across all Playwright projects.
-- [ ] Required synthetic fixtures fail fast when missing/drifted/unreadable across the check, unit tests, and E2E; ownership of the base fixture set is documented.
-- [ ] Unconditional synthetic parser/import unit tests exist; optional real-fixture tests remain local-only.
-- [ ] CI installs Chromium + WebKit and runs full main E2E; PWA smoke remains Chromium-only; both are required checks.
-- [ ] Targeted, full E2E, and broad verification commands pass.
-- [ ] README/PLAN/USE_CASES fixture and CI claims are updated.
+- [x] Deterministic generator/check automation and original synthetic PDF + matching `.igbset` + provenance/license README are committed with documented original content and page/entry map.
+- [x] The non-writing fixture check passes on committed bytes and is enforced in Playwright global setup, the targeted fixture unit suites, and CI; byte-only drift and missing/unreadable files fail without writes or repairs.
+- [x] Main E2E uses only synthetic fixtures, has no silent skips, uses in-viewport painted-pane assertions for landscape (not mounted canvas count), constrains the desktop Library table height to exercise overflow, and covers multi-page charts, forward/backward odd-chart navigation, placeholders, and sections across all Playwright projects.
+- [x] Required synthetic fixtures fail fast when missing/drifted/unreadable across the check, unit tests, and E2E; ownership of the base fixture set is documented.
+- [x] Unconditional synthetic parser/import unit tests exist; optional real-fixture tests remain local-only.
+- [x] The CI workflow installs Chromium + WebKit and requires full main E2E and separate Chromium-only PWA smoke steps.
+- [x] Targeted, full E2E, and broad verification commands pass locally.
+- [x] README/PLAN/USE_CASES fixture and CI claims are updated.

@@ -12,8 +12,8 @@ Before writing or running tests:
 2. Inspect the Playwright config and existing tests.
 
 Testing rules:
-- Use Playwright (`npx playwright test`), covering both desktop and iPad viewports (portrait `820x1180`, landscape `1180x820`), and WebKit when installed for iPadOS Safari parity.
-- Test real workflows end-to-end: importing `set-dec-2026.pdf` + `set-dec-2026_flat.igbset`, verifying PDF `<canvas>` actually renders non-blank pixels, navigating pages/setlists, placeholder Stage Cards, and HUD touch targets (`>= 52px`).
+- Run the main Playwright suite on desktop Chromium and both iPad WebKit projects (portrait `820x1180`, landscape `1180x820`). Run the production PWA smoke separately on Chromium.
+- Use the committed `e2e/fixtures/synthetic-gig.pdf` + `synthetic-gig.igbset` for import; main global setup checks their bytes. Never skip or substitute optional local copyrighted files. Verify in-viewport PDF canvases have non-blank pixels, page/setlist navigation, placeholder Stage Cards, and HUD touch targets (`>= 52px`).
 - When verifying UI layout or diagnosing visual failures, capture screenshots to a temp/test-results folder and inspect them directly using the `read` tool.
 
 Output format when finished:

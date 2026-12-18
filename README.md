@@ -69,7 +69,7 @@ npm run preview
 | `npm run format` | Format files with Biome (`biome format --write .`) |
 | `npm test` | Run Vitest unit and integration tests |
 | `npm run test:watch` | Run Vitest in watch mode |
-| `npm run test:e2e` | Run local Playwright E2E tests (real fixtures required; see below) |
+| `npm run test:e2e` | Run the full Playwright suite with committed synthetic fixtures (desktop Chromium + iPad WebKit) |
 | `npm run check:budgets` | Verify production bundle and service-worker precache size budgets |
 | `npm run test:pwa` | Build production PWA, check budgets, and run Playwright offline/captive-portal smoke tests |
 | `npm run qa:screenshots` | Capture full light/dark interaction-state gallery into `test-results/screenshots/` |
@@ -77,7 +77,7 @@ npm run preview
 | `npm run qa:chords` | Capture desktop Chromium chord-chart torture visual QA screenshots |
 | `npm run docs:screenshots` | Regenerate public-domain README screenshots in `docs/images/` |
 
-First-time Playwright setup: `npx playwright install chromium webkit`. The full local Playwright config (`playwright.config.ts`) runs desktop Chromium plus iPad WebKit projects (portrait and landscape).
+First-time Playwright setup: `npx playwright install chromium webkit` (on supported Linux, add `--with-deps` to install OS libraries). The full local Playwright config (`playwright.config.ts`) runs desktop Chromium plus iPad WebKit projects (portrait and landscape).
 
 ### Directory Layout
 
@@ -103,9 +103,9 @@ First-time Playwright setup: `npx playwright install chromium webkit`. The full 
 
 ### Local Test Fixtures
 
-**Committed synthetic fixtures.** `e2e/fixtures/synthetic-gig.pdf` (18 pages) and `e2e/fixtures/synthetic-gig.igbset` (17 entries) are original synthetic content dedicated under CC0-1.0. See [`e2e/fixtures/README.md`](./e2e/fixtures/README.md) for provenance, the page/entry map, and the expected import counts. `node scripts/generate-e2e-fixtures.mjs --write` regenerates them deterministically. `node scripts/generate-e2e-fixtures.mjs --check` is a read-only byte check that exits non-zero on missing, unreadable, or drifted files. The parser and import unit suites (`src/engine/igbsetParser.test.ts`, `src/services/importService.test.ts`) run that check first, then parse and import the fixtures with no skip guard, so `npm test` fails on fixture drift.
+**Committed synthetic fixtures.** `e2e/fixtures/synthetic-gig.pdf` (18 pages) and `e2e/fixtures/synthetic-gig.igbset` (17 entries) are original synthetic content dedicated under CC0-1.0. See [`e2e/fixtures/README.md`](./e2e/fixtures/README.md) for provenance, the page/entry map, and the expected import counts. `node scripts/generate-e2e-fixtures.mjs --write` regenerates them deterministically. `node scripts/generate-e2e-fixtures.mjs --check` is a read-only byte check that exits non-zero on missing, unreadable, or drifted files. The parser and import unit suites and the main Playwright global setup run that check before using the fixtures. CI also runs it explicitly before testing, then requires the full main suite on Chromium and WebKit and a separate Chromium-only production PWA offline/captive-portal smoke suite.
 
-**Optional local real fixtures.** `set-dec-2026.pdf` and `set-dec-2026_flat.igbset` are copyrighted and gitignored. Their unit tests are named `local-only (optional)` and skip when the files are absent. `e2e/hipfolio.spec.ts` still reads them from the repo root until its migration to the synthetic fixtures lands (Spec 03 follow-up), so that suite is still local-only. CI runs lint, typecheck, unit tests (including the synthetic fixture check), build, bundle budgets, and the Chromium production PWA offline smoke spec (`e2e/pwa-offline.spec.ts`). It does not run `e2e/hipfolio.spec.ts`.
+**Optional local real fixtures.** `set-dec-2026.pdf` and `set-dec-2026_flat.igbset` are copyrighted and gitignored. Only optional local unit checks and the local QA screenshot gallery use them; neither the main Playwright suite nor CI needs them.
 
 ---
 

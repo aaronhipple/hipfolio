@@ -8,7 +8,7 @@ Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active 
 | :--- | :--- | :--- | :--- |
 | 01 | [Book-scan superseded hashes](./01-book-scan-superseded-hashes.md) | P0 correctness | None |
 | 02 | [Placeholder navigation](./02-placeholder-navigation.md) | P0 correctness | None; required by 08 |
-| 03 | [Synthetic E2E fixtures and CI](./03-synthetic-e2e-fixtures-ci.md) | P0 engineering | None; reused by active 04, 07, and 08 |
+| 03 | [Synthetic E2E fixtures and CI](./03-synthetic-e2e-fixtures-ci.md) | **Implemented** (P0 engineering) | None; reused by active 04, 07, and 08 |
 | 04 | [Stage annotations](./04-stage-annotations.md) | Next feature | 03 for browser E2E |
 | 05 | [Reference audio](./05-reference-audio.md) | **Deferred — WON'T DO for now**; use Spec 07 external links instead of a local audio workflow | None active; no active dependents |
 | 06 | [Static 12-key PDF Stage support](./06-static-twelve-key-pdf-stage.md) | **Deferred — WON'T DO for now**; encrypted-source/circumvention/IP concerns and a larger-than-desired MusicXML spike | None active; no active dependents |

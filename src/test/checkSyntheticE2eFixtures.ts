@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-/** Repository root, resolved from this file (independent of the caller's working directory). */
-const REPO_ROOT = path.resolve(__dirname, '../..');
+// Vitest's DOM transform supplies __dirname; Playwright loads this as native ESM.
+const HELPER_DIR =
+  typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HELPER_DIR, '../..');
 
 const SYNTHETIC_FIXTURE_GENERATOR = path.join(REPO_ROOT, 'scripts/generate-e2e-fixtures.mjs');
 export const SYNTHETIC_PDF_PATH = path.join(REPO_ROOT, 'e2e/fixtures/synthetic-gig.pdf');
