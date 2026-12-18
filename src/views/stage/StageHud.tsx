@@ -49,7 +49,7 @@ export interface StageHudProps {
   isHorizontalMode: boolean;
   isLandscape: boolean;
   landscapeTurnStep: 1 | 2;
-  readerMode: 'horizontal' | 'paged';
+  readerMode: 'horizontal' | 'vertical' | 'paged';
   canFullscreen: boolean;
   isFullscreen: boolean;
 
@@ -116,6 +116,9 @@ export function StageHud({
   setlistButtonLabel,
 }: StageHudProps): JSX.Element {
   const [isMobileHudMenuOpen, setIsMobileHudMenuOpen] = useState(false);
+
+  const readerModeLabel =
+    readerMode === 'horizontal' ? 'Horizontal' : readerMode === 'vertical' ? 'Vertical' : 'Paged';
 
   const hasAlwaysOverflowItems = (isHorizontalMode && isLandscape) || !isChordChart;
   const hasMobileOnlyOverflowItems =
@@ -462,13 +465,13 @@ export function StageHud({
                             role="menuitem"
                             className={styles.hudMobileOverflowItem}
                             data-testid="hud-reader-mode-toggle"
-                            aria-label={`Reading mode: ${readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}. Tap to switch.`}
+                            aria-label={`Reading mode: ${readerModeLabel}. Tap to switch.`}
                             onClick={() => {
                               setIsMobileHudMenuOpen(false);
                               onToggleReaderMode();
                             }}
                           >
-                            Mode: {readerMode === 'horizontal' ? 'Horizontal' : 'Paged'}
+                            Mode: {readerModeLabel}
                           </button>
                         )}
                         {isChordChart && chartVariantsCount > 1 && (

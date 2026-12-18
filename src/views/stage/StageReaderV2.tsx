@@ -81,6 +81,8 @@ export function StageReaderV2(): JSX.Element {
   const settings = settingsSignal.value;
 
   const isHorizontalMode = settings.readerMode === 'horizontal';
+  const isVerticalMode = settings.readerMode === 'vertical';
+  const isRibbonMode = isHorizontalMode || isVerticalMode;
   const isAudible = Boolean(reader.audibleChartId);
   const currentSetlist = reader.setlistId
     ? setlists.find((s) => s.id === reader.setlistId)
@@ -268,9 +270,9 @@ export function StageReaderV2(): JSX.Element {
   const isAudibleRef = useRef(isAudible);
   isAudibleRef.current = isAudible;
 
-  // Track active slide index in Horizontal Ribbon mode (initialized synchronously for instant first paint)
+  // Track active slide index in Ribbon modes (initialized synchronously for instant first paint)
   const [activeSlideIndex, setActiveSlideIndex] = useState(() => {
-    if (!isHorizontalMode || reelSlides.length === 0) return 0;
+    if (!isRibbonMode || reelSlides.length === 0) return 0;
     const targetItemIdx = isAudible ? 0 : reader.itemIndex;
     return findSlideIndexForPosition(reelSlides, targetItemIdx, 0);
   });
@@ -281,7 +283,7 @@ export function StageReaderV2(): JSX.Element {
   const clampedActiveSlideIndex =
     reelSlides.length === 0 ? 0 : Math.min(activeSlideIndex, reelSlides.length - 1);
   const activeReelSlide =
-    isHorizontalMode && reelSlides.length > 0 ? reelSlides[clampedActiveSlideIndex] : undefined;
+    isRibbonMode && reelSlides.length > 0 ? reelSlides[clampedActiveSlideIndex] : undefined;
 
   // Imperative handle registered by StageRibbonViewport
   const ribbonHandleRef = useRef<RibbonViewportHandle | null>(null);
@@ -312,7 +314,7 @@ export function StageReaderV2(): JSX.Element {
   }, [reelSourceKey]);
 
   useLayoutEffect(() => {
-    if (!isHorizontalMode) {
+    if (!isRibbonMode) {
       lastReelSourceKeyRef.current = reelSourceKey;
       return;
     }
@@ -330,7 +332,7 @@ export function StageReaderV2(): JSX.Element {
       activeSlideIndexRef.current = targetIdx;
       ribbonHandleRef.current?.snapToSlide(targetIdx);
     }
-  }, [isHorizontalMode, reelSourceKey, isAudible, reader.itemIndex, reelSlides]);
+  }, [isRibbonMode, reelSourceKey, isAudible, reader.itemIndex, reelSlides]);
 
   // Strict one-way scroll callback from StageRibbonViewport (ZERO write-back to scrollLeft)
   const handleRibbonActiveSlideChange = useCallback((nextIdx: number) => {
@@ -381,7 +383,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Derive single-source-of-truth itemIndex & active metadata
   const effectiveItemIndex =
-    isHorizontalMode && activeReelSlide ? activeReelSlide.setlistItemIndex : reader.itemIndex;
+    isRibbonMode && activeReelSlide ? activeReelSlide.setlistItemIndex : reader.itemIndex;
 
   const currentItem: SetlistItem | undefined = useMemo(() => {
     if (isAudible) return undefined;
@@ -398,7 +400,7 @@ export function StageReaderV2(): JSX.Element {
 
   const effectiveChartId = useMemo<string | null>(() => {
     if (
-      isHorizontalMode &&
+      isRibbonMode &&
       activeReelSlide &&
       (activeReelSlide.kind === 'pdf-pages' ||
         activeReelSlide.kind === 'chord' ||
@@ -418,7 +420,7 @@ export function StageReaderV2(): JSX.Element {
     }
     return reader.chartId ?? null;
   }, [
-    isHorizontalMode,
+    isRibbonMode,
     activeReelSlide,
     isAudible,
     reader.audibleChartId,
@@ -464,7 +466,7 @@ export function StageReaderV2(): JSX.Element {
 
   const currentPdfFile = useMemo<PdfFile | null>(() => {
     if (!currentChart || isChordChart) return null;
-    if (isHorizontalMode && activeReelSlide?.kind === 'pdf-pages') {
+    if (isRibbonMode && activeReelSlide?.kind === 'pdf-pages') {
       return pdfFiles.find((p) => p.id === activeReelSlide.pdfId) ?? null;
     }
     if (currentChart.bookId) {
@@ -493,7 +495,7 @@ export function StageReaderV2(): JSX.Element {
   }, [
     currentChart,
     isChordChart,
-    isHorizontalMode,
+    isRibbonMode,
     activeReelSlide,
     pdfFiles,
     activeBookPdfOverrideId,
@@ -575,7 +577,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Chord Chart effective key & instrument
   const effectiveChordConcertKey: MusicalKey = useMemo(() => {
-    if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
+    if (isRibbonMode && activeReelSlide?.kind === 'chord') {
       return activeReelSlide.concertKey;
     }
     if (activeLiveConcertKey) return activeLiveConcertKey;
@@ -587,7 +589,7 @@ export function StageReaderV2(): JSX.Element {
       currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' }
     );
   }, [
-    isHorizontalMode,
+    isRibbonMode,
     activeReelSlide,
     activeLiveConcertKey,
     isAudible,
@@ -597,11 +599,11 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const activeChordInstrument: InstrumentTransposition = useMemo(() => {
-    if (isHorizontalMode && activeReelSlide?.kind === 'chord') {
+    if (isRibbonMode && activeReelSlide?.kind === 'chord') {
       return activeReelSlide.instrument;
     }
     return activeInstrumentOverride ?? settings.activeInstrument;
-  }, [isHorizontalMode, activeReelSlide, activeInstrumentOverride, settings.activeInstrument]);
+  }, [isRibbonMode, activeReelSlide, activeInstrumentOverride, settings.activeInstrument]);
 
   const chordKeyHudLabel = useMemo(() => {
     if (!isChordChart) return '';
@@ -617,7 +619,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Called key mismatch pill
   const calledKeyMismatchLabel = useMemo<string | null>(() => {
-    if (isHorizontalMode && activeReelSlide?.kind === 'pdf-pages') {
+    if (isRibbonMode && activeReelSlide?.kind === 'pdf-pages') {
       return activeReelSlide.calledKeyMismatchLabel ?? null;
     }
     if (isChordChart || !currentItem || currentItem.kind !== 'chart') return null;
@@ -629,7 +631,7 @@ export function StageReaderV2(): JSX.Element {
       return `PLAY IN ${target.display} (chart in ${printed.display})`;
     }
     return null;
-  }, [isHorizontalMode, activeReelSlide, isChordChart, currentItem, currentChart?.key]);
+  }, [isRibbonMode, activeReelSlide, isChordChart, currentItem, currentChart?.key]);
 
   // Reset per-tune dismissed states when tune changes
   const prevTuneKeyRef = useRef<string>('');
@@ -644,7 +646,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Top bar title
   const topBarTitle = useMemo(() => {
-    if (isHorizontalMode && activeReelSlide) {
+    if (isRibbonMode && activeReelSlide) {
       if (activeReelSlide.kind === 'section' || activeReelSlide.kind === 'placeholder') {
         return activeReelSlide.title;
       }
@@ -659,7 +661,7 @@ export function StageReaderV2(): JSX.Element {
     if (isPlaceholder && currentItem?.kind === 'placeholder') return currentItem.title;
     return currentSong?.title ?? currentChart?.label ?? 'Stage Reader';
   }, [
-    isHorizontalMode,
+    isRibbonMode,
     activeReelSlide,
     isSectionLanding,
     isPlaceholder,
@@ -806,7 +808,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Sync Paged mode start page when landing on last page of previous chart
   useEffect(() => {
-    if (isHorizontalMode) return;
+    if (isRibbonMode) return;
     if (pendingStartPageIndexRef.current === -1) {
       pendingStartPageIndexRef.current = null;
       const maxIdx = Math.max(0, resolvedPages.length - 1);
@@ -817,7 +819,7 @@ export function StageReaderV2(): JSX.Element {
       pendingStartPageIndexRef.current = null;
       setChartPageIndex(Math.max(0, Math.min(Math.max(0, resolvedPages.length - 1), target)));
     }
-  }, [isHorizontalMode, currentChart?.id, resolvedPages.length, isLandscape]);
+  }, [isRibbonMode, currentChart?.id, resolvedPages.length, isLandscape]);
 
   // Next tune preview (for Paged mode section cards)
   const nextTunePreview = useMemo(() => {
@@ -844,7 +846,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Next chart prefetch hint for Paged mode
   const nextChartPrefetch = useMemo<{ pdfId: string; pages: number[] } | null>(() => {
-    if (isHorizontalMode || !reelSetlistItems || isAudible) return null;
+    if (isRibbonMode || !reelSetlistItems || isAudible) return null;
     for (let i = effectiveItemIndex + 1; i < reelSetlistItems.length; i++) {
       const it = reelSetlistItems[i];
       if (it.kind !== 'chart') continue;
@@ -864,7 +866,7 @@ export function StageReaderV2(): JSX.Element {
     }
     return null;
   }, [
-    isHorizontalMode,
+    isRibbonMode,
     reelSetlistItems,
     isAudible,
     effectiveItemIndex,
@@ -900,7 +902,7 @@ export function StageReaderV2(): JSX.Element {
       if (isAudible) {
         returnToSetlist();
       }
-      if (isHorizontalMode) {
+      if (isRibbonMode) {
         const slideIdx = findSlideIndexForPosition(reelSlides, targetIdx, 0);
         scrollToSlideAndSync(slideIdx, 'auto');
         if (chartId && readerState.value.chartId !== chartId) {
@@ -919,7 +921,7 @@ export function StageReaderV2(): JSX.Element {
         };
       }
     },
-    [isAudible, isHorizontalMode, reelSlides, resetZoom, scrollToSlideAndSync],
+    [isAudible, isRibbonMode, reelSlides, resetZoom, scrollToSlideAndSync],
   );
 
   const goToNextTune = useCallback(() => {
@@ -990,6 +992,23 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const goToNextPage = useCallback(() => {
+    if (isVerticalMode) {
+      const nextIdx = ribbonHandleRef.current?.getAdjacentRowSlideIndex(1);
+      if (nextIdx !== null && nextIdx !== undefined) {
+        scrollToSlideAndSync(nextIdx, 'smooth');
+        return;
+      }
+      if (
+        isBookMode &&
+        bookCharts.length > 1 &&
+        currentBookChartIdx >= 0 &&
+        currentBookChartIdx < bookCharts.length - 1
+      ) {
+        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      }
+      return;
+    }
+
     if (isHorizontalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
@@ -1032,6 +1051,7 @@ export function StageReaderV2(): JSX.Element {
     // At end of current chart/card -> advance to next tune
     goToNextTune();
   }, [
+    isVerticalMode,
     isHorizontalMode,
     isLandscape,
     settings.landscapeTurnStep,
@@ -1052,6 +1072,18 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const goToPrevPage = useCallback(() => {
+    if (isVerticalMode) {
+      const prevIdx = ribbonHandleRef.current?.getAdjacentRowSlideIndex(-1);
+      if (prevIdx !== null && prevIdx !== undefined) {
+        scrollToSlideAndSync(prevIdx, 'smooth');
+        return;
+      }
+      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
+        switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+      }
+      return;
+    }
+
     if (isHorizontalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
@@ -1101,6 +1133,7 @@ export function StageReaderV2(): JSX.Element {
       switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
     }
   }, [
+    isVerticalMode,
     isHorizontalMode,
     isLandscape,
     settings.landscapeTurnStep,
@@ -1149,8 +1182,13 @@ export function StageReaderV2(): JSX.Element {
 
   // Toggle reading mode while preserving current tune & page
   const handleToggleReaderMode = useCallback(() => {
-    const nextMode = settings.readerMode === 'horizontal' ? 'paged' : 'horizontal';
-    if (nextMode === 'paged' && isHorizontalMode && activeReelSlide) {
+    const nextMode =
+      settings.readerMode === 'horizontal'
+        ? 'vertical'
+        : settings.readerMode === 'vertical'
+          ? 'paged'
+          : 'horizontal';
+    if (nextMode === 'paged' && isRibbonMode && activeReelSlide) {
       const nextItemIdx = activeReelSlide.setlistItemIndex;
       const nextPageOffset = activeReelSlide.pageOffset;
       setChartPageIndex(nextPageOffset);
@@ -1162,16 +1200,22 @@ export function StageReaderV2(): JSX.Element {
           ...(it?.kind === 'chart' ? { chartId: it.chartId } : {}),
         };
       }
-    } else if (nextMode === 'horizontal' && !isHorizontalMode) {
+    } else if (nextMode !== 'paged' && !isRibbonMode) {
       const targetIdx = findSlideIndexForPosition(reelSlides, effectiveItemIndex, chartPageIndex);
       setActiveSlideIndex(targetIdx);
       activeSlideIndexRef.current = targetIdx;
     }
     void updateSettings({ readerMode: nextMode });
-    showToast(nextMode === 'horizontal' ? 'Horizontal Scroll' : 'Paged Mode');
+    showToast(
+      nextMode === 'horizontal'
+        ? 'Horizontal Scroll'
+        : nextMode === 'vertical'
+          ? 'Vertical Scroll'
+          : 'Paged Mode',
+    );
   }, [
     settings.readerMode,
-    isHorizontalMode,
+    isRibbonMode,
     activeReelSlide,
     currentSetlist,
     isAudible,
@@ -1544,7 +1588,7 @@ export function StageReaderV2(): JSX.Element {
     !isSectionLanding &&
       !isPlaceholder &&
       !isChordChart &&
-      (isHorizontalMode ? activeReelSlide?.kind === 'pdf-pages' : Boolean(currentPdfFile)),
+      (isRibbonMode ? activeReelSlide?.kind === 'pdf-pages' : Boolean(currentPdfFile)),
   );
   const isZoomableSlideRef = useRef(isZoomableSlide);
   isZoomableSlideRef.current = isZoomableSlide;
@@ -1563,7 +1607,7 @@ export function StageReaderV2(): JSX.Element {
         setZoom(1);
         setPan({ x: 0, y: 0 });
       } else {
-        if (isHorizontalMode && zoomRef.current <= 1.05) {
+        if (isRibbonMode && zoomRef.current <= 1.05) {
           ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
         }
         setZoom(nextZoom);
@@ -1573,13 +1617,13 @@ export function StageReaderV2(): JSX.Element {
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [isZoomableSlide, isHorizontalMode]);
+  }, [isZoomableSlide, isRibbonMode]);
 
   // 2) Touch gestures:
-  //    - When `isHorizontalMode && zoom <= 1.05`: ZERO permanent `{ passive: false }` touchmove!
+  //    - When `isRibbonMode && zoom <= 1.05`: ZERO permanent `{ passive: false }` touchmove!
   //      Only passive touchstart/touchend/touchcancel, dynamically attaching touchmove during a 2-finger pinch.
-  //    - When `!isHorizontalMode || zoom > 1.05`: permanent `{ passive: false }` touchmove for pinch + 1-finger pan/swipe + double-tap.
-  const isCustomSingleTouchMode = !isHorizontalMode || zoom > 1.05;
+  //    - When `!isRibbonMode || zoom > 1.05`: permanent `{ passive: false }` touchmove for pinch + 1-finger pan/swipe + double-tap.
+  const isCustomSingleTouchMode = !isRibbonMode || zoom > 1.05;
 
   useLayoutEffect(() => {
     const el = stageContainerRef.current;
@@ -1593,6 +1637,7 @@ export function StageReaderV2(): JSX.Element {
     let pinchStartMid = { x: 0, y: 0 };
 
     let isSingleTouch = false;
+    let verticalSwipeTrack = false;
     let touchStartX = 0;
     let touchStartY = 0;
     let panStartX = 0;
@@ -1626,6 +1671,7 @@ export function StageReaderV2(): JSX.Element {
       if (e.touches.length === 2 && isZoomableSlideRef.current) {
         isPinching = true;
         isSingleTouch = false;
+        verticalSwipeTrack = false;
         pinchStartDist = getTouchDistance(e.touches[0], e.touches[1]);
         pinchStartZoom = zoomRef.current;
         pinchStartPan = { ...panRef.current };
@@ -1635,7 +1681,13 @@ export function StageReaderV2(): JSX.Element {
       }
 
       if (!isCustomSingleTouchMode) {
-        // Horizontal Ribbon at 1x zoom: NEVER touch 1-finger gestures!
+        if (isVerticalMode && e.touches.length === 1) {
+          verticalSwipeTrack = true;
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        } else {
+          verticalSwipeTrack = false;
+        }
         return;
       }
 
@@ -1663,7 +1715,7 @@ export function StageReaderV2(): JSX.Element {
             setZoom(1);
             setPan({ x: 0, y: 0 });
           } else {
-            if (isHorizontalMode && zoomRef.current <= 1.05) {
+            if (isRibbonMode && zoomRef.current <= 1.05) {
               ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
             }
             setZoom(nextZoom);
@@ -1708,6 +1760,7 @@ export function StageReaderV2(): JSX.Element {
       if (isPinching) {
         if (e.touches.length < 2) {
           isPinching = false;
+          verticalSwipeTrack = false;
           detachDynamicTouchMove();
           window.setTimeout(() => {
             justDraggedRef.current = false;
@@ -1716,7 +1769,27 @@ export function StageReaderV2(): JSX.Element {
         return;
       }
 
-      if (!isCustomSingleTouchMode || !isSingleTouch) return;
+      if (!isCustomSingleTouchMode) {
+        if (verticalSwipeTrack) {
+          verticalSwipeTrack = false;
+          const touch = e.changedTouches[0];
+          if (e.touches.length === 0 && touch && zoomRef.current <= 1.05) {
+            const dx = touch.clientX - touchStartX;
+            const dy = touch.clientY - touchStartY;
+            if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+              justDraggedRef.current = true;
+              if (dx < 0) goToNextTune();
+              else goToPrevTune();
+              window.setTimeout(() => {
+                justDraggedRef.current = false;
+              }, 80);
+            }
+          }
+        }
+        return;
+      }
+
+      if (!isSingleTouch) return;
       isSingleTouch = false;
 
       const touch = e.changedTouches[0];
@@ -1726,7 +1799,7 @@ export function StageReaderV2(): JSX.Element {
 
       // Paged mode 1-finger swipe at 1x zoom
       if (
-        !isHorizontalMode &&
+        !isRibbonMode &&
         zoomRef.current <= 1.05 &&
         Math.abs(dx) > 48 &&
         Math.abs(dx) > Math.abs(dy) * 1.2
@@ -1782,6 +1855,7 @@ export function StageReaderV2(): JSX.Element {
         }, 80);
       }
       isSingleTouch = false;
+      verticalSwipeTrack = false;
     };
 
     el.addEventListener('touchstart', handleTouchStart, { passive: true });
@@ -1800,9 +1874,21 @@ export function StageReaderV2(): JSX.Element {
       el.removeEventListener('touchend', handleTouchEnd);
       el.removeEventListener('touchcancel', handleTouchCancel);
     };
-  }, [isCustomSingleTouchMode, isHorizontalMode, goToNextPage, goToPrevPage, resetZoom]);
+  }, [
+    isCustomSingleTouchMode,
+    isRibbonMode,
+    isVerticalMode,
+    goToNextPage,
+    goToPrevPage,
+    goToNextTune,
+    goToPrevTune,
+    resetZoom,
+  ]);
 
-  // Tap zones (left 25% = Prev, right 25% = Next, center 50% = Toggle HUD) + double-click zoom
+  // Tap zones:
+  // - Vertical mode: top 30% = Prev, bottom 30% = Next, center 40% = Toggle HUD
+  // - Horizontal / Paged: left 25% = Prev, right 25% = Next, center 50% = Toggle HUD
+  // + double-click zoom
   const lastClickTimeRef = useRef(0);
   const lastClickPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -1833,7 +1919,7 @@ export function StageReaderV2(): JSX.Element {
           if (zoomRef.current > 1.05) {
             resetZoom();
           } else {
-            if (isHorizontalMode) {
+            if (isRibbonMode) {
               ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
             }
             setZoom(1.8);
@@ -1851,6 +1937,21 @@ export function StageReaderV2(): JSX.Element {
       }
 
       const rect = stageContainerRef.current?.getBoundingClientRect();
+      if (isVerticalMode) {
+        const height = rect && rect.height > 0 ? rect.height : window.innerHeight;
+        const y = rect ? e.clientY - rect.top : e.clientY;
+        const yRatio = height > 0 ? y / height : 0.5;
+
+        if (yRatio < 0.3) {
+          goToPrevPage();
+        } else if (yRatio > 0.7) {
+          goToNextPage();
+        } else {
+          setIsHudVisible((v) => !v);
+        }
+        return;
+      }
+
       const width = rect && rect.width > 0 ? rect.width : window.innerWidth;
       const x = rect ? e.clientX - rect.left : e.clientX;
       const ratio = width > 0 ? x / width : 0.5;
@@ -1863,7 +1964,7 @@ export function StageReaderV2(): JSX.Element {
         setIsHudVisible((v) => !v);
       }
     },
-    [goToPrevPage, goToNextPage, isHorizontalMode, resetZoom],
+    [goToPrevPage, goToNextPage, isRibbonMode, isVerticalMode, resetZoom],
   );
 
   // Derived HUD flags
@@ -1917,8 +2018,9 @@ export function StageReaderV2(): JSX.Element {
 
   const memoizedRibbonViewport = useMemo(
     () =>
-      isHorizontalMode ? (
+      isRibbonMode ? (
         <StageRibbonViewport
+          axis={isVerticalMode ? 'vertical' : 'horizontal'}
           slides={reelSlides}
           activeSlideIndex={clampedActiveSlideIndex}
           isLandscape={isLandscape}
@@ -1935,7 +2037,8 @@ export function StageReaderV2(): JSX.Element {
         />
       ) : null,
     [
-      isHorizontalMode,
+      isRibbonMode,
+      isVerticalMode,
       reelSlides,
       clampedActiveSlideIndex,
       isLandscape,
@@ -1980,8 +2083,8 @@ export function StageReaderV2(): JSX.Element {
         }
       }}
     >
-      {/* 1. Primary Viewport: Horizontal Ribbon OR Classic Paged */}
-      {isHorizontalMode ? (
+      {/* 1. Primary Viewport: Ribbon (Horizontal/Vertical) OR Classic Paged */}
+      {isRibbonMode ? (
         memoizedRibbonViewport
       ) : (
         <StagePagedViewport

@@ -1819,6 +1819,21 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     toggleBtn.click();
 
     await vi.waitFor(() => {
+      expect(settingsSignal.value.readerMode).toBe('vertical');
+      expect(container.querySelector('[data-testid="vertical-scroll-container"]')).not.toBeNull();
+    });
+
+    (container.querySelector('[data-testid="hud-mobile-more-btn"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="hud-reader-mode-toggle"]')).not.toBeNull();
+    });
+
+    (
+      container.querySelector('[data-testid="hud-reader-mode-toggle"]') as HTMLButtonElement
+    ).click();
+
+    await vi.waitFor(() => {
       expect(settingsSignal.value.readerMode).toBe('paged');
       expect(container.querySelector('[data-testid="zoom-pan-wrapper"]')).not.toBeNull();
     });

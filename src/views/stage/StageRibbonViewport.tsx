@@ -28,15 +28,89 @@ const RIBBON_GAP_PX = 1;
 const RIBBON_PADDING_PX = 0;
 const VIRTUAL_SLIDE_THRESHOLD = 60;
 const VIRTUAL_WINDOW_RADIUS = 24;
+const VIRTUAL_VERTICAL_ROW_THRESHOLD = 40;
+const VIRTUAL_VERTICAL_ROW_RADIUS = 16;
+
+export interface VerticalSpreadRow {
+  rowIndex: number;
+  slideIndices: [number] | [number, number];
+  fullWidth: boolean;
+}
+
+export function buildVerticalRows(
+  slides: ReelSlide[],
+  isTwoUp: boolean,
+): { rows: VerticalSpreadRow[]; rowIndexBySlide: number[] } {
+  const rows: VerticalSpreadRow[] = [];
+  const rowIndexBySlide: number[] = new Array(slides.length).fill(0);
+
+  if (!isTwoUp || slides.length <= 1) {
+    for (let i = 0; i < slides.length; i++) {
+      rows.push({
+        rowIndex: i,
+        slideIndices: [i],
+        fullWidth: true,
+      });
+      rowIndexBySlide[i] = i;
+    }
+    return { rows, rowIndexBySlide };
+  }
+
+  let i = 0;
+  while (i < slides.length) {
+    const rowIndex = rows.length;
+    const s = slides[i];
+    if (s.kind === 'section' || s.kind === 'placeholder') {
+      rows.push({ rowIndex, slideIndices: [i], fullWidth: true });
+      rowIndexBySlide[i] = rowIndex;
+      i += 1;
+      continue;
+    }
+
+    const next = slides[i + 1];
+    if (!next || next.kind === 'section' || next.kind === 'placeholder') {
+      rows.push({ rowIndex, slideIndices: [i], fullWidth: false });
+      rowIndexBySlide[i] = rowIndex;
+      i += 1;
+      continue;
+    }
+
+    if (
+      next.kind === 'pdf-pages' &&
+      next.pageOffset === 0 &&
+      next.totalChartPages >= 2 &&
+      !(
+        s.kind === 'pdf-pages' &&
+        s.setlistItemIndex === next.setlistItemIndex &&
+        s.chartId === next.chartId
+      )
+    ) {
+      // Start multi-page PDF charts on the left column of a fresh 2-up spread so pages 1 & 2 appear side-by-side without a mid-tune page turn
+      rows.push({ rowIndex, slideIndices: [i], fullWidth: false });
+      rowIndexBySlide[i] = rowIndex;
+      i += 1;
+      continue;
+    }
+
+    rows.push({ rowIndex, slideIndices: [i, i + 1], fullWidth: false });
+    rowIndexBySlide[i] = rowIndex;
+    rowIndexBySlide[i + 1] = rowIndex;
+    i += 2;
+  }
+
+  return { rows, rowIndexBySlide };
+}
 
 export interface RibbonViewportHandle {
   scrollToSlide(idx: number, behavior?: 'smooth' | 'auto'): void;
   getLiveSlideIndex(): number;
   getContainer(): HTMLDivElement | null;
   snapToSlide(idx: number): void;
+  getAdjacentRowSlideIndex(direction: 1 | -1): number | null;
 }
 
 export interface StageRibbonViewportProps {
+  axis?: 'horizontal' | 'vertical';
   slides: ReelSlide[];
   activeSlideIndex: number;
   isLandscape: boolean;
@@ -66,6 +140,18 @@ function getRibbonStepPx(container: HTMLElement, isTwoUp: boolean): number {
     return Math.max(1, (clientWidth - RIBBON_PADDING_PX * 2 - RIBBON_GAP_PX) / 2 + RIBBON_GAP_PX);
   }
   return Math.max(1, clientWidth - RIBBON_PADDING_PX * 2 + RIBBON_GAP_PX);
+}
+
+export function getVerticalRowStepPx(container: HTMLElement): number {
+  const firstRow = container.querySelector<HTMLElement>('[data-vertical-row-index]');
+  if (firstRow) {
+    const rectHeight = firstRow.getBoundingClientRect().height;
+    const rowHeight = rectHeight > 0 ? rectHeight : firstRow.offsetHeight;
+    if (rowHeight > 0) return rowHeight + RIBBON_GAP_PX;
+  }
+  const clientHeight = container.clientHeight;
+  if (clientHeight <= 0) return 0;
+  return Math.max(1, clientHeight - RIBBON_PADDING_PX * 2 + RIBBON_GAP_PX);
 }
 
 function getNextTunePreview(
@@ -295,6 +381,7 @@ function MemoChordSlide({ slide, chart }: MemoChordSlideProps): JSX.Element {
 }
 
 export function StageRibbonViewport({
+  axis = 'horizontal',
   slides,
   activeSlideIndex,
   isLandscape,
@@ -312,15 +399,26 @@ export function StageRibbonViewport({
 }: StageRibbonViewportProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastAnchoredWidthRef = useRef<number>(0);
+  const lastAnchoredHeightRef = useRef<number>(0);
 
   const isTwoUpRibbon = isLandscape && slides.length > 1;
+  const verticalLayout = useMemo(
+    () => buildVerticalRows(slides, isTwoUpRibbon),
+    [slides, isTwoUpRibbon],
+  );
+  const verticalRows = verticalLayout.rows;
+  const rowIndexBySlide = verticalLayout.rowIndexBySlide;
 
+  const axisRef = useRef(axis);
+  axisRef.current = axis;
   const slidesRef = useRef(slides);
   slidesRef.current = slides;
   const activeSlideIndexRef = useRef(activeSlideIndex);
   activeSlideIndexRef.current = activeSlideIndex;
   const isTwoUpRibbonRef = useRef(isTwoUpRibbon);
   isTwoUpRibbonRef.current = isTwoUpRibbon;
+  const verticalLayoutRef = useRef(verticalLayout);
+  verticalLayoutRef.current = verticalLayout;
   const onActiveSlideChangeRef = useRef(onActiveSlideChange);
   onActiveSlideChangeRef.current = onActiveSlideChange;
 
@@ -359,6 +457,18 @@ export function StageRibbonViewport({
         activeSlideIndexRef.current = clampedIdx;
         const container = containerRef.current;
         if (!container) return;
+
+        if (axisRef.current === 'vertical') {
+          const rowIdx = verticalLayoutRef.current.rowIndexBySlide[clampedIdx] ?? 0;
+          const top = rowIdx * getVerticalRowStepPx(container);
+          if (typeof container.scrollTo === 'function') {
+            container.scrollTo({ top, behavior });
+          } else {
+            container.scrollTop = top;
+          }
+          return;
+        }
+
         const left = clampedIdx * getRibbonStepPx(container, isTwoUpRibbonRef.current);
         if (typeof container.scrollTo === 'function') {
           container.scrollTo({ left, behavior });
@@ -373,6 +483,16 @@ export function StageRibbonViewport({
         activeSlideIndexRef.current = clampedIdx;
         const container = containerRef.current;
         if (!container) return;
+
+        if (axisRef.current === 'vertical') {
+          if (container.clientHeight > 0) {
+            lastAnchoredHeightRef.current = container.clientHeight;
+          }
+          const rowIdx = verticalLayoutRef.current.rowIndexBySlide[clampedIdx] ?? 0;
+          container.scrollTop = rowIdx * getVerticalRowStepPx(container);
+          return;
+        }
+
         if (container.clientWidth > 0) {
           lastAnchoredWidthRef.current = container.clientWidth;
         }
@@ -382,6 +502,26 @@ export function StageRibbonViewport({
         const currentSlides = slidesRef.current;
         if (currentSlides.length === 0) return 0;
         const container = containerRef.current;
+
+        if (axisRef.current === 'vertical') {
+          const { rows, rowIndexBySlide: bySlide } = verticalLayoutRef.current;
+          if (rows.length === 0) return 0;
+          if (container && container.clientHeight > 0) {
+            const stepPx = getVerticalRowStepPx(container);
+            if (stepPx > 0) {
+              const liveRow = Math.max(
+                0,
+                Math.min(rows.length - 1, Math.round(container.scrollTop / stepPx)),
+              );
+              if (bySlide[activeSlideIndexRef.current] === liveRow) {
+                return activeSlideIndexRef.current;
+              }
+              return rows[liveRow]?.slideIndices[0] ?? 0;
+            }
+          }
+          return activeSlideIndexRef.current;
+        }
+
         if (container && container.clientWidth > 0) {
           const stepPx = getRibbonStepPx(container, isTwoUpRibbonRef.current);
           if (stepPx > 0) {
@@ -393,6 +533,22 @@ export function StageRibbonViewport({
         }
         return activeSlideIndexRef.current;
       },
+      getAdjacentRowSlideIndex(direction: 1 | -1): number | null {
+        const currentSlides = slidesRef.current;
+        if (currentSlides.length === 0) return null;
+
+        if (axisRef.current === 'vertical') {
+          const { rows, rowIndexBySlide: bySlide } = verticalLayoutRef.current;
+          if (rows.length === 0) return null;
+          const liveRow = bySlide[handle.getLiveSlideIndex()] ?? 0;
+          const targetRow = liveRow + direction;
+          return targetRow >= 0 && targetRow < rows.length ? rows[targetRow].slideIndices[0] : null;
+        }
+
+        const liveIdx = handle.getLiveSlideIndex();
+        const next = liveIdx + direction;
+        return next >= 0 && next < currentSlides.length ? next : null;
+      },
       getContainer() {
         return containerRef.current;
       },
@@ -401,31 +557,92 @@ export function StageRibbonViewport({
     return () => onRegisterHandle(null);
   }, [onRegisterHandle]);
 
-  // Layout-only re-anchor on initial mount, orientation flip, or width resize
+  // Layout-only re-anchor on initial mount, orientation flip, axis change, or container resize
   // (NEVER runs in response to user scroll / activeSlideIndex updates)
   useLayoutEffect(() => {
     void isLandscape;
     void containerSize.width;
+    void containerSize.height;
+    void verticalRows.length;
     const container = containerRef.current;
     if (!container || slidesRef.current.length === 0) {
       lastAnchoredWidthRef.current = 0;
+      lastAnchoredHeightRef.current = 0;
       return;
-    }
-    if (container.clientWidth > 0) {
-      lastAnchoredWidthRef.current = container.clientWidth;
     }
     const clampedIdx = Math.max(
       0,
       Math.min(slidesRef.current.length - 1, activeSlideIndexRef.current),
     );
-    container.scrollLeft = clampedIdx * getRibbonStepPx(container, isTwoUpRibbon);
-  }, [isLandscape, isTwoUpRibbon, containerSize.width]);
 
-  // Strictly one-way scroll -> onActiveSlideChange (ZERO write-back to container.scrollLeft)
+    if (axis === 'vertical') {
+      if (container.clientHeight > 0) {
+        lastAnchoredHeightRef.current = container.clientHeight;
+      }
+      const rowIdx = verticalLayoutRef.current.rowIndexBySlide[clampedIdx] ?? 0;
+      container.scrollLeft = 0;
+      container.scrollTop = rowIdx * getVerticalRowStepPx(container);
+      return;
+    }
+
+    if (container.clientWidth > 0) {
+      lastAnchoredWidthRef.current = container.clientWidth;
+    }
+    container.scrollTop = 0;
+    container.scrollLeft = clampedIdx * getRibbonStepPx(container, isTwoUpRibbon);
+  }, [
+    axis,
+    isLandscape,
+    isTwoUpRibbon,
+    containerSize.width,
+    containerSize.height,
+    verticalRows.length,
+  ]);
+
+  // Strictly one-way scroll -> onActiveSlideChange (ZERO write-back to scrollLeft/scrollTop)
   const handleScroll = useCallback(() => {
     const container = containerRef.current;
     const currentSlides = slidesRef.current;
     if (!container || currentSlides.length === 0) return;
+
+    if (
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0 &&
+      window.innerHeight > 0 &&
+      window.innerWidth >= window.innerHeight !== isLandscape
+    ) {
+      return;
+    }
+
+    if (axis === 'vertical') {
+      const containerHeight = container.clientHeight;
+      if (containerHeight <= 0) return;
+
+      if (
+        lastAnchoredHeightRef.current > 0 &&
+        Math.abs(containerHeight - lastAnchoredHeightRef.current) > 2
+      ) {
+        return;
+      }
+
+      const { rows, rowIndexBySlide: bySlide } = verticalLayoutRef.current;
+      if (rows.length === 0) return;
+
+      const stepPx = getVerticalRowStepPx(container);
+      if (stepPx <= 0) return;
+
+      const nextRow = Math.max(
+        0,
+        Math.min(rows.length - 1, Math.round(container.scrollTop / stepPx)),
+      );
+      const currentRow = bySlide[activeSlideIndexRef.current] ?? -1;
+      if (nextRow !== currentRow) {
+        const nextSlideIdx = rows[nextRow].slideIndices[0];
+        activeSlideIndexRef.current = nextSlideIdx;
+        onActiveSlideChangeRef.current(nextSlideIdx);
+      }
+      return;
+    }
 
     const containerWidth = container.clientWidth;
     if (containerWidth <= 0) return;
@@ -434,14 +651,6 @@ export function StageRibbonViewport({
     if (
       lastAnchoredWidthRef.current > 0 &&
       Math.abs(containerWidth - lastAnchoredWidthRef.current) > 2
-    ) {
-      return;
-    }
-    if (
-      typeof window !== 'undefined' &&
-      window.innerWidth > 0 &&
-      window.innerHeight > 0 &&
-      window.innerWidth >= window.innerHeight !== isLandscape
     ) {
       return;
     }
@@ -457,7 +666,7 @@ export function StageRibbonViewport({
       activeSlideIndexRef.current = nextIdx;
       onActiveSlideChangeRef.current(nextIdx);
     }
-  }, [isLandscape, isTwoUpRibbon]);
+  }, [axis, isLandscape, isTwoUpRibbon]);
 
   // Cross-song +2/+3 lookahead prefetch into sharedPageCache
   useEffect(() => {
@@ -468,14 +677,29 @@ export function StageRibbonViewport({
 
     const prefetchAhead = async () => {
       try {
-        const lookStart = activeSlideIndex + (isLandscape ? 3 : 2);
-        const lookEnd = Math.min(slides.length - 1, lookStart + 1);
         let candidateSlide: ReelSlidePdfPages | null = null;
-        for (let idx = lookStart; idx <= lookEnd; idx++) {
-          const s = slides[idx];
-          if (s && s.kind === 'pdf-pages') {
-            candidateSlide = s;
-            break;
+        if (axis === 'vertical') {
+          const curRowIdx = rowIndexBySlide[activeSlideIndex] ?? 0;
+          const lookRowStart = curRowIdx + (isTwoUpRibbon ? 2 : 3);
+          const lookRow = verticalRows[lookRowStart];
+          if (lookRow) {
+            for (const sIdx of lookRow.slideIndices) {
+              const s = slides[sIdx];
+              if (s && s.kind === 'pdf-pages') {
+                candidateSlide = s;
+                break;
+              }
+            }
+          }
+        } else {
+          const lookStart = activeSlideIndex + (isLandscape ? 3 : 2);
+          const lookEnd = Math.min(slides.length - 1, lookStart + 1);
+          for (let idx = lookStart; idx <= lookEnd; idx++) {
+            const s = slides[idx];
+            if (s && s.kind === 'pdf-pages') {
+              candidateSlide = s;
+              break;
+            }
           }
         }
         if (!candidateSlide || candidateSlide.pdfPages.length === 0) return;
@@ -535,10 +759,13 @@ export function StageRibbonViewport({
       abortController.abort();
     };
   }, [
+    axis,
     slides,
     activeSlideIndex,
     isLandscape,
     isTwoUpRibbon,
+    verticalRows,
+    rowIndexBySlide,
     containerSize.width,
     containerSize.height,
     autoCropMargins,
@@ -551,150 +778,127 @@ export function StageRibbonViewport({
   const tileWidth = isTwoUpRibbon ? Math.max(100, (availW - RIBBON_GAP_PX) / 2) : availW;
   const tileHeight = Math.max(100, containerSize.height - RIBBON_PADDING_PX * 2);
 
-  const isVirtualized = slides.length > VIRTUAL_SLIDE_THRESHOLD;
-  const domStart = isVirtualized ? Math.max(0, activeSlideIndex - VIRTUAL_WINDOW_RADIUS) : 0;
-  const domEnd = isVirtualized
-    ? Math.min(slides.length, activeSlideIndex + VIRTUAL_WINDOW_RADIUS + 1)
-    : slides.length;
+  const renderSlideInner = useCallback(
+    (slide: ReelSlide, idx: number, inWindow: boolean) => {
+      if (!inWindow) {
+        return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+      }
 
-  const renderedSlides = useMemo(
-    () =>
-      slides.slice(domStart, domEnd).map((slide, offset) => {
-        const idx = domStart + offset;
-        const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, isLandscape);
-        const isActiveSlide = idx === activeSlideIndex;
-        const zoomStyle =
-          isActiveSlide && (zoom !== 1 || pan.x !== 0 || pan.y !== 0)
-            ? {
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                transformOrigin: 'center center',
-              }
-            : undefined;
+      const isActiveSlide = idx === activeSlideIndex;
+      const zoomStyle =
+        isActiveSlide && (zoom !== 1 || pan.x !== 0 || pan.y !== 0)
+          ? {
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: 'center center',
+            }
+          : undefined;
 
+      if (slide.kind === 'pdf-pages') {
         return (
-          <div
-            key={slide.id}
-            data-reel-slide-index={idx}
-            data-reel-slide-kind={slide.kind}
-            data-page-slot-index={idx}
-            className={`${styles.reelSlide} ${isTwoUpRibbon ? styles.reelSlideLandscape : ''}`}
-          >
-            {!inWindow ? (
-              <div className={styles.reelSlidePlaceholder} aria-hidden="true" />
-            ) : slide.kind === 'pdf-pages' ? (
-              <div className={styles.zoomPanWrapper} style={zoomStyle}>
-                <ReelPdfSlide
-                  slide={slide}
-                  tileWidth={tileWidth}
-                  tileHeight={tileHeight}
-                  autoCropMargins={autoCropMargins}
-                />
-              </div>
-            ) : slide.kind === 'chord' ? (
-              (() => {
-                const slideChart = chartsById.get(slide.chartId);
-                if (!slideChart?.chordChart) {
-                  return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
-                }
-                return <MemoChordSlide slide={slide} chart={slideChart} />;
-              })()
-            ) : slide.kind === 'section' ? (
-              (() => {
-                const preview = getNextTunePreview(
-                  setlist,
-                  slide.setlistItemIndex,
-                  chartsById,
-                  songsById,
-                );
-                return (
-                  <div className={styles.reelCardFrame}>
-                    <div className={styles.intermissionCard} data-testid="intermission-card">
-                      <div className={styles.intermissionBadge}>Set Section</div>
-                      <h1 className={styles.intermissionTitle}>{slide.title}</h1>
-                      {preview && (
-                        <div className={styles.nextTunePreview} data-testid="next-tune-preview">
-                          <span className={styles.nextTuneLabel}>Up Next</span>
-                          <span className={styles.nextTuneTitle}>{preview.title}</span>
-                          {preview.key && (
-                            <span className={styles.nextTuneKey}>Key: {preview.key}</span>
-                          )}
-                        </div>
-                      )}
-                      <div className={styles.intermissionActions}>
-                        <button
-                          type="button"
-                          className={styles.intermissionPrevButton}
-                          onClick={onGoToPrev}
-                          disabled={idx <= 0}
-                          data-testid="intermission-prev"
-                          aria-label="Previous item"
-                        >
-                          <IconChevronLeft size={18} />
-                          Previous
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.continueButton}
-                          onClick={onGoToNext}
-                          disabled={idx >= slides.length - 1}
-                          data-testid="intermission-continue"
-                          aria-label="Continue to next item"
-                        >
-                          Continue
-                          <IconChevronRight size={18} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
-            ) : slide.kind === 'placeholder' ? (
-              <div className={styles.reelCardFrame}>
-                <div className={styles.placeholderStageCard} data-testid="placeholder-stage-card">
-                  <div className={styles.placeholderHeader}>
-                    <span className={styles.placeholderBadge}>Chartless / By Ear</span>
-                    {slide.overrideKey && (
-                      <span className={styles.metaPill}>Key: {slide.overrideKey}</span>
-                    )}
-                    {(slide.tempoLabel || slide.tempoBpm !== undefined) && (
-                      <span className={styles.metaPill}>
-                        Tempo: {slide.tempoLabel ?? `${slide.tempoBpm} bpm`}
-                      </span>
-                    )}
-                  </div>
-                  <h1 className={styles.placeholderTitle}>{slide.title}</h1>
-                  {slide.notes && (
-                    <div className={styles.stageNotes}>
-                      <div className={styles.stageNotesLabel}>Stage Notes</div>
-                      <p className={styles.stageNotesText}>{slide.notes}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className={styles.reelCardFrame}>
-                <div className={styles.missingPdfCard} data-testid="missing-pdf-card">
-                  <div className={styles.missingPdfBadge}>Missing PDF</div>
-                  <h1 className={styles.missingPdfTitle}>{slide.title}</h1>
-                  {slide.filename && (
-                    <div className={styles.missingPdfFilename}>{slide.filename}</div>
-                  )}
-                  <p className={styles.missingPdfHint}>
-                    This chart&apos;s PDF scan is not available on this device.
-                  </p>
-                </div>
-              </div>
-            )}
+          <div className={styles.zoomPanWrapper} style={zoomStyle}>
+            <ReelPdfSlide
+              slide={slide}
+              tileWidth={tileWidth}
+              tileHeight={tileHeight}
+              autoCropMargins={autoCropMargins}
+            />
           </div>
         );
-      }),
+      }
+
+      if (slide.kind === 'chord') {
+        const slideChart = chartsById.get(slide.chartId);
+        if (!slideChart?.chordChart) {
+          return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+        }
+        return <MemoChordSlide slide={slide} chart={slideChart} />;
+      }
+
+      if (slide.kind === 'section') {
+        const preview = getNextTunePreview(setlist, slide.setlistItemIndex, chartsById, songsById);
+        return (
+          <div className={styles.reelCardFrame}>
+            <div className={styles.intermissionCard} data-testid="intermission-card">
+              <div className={styles.intermissionBadge}>Set Section</div>
+              <h1 className={styles.intermissionTitle}>{slide.title}</h1>
+              {preview && (
+                <div className={styles.nextTunePreview} data-testid="next-tune-preview">
+                  <span className={styles.nextTuneLabel}>Up Next</span>
+                  <span className={styles.nextTuneTitle}>{preview.title}</span>
+                  {preview.key && <span className={styles.nextTuneKey}>Key: {preview.key}</span>}
+                </div>
+              )}
+              <div className={styles.intermissionActions}>
+                <button
+                  type="button"
+                  className={styles.intermissionPrevButton}
+                  onClick={onGoToPrev}
+                  disabled={idx <= 0}
+                  data-testid="intermission-prev"
+                  aria-label="Previous item"
+                >
+                  <IconChevronLeft size={18} />
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className={styles.continueButton}
+                  onClick={onGoToNext}
+                  disabled={idx >= slides.length - 1}
+                  data-testid="intermission-continue"
+                  aria-label="Continue to next item"
+                >
+                  Continue
+                  <IconChevronRight size={18} />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      if (slide.kind === 'placeholder') {
+        return (
+          <div className={styles.reelCardFrame}>
+            <div className={styles.placeholderStageCard} data-testid="placeholder-stage-card">
+              <div className={styles.placeholderHeader}>
+                <span className={styles.placeholderBadge}>Chartless / By Ear</span>
+                {slide.overrideKey && (
+                  <span className={styles.metaPill}>Key: {slide.overrideKey}</span>
+                )}
+                {(slide.tempoLabel || slide.tempoBpm !== undefined) && (
+                  <span className={styles.metaPill}>
+                    Tempo: {slide.tempoLabel ?? `${slide.tempoBpm} bpm`}
+                  </span>
+                )}
+              </div>
+              <h1 className={styles.placeholderTitle}>{slide.title}</h1>
+              {slide.notes && (
+                <div className={styles.stageNotes}>
+                  <div className={styles.stageNotesLabel}>Stage Notes</div>
+                  <p className={styles.stageNotesText}>{slide.notes}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className={styles.reelCardFrame}>
+          <div className={styles.missingPdfCard} data-testid="missing-pdf-card">
+            <div className={styles.missingPdfBadge}>Missing PDF</div>
+            <h1 className={styles.missingPdfTitle}>{slide.title}</h1>
+            {slide.filename && <div className={styles.missingPdfFilename}>{slide.filename}</div>}
+            <p className={styles.missingPdfHint}>
+              This chart&apos;s PDF scan is not available on this device.
+            </p>
+          </div>
+        </div>
+      );
+    },
     [
-      slides,
-      domStart,
-      domEnd,
       activeSlideIndex,
-      isLandscape,
-      isTwoUpRibbon,
       zoom,
       pan.x,
       pan.y,
@@ -706,8 +910,137 @@ export function StageRibbonViewport({
       setlist,
       onGoToPrev,
       onGoToNext,
+      slides.length,
     ],
   );
+
+  const isVirtualized = slides.length > VIRTUAL_SLIDE_THRESHOLD;
+  const domStart = isVirtualized ? Math.max(0, activeSlideIndex - VIRTUAL_WINDOW_RADIUS) : 0;
+  const domEnd = isVirtualized
+    ? Math.min(slides.length, activeSlideIndex + VIRTUAL_WINDOW_RADIUS + 1)
+    : slides.length;
+
+  const renderedSlides = useMemo(() => {
+    if (axis === 'vertical') return null;
+    return slides.slice(domStart, domEnd).map((slide, offset) => {
+      const idx = domStart + offset;
+      const inWindow = isSlideInRenderWindow(idx, activeSlideIndex, isLandscape);
+      return (
+        <div
+          key={slide.id}
+          data-reel-slide-index={idx}
+          data-reel-slide-kind={slide.kind}
+          data-page-slot-index={idx}
+          className={`${styles.reelSlide} ${isTwoUpRibbon ? styles.reelSlideLandscape : ''}`}
+        >
+          {renderSlideInner(slide, idx, inWindow)}
+        </div>
+      );
+    });
+  }, [
+    axis,
+    slides,
+    domStart,
+    domEnd,
+    activeSlideIndex,
+    isLandscape,
+    isTwoUpRibbon,
+    renderSlideInner,
+  ]);
+
+  const activeRowIdx = rowIndexBySlide[activeSlideIndex] ?? 0;
+  const isVerticalVirtualized = verticalRows.length > VIRTUAL_VERTICAL_ROW_THRESHOLD;
+  const domRowStart = isVerticalVirtualized
+    ? Math.max(0, activeRowIdx - VIRTUAL_VERTICAL_ROW_RADIUS)
+    : 0;
+  const domRowEnd = isVerticalVirtualized
+    ? Math.min(verticalRows.length, activeRowIdx + VIRTUAL_VERTICAL_ROW_RADIUS + 1)
+    : verticalRows.length;
+
+  const renderedVerticalRows = useMemo(() => {
+    if (axis !== 'vertical') return null;
+    const afterRowRadius = isTwoUpRibbon ? 1 : 2;
+    return verticalRows.slice(domRowStart, domRowEnd).map((row) => {
+      const inWindow =
+        row.rowIndex >= activeRowIdx - 1 && row.rowIndex <= activeRowIdx + afterRowRadius;
+      const singleSlide =
+        !row.fullWidth && row.slideIndices.length === 1 ? slides[row.slideIndices[0]] : undefined;
+      return (
+        <div
+          key={`vrow-${row.rowIndex}`}
+          data-vertical-row-index={row.rowIndex}
+          className={styles.verticalSpreadRow}
+        >
+          {row.slideIndices.map((slideIdx) => {
+            const slide = slides[slideIdx];
+            if (!slide) return null;
+            return (
+              <div
+                key={slide.id}
+                data-reel-slide-index={slideIdx}
+                data-reel-slide-kind={slide.kind}
+                data-page-slot-index={slideIdx}
+                className={`${styles.verticalRowSlot} ${
+                  !row.fullWidth ? styles.verticalRowSlotHalf : ''
+                }`}
+              >
+                {renderSlideInner(slide, slideIdx, inWindow)}
+              </div>
+            );
+          })}
+          {!row.fullWidth && row.slideIndices.length === 1 && (
+            <div
+              className={`${styles.verticalRowTrailingSpacer} ${
+                singleSlide?.kind === 'pdf-pages' ? styles.reelTrailingSpacerPdf : ''
+              }`}
+              data-testid="reel-trailing-spacer"
+              aria-hidden="true"
+            />
+          )}
+        </div>
+      );
+    });
+  }, [axis, verticalRows, domRowStart, domRowEnd, activeRowIdx, slides, renderSlideInner]);
+
+  if (axis === 'vertical') {
+    return (
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        onClick={onContainerClick}
+        className={`${styles.verticalScrollContainer} ${
+          zoom > 1.05 ? styles.verticalScrollContainerZoomed : ''
+        }`}
+        data-testid="vertical-scroll-container"
+        data-ribbon-axis="vertical"
+        data-landscape={isLandscape ? 'true' : 'false'}
+      >
+        {domRowStart > 0 && (
+          <div
+            key="virtual-vlead"
+            aria-hidden="true"
+            style={{
+              flex: `0 0 calc(${domRowStart} * (100% + ${RIBBON_GAP_PX}px) - ${RIBBON_GAP_PX}px)`,
+              width: '100%',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
+        {renderedVerticalRows}
+        {domRowEnd < verticalRows.length && (
+          <div
+            key="virtual-vtrail"
+            aria-hidden="true"
+            style={{
+              flex: `0 0 calc(${verticalRows.length - domRowEnd} * (100% + ${RIBBON_GAP_PX}px) - ${RIBBON_GAP_PX}px)`,
+              width: '100%',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -718,6 +1051,7 @@ export function StageRibbonViewport({
         zoom > 1.05 ? styles.horizontalScrollContainerZoomed : ''
       }`}
       data-testid="horizontal-scroll-container"
+      data-ribbon-axis="horizontal"
       data-landscape={isLandscape ? 'true' : 'false'}
     >
       {domStart > 0 && (

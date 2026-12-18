@@ -201,10 +201,10 @@ export const AppSettingsSchema = z.object({
   autoCropMargins: z._default(z.boolean(), false),
   readerMode: z._default(
     z.pipe(
-      z.transform((v: 'horizontal' | 'paged' | 'continuous') =>
+      z.transform((v: 'horizontal' | 'vertical' | 'paged' | 'continuous') =>
         v === 'continuous' ? 'horizontal' : v,
       ),
-      z.enum(['horizontal', 'paged']),
+      z.enum(['horizontal', 'vertical', 'paged']),
     ),
     'horizontal',
   ),

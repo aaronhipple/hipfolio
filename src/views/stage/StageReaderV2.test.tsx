@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReelSlide } from '../../engine/stageReel';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../../model/types';
 import {
   activeView,
@@ -14,6 +15,7 @@ import {
 } from '../../state/appState';
 import * as dbModule from '../../storage/db';
 import { StageReaderV2 } from './StageReaderV2';
+import { buildVerticalRows } from './StageRibbonViewport';
 
 vi.mock('../../pdf/docCache', () => ({
   sharedDocCache: {
@@ -1279,6 +1281,273 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       // Now active edition is standalone pdf-stand-1 (not fakebook), so Fix Page hides and Eb badge shows
       expect(container.querySelector('[data-testid="fix-page-button"]')).toBeNull();
       expect(container.textContent).toContain('Eb');
+    });
+  });
+
+  describe('Vertical Scroll Mode', () => {
+    it('buildVerticalRows pairs consecutive 1-page charts, starts multi-page PDF charts on left column, and keeps sections/placeholders full-width', () => {
+      const pdfSingleA: ReelSlide = {
+        id: 's-a',
+        kind: 'pdf-pages',
+        setlistItemIndex: 0,
+        chartId: 'c-a',
+        pdfId: 'p-a',
+        pdfPages: [1],
+        pageOffset: 0,
+        totalChartPages: 1,
+        title: 'Tune A',
+      };
+      const pdfSingleB: ReelSlide = {
+        id: 's-b',
+        kind: 'pdf-pages',
+        setlistItemIndex: 1,
+        chartId: 'c-b',
+        pdfId: 'p-b',
+        pdfPages: [1],
+        pageOffset: 0,
+        totalChartPages: 1,
+        title: 'Tune B',
+      };
+      const pdfSingleC: ReelSlide = {
+        id: 's-c',
+        kind: 'pdf-pages',
+        setlistItemIndex: 2,
+        chartId: 'c-c',
+        pdfId: 'p-c',
+        pdfPages: [1],
+        pageOffset: 0,
+        totalChartPages: 1,
+        title: 'Tune C',
+      };
+      const pdfMulti1: ReelSlide = {
+        id: 's-m1',
+        kind: 'pdf-pages',
+        setlistItemIndex: 3,
+        chartId: 'c-m',
+        pdfId: 'p-m',
+        pdfPages: [1],
+        pageOffset: 0,
+        totalChartPages: 2,
+        title: 'Multi Tune',
+      };
+      const pdfMulti2: ReelSlide = {
+        id: 's-m2',
+        kind: 'pdf-pages',
+        setlistItemIndex: 3,
+        chartId: 'c-m',
+        pdfId: 'p-m',
+        pdfPages: [2],
+        pageOffset: 1,
+        totalChartPages: 2,
+        title: 'Multi Tune',
+      };
+      const sectionSlide: ReelSlide = {
+        id: 's-sec',
+        kind: 'section',
+        setlistItemIndex: 4,
+        pageOffset: 0,
+        title: 'Set 2',
+      };
+      const placeholderSlide: ReelSlide = {
+        id: 's-ph',
+        kind: 'placeholder',
+        setlistItemIndex: 5,
+        pageOffset: 0,
+        title: 'By Ear',
+      };
+
+      const slides = [
+        pdfSingleA,
+        pdfSingleB,
+        pdfSingleC,
+        pdfMulti1,
+        pdfMulti2,
+        sectionSlide,
+        placeholderSlide,
+      ];
+
+      // Portrait (1-up): every slide is its own full-width row
+      const portrait = buildVerticalRows(slides, false);
+      expect(portrait.rows).toEqual([
+        { rowIndex: 0, slideIndices: [0], fullWidth: true },
+        { rowIndex: 1, slideIndices: [1], fullWidth: true },
+        { rowIndex: 2, slideIndices: [2], fullWidth: true },
+        { rowIndex: 3, slideIndices: [3], fullWidth: true },
+        { rowIndex: 4, slideIndices: [4], fullWidth: true },
+        { rowIndex: 5, slideIndices: [5], fullWidth: true },
+        { rowIndex: 6, slideIndices: [6], fullWidth: true },
+      ]);
+      expect(portrait.rowIndexBySlide).toEqual([0, 1, 2, 3, 4, 5, 6]);
+
+      // Landscape (2-up):
+      // Row 0: [0, 1] (two 1-page charts paired)
+      // Row 1: [2] (1-page chart left alone because slide 3 is start of a 2-page PDF chart!)
+      // Row 2: [3, 4] (pages 1 & 2 of Multi Tune side-by-side)
+      // Row 3: [5] (section full-width)
+      // Row 4: [6] (placeholder full-width)
+      const landscape = buildVerticalRows(slides, true);
+      expect(landscape.rows).toEqual([
+        { rowIndex: 0, slideIndices: [0, 1], fullWidth: false },
+        { rowIndex: 1, slideIndices: [2], fullWidth: false },
+        { rowIndex: 2, slideIndices: [3, 4], fullWidth: false },
+        { rowIndex: 3, slideIndices: [5], fullWidth: true },
+        { rowIndex: 4, slideIndices: [6], fullWidth: true },
+      ]);
+      expect(landscape.rowIndexBySlide).toEqual([0, 0, 1, 2, 2, 3, 4]);
+    });
+
+    it('renders vertical-scroll-container and uses top-30% (Prev), bottom-30% (Next), and center-40% (Toggle HUD) tap zones', async () => {
+      setViewportSize(768, 1024); // Portrait so each page is its own vertical row
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'vertical' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const verticalContainer = container.querySelector(
+        '[data-testid="vertical-scroll-container"]',
+      ) as HTMLElement;
+      expect(verticalContainer).not.toBeNull();
+      expect(verticalContainer.getAttribute('data-ribbon-axis')).toBe('vertical');
+
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+
+      // Center 40% tap EVEN near left edge (clientX = 20, clientY = 500 -> yRatio ~ 0.49) toggles HUD
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 20, clientY: 500 }));
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="stage-hud"]')).not.toBeNull();
+
+      // Dismiss HUD via center tap (offset Y by 60px to avoid double-click zoom threshold)
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 20, clientY: 560 }));
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="stage-hud"]')).toBeNull();
+
+      // Bottom 30% tap (clientY = 900 -> yRatio ~ 0.88) advances to next page/row
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 384, clientY: 900 }));
+      await flushMicrotasks();
+      // Slide 0 -> Slide 1 (still chart-1 page 2)
+      const scrollSpy = vi.fn();
+      verticalContainer.scrollTo = scrollSpy;
+      // Offset X by > 40px so rapid tap doesn't trigger double-click zoom
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 450, clientY: 900 }));
+      await flushMicrotasks();
+      // Slide 1 -> Slide 2 (itemIndex 1: chart-2)
+      expect(readerState.value.itemIndex).toBe(1);
+
+      // Top 30% tap (clientY = 100 -> yRatio ~ 0.098) goes back to previous row
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 384, clientY: 100 }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(0);
+    });
+
+    it('HUD reader-mode-toggle cycles Horizontal -> Vertical -> Paged -> Horizontal', async () => {
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'horizontal' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 380 }));
+      await flushMicrotasks();
+
+      const clickReaderModeToggle = async () => {
+        if (!container.querySelector('[data-testid="hud-reader-mode-toggle"]')) {
+          const moreBtn = container.querySelector(
+            '[data-testid="hud-mobile-more-btn"]',
+          ) as HTMLButtonElement | null;
+          moreBtn?.click();
+          await flushMicrotasks();
+        }
+        const btn = container.querySelector(
+          '[data-testid="hud-reader-mode-toggle"]',
+        ) as HTMLButtonElement | null;
+        expect(btn).not.toBeNull();
+        btn?.click();
+        await flushMicrotasks();
+      };
+
+      await clickReaderModeToggle();
+      expect(settingsSignal.value.readerMode).toBe('vertical');
+      expect(container.querySelector('[data-testid="vertical-scroll-container"]')).not.toBeNull();
+
+      await clickReaderModeToggle();
+      expect(settingsSignal.value.readerMode).toBe('paged');
+      expect(container.querySelector('[data-testid="vertical-scroll-container"]')).toBeNull();
+      expect(container.querySelector('[data-testid="horizontal-scroll-container"]')).toBeNull();
+
+      await clickReaderModeToggle();
+      expect(settingsSignal.value.readerMode).toBe('horizontal');
+      expect(container.querySelector('[data-testid="horizontal-scroll-container"]')).not.toBeNull();
+    });
+
+    it('horizontal swipe left/right in Vertical Scroll mode jumps directly to next/previous tune in setlist', async () => {
+      setViewportSize(768, 1024);
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'vertical' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 0, // chart-1 has 2 pages!
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+
+      // Swipe left (dx = -120, dy = 5) from page 1 of chart-1 -> jumps straight to itemIndex 1 (chart-2)
+      stage.dispatchEvent(
+        new TouchEvent('touchstart', {
+          bubbles: true,
+          touches: [{ clientX: 500, clientY: 500 } as Touch],
+        }),
+      );
+      stage.dispatchEvent(
+        new TouchEvent('touchend', {
+          bubbles: true,
+          touches: [],
+          changedTouches: [{ clientX: 380, clientY: 505 } as Touch],
+        }),
+      );
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(1);
+
+      // Swipe right (dx = +120, dy = 5) -> jumps straight back to itemIndex 0 (chart-1)
+      stage.dispatchEvent(
+        new TouchEvent('touchstart', {
+          bubbles: true,
+          touches: [{ clientX: 300, clientY: 500 } as Touch],
+        }),
+      );
+      stage.dispatchEvent(
+        new TouchEvent('touchend', {
+          bubbles: true,
+          touches: [],
+          changedTouches: [{ clientX: 420, clientY: 505 } as Touch],
+        }),
+      );
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(0);
     });
   });
 });

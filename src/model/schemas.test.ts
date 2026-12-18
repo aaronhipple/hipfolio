@@ -24,6 +24,14 @@ describe('AppSettingsSchema', () => {
     expect(parsed.readerMode).toBe('paged');
   });
 
+  it('accepts vertical readerMode', () => {
+    const parsed = AppSettingsSchema.parse({
+      id: 'app',
+      readerMode: 'vertical',
+    });
+    expect(parsed.readerMode).toBe('vertical');
+  });
+
   it('defaults theme to dark and accepts system, dark, and light', () => {
     expect(AppSettingsSchema.parse({}).theme).toBe('dark');
     expect(DEFAULT_APP_SETTINGS.theme).toBe('dark');

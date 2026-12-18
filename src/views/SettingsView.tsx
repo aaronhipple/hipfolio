@@ -553,7 +553,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               <div className={styles.settingMeta}>
                 <span className={styles.settingLabel}>Reading Mode</span>
                 <span className={styles.settingHelp}>
-                  Continuous horizontal filmstrip or classic paged turns.
+                  Continuous horizontal ribbon, vertical page scroll, or classic paged turns.
                 </span>
               </div>
               <div
@@ -571,6 +571,17 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                   data-testid="reader-mode-horizontal"
                 >
                   Horizontal Scroll
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.segmentedBtn} ${
+                    settings.readerMode === 'vertical' ? styles.segmentedBtnActive : ''
+                  }`}
+                  onClick={() => void updateSettings({ readerMode: 'vertical' })}
+                  aria-pressed={settings.readerMode === 'vertical'}
+                  data-testid="reader-mode-vertical"
+                >
+                  Vertical Scroll
                 </button>
                 <button
                   type="button"

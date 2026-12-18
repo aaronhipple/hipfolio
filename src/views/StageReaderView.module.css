@@ -162,6 +162,113 @@
   box-shadow: 1px 0 0 #e2e5ea;
 }
 
+/* Continuous Vertical Scroll Mode (spread rows stacked vertically) */
+.verticalScrollContainer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  height: 100%;
+  width: 100%;
+  gap: 1px;
+  padding: 0;
+  background-color: var(--border-subtle);
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y proximity;
+  scroll-padding-block: 0;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  box-sizing: border-box;
+
+  .zoomPanWrapper {
+    touch-action: pan-y;
+  }
+
+  .reelCardFrame,
+  .reelCardFrame button {
+    touch-action: pan-y;
+  }
+
+  .chordChartStageWrapper > * {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: auto;
+    touch-action: pan-y;
+  }
+}
+
+.verticalScrollContainerZoomed {
+  overflow-y: hidden;
+  touch-action: none;
+
+  .zoomPanWrapper {
+    touch-action: none;
+  }
+}
+
+.verticalScrollContainer::-webkit-scrollbar {
+  display: none;
+}
+
+.verticalSpreadRow {
+  scroll-snap-align: start;
+  scroll-snap-stop: normal;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  gap: 1px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  contain: layout style;
+  background-color: var(--bg-app);
+  touch-action: pan-y;
+}
+
+.verticalRowSlot {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  touch-action: pan-y;
+}
+
+.verticalRowSlotHalf {
+  flex: 0 0 calc((100% - 1px) / 2);
+}
+
+.verticalRowSlot[data-reel-slide-kind="pdf-pages"] {
+  background-color: #ffffff;
+  box-shadow:
+    1px 0 0 #e2e5ea,
+    0 1px 0 #e2e5ea;
+}
+
+.verticalRowTrailingSpacer {
+  flex: 0 0 calc((100% - 1px) / 2);
+  height: 100%;
+  flex-shrink: 0;
+  pointer-events: none;
+  background-color: var(--bg-app);
+}
+
+.verticalRowTrailingSpacer.reelTrailingSpacerPdf {
+  background-color: #ffffff;
+  box-shadow:
+    1px 0 0 #e2e5ea,
+    0 1px 0 #e2e5ea;
+}
+
 .reelPdfTile {
   width: 100%;
   height: 100%;
