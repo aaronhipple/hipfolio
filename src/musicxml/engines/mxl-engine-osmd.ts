@@ -9,9 +9,15 @@ interface OsmdTransposeCalculatorInstance {
 
 interface OsmdEngravingRules {
   DefaultVexFlowNoteFont?: string;
+  DefaultFontFamily?: string;
+  VexFlowTextFontFamily?: string;
   ChordAccidentalTexts?: unknown;
   ChordSymbolYOffset?: number;
   ChordSymbolTextHeight?: number;
+  ChordSymbolMinimumBaselineAboveStaff?: number;
+  ChordSymbolYAlignment?: boolean;
+  ChordSymbolXSpacing?: number;
+  LyricsHeight?: number;
   PageTopMargin?: number;
   PageTopMarginNarrow?: number;
   PageBottomMargin?: number;
@@ -22,11 +28,29 @@ interface OsmdEngravingRules {
   setChordSymbolLabelText?(key: number, value: string): void;
 }
 
+interface OsmdGraphicalChordContainer {
+  GraphicalLabel?: {
+    Label?: {
+      fontFamily?: string;
+      fontStyle?: number;
+    };
+  };
+}
+
 interface OsmdInstance {
   EngravingRules?: OsmdEngravingRules;
   TransposeCalculator?: OsmdTransposeCalculatorInstance;
   Sheet?: {
     Transpose?: number;
+  };
+  GraphicSheet?: {
+    MeasureList?: Array<
+      Array<{
+        staffEntries?: Array<{
+          graphicalChordContainers?: OsmdGraphicalChordContainer[];
+        }>;
+      }>
+    >;
   };
   Zoom?: number;
   load(content: string): Promise<unknown>;
@@ -108,8 +132,20 @@ export const osmdEngraver: MusicXmlEngraver = {
       if (rules) {
         // Activate Steinberg's Petaluma handwritten jazz fakebook notation font
         rules.DefaultVexFlowNoteFont = 'petaluma';
-        rules.ChordSymbolYOffset = 0.25;
-        rules.ChordSymbolTextHeight = 1.95;
+        // Clean sans-serif for lyrics, tempo markings, and volta numbers (single family name:
+        // OSMD wraps DefaultFontFamily/VexFlowTextFontFamily in single quotes for canvas + SVG CSS)
+        const sansFamily = 'Arial';
+        rules.DefaultFontFamily = sansFamily;
+        rules.VexFlowTextFontFamily = sansFamily;
+
+        // Larger, music-stand-legible chord symbols aligned cleanly along a uniform baseline
+        rules.ChordSymbolTextHeight = 2.65;
+        rules.ChordSymbolYOffset = 0.35;
+        rules.ChordSymbolMinimumBaselineAboveStaff = 1.65;
+        rules.ChordSymbolYAlignment = true;
+        rules.ChordSymbolXSpacing = 0.65;
+        rules.LyricsHeight = 1.85;
+
         rules.PageTopMargin = 1.0;
         rules.PageTopMarginNarrow = 1.0;
         rules.PageBottomMargin = 2.0;
@@ -159,6 +195,24 @@ export const osmdEngraver: MusicXmlEngraver = {
       }
       osmd.Zoom = targetWidth < 600 ? 0.68 : targetWidth < 850 ? 0.76 : 0.85;
       osmd.updateGraphic();
+
+      // Give OSMD chord symbols their own dedicated condensed Oswald font without affecting lyrics!
+      const measureList = osmd.GraphicSheet?.MeasureList;
+      if (Array.isArray(measureList)) {
+        for (const row of measureList) {
+          if (!Array.isArray(row)) continue;
+          for (const measure of row) {
+            for (const entry of measure?.staffEntries ?? []) {
+              for (const chord of entry?.graphicalChordContainers ?? []) {
+                if (chord?.GraphicalLabel?.Label) {
+                  chord.GraphicalLabel.Label.fontFamily = 'Oswald';
+                }
+              }
+            }
+          }
+        }
+      }
+
       osmd.render();
 
       const svgs = Array.from(hostDiv.querySelectorAll('svg'));

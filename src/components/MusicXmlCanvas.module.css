@@ -120,6 +120,12 @@
   display: block;
 }
 
+.svgPage :global(.osmd-chord-symbol) {
+  font-family: "Oswald", "Arial Narrow", sans-serif;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
 .loadingPill {
   position: sticky;
   top: calc(env(safe-area-inset-top, 0px) + 10px);
