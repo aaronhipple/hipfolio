@@ -1,18 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { IconChevronDown, IconMenu, IconPencil, IconX } from '../components/Icons';
 import {
   dismissOnboarding,
   isOnboardingDismissed,
   OnboardingGuide,
 } from '../components/OnboardingGuide';
 import { isBookPageMissingInPdf } from '../engine/bookPageResolver';
-import {
-  buildBookPdfsByBookId,
-  buildPreferredRankMap,
-  sortChartsByPreference,
-} from '../engine/chartPriority';
-import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
-import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { buildBookPdfsByBookId, buildPreferredRankMap } from '../engine/chartPriority';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { Book, Chart, PageAnchor, PdfFile, Project, Song } from '../model/types';
@@ -20,7 +13,6 @@ import { isPublicDomainUS } from '../services/metadataService';
 import {
   booksSignal,
   buildBookProjectMap,
-  chartBelongsToProject,
   chartsSignal,
   isHydratedSignal,
   openChartInReader,
@@ -53,25 +45,28 @@ import type { LibraryDialog } from './library/dialogs/types';
 import { LibraryBulkBar } from './library/LibraryBulkBar';
 import { LibraryRow, type LibraryRowSourceKind } from './library/LibraryRow';
 import { LibrarySidebar } from './library/LibrarySidebar';
-import type { LibraryBookSortMode, LibraryChartTypeFilter } from './library/libraryConstants';
+import { LibraryTopBar } from './library/LibraryTopBar';
 import {
   FINE_POINTER_QUERY,
   MAX_OTHER_PROJECT_ROWS,
   ROW_HEIGHT_COARSE,
   ROW_HEIGHT_FINE,
-  titleCollator,
 } from './library/libraryConstants';
-import type { FlatRow, SongGroup } from './library/libraryModel';
+import {
+  buildLibraryGrouping,
+  getAvailableLibraryTags,
+  tokenizeLibraryQuery,
+} from './library/libraryGrouping';
+import type { FlatRow } from './library/libraryModel';
 import {
   buildLibraryBookModel,
   buildLibraryPacketModel,
   flattenSongGroups,
   makeLibraryScrollResetKey,
-  matchTagToken,
-  sortTagsCanonical,
 } from './library/libraryModel';
 import { buildLibraryRowView } from './library/libraryRowModel';
 import { libraryViewMemory } from './library/libraryViewMemory';
+import { useLibraryFilters } from './library/useLibraryFilters';
 import { useLibrarySelection } from './library/useLibrarySelection';
 import { useLibraryWindowing } from './library/useLibraryWindowing';
 
@@ -120,17 +115,20 @@ function usePointerRowHeight(): number {
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
   const { offlineReady, cachingOffline } = usePwaUpdate();
-  const [searchQuery, setSearchQuery] = useState(libraryViewMemory.searchQuery);
-  const debouncedSearchQuery = useDebouncedValue(searchQuery, 90);
-  const [selectedTag, setSelectedTag] = useState<string | null>(libraryViewMemory.selectedTag);
+  const {
+    searchQuery,
+    setSearchQuery,
+    debouncedSearchQuery,
+    selectedTag,
+    setSelectedTag,
+    chartTypeFilter,
+    setChartTypeFilter,
+    scopeMode,
+    setScopeMode,
+    bookSortMode,
+    setBookSortMode,
+  } = useLibraryFilters();
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
-  const [chartTypeFilter, setChartTypeFilter] = useState<LibraryChartTypeFilter>(
-    libraryViewMemory.chartTypeFilter,
-  );
-  const [scopeMode, setScopeMode] = useState<'project' | 'all'>('project');
-  const [bookSortMode, setBookSortMode] = useState<LibraryBookSortMode>(
-    libraryViewMemory.bookSortMode,
-  );
   const [showMissing, setShowMissing] = useState(false);
   const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
@@ -411,222 +409,83 @@ export function LibraryView() {
   }, [projects]);
 
   // Available tags in current scope (for sleek filter pills)
-  const availableTags = useMemo(() => {
-    const tagSet = new Set<string>();
-    const isBookScoped = selectedBook !== null;
-    const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
-    for (const chart of charts) {
-      if (isBookScoped && chart.bookId !== selectedBook.id) continue;
-      if (isProjectScoped && !chartBelongsToProject(chart, currentProjectId, bookProjectMap)) {
-        continue;
-      }
-      const song = songMap.get(chart.songId);
-      if (song) {
-        for (const t of song.tags) {
-          if (t.trim()) tagSet.add(t.trim().toLowerCase());
-        }
-      }
-      for (const t of chart.tags) {
-        if (t.trim()) tagSet.add(t.trim().toLowerCase());
-      }
-    }
-    return sortTagsCanonical(tagSet);
-  }, [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap]);
-
-  // Query & tag matcher (uses shared pre-normalized search index + debounced query + #tag tokens)
-  const q = debouncedSearchQuery.trim().toLowerCase();
-  const { tagQueryTokens, textQueryTokens } = useMemo(() => {
-    const rawTokens = debouncedSearchQuery.trim().split(/\s+/).filter(Boolean);
-    const tagTokens: string[] = [];
-    const textParts: string[] = [];
-    for (const token of rawTokens) {
-      if (token.startsWith('#')) {
-        const stripped = token.slice(1).toLowerCase();
-        if (stripped.length > 0) {
-          tagTokens.push(stripped);
-        }
-      } else {
-        textParts.push(token);
-      }
-    }
-    const normText = normalizeSearchText(textParts.join(' '));
-    return {
-      tagQueryTokens: tagTokens,
-      textQueryTokens: normText ? normText.split(' ').filter(Boolean) : [],
-    };
-  }, [debouncedSearchQuery]);
-
-  const matchesQuery = useCallback(
-    (chart: Chart): boolean => {
-      const song = selectedTag || tagQueryTokens.length > 0 ? songMap.get(chart.songId) : undefined;
-      if (selectedTag) {
-        const hasSongTag = song?.tags.some((t) => t.trim().toLowerCase() === selectedTag) ?? false;
-        const hasChartTag = chart.tags.some((t) => t.trim().toLowerCase() === selectedTag);
-        if (!hasSongTag && !hasChartTag) return false;
-      }
-      if (tagQueryTokens.length > 0) {
-        for (const token of tagQueryTokens) {
-          const hasSongTag = song?.tags.some((t) => matchTagToken(t, token)) ?? false;
-          const hasChartTag = chart.tags.some((t) => matchTagToken(t, token));
-          if (!hasSongTag && !hasChartTag) return false;
-        }
-      }
-      if (textQueryTokens.length === 0) return true;
-      const chartHaystack = searchIndex.chartHaystackById.get(chart.id);
-      if (chartHaystack) {
-        return matchesQueryTokens(chartHaystack, textQueryTokens);
-      }
-      const songEntry = searchIndex.bySongId.get(chart.songId);
-      return songEntry ? matchesQueryTokens(songEntry.fullHaystack, textQueryTokens) : false;
-    },
-    [textQueryTokens, tagQueryTokens, selectedTag, songMap, searchIndex],
+  const availableTags = useMemo(
+    () =>
+      getAvailableLibraryTags({
+        charts,
+        songMap,
+        selectedBook,
+        currentProjectId,
+        scopeMode,
+        bookProjectMap,
+      }),
+    [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap],
   );
 
+  // Query & tag matcher (uses shared pre-normalized search index + debounced query + #tag tokens)
+  const query = useMemo(() => tokenizeLibraryQuery(debouncedSearchQuery), [debouncedSearchQuery]);
+  const { q } = query;
+
   // Classification into Main vs Other Projects
-  const { mainGroups, otherGroups, totalMainChartCount } = useMemo(() => {
-    const isBookScoped = selectedBook !== null;
-    const isPacketScoped = !isBookScoped && selectedPacketPdfId !== null;
-    const isProjectScoped =
-      !isBookScoped && !isPacketScoped && currentProjectId !== null && scopeMode === 'project';
-    const isAllProjectsDefault = !isBookScoped && !isPacketScoped && !isProjectScoped;
-    const mainList: Chart[] = [];
-    const otherList: Chart[] = [];
-
-    for (const chart of charts) {
-      if (!matchesQuery(chart)) continue;
-
-      if (isBookScoped) {
-        if (chart.bookId === selectedBook.id) {
-          if (!showMissing && isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined)) {
-            continue;
-          }
-          mainList.push(chart);
-        }
-        continue;
-      }
-
-      if (isPacketScoped) {
-        if (!chart.bookId && chart.pdfId === selectedPacketPdfId) {
-          mainList.push(chart);
-        }
-        continue;
-      }
-
-      if (isChartMissingInBookPdf(chart)) continue;
-
-      // Keep un-promoted flattened-setlist charts out of default "All Projects" browse when permanent
-      // charts exist (still findable via search or under the Setlist Packets sidebar section).
-      if (
-        isAllProjectsDefault &&
-        hasPermanentCharts &&
-        q.length === 0 &&
-        !chart.bookId &&
-        chart.projectIds.length === 0 &&
-        chart.pdfId &&
-        flattenedPacketIdSet.has(chart.pdfId)
-      ) {
-        continue;
-      }
-
-      if (hasPdfCharts && hasChordCharts) {
-        if (chartTypeFilter === 'pdf' && chart.chordChart) continue;
-        if (chartTypeFilter === 'chords' && !chart.chordChart) continue;
-      }
-
-      const inCurrentProject = currentProjectId
-        ? chartBelongsToProject(chart, currentProjectId, bookProjectMap)
-        : true;
-
-      if (!isProjectScoped || inCurrentProject) {
-        mainList.push(chart);
-      } else if (isProjectScoped && q.length > 0) {
-        otherList.push(chart);
-      }
-    }
-
-    const getChartOrderPage = (c: Chart): number =>
-      c.bookPage ?? c.pdfStartPage ?? Number.MAX_SAFE_INTEGER;
-
-    const groupCharts = (chartList: Chart[]): SongGroup[] => {
-      const map = new Map<string, { song: Song; charts: Chart[] }>();
-      for (const c of chartList) {
-        let entry = map.get(c.songId);
-        if (!entry) {
-          const s = songMap.get(c.songId) ?? {
-            id: c.songId,
-            title: c.label || 'Untitled',
-            normalizedTitle: (c.label || 'untitled').toLowerCase(),
-            aliases: [],
-            tags: [],
-            updatedAt: c.updatedAt,
-          };
-          entry = { song: s, charts: [] };
-          map.set(c.songId, entry);
-        }
-        entry.charts.push(c);
-      }
-      const sorted = Array.from(map.values());
-      const priorityOptions = {
+  const { mainGroups, otherGroups, totalMainChartCount } = useMemo(
+    () =>
+      buildLibraryGrouping({
+        charts,
+        songMap,
+        searchIndex,
+        query,
+        selectedTag,
+        chartTypeFilter,
+        scopeMode,
+        bookSortMode,
+        currentProjectId,
+        selectedBook,
+        activeBookPdf,
+        selectedPacketPdfId,
+        flattenedPacketIdSet,
+        hasPermanentCharts,
+        hasPdfCharts,
+        hasChordCharts,
+        bookProjectMap,
+        isChartMissingInBookPdf,
+        isBookPageMissingInPdf,
         preferredBookIds,
         preferredRankMap,
         activeInstrument,
         bookTitlesById,
-        pdfFilesById: pdfMap,
+        pdfMap,
         bookPdfsByBookId,
-      };
-      if (isBookScoped && bookSortMode === 'page') {
-        for (const group of sorted) {
-          group.charts.sort((a, b) => getChartOrderPage(a) - getChartOrderPage(b));
-        }
-        sorted.sort((a, b) => {
-          const pageDiff =
-            Math.min(...a.charts.map(getChartOrderPage)) -
-            Math.min(...b.charts.map(getChartOrderPage));
-          if (pageDiff !== 0) return pageDiff;
-          return titleCollator.compare(a.song.title, b.song.title);
-        });
-      } else {
-        for (const group of sorted) {
-          if (group.charts.length > 1) {
-            group.charts = sortChartsByPreference(group.charts, priorityOptions);
-          }
-        }
-        sorted.sort((a, b) => titleCollator.compare(a.song.title, b.song.title));
-      }
-      return sorted;
-    };
-
-    return {
-      mainGroups: groupCharts(mainList),
-      otherGroups: groupCharts(otherList),
-      totalMainChartCount: mainList.length,
-    };
-  }, [
-    charts,
-    selectedBook,
-    activeBookPdf,
-    showMissing,
-    bookSortMode,
-    currentProjectId,
-    scopeMode,
-    q,
-    bookProjectMap,
-    matchesQuery,
-    isChartMissingInBookPdf,
-    songMap,
-    preferredBookIds,
-    preferredRankMap,
-    activeInstrument,
-    bookTitlesById,
-    pdfMap,
-    bookPdfsByBookId,
-    chartTypeFilter,
-    hasPdfCharts,
-    hasChordCharts,
-    selectedPacketPdfId,
-    hasPermanentCharts,
-    flattenedPacketIdSet,
-  ]);
+        showMissing,
+      }),
+    [
+      charts,
+      selectedBook,
+      activeBookPdf,
+      showMissing,
+      bookSortMode,
+      currentProjectId,
+      scopeMode,
+      query,
+      bookProjectMap,
+      searchIndex,
+      selectedTag,
+      isChartMissingInBookPdf,
+      isBookPageMissingInPdf,
+      songMap,
+      preferredBookIds,
+      preferredRankMap,
+      activeInstrument,
+      bookTitlesById,
+      pdfMap,
+      bookPdfsByBookId,
+      chartTypeFilter,
+      hasPdfCharts,
+      hasChordCharts,
+      selectedPacketPdfId,
+      hasPermanentCharts,
+      flattenedPacketIdSet,
+    ],
+  );
 
   // Bulk actions handlers
   const handleToggleSelectGroup = (songId: string, sourceKind: LibraryRowSourceKind) => {
@@ -758,6 +617,13 @@ export function LibraryView() {
     setOpenDialog({ kind: 'editProject', projectId: proj.id });
   };
 
+  const activeProject =
+    currentProjectId !== null
+      ? (projects.find((project) => project.id === currentProjectId) ?? null)
+      : null;
+  const showScopeToggle = currentProjectId !== null && selectedBook === null;
+  const showChartTypeFilter = hasPdfCharts && hasChordCharts && selectedBook === null;
+
   const flatRows = useMemo(
     () => flattenSongGroups(mainGroups, expandedSongIds),
     [mainGroups, expandedSongIds],
@@ -769,13 +635,6 @@ export function LibraryView() {
   );
 
   const hasMainTable = totalMainChartCount > 0 || otherGroups.length > 0;
-
-  useLayoutEffect(() => {
-    libraryViewMemory.searchQuery = searchQuery;
-    libraryViewMemory.selectedTag = selectedTag;
-    libraryViewMemory.bookSortMode = bookSortMode;
-    libraryViewMemory.chartTypeFilter = chartTypeFilter;
-  }, [searchQuery, selectedTag, bookSortMode, chartTypeFilter]);
 
   useLayoutEffect(() => {
     libraryViewMemory.expandedSongIds = new Set(expandedSongIds);
@@ -903,207 +762,27 @@ export function LibraryView() {
       {/* Main Area */}
       <main className={styles.mainArea}>
         {/* Top Bar */}
-        <div className={styles.topBar}>
-          <button
-            type="button"
-            className={styles.menuBtn}
-            onClick={() => setIsDrawerOpen(true)}
-            aria-label="Open sidebar menu"
-          >
-            <IconMenu size={18} />
-          </button>
-
-          <div className={styles.searchContainer}>
-            <input
-              type="search"
-              data-testid="library-search-input"
-              className={styles.searchInput}
-              placeholder="Search songs, composers, #tags, keys..."
-              value={searchQuery}
-              onInput={(e) => setSearchQuery(e.currentTarget.value)}
-            />
-          </div>
-
-          {currentProjectId !== null && selectedBook === null && (
-            <div className={styles.scopeToggleGroup}>
-              <div className={styles.scopeToggle}>
-                <button
-                  type="button"
-                  className={`${styles.scopeBtn} ${scopeMode === 'project' ? styles.scopeBtnActive : ''}`}
-                  onClick={() => setScopeMode('project')}
-                >
-                  This Project
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.scopeBtn} ${scopeMode === 'all' ? styles.scopeBtnActive : ''}`}
-                  onClick={() => setScopeMode('all')}
-                >
-                  All Projects
-                </button>
-              </div>
-              {(() => {
-                const activeProj = projects.find((p) => p.id === currentProjectId);
-                if (!activeProj) return null;
-                return (
-                  <button
-                    type="button"
-                    className={styles.editProjectIconBtn}
-                    data-testid="edit-project-btn"
-                    onClick={() => handleOpenEditProject(activeProj)}
-                    title={`Edit project "${activeProj.name}"`}
-                    aria-label={`Edit project ${activeProj.name}`}
-                  >
-                    <IconPencil size={14} />
-                  </button>
-                );
-              })()}
-            </div>
-          )}
-
-          {(availableTags.length > 0 ||
-            selectedTag !== null ||
-            (hasPdfCharts && hasChordCharts && selectedBook === null)) && (
-            <div className={styles.topBarFilters}>
-              {(availableTags.length > 0 || selectedTag !== null) && (
-                <div className={styles.tagFilterWrap}>
-                  <div
-                    className={`${styles.tagFilterTriggerGroup} ${selectedTag ? styles.tagFilterTriggerGroupActive : ''}`}
-                  >
-                    <button
-                      type="button"
-                      data-testid="tag-filter-btn"
-                      className={`${styles.tagFilterBtn} ${selectedTag ? styles.tagFilterBtnActive : ''}`}
-                      aria-haspopup="listbox"
-                      aria-expanded={isTagPopoverOpen}
-                      onClick={() => setIsTagPopoverOpen((v) => !v)}
-                    >
-                      {selectedTag ? (
-                        <span className={styles.tagFilterActiveLabel}>#{selectedTag}</span>
-                      ) : (
-                        <>
-                          <span>Tags</span>
-                          <IconChevronDown size={13} className={styles.tagFilterChevron} />
-                        </>
-                      )}
-                    </button>
-                    {selectedTag && (
-                      <button
-                        type="button"
-                        data-testid="tag-filter-clear-btn"
-                        className={styles.tagFilterClearBtn}
-                        aria-label="Clear tag filter"
-                        title="Clear tag filter"
-                        onClick={() => {
-                          setSelectedTag(null);
-                          setIsTagPopoverOpen(false);
-                        }}
-                      >
-                        <IconX size={12} />
-                      </button>
-                    )}
-                  </div>
-
-                  {isTagPopoverOpen && (
-                    <>
-                      <div
-                        className={styles.tagPopoverBackdrop}
-                        onClick={() => setIsTagPopoverOpen(false)}
-                      />
-                      <div
-                        className={styles.tagFilterPopover}
-                        data-testid="tag-filter-popover"
-                        role="listbox"
-                        aria-label="Filter by tag"
-                      >
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={selectedTag === null}
-                          className={`${styles.tagFilterPill} ${selectedTag === null ? styles.tagFilterPillActive : ''}`}
-                          onClick={() => {
-                            setSelectedTag(null);
-                            setIsTagPopoverOpen(false);
-                          }}
-                        >
-                          All
-                        </button>
-                        {availableTags.map((tag) => (
-                          <button
-                            key={tag}
-                            type="button"
-                            role="option"
-                            aria-selected={selectedTag === tag}
-                            className={`${styles.tagFilterPill} ${selectedTag === tag ? styles.tagFilterPillActive : ''}`}
-                            onClick={() => {
-                              setSelectedTag(selectedTag === tag ? null : tag);
-                              setIsTagPopoverOpen(false);
-                            }}
-                          >
-                            {tag}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {hasPdfCharts && hasChordCharts && selectedBook === null && (
-                <div
-                  className={styles.chartTypeFilter}
-                  data-testid="chart-type-filter"
-                  role="group"
-                  aria-label="Filter by chart type"
-                >
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'pdf', label: 'PDFs' },
-                      { id: 'chords', label: 'Chords' },
-                    ] as const
-                  ).map(({ id, label }) => {
-                    const isActive = chartTypeFilter === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`${styles.chartTypeBtn} ${isActive ? styles.chartTypeBtnActive : ''}`}
-                        aria-pressed={isActive}
-                        data-testid={`chart-type-${id}`}
-                        onClick={() => setChartTypeFilter(id)}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {cachingOffline && (
-            <div className={styles.topBarCachingIndicator} data-testid="topbar-caching-indicator">
-              <span
-                className={`${styles.offlineStatusDot} ${styles.offlineStatusDotCaching}`}
-                aria-hidden="true"
-              />
-              <span>Caching offline…</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            data-testid="import-open-btn"
-            className={styles.importBtn}
-            onClick={() => setIsImportOpen(true)}
-            aria-label="Import"
-            title="Import PDFs, Chord Charts, or Bundles"
-          >
-            <span aria-hidden="true">+</span>
-            <span className={styles.importBtnLabel}> Import</span>
-          </button>
-        </div>
+        <LibraryTopBar
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          selectedTag={selectedTag}
+          onSelectedTagChange={setSelectedTag}
+          scopeMode={scopeMode}
+          onScopeModeChange={setScopeMode}
+          chartTypeFilter={chartTypeFilter}
+          onChartTypeFilterChange={setChartTypeFilter}
+          availableTags={availableTags}
+          isTagPopoverOpen={isTagPopoverOpen}
+          onTagPopoverOpenChange={setIsTagPopoverOpen}
+          onToggleTagPopover={() => setIsTagPopoverOpen((open) => !open)}
+          onOpenDrawer={() => setIsDrawerOpen(true)}
+          activeProject={activeProject}
+          showScopeToggle={showScopeToggle}
+          onEditProject={handleOpenEditProject}
+          showChartTypeFilter={showChartTypeFilter}
+          onOpenImport={() => setIsImportOpen(true)}
+          cachingOffline={cachingOffline}
+        />
 
         {/* Bulk Action Bar */}
         {selectedChartIds.size > 0 && (
