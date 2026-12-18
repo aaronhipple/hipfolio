@@ -38,6 +38,12 @@ import { StageLabelDock } from './StageLabelDock';
 import { StagePagedViewport } from './StagePagedViewport';
 import { type RibbonViewportHandle, StageRibbonViewport } from './StageRibbonViewport';
 import {
+  resolveAdjacentBookChartIndex,
+  resolveAdjacentItemTarget,
+  resolvePagedStep,
+  resolveRibbonStepTarget,
+} from './stageStepModel';
+import {
   type ChartVariantOption,
   type ToastMessage,
   TRANSPOSITION_LABELS,
@@ -899,16 +905,37 @@ export function StageReaderV2(): JSX.Element {
 
   const canGoPrevTune =
     totalItemsCount > 0
-      ? effectiveItemIndex > 0
-      : isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0;
+      ? resolveAdjacentItemTarget({
+          items: currentSetlist?.items,
+          totalItemsCount,
+          effectiveItemIndex,
+          direction: 'prev',
+          isQueueMode,
+          queueChartIds,
+        }) !== null
+      : isBookMode &&
+        resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'prev',
+        }) !== null;
 
   const canGoNextTune =
     totalItemsCount > 0
-      ? effectiveItemIndex < totalItemsCount - 1
+      ? resolveAdjacentItemTarget({
+          items: currentSetlist?.items,
+          totalItemsCount,
+          effectiveItemIndex,
+          direction: 'next',
+          isQueueMode,
+          queueChartIds,
+        }) !== null
       : isBookMode &&
-        bookCharts.length > 1 &&
-        currentBookChartIdx >= 0 &&
-        currentBookChartIdx < bookCharts.length - 1;
+        resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'next',
+        }) !== null;
 
   const jumpToSetlistItem = useCallback(
     (targetIdx: number, chartId: string | null) => {
@@ -940,26 +967,28 @@ export function StageReaderV2(): JSX.Element {
 
   const goToNextTune = useCallback(() => {
     if (totalItemsCount > 0) {
-      if (effectiveItemIndex < totalItemsCount - 1) {
-        const nextItemIdx = effectiveItemIndex + 1;
-        const nextItem = currentSetlist?.items[nextItemIdx];
-        const nextChartId =
-          nextItem?.kind === 'chart'
-            ? nextItem.chartId
-            : isQueueMode && queueChartIds
-              ? (queueChartIds[nextItemIdx] ?? null)
-              : null;
-        jumpToSetlistItem(nextItemIdx, nextChartId);
+      const target = resolveAdjacentItemTarget({
+        items: currentSetlist?.items,
+        totalItemsCount,
+        effectiveItemIndex,
+        direction: 'next',
+        isQueueMode,
+        queueChartIds,
+      });
+      if (target) {
+        jumpToSetlistItem(target.itemIndex, target.chartId);
       }
       return;
     }
-    if (
-      isBookMode &&
-      bookCharts.length > 1 &&
-      currentBookChartIdx >= 0 &&
-      currentBookChartIdx < bookCharts.length - 1
-    ) {
-      switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+    if (isBookMode) {
+      const nextBookChartIdx = resolveAdjacentBookChartIndex({
+        bookChartCount: bookCharts.length,
+        currentBookChartIdx,
+        direction: 'next',
+      });
+      if (nextBookChartIdx !== null) {
+        switchToBookChart(bookCharts[nextBookChartIdx], false);
+      }
     }
   }, [
     totalItemsCount,
@@ -976,21 +1005,28 @@ export function StageReaderV2(): JSX.Element {
 
   const goToPrevTune = useCallback(() => {
     if (totalItemsCount > 0) {
-      if (effectiveItemIndex > 0) {
-        const prevItemIdx = effectiveItemIndex - 1;
-        const prevItem = currentSetlist?.items[prevItemIdx];
-        const prevChartId =
-          prevItem?.kind === 'chart'
-            ? prevItem.chartId
-            : isQueueMode && queueChartIds
-              ? (queueChartIds[prevItemIdx] ?? null)
-              : null;
-        jumpToSetlistItem(prevItemIdx, prevChartId);
+      const target = resolveAdjacentItemTarget({
+        items: currentSetlist?.items,
+        totalItemsCount,
+        effectiveItemIndex,
+        direction: 'prev',
+        isQueueMode,
+        queueChartIds,
+      });
+      if (target) {
+        jumpToSetlistItem(target.itemIndex, target.chartId);
       }
       return;
     }
-    if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
-      switchToBookChart(bookCharts[currentBookChartIdx - 1], false);
+    if (isBookMode) {
+      const prevBookChartIdx = resolveAdjacentBookChartIndex({
+        bookChartCount: bookCharts.length,
+        currentBookChartIdx,
+        direction: 'prev',
+      });
+      if (prevBookChartIdx !== null) {
+        switchToBookChart(bookCharts[prevBookChartIdx], false);
+      }
     }
   }, [
     totalItemsCount,
@@ -1012,13 +1048,15 @@ export function StageReaderV2(): JSX.Element {
         scrollToSlideAndSync(nextIdx, 'smooth');
         return;
       }
-      if (
-        isBookMode &&
-        bookCharts.length > 1 &&
-        currentBookChartIdx >= 0 &&
-        currentBookChartIdx < bookCharts.length - 1
-      ) {
-        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      if (isBookMode) {
+        const nextBookChartIdx = resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'next',
+        });
+        if (nextBookChartIdx !== null) {
+          switchToBookChart(bookCharts[nextBookChartIdx], false);
+        }
       }
       return;
     }
@@ -1026,38 +1064,41 @@ export function StageReaderV2(): JSX.Element {
     if (isHorizontalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
-      if (liveIdx < reelSlides.length - 1) {
-        const targetIdx = Math.min(reelSlides.length - 1, liveIdx + step);
+      const targetIdx = resolveRibbonStepTarget({
+        liveIdx,
+        slides: reelSlides,
+        step,
+        direction: 'next',
+      });
+      if (targetIdx !== null) {
         scrollToSlideAndSync(targetIdx, 'smooth');
         return;
       }
-      if (
-        isBookMode &&
-        bookCharts.length > 1 &&
-        currentBookChartIdx >= 0 &&
-        currentBookChartIdx < bookCharts.length - 1
-      ) {
-        switchToBookChart(bookCharts[currentBookChartIdx + 1], false);
+      if (isBookMode) {
+        const nextBookChartIdx = resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'next',
+        });
+        if (nextBookChartIdx !== null) {
+          switchToBookChart(bookCharts[nextBookChartIdx], false);
+        }
       }
       return;
     }
 
     // Paged mode
-    const isSpread = isLandscape && resolvedPages.length >= 2;
-    const step = isSpread ? (settings.landscapeSpreadStep ?? 2) : 1;
-    const visibleEnd = isSpread ? chartPageIndex + 1 : chartPageIndex;
+    const stepResult = resolvePagedStep({
+      direction: 'next',
+      isLandscape,
+      resolvedPageCount: resolvedPages.length,
+      chartPageIndex,
+      landscapeSpreadStep: settings.landscapeSpreadStep,
+      isCardOrChord: isSectionLanding || isPlaceholder || isChordChart,
+    });
 
-    if (
-      !isSectionLanding &&
-      !isPlaceholder &&
-      !isChordChart &&
-      visibleEnd < resolvedPages.length - 1
-    ) {
-      const nextIdx = Math.min(
-        isSpread ? Math.max(0, resolvedPages.length - 2) : resolvedPages.length - 1,
-        chartPageIndex + step,
-      );
-      setChartPageIndex(nextIdx);
+    if (stepResult.kind === 'page') {
+      setChartPageIndex(stepResult.pageIndex);
       resetZoom();
       return;
     }
@@ -1070,7 +1111,7 @@ export function StageReaderV2(): JSX.Element {
     isLandscape,
     settings.landscapeTurnStep,
     settings.landscapeSpreadStep,
-    reelSlides.length,
+    reelSlides,
     scrollToSlideAndSync,
     isBookMode,
     bookCharts,
@@ -1092,8 +1133,15 @@ export function StageReaderV2(): JSX.Element {
         scrollToSlideAndSync(prevIdx, 'smooth');
         return;
       }
-      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
-        switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+      if (isBookMode) {
+        const prevBookChartIdx = resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'prev',
+        });
+        if (prevBookChartIdx !== null) {
+          switchToBookChart(bookCharts[prevBookChartIdx], true);
+        }
       }
       return;
     }
@@ -1101,50 +1149,77 @@ export function StageReaderV2(): JSX.Element {
     if (isHorizontalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const step = isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
-      if (liveIdx > 0) {
-        const targetIdx = Math.max(0, liveIdx - step);
+      const targetIdx = resolveRibbonStepTarget({
+        liveIdx,
+        slides: reelSlides,
+        step,
+        direction: 'prev',
+      });
+      if (targetIdx !== null) {
         scrollToSlideAndSync(targetIdx, 'smooth');
         return;
       }
-      if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
-        switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+      if (isBookMode) {
+        const prevBookChartIdx = resolveAdjacentBookChartIndex({
+          bookChartCount: bookCharts.length,
+          currentBookChartIdx,
+          direction: 'prev',
+        });
+        if (prevBookChartIdx !== null) {
+          switchToBookChart(bookCharts[prevBookChartIdx], true);
+        }
       }
       return;
     }
 
     // Paged mode
-    const isSpread = isLandscape && resolvedPages.length >= 2;
-    const step = isSpread ? (settings.landscapeSpreadStep ?? 2) : 1;
+    const stepResult = resolvePagedStep({
+      direction: 'prev',
+      isLandscape,
+      resolvedPageCount: resolvedPages.length,
+      chartPageIndex,
+      landscapeSpreadStep: settings.landscapeSpreadStep,
+      isCardOrChord: isSectionLanding || isPlaceholder || isChordChart,
+    });
 
-    if (!isSectionLanding && !isPlaceholder && !isChordChart && chartPageIndex > 0) {
-      setChartPageIndex(Math.max(0, chartPageIndex - step));
+    if (stepResult.kind === 'page') {
+      setChartPageIndex(stepResult.pageIndex);
       resetZoom();
       return;
     }
 
     // At start of current chart/card -> move to previous tune (last page)
     if (totalItemsCount > 0 && effectiveItemIndex > 0) {
-      const prevItemIdx = effectiveItemIndex - 1;
-      const prevItem = currentSetlist?.items[prevItemIdx];
-      const prevChartId =
-        prevItem?.kind === 'chart'
-          ? prevItem.chartId
-          : isQueueMode && queueChartIds
-            ? (queueChartIds[prevItemIdx] ?? null)
-            : null;
-      pendingStartPageIndexRef.current = -1;
-      resetZoom();
-      readerState.value = {
-        ...readerState.value,
-        audibleChartId: null,
-        itemIndex: prevItemIdx,
-        ...(prevChartId ? { chartId: prevChartId } : {}),
-      };
+      const target = resolveAdjacentItemTarget({
+        items: currentSetlist?.items,
+        totalItemsCount,
+        effectiveItemIndex,
+        direction: 'prev',
+        isQueueMode,
+        queueChartIds,
+      });
+      if (target) {
+        pendingStartPageIndexRef.current = -1;
+        resetZoom();
+        readerState.value = {
+          ...readerState.value,
+          audibleChartId: null,
+          itemIndex: target.itemIndex,
+          ...(target.chartId ? { chartId: target.chartId } : {}),
+        };
+      }
       return;
     }
 
-    if (isBookMode && bookCharts.length > 1 && currentBookChartIdx > 0) {
-      switchToBookChart(bookCharts[currentBookChartIdx - 1], true);
+    if (isBookMode) {
+      const prevBookChartIdx = resolveAdjacentBookChartIndex({
+        bookChartCount: bookCharts.length,
+        currentBookChartIdx,
+        direction: 'prev',
+      });
+      if (prevBookChartIdx !== null) {
+        switchToBookChart(bookCharts[prevBookChartIdx], true);
+      }
     }
   }, [
     isVerticalMode,
@@ -1152,6 +1227,7 @@ export function StageReaderV2(): JSX.Element {
     isLandscape,
     settings.landscapeTurnStep,
     settings.landscapeSpreadStep,
+    reelSlides,
     scrollToSlideAndSync,
     isBookMode,
     bookCharts,
