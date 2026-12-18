@@ -68,28 +68,29 @@ const LETTER_TO_INDEX: Readonly<Record<string, number>> = {
 
 const MAJOR_SCALE_SEMITONES = [0, 2, 4, 5, 7, 9, 11] as const;
 
+// Matches MuseScore's `chords_jazz.xml` house style (minus for minor, Δ7, ø, °).
 const KIND_TEXT_MAP: Readonly<Record<string, string>> = {
   major: '',
-  minor: 'm',
+  minor: '-',
   dominant: '7',
-  'major-seventh': 'Δ',
-  'minor-seventh': 'm7',
+  'major-seventh': 'Δ7',
+  'minor-seventh': '-7',
   'half-diminished': 'ø',
   diminished: '°',
   'diminished-seventh': '°7',
   augmented: '+',
   'augmented-seventh': '+7',
   'major-sixth': '6',
-  'minor-sixth': 'm6',
+  'minor-sixth': '-6',
   'dominant-ninth': '9',
   'major-ninth': 'Δ9',
-  'minor-ninth': 'm9',
+  'minor-ninth': '-9',
   'dominant-11th': '11',
   'major-11th': 'Δ11',
-  'minor-11th': 'm11',
+  'minor-11th': '-11',
   'dominant-13th': '13',
   'major-13th': 'Δ13',
-  'minor-13th': 'm13',
+  'minor-13th': '-13',
   'suspended-fourth': 'sus4',
   'suspended-second': 'sus2',
   none: 'N.C.',
@@ -99,7 +100,7 @@ function formatJazzChordKindText(raw: string): string {
   const s = raw.trim();
   if (!s || s === 'major') return '';
   return s
-    .replace(/^(?:Maj|maj|M)7\b/, 'Δ')
+    .replace(/^(?:Maj|maj|M)7\b/, 'Δ7')
     .replace(/^(?:Maj|maj|M)9\b/, 'Δ9')
     .replace(/^(?:Maj|maj|M)11\b/, 'Δ11')
     .replace(/^(?:Maj|maj|M)13\b/, 'Δ13')
@@ -109,6 +110,12 @@ function formatJazzChordKindText(raw: string): string {
     .replace(/^dim\b/i, '°')
     .replace(/^aug7\b/i, '+7')
     .replace(/^aug\b/i, '+')
+    .replace(/^m7\b/i, '-7')
+    .replace(/^m9\b/i, '-9')
+    .replace(/^m11\b/i, '-11')
+    .replace(/^m13\b/i, '-13')
+    .replace(/^m6\b/i, '-6')
+    .replace(/^m\b/i, '-')
     .replace(/b(5|9|11|13)/g, '♭$1')
     .replace(/#(5|9|11|13)/g, '♯$1');
 }
@@ -357,7 +364,6 @@ function annotateExplicitRepeatCounts(doc: Document): void {
     direction.setAttribute('placement', 'above');
     const dirType = doc.createElement('direction-type');
     const words = doc.createElement('words');
-    words.setAttribute('font-weight', 'bold');
     words.textContent = `${times}x`;
     dirType.appendChild(words);
     direction.appendChild(dirType);

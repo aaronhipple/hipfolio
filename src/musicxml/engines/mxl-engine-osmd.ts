@@ -40,7 +40,10 @@ interface OsmdEngravingRules {
   PageBottomMargin?: number;
   PageLeftMargin?: number;
   PageRightMargin?: number;
-  SystemDistance?: number;
+  MinimumDistanceBetweenSystems?: number;
+  MinSkyBottomDistBetweenSystems?: number;
+  StaffDistance?: number;
+  BetweenStaffDistance?: number;
   resetChordAccidentalTexts?(texts: unknown, useUnicode: boolean): void;
   setChordSymbolLabelText?(key: number, value: string): void;
 }
@@ -147,28 +150,32 @@ export const osmdEngraver: MusicXmlEngraver = {
 
       const rules = osmd.EngravingRules;
       if (rules) {
-        // Activate Steinberg's Petaluma handwritten jazz fakebook notation font
-        rules.DefaultVexFlowNoteFont = 'petaluma';
+        // Use OSMD's bundled Bravura music font (matches MuseScore house style, no extra font bundle)
+        rules.DefaultVexFlowNoteFont = 'bravura';
         // Clean sans-serif for lyrics, tempo markings, and volta numbers (single family name:
         // OSMD wraps DefaultFontFamily/VexFlowTextFontFamily in single quotes for canvas + SVG CSS)
         const sansFamily = 'Arial';
         rules.DefaultFontFamily = sansFamily;
         rules.VexFlowTextFontFamily = sansFamily;
 
-        // Larger, music-stand-legible chord symbols aligned cleanly along a uniform baseline
-        rules.ChordSymbolTextHeight = 2.65;
+        // Larger music-stand-legible chord symbols with smaller lyrics (MuseScore jazz house ratio ~16:7)
+        rules.ChordSymbolTextHeight = 3.0;
         rules.ChordSymbolYOffset = 0.35;
-        rules.ChordSymbolMinimumBaselineAboveStaff = 1.65;
+        rules.ChordSymbolMinimumBaselineAboveStaff = 1.85;
         rules.ChordSymbolYAlignment = true;
         rules.ChordSymbolXSpacing = 0.65;
-        rules.LyricsHeight = 1.85;
+        rules.LyricsHeight = 1.5;
 
         rules.PageTopMargin = 1.0;
         rules.PageTopMarginNarrow = 1.0;
         rules.PageBottomMargin = 2.0;
         rules.PageLeftMargin = 2.6;
         rules.PageRightMargin = 2.0;
-        rules.SystemDistance = 6.5;
+        // Ported from styles/hipple.mss (staffDistance 6.5, minSystemDistance 8.5, no vertical spread)
+        rules.MinimumDistanceBetweenSystems = 8.5;
+        rules.StaffDistance = 6.5;
+        rules.BetweenStaffDistance = 5.5;
+        rules.MinSkyBottomDistBetweenSystems = 5;
 
         // Ergonomic lead-sheet layout rules:
         // - Compute stem directions from staff position (correct after transposition/clef changes)
@@ -190,7 +197,7 @@ export const osmdEngraver: MusicXmlEngraver = {
         // - Keep rehearsal marks close above staff/chord skyline like a printed fakebook
         rules.RehearsalMarkYOffset = -20;
         rules.RehearsalMarkAboveChordSymbol = false;
-        rules.RehearsalMarkFontSize = 11;
+        rules.RehearsalMarkFontSize = 14;
         rules.RehearsalMarkXOffset = -8;
         rules.RehearsalMarkXOffsetSystemStartMeasure = -45;
 
@@ -199,15 +206,20 @@ export const osmdEngraver: MusicXmlEngraver = {
           rules.resetChordAccidentalTexts(rules.ChordAccidentalTexts, true);
         }
 
-        // Standardize jazz chord symbol nomenclature (Δ, ø, °, 6, +)
+        // Match MuseScore `chords_jazz.xml` nomenclature (- minor, Δ7, ø, °, 6, +)
         if (typeof rules.setChordSymbolLabelText === 'function' && ChordSymbolEnum) {
           const jazzLabels: ReadonlyArray<[string, string]> = [
-            ['majorseventh', 'Δ'],
+            ['minor', '-'],
+            ['minorseventh', '-7'],
+            ['minorsixth', '-6'],
+            ['minorninth', '-9'],
+            ['minor11th', '-11'],
+            ['minor13th', '-13'],
+            ['majorseventh', 'Δ7'],
             ['majorninth', 'Δ9'],
             ['major11th', 'Δ11'],
             ['major13th', 'Δ13'],
             ['majorsixth', '6'],
-            ['minorsixth', 'm6'],
             ['halfdiminished', 'ø'],
             ['diminished', '°'],
             ['diminishedseventh', '°7'],

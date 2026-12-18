@@ -126,6 +126,11 @@
   letter-spacing: 0.01em;
 }
 
+.svgPage :global(.osmd-measure-number),
+.svgPage :global(.osmd-measure-number) text {
+  font-style: italic;
+}
+
 .loadingPill {
   position: sticky;
   top: calc(env(safe-area-inset-top, 0px) + 10px);

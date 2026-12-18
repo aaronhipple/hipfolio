@@ -319,7 +319,7 @@ describe('verovioEngraver', () => {
     expect(originalResult.svgPages.length).toBeGreaterThan(0);
     const originalSvg = originalResult.svgPages.join('\n');
     expect(originalSvg).toContain('<svg');
-    expect(originalSvg).toContain('Gm7');
+    expect(originalSvg).toContain('G-7');
     expect(originalSvg).toContain('C7');
 
     const transposedResult = await verovioEngraver.engrave({
@@ -338,7 +338,7 @@ describe('verovioEngraver', () => {
     expect(transposedResult.svgPages.length).toBeGreaterThan(0);
     const transposedSvg = transposedResult.svgPages.join('\n');
     expect(transposedSvg).toContain('<svg');
-    expect(transposedSvg).toContain('Am7');
+    expect(transposedSvg).toContain('A-7');
     expect(transposedSvg).toContain('D7');
   }, 30000);
 });
