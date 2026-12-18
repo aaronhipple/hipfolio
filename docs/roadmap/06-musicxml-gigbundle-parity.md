@@ -77,14 +77,20 @@ Three tasks. 1a and 1b both touch `bundleService.ts`, so the orchestrator runs t
 - Acceptance: the packet contains the chart with intact `musicXmlChart.xml`, and the item is not a placeholder. Covered by a test in `bundleService.test.ts`.
 
 **2c. PDF setlist export placeholder (G5)**: `src/workers/setlistPacketCore.ts`
-- Until Phase 3, emit a **placeholder card page** for MusicXML items with the title, the target key, and "Lead sheet — open in HipFolio to view". Use the same visual path as `kind: 'placeholder'` items, never a silent skip, and include the item in the table of contents.
+- Emit a **placeholder card page** (the intended long-term behavior; see Deferred) for MusicXML items with the title, the target key, and "Lead sheet — open in HipFolio to view". Use the same visual path as `kind: 'placeholder'` items, never a silent skip, and include the item in the table of contents.
 - Acceptance: a PDF export of a setlist with a lead sheet has one card page in order, and its TOC lists the tune.
 
 **Phase 2 verification:** `npm run typecheck && npm run lint && npx vitest run src/services/setlistExportService.test.ts src/services/bundleService.test.ts src/workers/`, then `npm test` and `npm run test:pwa`. The PDF export runs offline through the SW.
 
-### Phase 3 (optional, needs user decision): Engrave lead sheets into PDF exports
+### Deferred: Engrave lead sheets into PDF exports
 
-Render each MusicXML item on the main thread with OSMD at the export key and instrument, rasterize it (`canvas` → PNG at about 200–300 dpi; `pdf-lib` can't draw arbitrary SVG), and hand the page images to `exportWorker` for embedding in place of the Phase 2 card. Watch iPadOS memory: render and transfer one page at a time, as the Jetsam fixes do. Pull in `implementer-heavy` for this phase.
+**Not planned** (user decision): the 2c card page is the PDF behavior. Notes, kept for if this is ever picked up:
+
+- OSMD can't run inside `exportWorker`. It builds its output with `document.createElement`/`createElementNS` and sizes text with VexFlow's SVG `getBBox()`, which needs a rendered page. Running it in a worker would mean a fake DOM environment plus patched text measurement, which is too fragile.
+- Viable route: engrave on the main thread (the export modal is open anyway), one tune at a time for iPadOS memory, and hand the result to the worker to embed in the PDF.
+  - *Raster:* `canvas` → PNG at about 200–300 dpi. Simple; bigger files and softer print.
+  - *Vector:* walk OSMD's SVG and turn its paths into `pdf-lib` `drawSvgPath` calls and its `<text>` into embedded-font text. Music symbols are already drawn as paths. Crisp and small, and checkable with the glyph-matrix diffing tools. More work.
+- Verovio (WASM, no DOM) can run in a worker, but it costs an 8.3 MB download and engraves differently from what's shown on stage. Not a reason to keep it.
 
 ## Out of scope
 
@@ -95,7 +101,7 @@ Render each MusicXML item on the main thread with OSMD at the export key and ins
 
 ## Open questions
 
-1. **Phase 3:** is a card page acceptable long-term for printed/shared PDFs, or should lead sheets be engraved into exports?
+1. ~~Phase 3: card page vs. engraved export?~~ **Resolved:** the card page stays; engraving is deferred.
 2. **G3 scope:** should setlist bundles include a song's lead sheet even when the setlist slot uses a different edition (current spec: yes, project-scoped)? Or only when the slot itself is the lead sheet?
 
 ## Status
@@ -106,4 +112,4 @@ Render each MusicXML item on the main thread with OSMD at the export key and ins
 - [ ] 2a Export plan `native-musicxml` (G4)
 - [ ] 2b Compact packet native MusicXML (G4)
 - [ ] 2c PDF placeholder card (G5)
-- [ ] 3 Engrave into PDF (optional)
+- [—] Engrave into PDF (deferred)
