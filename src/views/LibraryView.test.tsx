@@ -2498,3 +2498,1444 @@ describe('LibraryView - Context-Aware Reader Queue', () => {
     expect(readerState.value.chartId).toBe('chart-alpha-2');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Spec 10 characterization coverage (test-only, appended before decomposition)
+// ---------------------------------------------------------------------------
+
+const uiTick = (ms = 10) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function resetPersistedLibraryUiState(): Promise<void> {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+
+  const resetBook: Book = {
+    id: 'reset-persisted-book',
+    title: 'Reset Book',
+    projectIds: [],
+    updatedAt: 1,
+  };
+  const resetSongs: Song[] = [
+    {
+      id: 'reset-persisted-multi-song',
+      title: 'Reset Multi',
+      normalizedTitle: 'reset multi',
+      aliases: [],
+      tags: ['reset-tag'],
+      updatedAt: 1,
+    },
+    {
+      id: 'reset-persisted-single-song',
+      title: 'Reset Single',
+      normalizedTitle: 'reset single',
+      aliases: [],
+      tags: [],
+      updatedAt: 1,
+    },
+  ];
+  const resetCharts: Chart[] = [
+    {
+      id: 'reset-persisted-chart-a',
+      songId: 'reset-persisted-multi-song',
+      label: 'Reset A',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'reset-persisted-chart-b',
+      songId: 'reset-persisted-multi-song',
+      label: 'Reset B',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'reset-persisted-chart-c',
+      songId: 'reset-persisted-single-song',
+      label: 'Reset Chord',
+      pageCount: 1,
+      chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 |A-7 |D-7 |G7 Z' },
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1,
+    },
+  ];
+
+  try {
+    projectsSignal.value = [];
+    booksSignal.value = [resetBook];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    songsSignal.value = resetSongs;
+    chartsSignal.value = resetCharts;
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+
+    render(<LibraryView />, host);
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="library-search-input"]')).not.toBeNull();
+    });
+
+    const searchInput = host.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    if (searchInput.value !== '') {
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    const tagClear = host.querySelector(
+      '[data-testid="tag-filter-clear-btn"]',
+    ) as HTMLButtonElement | null;
+    if (tagClear) tagClear.click();
+
+    const allTypeBtn = host.querySelector(
+      '[data-testid="chart-type-all"]',
+    ) as HTMLButtonElement | null;
+    if (allTypeBtn) allTypeBtn.click();
+
+    await vi.waitFor(
+      () => {
+        expect(host.querySelector('[data-testid="toggle-expand-all-btn"]')).not.toBeNull();
+        expect(host.textContent).toContain('Reset Multi');
+      },
+      { timeout: 2000 },
+    );
+
+    const expandAllBtn = host.querySelector(
+      '[data-testid="toggle-expand-all-btn"]',
+    ) as HTMLButtonElement;
+    if (expandAllBtn.textContent === 'Collapse All') {
+      expandAllBtn.click();
+      await uiTick();
+    } else {
+      expandAllBtn.click();
+      await vi.waitFor(() => {
+        const btn = host.querySelector('[data-testid="toggle-expand-all-btn"]');
+        expect(btn?.textContent).toBe('Collapse All');
+      });
+      (host.querySelector('[data-testid="toggle-expand-all-btn"]') as HTMLButtonElement).click();
+      await uiTick();
+    }
+
+    await uiTick();
+    const tableBody = host.querySelector(
+      '[data-testid="library-table-body"]',
+    ) as HTMLDivElement | null;
+    if (tableBody) {
+      tableBody.scrollTop = 0;
+      tableBody.dispatchEvent(new Event('scroll'));
+    }
+
+    selectedBookId.value = resetBook.id;
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="book-sort-page-btn"]')).not.toBeNull();
+    });
+    const pageSortBtn = host.querySelector(
+      '[data-testid="book-sort-page-btn"]',
+    ) as HTMLButtonElement;
+    if (pageSortBtn.getAttribute('aria-pressed') !== 'true') {
+      pageSortBtn.click();
+      await uiTick();
+    }
+  } finally {
+    render(null, host);
+    host.remove();
+    selectedBookId.value = null;
+    selectedProjectId.value = null;
+  }
+}
+
+describe('LibraryView - Spec 10 characterization: remount restore', () => {
+  let container: HTMLDivElement;
+
+  const songAutumn: Song = {
+    id: 'remount-song-autumn',
+    title: 'Autumn Leaves',
+    normalizedTitle: 'autumn leaves',
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+  const songBlue: Song = {
+    id: 'remount-song-blue',
+    title: 'Blue Bossa',
+    normalizedTitle: 'blue bossa',
+    aliases: [],
+    tags: ['bossa'],
+    updatedAt: 1000,
+  };
+  const songChord: Song = {
+    id: 'remount-song-chord',
+    title: 'Chord Tune',
+    normalizedTitle: 'chord tune',
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+  const remountCharts: Chart[] = [
+    {
+      id: 'remount-chart-a1',
+      songId: 'remount-song-autumn',
+      label: 'Edition A',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'remount-chart-a2',
+      songId: 'remount-song-autumn',
+      label: 'Edition B',
+      pageCount: 2,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'remount-chart-b',
+      songId: 'remount-song-blue',
+      label: 'Lead Sheet',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'remount-chart-c',
+      songId: 'remount-song-chord',
+      label: 'iReal Chart',
+      pageCount: 1,
+      chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 |A-7 |D-7 |G7 Z' },
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+  ];
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = [songAutumn, songBlue, songChord];
+    chartsSignal.value = remountCharts;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    vi.restoreAllMocks();
+  });
+
+  it('restores search query, tag filter, chart-type filter, and expanded multi-edition group across remount', async () => {
+    render(<LibraryView />, container);
+
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+    searchInput.value = 'autumn';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      const rows = container.querySelectorAll('[data-testid="song-row"]');
+      expect(rows).toHaveLength(1);
+      expect(container.textContent).toContain('Autumn Leaves');
+    });
+
+    (container.querySelector('[data-testid="tag-filter-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tag-filter-popover"]')).not.toBeNull();
+    });
+    const swingOption = Array.from(
+      container.querySelectorAll('[data-testid="tag-filter-popover"] button'),
+    ).find((btn) => btn.textContent?.trim() === 'swing') as HTMLButtonElement;
+    expect(swingOption).toBeTruthy();
+    swingOption.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
+      expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
+        '#swing',
+      );
+    });
+
+    (container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="chart-type-pdf"]')?.getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+
+    const parentRow = container.querySelector(
+      '[data-testid="song-row"][data-song-id="remount-song-autumn"]',
+    ) as HTMLElement;
+    expect(parentRow).not.toBeNull();
+    (parentRow.querySelector('[data-testid="song-expand-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-parent-song-id="remount-song-autumn"]'),
+      ).toHaveLength(2);
+    });
+
+    render(null, container);
+    render(<LibraryView />, container);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="library-search-input"]')).not.toBeNull();
+    });
+    const restoredSearch = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    expect(restoredSearch.value).toBe('autumn');
+    expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
+      '#swing',
+    );
+    expect(
+      container.querySelector('[data-testid="chart-type-pdf"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(container.querySelectorAll('[data-parent-song-id="remount-song-autumn"]')).toHaveLength(
+      2,
+    );
+  });
+
+  it('restores Book A–Z sort mode across remount', async () => {
+    const book: Book = {
+      id: 'remount-book',
+      title: 'Remount Book',
+      projectIds: [],
+      updatedAt: 1000,
+    };
+    const pdf: PdfFile = {
+      id: 'remount-pdf',
+      filename: 'remount.pdf',
+      aliases: [],
+      pageCount: 100,
+      byteSize: 1024,
+      bookId: 'remount-book',
+      kind: 'fakebook',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1000,
+    };
+    const songZebra: Song = {
+      id: 'remount-book-song-zebra',
+      title: 'Zebra Book Tune',
+      normalizedTitle: 'zebra book tune',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const songAlpha: Song = {
+      id: 'remount-book-song-alpha',
+      title: 'Alpha Book Tune',
+      normalizedTitle: 'alpha book tune',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const bookCharts: Chart[] = [
+      {
+        id: 'remount-book-chart-z',
+        songId: 'remount-book-song-zebra',
+        bookId: 'remount-book',
+        bookPage: 10,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+      {
+        id: 'remount-book-chart-a',
+        songId: 'remount-book-song-alpha',
+        bookId: 'remount-book',
+        bookPage: 50,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ];
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [pdf];
+    songsSignal.value = [songZebra, songAlpha];
+    chartsSignal.value = bookCharts;
+
+    render(<LibraryView />, container);
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="book-nav-item"]')).toHaveLength(1);
+    });
+    (container.querySelector('[data-testid="book-nav-item"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="book-sort-alpha-btn"]')).not.toBeNull();
+    });
+
+    (container.querySelector('[data-testid="book-sort-alpha-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(
+        container
+          .querySelector('[data-testid="book-sort-alpha-btn"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Alpha Book Tune');
+      expect(rows[1].textContent).toContain('Zebra Book Tune');
+    });
+
+    render(null, container);
+    render(<LibraryView />, container);
+
+    await vi.waitFor(() => {
+      expect(selectedBookId.value).toBe('remount-book');
+      expect(
+        container
+          .querySelector('[data-testid="book-sort-alpha-btn"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+      const rows = Array.from(container.querySelectorAll('[data-testid="song-row"]'));
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Alpha Book Tune');
+      expect(rows[1].textContent).toContain('Zebra Book Tune');
+    });
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: scroll reset on key change', () => {
+  let container: HTMLDivElement;
+
+  const scrollSongs: Song[] = [];
+  const scrollCharts: Chart[] = [];
+  for (let i = 1; i <= 60; i++) {
+    const padded = String(i).padStart(3, '0');
+    scrollSongs.push({
+      id: `scroll-key-song-${padded}`,
+      title: `Scroll Tune ${padded}`,
+      normalizedTitle: `scroll tune ${padded}`,
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    });
+    scrollCharts.push({
+      id: `scroll-key-chart-${padded}`,
+      songId: `scroll-key-song-${padded}`,
+      label: 'Lead Sheet',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    });
+  }
+  scrollSongs.push({
+    id: 'scroll-key-chord-song',
+    title: 'Scroll Chord Tune',
+    normalizedTitle: 'scroll chord tune',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  });
+  scrollCharts.push({
+    id: 'scroll-key-chord-chart',
+    songId: 'scroll-key-chord-song',
+    label: 'Chord Sheet',
+    pageCount: 1,
+    chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 |A-7 |D-7 |G7 Z' },
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  });
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = scrollSongs;
+    chartsSignal.value = scrollCharts;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    vi.restoreAllMocks();
+  });
+
+  it('resets scrollTop on search or chart-type key change and does not restore the old offset when reverting', async () => {
+    render(<LibraryView />, container);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="library-table-body"]')).not.toBeNull();
+    });
+    const body = container.querySelector('[data-testid="library-table-body"]') as HTMLDivElement;
+
+    body.scrollTop = 420;
+    body.dispatchEvent(new Event('scroll'));
+    await uiTick();
+    expect(body.scrollTop).toBe(420);
+
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'scroll tune 01';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(body.scrollTop).toBe(0);
+    });
+
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Scroll Tune 001');
+      expect(body.scrollTop).toBe(0);
+    });
+    await uiTick(120);
+
+    body.scrollTop = 420;
+    body.dispatchEvent(new Event('scroll'));
+    await uiTick();
+    expect(body.scrollTop).toBe(420);
+
+    const pdfBtn = container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement;
+    expect(pdfBtn).not.toBeNull();
+    pdfBtn.click();
+    await vi.waitFor(() => {
+      expect(body.scrollTop).toBe(0);
+    });
+
+    const allBtn = container.querySelector('[data-testid="chart-type-all"]') as HTMLButtonElement;
+    allBtn.click();
+    await vi.waitFor(() => {
+      expect(body.scrollTop).toBe(0);
+    });
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: touch long press selection', () => {
+  let container: HTMLDivElement;
+
+  const longPressSong: Song = {
+    id: 'longpress-song',
+    title: 'Long Press Tune',
+    normalizedTitle: 'long press tune',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const longPressChart: Chart = {
+    id: 'longpress-chart',
+    songId: 'longpress-song',
+    label: 'Long Press Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = [longPressSong];
+    chartsSignal.value = [longPressChart];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('enters mobile selection mode after 420 ms and suppresses exactly one following click', async () => {
+    render(<LibraryView />, container);
+    const row = container.querySelector('[data-testid="song-row"]') as HTMLElement;
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Long Press Tune"]',
+    ) as HTMLInputElement;
+    const mobileSelecting = () =>
+      container.querySelector('[data-mobile-selecting]')?.getAttribute('data-mobile-selecting');
+    expect(row).not.toBeNull();
+    expect(checkbox).not.toBeNull();
+    expect(mobileSelecting()).toBe('false');
+
+    vi.useFakeTimers();
+    row.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerType: 'touch',
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(419);
+    expect(checkbox.checked).toBe(false);
+    expect(mobileSelecting()).toBe('false');
+
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checkbox.checked).toBe(true);
+    expect(mobileSelecting()).toBe('true');
+    expect(readerState.value.chartId).toBeNull();
+    expect(activeView.value).toBe('library');
+
+    // Immediately following click is suppressed and does not toggle selection again.
+    row.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checkbox.checked).toBe(true);
+    expect(readerState.value.chartId).toBeNull();
+    expect(activeView.value).toBe('library');
+
+    // Second click behaves normally (in mobile selection mode it toggles selection).
+    row.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checkbox.checked).toBe(false);
+    expect(readerState.value.chartId).toBeNull();
+    expect(activeView.value).toBe('library');
+  });
+
+  it('cancels the long press when pointermove exceeds 8px before 420 ms', async () => {
+    render(<LibraryView />, container);
+    const row = container.querySelector('[data-testid="song-row"]') as HTMLElement;
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Long Press Tune"]',
+    ) as HTMLInputElement;
+    const mobileSelecting = () =>
+      container.querySelector('[data-mobile-selecting]')?.getAttribute('data-mobile-selecting');
+
+    vi.useFakeTimers();
+    row.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerType: 'touch',
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+      }),
+    );
+    row.dispatchEvent(
+      new PointerEvent('pointermove', {
+        pointerType: 'touch',
+        clientX: 100,
+        clientY: 109,
+        bubbles: true,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(420);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(checkbox.checked).toBe(false);
+    expect(mobileSelecting()).toBe('false');
+
+    // No click suppression was armed, so a regular click still opens the chart.
+    row.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('longpress-chart');
+  });
+
+  it('cancels the long press on pointercancel', async () => {
+    render(<LibraryView />, container);
+    const row = container.querySelector('[data-testid="song-row"]') as HTMLElement;
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Long Press Tune"]',
+    ) as HTMLInputElement;
+    const mobileSelecting = () =>
+      container.querySelector('[data-mobile-selecting]')?.getAttribute('data-mobile-selecting');
+
+    vi.useFakeTimers();
+    row.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerType: 'touch',
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+      }),
+    );
+    row.dispatchEvent(
+      new PointerEvent('pointercancel', {
+        pointerType: 'touch',
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(420);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(checkbox.checked).toBe(false);
+    expect(mobileSelecting()).toBe('false');
+
+    row.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('longpress-chart');
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: row button propagation', () => {
+  let container: HTMLDivElement;
+
+  const singleSong: Song = {
+    id: 'prop-single-song',
+    title: 'Propagation Single',
+    normalizedTitle: 'propagation single',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const multiSong: Song = {
+    id: 'prop-multi-song',
+    title: 'Propagation Multi',
+    normalizedTitle: 'propagation multi',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const propCharts: Chart[] = [
+    {
+      id: 'prop-single-chart',
+      songId: 'prop-single-song',
+      label: 'Single Sheet',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'prop-multi-chart-a',
+      songId: 'prop-multi-song',
+      label: 'Multi A',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'prop-multi-chart-b',
+      songId: 'prop-multi-song',
+      label: 'Multi B',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    },
+  ];
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = [singleSong, multiSong];
+    chartsSignal.value = propCharts;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('does not open the reader when clicking row edit, group expand, or row checkbox', async () => {
+    render(<LibraryView />, container);
+    await uiTick();
+    const initialReaderState = { ...readerState.value };
+
+    const groupRow = container.querySelector(
+      '[data-testid="song-row"][data-song-id="prop-multi-song"]',
+    ) as HTMLElement;
+    expect(groupRow).not.toBeNull();
+    (groupRow.querySelector('[data-testid="song-expand-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-parent-song-id="prop-multi-song"]')).toHaveLength(2);
+    });
+    expect(readerState.value).toEqual(initialReaderState);
+    expect(activeView.value).toBe('library');
+
+    const singleCheckbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Propagation Single"]',
+    ) as HTMLInputElement;
+    expect(singleCheckbox).not.toBeNull();
+    singleCheckbox.click();
+    await vi.waitFor(() => {
+      expect(singleCheckbox.checked).toBe(true);
+    });
+    expect(readerState.value).toEqual(initialReaderState);
+    expect(activeView.value).toBe('library');
+
+    const singleRow = singleCheckbox.closest('[data-testid="song-row"]') as HTMLElement;
+    const editBtn = singleRow.querySelector('[data-testid="song-edit-btn"]') as HTMLButtonElement;
+    expect(editBtn).not.toBeNull();
+    editBtn.click();
+    await uiTick();
+    expect(readerState.value).toEqual(initialReaderState);
+    expect(activeView.value).toBe('library');
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: secondary other-projects rows', () => {
+  let container: HTMLDivElement;
+
+  const currentProject: Project = {
+    id: 'other-proj-current',
+    name: 'Current Project',
+    color: '#38bdf8',
+    updatedAt: 1000,
+  };
+  const otherProject: Project = {
+    id: 'other-proj-other',
+    name: 'Other Project',
+    color: '#34d399',
+    updatedAt: 1000,
+  };
+  const currentSong: Song = {
+    id: 'other-song-current',
+    title: 'Current Blues',
+    normalizedTitle: 'current blues',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const otherSong: Song = {
+    id: 'other-song-other',
+    title: 'Other Blues',
+    normalizedTitle: 'other blues',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const otherCharts: Chart[] = [
+    {
+      id: 'other-chart-current',
+      songId: 'other-song-current',
+      label: 'Current Chart',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: ['other-proj-current'],
+      tags: [],
+      updatedAt: 1000,
+    },
+    {
+      id: 'other-chart-other',
+      songId: 'other-song-other',
+      label: 'Other Chart',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: ['other-proj-other'],
+      tags: [],
+      updatedAt: 1000,
+    },
+  ];
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [currentProject, otherProject];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = 'other-proj-current';
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = [currentSong, otherSong];
+    chartsSignal.value = otherCharts;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('renders matching charts from other projects and opens them with the other-projects queue source', async () => {
+    render(<LibraryView />, container);
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'blues';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(
+      () => {
+        const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
+          h.textContent?.includes('Also in other projects'),
+        );
+        expect(heading).toBeTruthy();
+        const otherSection = heading?.closest('section') as HTMLElement | null;
+        expect(otherSection).not.toBeNull();
+        const otherRows = otherSection?.querySelectorAll('[data-testid="song-row"]') ?? [];
+        expect(otherRows).toHaveLength(1);
+        expect(otherRows[0].textContent).toContain('Other Blues');
+      },
+      { timeout: 2000 },
+    );
+
+    const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
+      h.textContent?.includes('Also in other projects'),
+    );
+    const otherSection = heading?.closest('section') as HTMLElement;
+    const otherRow = otherSection.querySelector('[data-testid="song-row"]') as HTMLElement;
+    otherRow.click();
+
+    expect(activeView.value).toBe('reader');
+    expect(readerState.value.chartId).toBe('other-chart-other');
+    expect(readerState.value.queueChartIds).toEqual(['other-chart-other']);
+    expect(readerState.value.itemIndex).toBe(0);
+    expect(readerState.value.queueLabel).toBe('Other Projects · "blues"');
+    expect(readerState.value.fromBook).toBeUndefined();
+  });
+
+  it('caps secondary rows at 100 and shows the truncated notice when more match', async () => {
+    const capSongs: Song[] = [currentSong];
+    const capCharts: Chart[] = [
+      {
+        id: 'cap-current-chart',
+        songId: 'other-song-current',
+        label: 'Current Match',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['other-proj-current'],
+        tags: [],
+        updatedAt: 1000,
+      },
+    ];
+    for (let i = 1; i <= 105; i++) {
+      const padded = String(i).padStart(3, '0');
+      capSongs.push({
+        id: `cap-other-song-${padded}`,
+        title: `Other Match ${padded}`,
+        normalizedTitle: `other match ${padded}`,
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+      capCharts.push({
+        id: `cap-other-chart-${padded}`,
+        songId: `cap-other-song-${padded}`,
+        label: 'Other Sheet',
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: ['other-proj-other'],
+        tags: [],
+        updatedAt: 1000,
+      });
+    }
+    songsSignal.value = capSongs;
+    chartsSignal.value = capCharts;
+
+    render(<LibraryView />, container);
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'match';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(
+      () => {
+        const notice = container.querySelector('[data-testid="other-projects-truncated"]');
+        expect(notice).not.toBeNull();
+        expect(notice?.textContent).toContain('Showing first 100 matches from other projects');
+      },
+      { timeout: 2000 },
+    );
+
+    const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
+      h.textContent?.includes('Also in other projects'),
+    );
+    expect(heading?.textContent).toContain('105');
+    const otherSection = heading?.closest('section') as HTMLElement;
+    const otherRows = otherSection.querySelectorAll('[data-testid="song-row"]');
+    expect(otherRows).toHaveLength(100);
+    expect(otherSection.textContent).toContain('Other Match 100');
+    expect(otherSection.textContent).not.toContain('Other Match 101');
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: bulk actions', () => {
+  let container: HTMLDivElement;
+
+  const songAlpha: Song = {
+    id: 'spec-bulk-song-alpha',
+    title: 'Bulk Alpha',
+    normalizedTitle: 'bulk alpha',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const songBeta: Song = {
+    id: 'spec-bulk-song-beta',
+    title: 'Bulk Beta',
+    normalizedTitle: 'bulk beta',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const chartAlpha: Chart = {
+    id: 'spec-bulk-chart-alpha',
+    songId: 'spec-bulk-song-alpha',
+    label: 'Alpha Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const chartBeta: Chart = {
+    id: 'spec-bulk-chart-beta',
+    songId: 'spec-bulk-song-beta',
+    label: 'Beta Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const existingProject: Project = {
+    id: 'spec-bulk-project-existing',
+    name: 'Existing Project',
+    color: '#38bdf8',
+    updatedAt: 1000,
+  };
+  const existingSetlist = {
+    id: 'spec-bulk-setlist-existing',
+    name: 'Existing Setlist',
+    items: [
+      {
+        id: 'spec-bulk-setlist-item-existing',
+        kind: 'placeholder' as const,
+        title: 'Existing Slot',
+      },
+    ],
+    updatedAt: 1000,
+  };
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [existingProject];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    songsSignal.value = [songAlpha, songBeta];
+    chartsSignal.value = [chartAlpha, chartBeta];
+    setlistsSignal.value = [existingSetlist];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+
+    await dbModule.db.songs.bulkPut([songAlpha, songBeta]);
+    await dbModule.db.charts.bulkPut([chartAlpha, chartBeta]);
+    await dbModule.db.projects.put(existingProject);
+    await dbModule.db.setlists.put(existingSetlist);
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+
+    await dbModule.db.songs.bulkDelete([songAlpha.id, songBeta.id]);
+    await dbModule.db.charts.bulkDelete([chartAlpha.id, chartBeta.id]);
+    await dbModule.db.projects.delete(existingProject.id);
+    const createdSetlists = await dbModule.db.setlists
+      .filter((s) => s.name.startsWith('Bulk Char'))
+      .toArray();
+    await dbModule.db.setlists.bulkDelete([
+      existingSetlist.id,
+      ...createdSetlists.map((s) => s.id),
+    ]);
+  });
+
+  it('appends selected charts to an existing setlist and clears selection', async () => {
+    render(<LibraryView />, container);
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Bulk Alpha"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await uiTick();
+
+    const setlistSelects = Array.from(
+      container.querySelectorAll('select[aria-label="Add selected to Setlist"]'),
+    ) as HTMLSelectElement[];
+    expect(setlistSelects).toHaveLength(2);
+    const desktopSelect = setlistSelects[0];
+    desktopSelect.value = existingSetlist.id;
+    desktopSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(async () => {
+      const saved = await dbModule.db.setlists.get(existingSetlist.id);
+      expect(saved?.items).toHaveLength(2);
+    });
+    const saved = await dbModule.db.setlists.get(existingSetlist.id);
+    expect(saved?.items[0]).toEqual(existingSetlist.items[0]);
+    expect(saved?.items[1]).toMatchObject({ kind: 'chart', chartId: chartAlpha.id });
+
+    await vi.waitFor(() => {
+      expect(checkbox.checked).toBe(false);
+      expect(container.querySelector('[data-testid="bulk-more-btn"]')).toBeNull();
+      expect(container.querySelector('[data-testid="library-toast"]')?.textContent).toBe(
+        'Added 1 chart to Existing Setlist',
+      );
+    });
+  });
+
+  it('creates a new setlist from selected charts and clears selection', async () => {
+    render(<LibraryView />, container);
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Bulk Alpha"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await uiTick();
+
+    const setlistSelect = container.querySelectorAll(
+      'select[aria-label="Add selected to Setlist"]',
+    )[0] as HTMLSelectElement;
+    setlistSelect.value = '__new__';
+    setlistSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-new-setlist-modal"]')).not.toBeNull();
+    });
+    const nameInput = container.querySelector(
+      '[data-testid="bulk-new-setlist-input"]',
+    ) as HTMLInputElement;
+    nameInput.value = 'Bulk Char New Setlist';
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(
+        (
+          container.querySelector(
+            '[data-testid="bulk-new-setlist-create-btn"]',
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    (
+      container.querySelector('[data-testid="bulk-new-setlist-create-btn"]') as HTMLButtonElement
+    ).click();
+
+    await vi.waitFor(async () => {
+      const all = await dbModule.db.setlists.toArray();
+      const created = all.find((s) => s.name === 'Bulk Char New Setlist');
+      expect(created).toBeTruthy();
+      expect(created?.items).toHaveLength(1);
+      expect(created?.items[0]).toMatchObject({ kind: 'chart', chartId: chartAlpha.id });
+      expect(created?.projectId).toBeUndefined();
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-new-setlist-modal"]')).toBeNull();
+      expect(checkbox.checked).toBe(false);
+      expect(container.querySelector('[data-testid="bulk-more-btn"]')).toBeNull();
+      expect(container.querySelector('[data-testid="library-toast"]')?.textContent).toBe(
+        'Created "Bulk Char New Setlist" with 1 chart',
+      );
+    });
+  });
+
+  it('assigns selected charts to an existing project and clears selection', async () => {
+    render(<LibraryView />, container);
+    const alphaCheckbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Bulk Alpha"]',
+    ) as HTMLInputElement;
+    const betaCheckbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Bulk Beta"]',
+    ) as HTMLInputElement;
+    alphaCheckbox.click();
+    betaCheckbox.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-assign-project-select"]')).not.toBeNull();
+    });
+
+    const projectSelect = container.querySelector(
+      '[data-testid="bulk-assign-project-select"]',
+    ) as HTMLSelectElement;
+    const projectOption = Array.from(projectSelect.options).find(
+      (option) => option.value === existingProject.id,
+    );
+    expect(projectOption?.textContent).toBe('Existing Project');
+    projectSelect.value = existingProject.id;
+    projectSelect.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(async () => {
+      const freshAlpha = await dbModule.db.charts.get(chartAlpha.id);
+      const freshBeta = await dbModule.db.charts.get(chartBeta.id);
+      expect(freshAlpha?.projectIds).toContain(existingProject.id);
+      expect(freshBeta?.projectIds).toContain(existingProject.id);
+    });
+
+    await vi.waitFor(() => {
+      expect(alphaCheckbox.checked).toBe(false);
+      expect(betaCheckbox.checked).toBe(false);
+      expect(container.querySelector('[data-testid="bulk-more-btn"]')).toBeNull();
+    });
+  });
+
+  it('deletes selected charts only after confirmation and clears selection on accept', async () => {
+    const confirmMock = vi.fn().mockReturnValue(false);
+    const windowWithConfirm = window as unknown as {
+      confirm?: (message?: string) => boolean;
+    };
+    const originalConfirm = windowWithConfirm.confirm;
+    windowWithConfirm.confirm = confirmMock;
+    try {
+      render(<LibraryView />, container);
+      const checkbox = container.querySelector(
+        'input[type="checkbox"][aria-label="Select chart Bulk Alpha"]',
+      ) as HTMLInputElement;
+      checkbox.click();
+      await uiTick();
+
+      const deleteButton = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === 'Delete',
+      ) as HTMLButtonElement;
+      expect(deleteButton).toBeTruthy();
+      deleteButton.click();
+      await uiTick();
+
+      expect(confirmMock).toHaveBeenCalledWith('Are you sure you want to delete 1 selected chart?');
+      expect(await dbModule.db.charts.get(chartAlpha.id)).toBeDefined();
+      expect(checkbox.checked).toBe(true);
+      expect(container.querySelector('[data-testid="bulk-more-btn"]')).not.toBeNull();
+
+      confirmMock.mockReturnValue(true);
+      deleteButton.click();
+      await vi.waitFor(async () => {
+        expect(await dbModule.db.charts.get(chartAlpha.id)).toBeUndefined();
+      });
+      expect(await dbModule.db.charts.get(chartBeta.id)).toBeDefined();
+      expect(await dbModule.db.songs.get(songAlpha.id)).toBeUndefined();
+      expect(await dbModule.db.songs.get(songBeta.id)).toBeDefined();
+      await vi.waitFor(() => {
+        expect(checkbox.checked).toBe(false);
+        expect(container.querySelector('[data-testid="bulk-more-btn"]')).toBeNull();
+      });
+    } finally {
+      if (originalConfirm === undefined) {
+        delete windowWithConfirm.confirm;
+      } else {
+        windowWithConfirm.confirm = originalConfirm;
+      }
+    }
+  });
+});
+
+describe('LibraryView - Spec 10 characterization: Escape gating', () => {
+  let container: HTMLDivElement;
+
+  const escapeSong: Song = {
+    id: 'escape-song',
+    title: 'Escape Tune',
+    normalizedTitle: 'escape tune',
+    aliases: [],
+    tags: ['swing'],
+    updatedAt: 1000,
+  };
+  const escapeChart: Chart = {
+    id: 'escape-chart',
+    songId: 'escape-song',
+    label: 'Escape Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+    songsSignal.value = [escapeSong];
+    chartsSignal.value = [escapeChart];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  const pressEscape = () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  };
+
+  it('closes the tag popover while keeping the active selection', async () => {
+    render(<LibraryView />, container);
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Escape Tune"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+
+    (container.querySelector('[data-testid="tag-filter-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tag-filter-popover"]')).not.toBeNull();
+    });
+
+    pressEscape();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tag-filter-popover"]')).toBeNull();
+    });
+    expect(checkbox.checked).toBe(true);
+    expect(container.querySelector('[data-testid="bulk-more-btn"]')).not.toBeNull();
+  });
+
+  it('closes the bulk More menu while keeping the active selection', async () => {
+    render(<LibraryView />, container);
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Escape Tune"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+
+    (container.querySelector('[data-testid="bulk-more-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-more-menu"]')).not.toBeNull();
+    });
+
+    pressEscape();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-more-menu"]')).toBeNull();
+    });
+    expect(checkbox.checked).toBe(true);
+    expect(container.querySelector('[data-testid="bulk-more-btn"]')).not.toBeNull();
+  });
+
+  it('closes the packet delete confirmation while keeping the active selection', async () => {
+    const packetPdf: PdfFile = {
+      id: 'escape-packet-pdf',
+      filename: 'escape-packet.pdf',
+      aliases: [],
+      pageCount: 1,
+      byteSize: 100,
+      kind: 'flattened-setlist',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1000,
+    };
+    const packetSong: Song = {
+      id: 'escape-packet-song',
+      title: 'Packet Tune',
+      normalizedTitle: 'packet tune',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const packetChart: Chart = {
+      id: 'escape-packet-chart',
+      songId: 'escape-packet-song',
+      pdfId: 'escape-packet-pdf',
+      label: 'Packet Sheet',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    pdfFilesSignal.value = [packetPdf];
+    songsSignal.value = [packetSong];
+    chartsSignal.value = [packetChart];
+
+    render(<LibraryView />, container);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="delete-packet-btn"]')).not.toBeNull();
+    });
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Packet Tune"]',
+    ) as HTMLInputElement;
+    checkbox.click();
+    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+
+    (container.querySelector('[data-testid="delete-packet-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="delete-packet-modal"]')).not.toBeNull();
+    });
+
+    pressEscape();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="delete-packet-modal"]')).toBeNull();
+    });
+    expect(checkbox.checked).toBe(true);
+    expect(container.querySelector('[data-testid="bulk-more-btn"]')).not.toBeNull();
+  });
+});
