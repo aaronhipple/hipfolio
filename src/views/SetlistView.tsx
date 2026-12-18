@@ -57,55 +57,23 @@ import { blobStore } from '../storage/blobStore';
 import { putSetlist } from '../storage/db';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './SetlistView.module.css';
+import {
+  CANONICAL_TRANSPOSITION_ORDER,
+  countSetlistSongs,
+  MAX_VISIBLE_PICKER_CHARTS,
+  matchTagToken,
+  type PickerSongGroup,
+  renumberDefaultSections,
+  summarizePastePreview,
+  TRANSPOSITION_LABELS,
+  titleCollator,
+} from './setlist/setlistModel';
+
+export { renumberDefaultSections };
 
 const LazySetlistExportModal = createLazyComponent(() =>
   import('../components/SetlistExportModal').then((m) => m.SetlistExportModal),
 );
-
-const MAX_VISIBLE_PICKER_CHARTS = 100;
-
-const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
-
-interface PickerSongGroup {
-  song: Song;
-  charts: Chart[];
-}
-
-const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
-
-const TRANSPOSITION_LABELS: Record<InstrumentTransposition, string> = {
-  C: 'C',
-  Bb: 'B♭',
-  Eb: 'E♭',
-  Bass: 'Bass',
-};
-
-const matchTagToken = (rawTag: string, token: string): boolean => {
-  const norm = rawTag.trim().toLowerCase();
-  if (!norm) return false;
-  if (norm === token || norm.startsWith(token)) return true;
-  const hyphenated = norm.replace(/\s+/g, '-');
-  return hyphenated === token || hyphenated.startsWith(token);
-};
-
-/**
- * Automatically renumbers default `Set N` sections sequentially (1-based)
- * while preserving custom section titles (e.g. "Encore", "Extras", "Dinner Set").
- */
-export function renumberDefaultSections(items: SetlistItem[]): SetlistItem[] {
-  let defaultSetIndex = 1;
-  return items.map((item) => {
-    if (item.kind !== 'section') {
-      return item;
-    }
-    if (/^set\s+\d+$/i.test(item.title.trim())) {
-      const newTitle = `Set ${defaultSetIndex++}`;
-      if (item.title === newTitle) return item;
-      return { ...item, title: newTitle };
-    }
-    return item;
-  });
-}
 
 export function SetlistView() {
   const selectedId = selectedSetlistId.value;
@@ -1376,35 +1344,15 @@ export function SetlistView() {
 
   // Live lightweight summary for the Paste Setlist modal
   const pastePreviewSummary = useMemo(() => {
-    if (!showPasteModal || !pasteText.trim()) return null;
-    const lines = parseTextSetlist(pasteText);
-    if (lines.length === 0) return null;
-    let sections = 0;
-    let tunes = 0;
-    let keyed = 0;
-    for (const l of lines) {
-      if (l.type === 'section') sections += 1;
-      else {
-        tunes += 1;
-        if (l.key) keyed += 1;
-      }
-    }
-    return { tunes, sections, keyed };
+    if (!showPasteModal) return null;
+    return summarizePastePreview(pasteText);
   }, [showPasteModal, pasteText]);
 
   // Count how many times each songId is currently in the setlist (persists across sessions)
-  const songCountInSetlist = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of setlist.items) {
-      if (item.kind === 'chart') {
-        const c = chartsMap.get(item.chartId);
-        if (c) counts.set(c.songId, (counts.get(c.songId) ?? 0) + 1);
-      } else if (item.kind === 'placeholder' && item.songId) {
-        counts.set(item.songId, (counts.get(item.songId) ?? 0) + 1);
-      }
-    }
-    return counts;
-  }, [setlist.items, chartsMap]);
+  const songCountInSetlist = useMemo(
+    () => countSetlistSongs(setlist.items, chartsMap),
+    [setlist.items, chartsMap],
+  );
 
   const renderSongGroup = (group: PickerSongGroup) => {
     const { song, charts: groupCharts } = group;
