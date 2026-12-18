@@ -18,6 +18,7 @@ interface OsmdEngravingRules {
   MeasureNumberLabelXOffset?: number;
   NewSystemAtXMLNewSystemAttribute?: boolean;
   RenderXMeasuresPerLineAkaSystem?: number;
+  RenderMeasureRepeats?: boolean;
   StretchLastSystemLine?: boolean;
   RehearsalMarkYOffset?: number;
   RehearsalMarkYOffsetDefault?: number;
@@ -181,6 +182,8 @@ export const osmdEngraver: MusicXmlEngraver = {
         //   often overflow narrow/2-up viewports and create single-bar orphan systems).
         rules.NewSystemAtXMLNewSystemAttribute = false;
         rules.RenderXMeasuresPerLineAkaSystem = 4;
+        // - Display `<measure-repeat>` spans as repeat slashes + count (hiding copied notes)
+        rules.RenderMeasureRepeats = true;
         rules.StretchLastSystemLine = false;
         // - Place metronome marks above the first note/chord instead of over the clef
         rules.MetronomeMarkXShift = 0;
