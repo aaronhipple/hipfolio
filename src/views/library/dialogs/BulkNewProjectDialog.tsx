@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { IconX } from '../../../components/Icons';
 import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import { ChartSchema } from '../../../model/schemas';
@@ -9,6 +9,7 @@ import styles from '../../LibraryView.module.css';
 import { PALETTE } from '../libraryConstants';
 
 export interface BulkNewProjectDialogProps {
+  open: boolean;
   selectedChartIds: Set<string>;
   onClose: () => void;
   onCompleted: () => void;
@@ -16,6 +17,7 @@ export interface BulkNewProjectDialogProps {
 }
 
 export function BulkNewProjectDialog({
+  open,
   selectedChartIds,
   onClose,
   onCompleted,
@@ -27,11 +29,15 @@ export function BulkNewProjectDialog({
   const isCreatingBulkProjectRef = useRef(false);
   const bulkNewProjectInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEscapeKey(onClose);
+  useEscapeKey(onClose, open);
+
+  useLayoutEffect(() => {
+    if (open) setBulkNewProjectName('');
+  }, [open]);
 
   useEffect(() => {
-    bulkNewProjectInputRef.current?.focus();
-  }, []);
+    if (open) bulkNewProjectInputRef.current?.focus();
+  }, [open]);
 
   const handleCreateProjectFromSelection = async () => {
     if (isCreatingBulkProjectRef.current || isCreatingBulkProject) return;
@@ -80,6 +86,8 @@ export function BulkNewProjectDialog({
       setIsCreatingBulkProject(false);
     }
   };
+
+  if (!open) return null;
 
   return (
     <div

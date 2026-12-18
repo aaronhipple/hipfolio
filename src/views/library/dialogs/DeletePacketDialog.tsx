@@ -6,7 +6,7 @@ import { chartsSignal, pdfFilesSignal } from '../../../state/appState';
 import styles from '../../LibraryView.module.css';
 
 export interface DeletePacketDialogProps {
-  pdfId: string;
+  pdfId: string | null;
   onClose: () => void;
   onDeleted: (pdfId: string) => void;
 }
@@ -22,7 +22,7 @@ export function DeletePacketDialog({ pdfId, onClose, onDeleted }: DeletePacketDi
     ? charts.filter((chart) => !chart.bookId && chart.pdfId === pdfId).length
     : 0;
 
-  useEscapeKey(onClose);
+  useEscapeKey(onClose, pdfId !== null);
 
   const handleConfirmDeletePacket = async (id: string) => {
     if (isDeletingPacket) return;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useState } from 'preact/hooks';
 import { IconX } from '../../../components/Icons';
 import { ChartSchema, SongSchema } from '../../../model/schemas';
 import type { Chart, InstrumentTransposition, Song } from '../../../model/types';
@@ -8,6 +8,7 @@ import styles from '../../LibraryView.module.css';
 import { QUICK_BULK_TAGS } from '../libraryConstants';
 
 export interface BulkMetadataDialogProps {
+  open: boolean;
   selectedChartIds: Set<string>;
   selectedDistinctSongIds: readonly string[];
   onClose: () => void;
@@ -16,6 +17,7 @@ export interface BulkMetadataDialogProps {
 }
 
 export function BulkMetadataDialog({
+  open,
   selectedChartIds,
   selectedDistinctSongIds,
   onClose,
@@ -29,6 +31,15 @@ export function BulkMetadataDialog({
   const [bulkSelectedTags, setBulkSelectedTags] = useState<Set<string>>(new Set());
   const [bulkWrittenFor, setBulkWrittenFor] = useState<'' | InstrumentTransposition>('');
   const [isSavingBulkMetadata, setIsSavingBulkMetadata] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    setBulkComposer('');
+    setBulkLyricist('');
+    setBulkAddTagsText('');
+    setBulkSelectedTags(new Set());
+    setBulkWrittenFor('');
+  }, [open]);
 
   const existingComposers = useMemo(() => {
     const set = new Set<string>();
@@ -158,6 +169,8 @@ export function BulkMetadataDialog({
       setIsSavingBulkMetadata(false);
     }
   };
+
+  if (!open) return null;
 
   return (
     <div

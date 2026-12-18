@@ -133,6 +133,9 @@ export function LibraryView() {
   const [isSavingOffset, setIsSavingOffset] = useState(false);
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<LibraryDialog | null>(null);
+  const closeDialog = useCallback((kind: LibraryDialog['kind']) => {
+    setOpenDialog((current) => (current?.kind === kind ? null : current));
+  }, []);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [sharedImportPayload, setSharedImportPayload] = useState<{
@@ -1067,7 +1070,7 @@ export function LibraryView() {
       {openDialog?.kind === 'merge' && (
         <MergeSongsDialog
           selectedDistinctSongIds={selectedDistinctSongIds}
-          onClose={() => setOpenDialog(null)}
+          onClose={() => closeDialog('merge')}
           onRemoveSong={handleRemoveSongFromMerge}
           onMerged={handleMerged}
           showToast={showToast}
@@ -1078,55 +1081,51 @@ export function LibraryView() {
       {openDialog?.kind === 'editProject' && (
         <EditProjectDialog
           projectId={openDialog.projectId}
-          onClose={() => setOpenDialog(null)}
+          onClose={() => closeDialog('editProject')}
           showToast={showToast}
         />
       )}
 
-      {/* Bulk Edit Metadata Modal */}
-      {openDialog?.kind === 'bulkMetadata' && (
-        <BulkMetadataDialog
-          selectedChartIds={selectedChartIds}
-          selectedDistinctSongIds={selectedDistinctSongIds}
-          onClose={() => setOpenDialog(null)}
-          onCompleted={() => setSelectedChartIds(new Set())}
-          showToast={showToast}
-        />
-      )}
+      {/* Keep write owners mounted so dismissal does not reset their in-flight guards. */}
+      <BulkMetadataDialog
+        open={openDialog?.kind === 'bulkMetadata'}
+        selectedChartIds={selectedChartIds}
+        selectedDistinctSongIds={selectedDistinctSongIds}
+        onClose={() => closeDialog('bulkMetadata')}
+        onCompleted={() => setSelectedChartIds(new Set())}
+        showToast={showToast}
+      />
 
       {/* Inline New Setlist from Selection Modal */}
       {openDialog?.kind === 'bulkNewSetlist' && (
         <BulkNewSetlistDialog
           selectedChartIds={selectedChartIds}
           currentProjectId={currentProjectId}
-          onClose={() => setOpenDialog(null)}
+          onClose={() => closeDialog('bulkNewSetlist')}
           onCompleted={() => setSelectedChartIds(new Set())}
           showToast={showToast}
         />
       )}
 
       {/* Inline New Project from Selection Modal */}
-      {openDialog?.kind === 'bulkNewProject' && (
-        <BulkNewProjectDialog
-          selectedChartIds={selectedChartIds}
-          onClose={() => setOpenDialog(null)}
-          onCompleted={() => setSelectedChartIds(new Set())}
-          showToast={showToast}
-        />
-      )}
+      <BulkNewProjectDialog
+        open={openDialog?.kind === 'bulkNewProject'}
+        selectedChartIds={selectedChartIds}
+        onClose={() => closeDialog('bulkNewProject')}
+        onCompleted={() => setSelectedChartIds(new Set())}
+        showToast={showToast}
+      />
 
       {/* Delete Setlist Packet Confirmation Modal */}
-      {openDialog?.kind === 'deletePacket' && (
-        <DeletePacketDialog
-          pdfId={openDialog.pdfId}
-          onClose={() => setOpenDialog(null)}
-          onDeleted={(pdfId) => {
-            if (selectedPacketPdfId === pdfId) {
-              setSelectedPacketPdfId(null);
-            }
-          }}
-        />
-      )}
+      <DeletePacketDialog
+        pdfId={openDialog?.kind === 'deletePacket' ? openDialog.pdfId : null}
+        onClose={() => closeDialog('deletePacket')}
+        onDeleted={(pdfId) => {
+          if (selectedPacketPdfId === pdfId) {
+            setSelectedPacketPdfId(null);
+          }
+        }}
+      />
 
       {/* Toast Notification */}
       {toastMessage && (

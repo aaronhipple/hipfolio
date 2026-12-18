@@ -3794,6 +3794,290 @@ describe('LibraryView - Spec 10 characterization: bulk actions', () => {
   });
 });
 
+describe('LibraryView - Spec 10 dialog async lifecycle regressions', () => {
+  let container: HTMLDivElement;
+
+  const song: Song = {
+    id: 'dialog-lifecycle-song',
+    title: 'Dialog Tune',
+    normalizedTitle: 'dialog tune',
+    aliases: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const chart: Chart = {
+    id: 'dialog-lifecycle-chart',
+    songId: song.id,
+    pdfId: 'dialog-lifecycle-packet',
+    label: 'Dialog Sheet',
+    pageCount: 1,
+    supersededPdfHashes: [],
+    projectIds: [],
+    tags: [],
+    updatedAt: 1000,
+  };
+  const packetPdf: PdfFile = {
+    id: 'dialog-lifecycle-packet',
+    filename: 'dialog-packet.pdf',
+    aliases: [],
+    pageCount: 1,
+    byteSize: 100,
+    kind: 'flattened-setlist',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: 1000,
+  };
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  function byTestId<T extends HTMLElement = HTMLElement>(testId: string): T {
+    const element = container.querySelector<T>(`[data-testid="${testId}"]`);
+    if (!element) throw new Error(`Missing data-testid: ${testId}`);
+    return element;
+  }
+
+  async function clickElement(element: HTMLElement) {
+    await act(() => {
+      element.click();
+    });
+  }
+
+  async function setInputValue(input: HTMLInputElement, value: string) {
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  async function renderLibrary() {
+    await act(() => {
+      render(<LibraryView />, container);
+    });
+  }
+
+  async function selectOnlyChart() {
+    const checkbox = container.querySelector(
+      'input[type="checkbox"][aria-label="Select chart Dialog Tune"]',
+    ) as HTMLInputElement;
+    await clickElement(checkbox);
+    expect(checkbox.checked).toBe(true);
+    return checkbox;
+  }
+
+  async function openProjectDialog() {
+    const select = byTestId<HTMLSelectElement>('bulk-assign-project-select');
+    await act(() => {
+      select.value = '__new__';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).not.toBeNull();
+  }
+
+  async function openMetadataDialog() {
+    await clickElement(byTestId('bulk-edit-metadata-btn'));
+    expect(container.querySelector('[data-testid="bulk-metadata-modal"]')).not.toBeNull();
+  }
+
+  async function openPacketDialog() {
+    await clickElement(byTestId('delete-packet-btn'));
+    expect(container.querySelector('[data-testid="delete-packet-modal"]')).not.toBeNull();
+  }
+
+  async function dismissDialog(testId: string) {
+    const dialog = byTestId(testId);
+    const closeButton = dialog.querySelector(
+      'button[aria-label="Close modal"]',
+    ) as HTMLButtonElement;
+    await clickElement(closeButton);
+    expect(container.querySelector(`[data-testid="${testId}"]`)).toBeNull();
+  }
+
+  beforeEach(async () => {
+    await resetPersistedLibraryUiState();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    isHydratedSignal.value = true;
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [packetPdf];
+    setlistsSignal.value = [];
+    songsSignal.value = [song];
+    chartsSignal.value = [chart];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    resetNavigationState();
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the bulk project pending guard across dismiss/reopen and resets the draft on open', async () => {
+    const projectWrite = deferred<string>();
+    const putProjectSpy = vi.spyOn(dbModule, 'putProject').mockReturnValue(projectWrite.promise);
+    const bulkGetSpy = vi.spyOn(dbModule.db.charts, 'bulkGet').mockResolvedValue([chart]);
+    const bulkPutSpy = vi.spyOn(dbModule.db.charts, 'bulkPut').mockResolvedValue(chart.id);
+    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const callback = args[args.length - 1] as () => Promise<unknown>;
+      return callback();
+    }) as never);
+
+    await renderLibrary();
+    const checkbox = await selectOnlyChart();
+    await openProjectDialog();
+    await setInputValue(byTestId<HTMLInputElement>('bulk-new-project-input'), 'Original Band');
+    await clickElement(byTestId('bulk-new-project-create-btn'));
+    await vi.waitFor(() => {
+      expect(putProjectSpy).toHaveBeenCalledTimes(1);
+    });
+
+    await dismissDialog('bulk-new-project-modal');
+    expect(putProjectSpy).toHaveBeenCalledTimes(1);
+    expect(bulkGetSpy).not.toHaveBeenCalled();
+    expect(checkbox.checked).toBe(true);
+
+    await openProjectDialog();
+    const reopenedInput = byTestId<HTMLInputElement>('bulk-new-project-input');
+    expect(reopenedInput.value).toBe('');
+    expect(document.activeElement).toBe(reopenedInput);
+    await setInputValue(reopenedInput, 'Second Band');
+    const createButton = byTestId<HTMLButtonElement>('bulk-new-project-create-btn');
+    expect(createButton.disabled).toBe(true);
+    expect(createButton.textContent).toBe('Creating…');
+    await clickElement(createButton);
+    expect(putProjectSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      projectWrite.resolve('project-write-id');
+      await projectWrite.promise;
+      await uiTick();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-new-project-modal"]')).toBeNull();
+      expect(container.querySelector('[data-testid="library-toast"]')?.textContent).toBe(
+        'Created "Original Band" and assigned 1 chart',
+      );
+    });
+    expect(putProjectSpy).toHaveBeenCalledTimes(1);
+    expect(putProjectSpy.mock.calls[0][0].name).toBe('Original Band');
+    expect(bulkGetSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy).toHaveBeenCalledTimes(1);
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it('keeps the bulk metadata pending guard across dismiss/reopen and resets drafts on open', async () => {
+    const songsRead = deferred<(Song | undefined)[]>();
+    const bulkGetSpy = vi
+      .spyOn(dbModule.db.songs, 'bulkGet')
+      .mockReturnValue(
+        songsRead.promise as unknown as ReturnType<typeof dbModule.db.songs.bulkGet>,
+      );
+    const bulkPutSpy = vi.spyOn(dbModule.db.songs, 'bulkPut').mockResolvedValue(song.id);
+    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const callback = args[args.length - 1] as () => Promise<unknown>;
+      return callback();
+    }) as never);
+
+    await renderLibrary();
+    const checkbox = await selectOnlyChart();
+    await openMetadataDialog();
+    await setInputValue(byTestId<HTMLInputElement>('bulk-composer-input'), 'Original Composer');
+    await clickElement(byTestId('bulk-metadata-save-btn'));
+    await vi.waitFor(() => {
+      expect(bulkGetSpy).toHaveBeenCalledTimes(1);
+    });
+
+    await dismissDialog('bulk-metadata-modal');
+    expect(bulkGetSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy).not.toHaveBeenCalled();
+    expect(checkbox.checked).toBe(true);
+
+    await openMetadataDialog();
+    const reopenedInput = byTestId<HTMLInputElement>('bulk-composer-input');
+    expect(reopenedInput.value).toBe('');
+    await setInputValue(reopenedInput, 'Second Composer');
+    const saveButton = byTestId<HTMLButtonElement>('bulk-metadata-save-btn');
+    expect(saveButton.disabled).toBe(true);
+    expect(saveButton.textContent).toBe('Saving…');
+    await clickElement(saveButton);
+    expect(bulkGetSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      songsRead.resolve([song]);
+      await songsRead.promise;
+      await uiTick();
+    });
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bulk-metadata-modal"]')).toBeNull();
+      expect(container.querySelector('[data-testid="library-toast"]')?.textContent).toBe(
+        'Updated metadata for 1 song',
+      );
+    });
+    expect(bulkGetSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy.mock.calls[0][0][0].composer).toBe('Original Composer');
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it('guards packet reopen and leaves a different dialog open when deletion completes', async () => {
+    const deletion = deferred<{
+      deletedCharts: number;
+      deletedSongs: number;
+      deletedPdf: boolean;
+    }>();
+    const deleteSpy = vi
+      .spyOn(integrityService, 'deleteFlattenedPacketAtomically')
+      .mockReturnValue(deletion.promise);
+
+    await renderLibrary();
+    const checkbox = await selectOnlyChart();
+    await openPacketDialog();
+    await clickElement(byTestId('confirm-delete-packet-btn'));
+    await vi.waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+    });
+
+    await dismissDialog('delete-packet-modal');
+    await openPacketDialog();
+    const confirmButton = byTestId<HTMLButtonElement>('confirm-delete-packet-btn');
+    expect(confirmButton.disabled).toBe(true);
+    expect(confirmButton.textContent).toBe('Deleting…');
+    await clickElement(confirmButton);
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+
+    await dismissDialog('delete-packet-modal');
+    await openMetadataDialog();
+    const composerInput = byTestId<HTMLInputElement>('bulk-composer-input');
+    await setInputValue(composerInput, 'Keep this draft');
+    composerInput.focus();
+
+    await act(async () => {
+      deletion.resolve({ deletedCharts: 1, deletedSongs: 1, deletedPdf: true });
+      await deletion.promise;
+      await uiTick();
+    });
+
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="delete-packet-modal"]')).toBeNull();
+    expect(container.querySelector('[data-testid="bulk-metadata-modal"]')).not.toBeNull();
+    expect(composerInput.value).toBe('Keep this draft');
+    expect(document.activeElement).toBe(composerInput);
+    expect(checkbox.checked).toBe(true);
+  });
+});
+
 describe('LibraryView - Spec 10 characterization: Escape gating', () => {
   let container: HTMLDivElement;
 
