@@ -148,6 +148,67 @@ describe('mxlArchive', () => {
     expect(measures[2].querySelectorAll('harmony')).toHaveLength(1);
   });
 
+  it('drops MuseScore rootless-slash-chord placeholder harmonies while keeping genuine N.C.', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name print-object="no">Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <harmony><root><root-step text="">C</root-step></root><kind text="">none</kind></harmony>
+            <harmony><root><root-step>C</root-step></root><kind text="N.C.">none</kind></harmony>
+            <harmony><root><root-step>E</root-step></root><kind>major</kind></harmony>
+            <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const prepared = prepareMusicXmlForEngraving(xml, {
+      clef: 'auto',
+      showLyrics: true,
+      engine: 'osmd',
+    });
+    const doc = new DOMParser().parseFromString(prepared, 'text/xml');
+    const harmonies = Array.from(doc.querySelectorAll('harmony'));
+    expect(harmonies).toHaveLength(2);
+    expect(harmonies[0].querySelector('kind')?.getAttribute('text')).toBe('N.C.');
+    expect(harmonies[1].querySelector('root > root-step')?.textContent).toBe('E');
+  });
+
+  it('annotates explicit backward repeat counts (times="3") as "3x" above the barline', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name print-object="no">Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration></note>
+            <barline location="right"><repeat direction="backward" times="3"/></barline>
+          </measure>
+          <measure number="3">
+            <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note>
+            <barline location="right"><repeat direction="backward"/></barline>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const prepared = prepareMusicXmlForEngraving(xml, {
+      clef: 'auto',
+      showLyrics: true,
+      engine: 'osmd',
+    });
+    const doc = new DOMParser().parseFromString(prepared, 'text/xml');
+    const measures = Array.from(doc.querySelectorAll('part > measure'));
+    expect(measures[0].querySelectorAll('direction')).toHaveLength(0);
+    const m2Words = Array.from(measures[1].querySelectorAll('direction words')).map((w) =>
+      w.textContent?.trim(),
+    );
+    expect(m2Words).toContain('3x');
+    // Direction inserted before the closing barline
+    expect(measures[1].lastElementChild?.tagName).toBe('barline');
+    // Plain default repeat without times keeps no extra text
+    expect(measures[2].querySelectorAll('direction')).toHaveLength(0);
+  });
+
   it('rejects MusicXML containing <!ENTITY declarations (XXE protection)', async () => {
     const malicious = `<?xml version="1.0"?>
       <!DOCTYPE score-partwise [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>

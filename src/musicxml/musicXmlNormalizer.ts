@@ -341,6 +341,36 @@ function stripDuplicatedMeasureRepeatAnnotations(doc: Document): void {
   }
 }
 
+/**
+ * OSMD reads explicit `<repeat direction="backward" times="N"/>` for playback,
+ * but doesn't draw the `Nx` repeat-count annotation that MuseScore displays above
+ * the repeat barline. Add a bold `<words>Nx</words>` direction right before the barline.
+ */
+function annotateExplicitRepeatCounts(doc: Document): void {
+  for (const measure of Array.from(doc.querySelectorAll('part > measure'))) {
+    const backRepeat = measure.querySelector('barline > repeat[direction="backward"][times]');
+    if (!backRepeat) continue;
+    const times = Number.parseInt(cleanWhitespace(backRepeat.getAttribute('times')), 10);
+    if (!Number.isFinite(times) || times <= 2) continue;
+
+    const direction = doc.createElement('direction');
+    direction.setAttribute('placement', 'above');
+    const dirType = doc.createElement('direction-type');
+    const words = doc.createElement('words');
+    words.setAttribute('font-weight', 'bold');
+    words.textContent = `${times}x`;
+    dirType.appendChild(words);
+    direction.appendChild(dirType);
+
+    const barline = backRepeat.parentElement;
+    if (barline && barline.parentNode === measure) {
+      measure.insertBefore(direction, barline);
+    } else {
+      measure.appendChild(direction);
+    }
+  }
+}
+
 export function prepareMusicXmlForEngraving(
   xml: string,
   opts: { clef: MusicXmlClefMode; showLyrics: boolean; engine?: MusicXmlEngineId },
@@ -348,6 +378,7 @@ export function prepareMusicXmlForEngraving(
   const doc = parseMusicXmlDoc(xml);
   const forOsmd = opts.engine === 'osmd';
   stripDuplicatedMeasureRepeatAnnotations(doc);
+  annotateExplicitRepeatCounts(doc);
 
   // 1. Suppress boilerplate single-part <part-name> / <part-abbreviation>
   const scoreParts = doc.querySelectorAll('part-list > score-part');
@@ -375,6 +406,15 @@ export function prepareMusicXmlForEngraving(
 
     const kindVal = cleanWhitespace(kind.textContent);
     const existingText = kind.getAttribute('text');
+
+    // MuseScore exports rootless slash chords (e.g. `/E`, `/G#`) as
+    // `<root-step text="">C</root-step><kind text="">none</kind>`, losing the bass note
+    // and making OSMD render them as stacked `N.C.` labels. Real N.C. uses text="N.C."
+    // (MuseScore) or a bare `<kind>none</kind>` (other exporters), so drop only text="".
+    if (kindVal === 'none' && existingText === '') {
+      harmony.remove();
+      continue;
+    }
 
     if (existingText === null) {
       if (kindVal in KIND_TEXT_MAP) {
