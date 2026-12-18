@@ -3,10 +3,10 @@
 ## 1. Handoff summary
 
 - **Priority:** P0 engineering enabler.
-- **Status:** Implemented and verified locally; hosted CI timing is pending the first PR run.
+- **Status:** Closed. Implemented in `f00189d` and `4987eb2` and verified locally on all three browser projects. Measuring actual hosted CI time on the first PR run is a follow-up, not a closure requirement.
 - **Dependencies:** None; base synthetic fixtures and CI wiring are reused by active Specs 04, 07, and 08.
 - **Risk:** Medium — fixture determinism, cross-browser WebKit behavior, and CI runtime.
-- **Roadmap:** [`docs/USE_CASES.md`](../USE_CASES.md) P0 engineering item 3.
+- **Roadmap:** [`docs/USE_CASES.md`](../../USE_CASES.md#recently-shipped-not-all-phase-1-closure-criteria-are-met) (Recently shipped).
 
 Before this work, the full fixture-dependent Playwright suite read gitignored copyrighted files from the repository root and could not run in CI. Commit small, original synthetic PDF and `.igbset` fixtures with provenance/license notes and a deterministic generator/checker, migrate the main E2E spec to equivalent synthetic assertions, and make CI install Chromium and WebKit and run the full Playwright suite. The production PWA offline smoke spec may remain Chromium-only.
 

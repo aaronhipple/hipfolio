@@ -1,6 +1,6 @@
 # Synthetic E2E fixtures
 
-Base synthetic fixture set owned by [Spec 03](../../docs/specs/03-synthetic-e2e-fixtures-ci.md). Active Specs 04, 07, and 08 may reuse these files; focused additional fixtures belong to the spec that needs them and must document their own provenance here.
+Base synthetic fixture set owned by [Spec 03](../../docs/specs/archive/03-synthetic-e2e-fixtures-ci.md). Active Specs 04, 07, and 08 may reuse these files; focused additional fixtures belong to the spec that needs them and must document their own provenance here.
 
 | File | Description |
 |---|---|

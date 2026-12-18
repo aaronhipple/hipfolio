@@ -1,6 +1,6 @@
 # Implementation Specs
 
-Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active specs name their current-state evidence, scope, dependencies, acceptance criteria, and verification commands. Deferred specs are retained for reference, not implementation; spec IDs remain stable.
+Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active specs name their current-state evidence, scope, dependencies, acceptance criteria, and verification commands. Deferred specs are retained for reference, not implementation. Closed specs move to the [archive](./archive/README.md); spec IDs remain stable.
 
 ## Spec index
 
@@ -8,7 +8,6 @@ Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active 
 | :--- | :--- | :--- | :--- |
 | 01 | [Book-scan superseded hashes](./01-book-scan-superseded-hashes.md) | P0 correctness | None |
 | 02 | [Placeholder navigation](./02-placeholder-navigation.md) | P0 correctness | None; required by 08 |
-| 03 | [Synthetic E2E fixtures and CI](./03-synthetic-e2e-fixtures-ci.md) | **Implemented** (P0 engineering) | None; reused by active 04, 07, and 08 |
 | 04 | [Stage annotations](./04-stage-annotations.md) | Next feature | 03 for browser E2E |
 | 05 | [Reference audio](./05-reference-audio.md) | **Deferred — WON'T DO for now**; use Spec 07 external links instead of a local audio workflow | None active; no active dependents |
 | 06 | [Static 12-key PDF Stage support](./06-static-twelve-key-pdf-stage.md) | **Deferred — WON'T DO for now**; encrypted-source/circumvention/IP concerns and a larger-than-desired MusicXML spike | None active; no active dependents |
@@ -33,7 +32,7 @@ These decisions keep the independent specs compatible:
 2. **Dexie versioning:** Add a numbered Dexie version only when indexes or stored-record shape require an upgrade. Optional additive fields alone do not justify a database version bump. Every actual upgrade needs a forward-only, idempotent migration test.
 3. **Compact Gig Packet policy:** Spec 04 excludes annotations with an explicit warning; Spec 07 preserves arrangement notes/links as Chart metadata only. Otherwise preserve current packet behavior. Existing Full/Project legacy audio transfer and Setlist/Compact exclusions are current behavior, not new deliverables.
 4. **Session policy:** Spec 08 owns stable Setlist item IDs for existing Stage overrides and session-only played markers/draft order. It guards both Save Order and existing chord-key saves against the persisted baseline before writing. If static-key work is ever revived, it must consume the same stable-ID contract.
-5. **Fixtures:** Spec 03 establishes committed, original synthetic base fixtures and provenance for active Specs 04, 07, and 08. Active specs own any focused additions; deferred specs require none.
+5. **Fixtures:** [Spec 03](./archive/03-synthetic-e2e-fixtures-ci.md) establishes committed, original synthetic base fixtures and provenance for active Specs 04, 07, and 08. Active specs own any focused additions; deferred specs require none.
 6. **Sync blobs and legacy data:** Spec 09 owns the minimal per-hash lock for sync blob writes through metadata commit and fresh-reference checks during cleanup. Existing legacy audio records and layout metadata remain opaque; sync resolution receipts/markers are not part of Spec 07's ordinary bundle schema.
 7. **Refactor sequencing:** Spec 10 is an enabling, behavior-preserving workstream, not follow-up cleanup gated by features. It starts now and creates the seams later features use. Feature and refactor PRs touching the same files serialize by merge order; whichever lands second rebases. Urgent correctness fixes may land independently. Only durable schema/bundle/fixture/feature contracts create dependencies—code overlap alone does not.
 

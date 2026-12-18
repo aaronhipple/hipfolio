@@ -66,7 +66,7 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 6. **[Static 12-key PDF Stage support](./specs/06-static-twelve-key-pdf-stage.md).** Further static PDF work is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata is opaque foundation only, and limited resolver/export behavior stays as-is.
 
 ### Recently shipped (not all Phase 1 closure criteria are met)
-- **[Spec 03 — Synthetic E2E fixtures and CI](./specs/03-synthetic-e2e-fixtures-ci.md).** Required, byte-verified synthetic PDF and `.igbset` fixtures cover parser/import units and the full CI Playwright suite on desktop Chromium and iPad WebKit. The production offline smoke stays Chromium-only.
+- **[Spec 03 — Synthetic E2E fixtures and CI](./specs/archive/03-synthetic-e2e-fixtures-ci.md).** Required, byte-verified synthetic PDF and `.igbset` fixtures cover parser/import units and the full CI Playwright suite on desktop Chromium and iPad WebKit. The production offline smoke stays Chromium-only.
 - Core Gig MVP workflows; Phase 1 remains open until the two P0 correctness items above close.
 - Batch diff and same-horn standalone/project chart revision replacement.
 - Bluetooth pedal Learn mode.

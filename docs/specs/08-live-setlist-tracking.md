@@ -3,7 +3,7 @@
 ## 1. Handoff summary
 
 - **Priority:** Next feature; roadmap item 8 in [Use Cases](../USE_CASES.md).
-- **Status:** Planned. Implement after [Spec 02: Placeholder navigation](./02-placeholder-navigation.md); browser verification requires [Spec 03: Synthetic E2E fixtures and CI](./03-synthetic-e2e-fixtures-ci.md).
+- **Status:** Planned. Implement after [Spec 02: Placeholder navigation](./02-placeholder-navigation.md); browser verification requires [Spec 03: Synthetic E2E fixtures and CI](./archive/03-synthetic-e2e-fixtures-ci.md).
 - **Durable dependencies:** Spec 02 provides item-by-item Stage reachability, including on landscape spread turns. Spec 03 provides committed original synthetic fixtures and CI coverage for Stage E2E. No dependency on a particular Stage component layout or on the refactor landing first.
 - **Risk:** Medium. A working order that differs from the saved order can move a chart override, save the wrong slot, or overwrite a concurrent edit unless item identity and the saved baseline remain distinct.
 
