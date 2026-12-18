@@ -22,7 +22,6 @@
     "docs:screenshots": "playwright test --config=playwright.screenshots.config.ts --project=ipad-landscape scripts/readme-screenshots.spec.ts"
   },
   "dependencies": {
-    "@fontsource/oswald": "^5.3.1",
     "@preact/signals": "^2.12.0",
     "dexie": "^4.4.7",
     "fflate": "^0.8.4",

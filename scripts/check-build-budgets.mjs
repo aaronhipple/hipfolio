@@ -34,12 +34,17 @@ const REQUIRED_PATTERN_PRECACHE_URLS = [
   { label: 'StageReaderV2 lazy chunk', regex: /^assets\/StageReaderV2-[^/]+\.js$/ },
   { label: 'SetlistView lazy chunk', regex: /^assets\/SetlistView-[^/]+\.js$/ },
   { label: 'exportWorker chunk', regex: /^assets\/exportWorker-[^/]+\.js$/ },
+  {
+    label: 'variable Oswald Latin WOFF2',
+    regex: /^assets\/oswald-latin-wght-normal-[^/]+\.woff2$/,
+  },
 ];
 
 const FORBIDDEN_PATTERN_PRECACHE_URLS = [
   { label: 'unminified pdf.worker', regex: /^assets\/pdf\.worker-[^/]+\.mjs$/ },
   { label: 'removed fontkit chunk', regex: /^assets\/fontkit[^/]*\.js$/ },
   { label: 'Tier-2 pdfjs nowasm JS fallback', regex: /^pdfjs-wasm\/[^/]*_nowasm_fallback\.js$/ },
+  { label: 'legacy WOFF1 font', regex: /\.woff$/ },
 ];
 
 const errors = [];
@@ -185,6 +190,13 @@ function checkDistBundles() {
     errors.push(
       `Expected at most 1 JS chunk > 300 KiB containing PDFDocument (pdf-lib), found ${largePdfLibChunks.length}: ${largePdfLibChunks.join(', ')}`,
     );
+  }
+
+  const legacyWoffFiles = walkDistFiles(DIST_DIR)
+    .filter((file) => /\.woff$/i.test(file.rel))
+    .map((file) => file.rel);
+  if (legacyWoffFiles.length > 0) {
+    errors.push(`Forbidden legacy WOFF1 font(s) found in dist/: ${legacyWoffFiles.join(', ')}`);
   }
 
   return {

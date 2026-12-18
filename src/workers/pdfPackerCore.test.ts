@@ -1,7 +1,11 @@
 import { strFromU8, Unzip, UnzipInflate, UnzipPassThrough, unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
-import { buildZipFromBlobs, extractGigPagesToPdf } from './pdfPackerCore';
+import {
+  buildStoredZipFromEntries,
+  buildZipFromBlobs,
+  extractGigPagesToPdf,
+} from './pdfPackerCore';
 
 function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
   let total = 0;
@@ -205,5 +209,133 @@ describe('pdfPackerCore (Worker-safe PDF extraction & ZIP packing)', () => {
     const unzipped = unzipSync(new Uint8Array(await zipBlob.arrayBuffer()));
     expect(unzipped['blobs/empty.bin']).toEqual(new Uint8Array(0));
     expect(Array.from(unzipped[utf8Path])).toEqual([7, 8, 9]);
+  });
+
+  it('compresses large repetitive manifest.json (> 100 KB) with METHOD_DEFLATE and round-trips via unzipSync and streaming Unzip', async () => {
+    const largeManifest = JSON.stringify({
+      schemaVersion: 1,
+      scope: 'library',
+      items: Array.from({ length: 2000 }, (_, i) => ({
+        id: `chart-${i}`,
+        title: `Standard Tune Number ${i} — Autumn Leaves in Concert Bb`,
+        pages: [1, 2],
+      })),
+    });
+    expect(largeManifest.length).toBeGreaterThan(100_000);
+
+    const zipBlob = await buildZipFromBlobs(largeManifest, [
+      { path: 'blobs/sample.bin', blob: new Blob([new Uint8Array([42, 43, 44])]) },
+    ]);
+    const zipBytes = new Uint8Array(await zipBlob.arrayBuffer());
+
+    // Local File Header offset 8 (uint16 LE) === METHOD_DEFLATE (8)
+    const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+    expect(view.getUint16(8, true)).toBe(8);
+
+    const unzipped = unzipSync(zipBytes);
+    expect(strFromU8(unzipped['manifest.json'])).toBe(largeManifest);
+    expect(Array.from(unzipped['blobs/sample.bin'])).toEqual([42, 43, 44]);
+
+    // Streaming Unzip (UnzipInflate + UnzipPassThrough)
+    const streamedFiles = new Map<string, Uint8Array>();
+    const unzip = new Unzip((file) => {
+      const chunks: Uint8Array[] = [];
+      file.ondata = (err, data, final) => {
+        if (err) throw err;
+        if (data && data.byteLength > 0) chunks.push(data);
+        if (final) streamedFiles.set(file.name, concatUint8Arrays(chunks));
+      };
+      file.start();
+    });
+    unzip.register(UnzipInflate);
+    unzip.register(UnzipPassThrough);
+    unzip.push(zipBytes, true);
+
+    expect(strFromU8(streamedFiles.get('manifest.json') ?? new Uint8Array(0))).toBe(largeManifest);
+    expect(Array.from(streamedFiles.get('blobs/sample.bin') ?? new Uint8Array(0))).toEqual([
+      42, 43, 44,
+    ]);
+  });
+
+  it('falls back to METHOD_STORE when CompressionStream is missing or rejects deflate-raw', async () => {
+    const manifest = JSON.stringify({
+      schemaVersion: 1,
+      scope: 'setlist',
+      repeated: 'A'.repeat(2048),
+    });
+    const payload = new Uint8Array([9, 8, 7, 6]);
+    const originalCompressionStream = globalThis.CompressionStream;
+
+    const verifyStoredRoundTrip = async () => {
+      const zipBlob = await buildZipFromBlobs(manifest, [
+        { path: 'blobs/test.bin', blob: new Blob([payload]) },
+      ]);
+      const zipBytes = new Uint8Array(await zipBlob.arrayBuffer());
+
+      // Local File Header offset 8 (uint16 LE) === METHOD_STORE (0)
+      const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+      expect(view.getUint16(8, true)).toBe(0);
+
+      const unzipped = unzipSync(zipBytes);
+      expect(strFromU8(unzipped['manifest.json'])).toBe(manifest);
+      expect(unzipped['blobs/test.bin']).toEqual(payload);
+
+      const streamedFiles = new Map<string, Uint8Array>();
+      const unzip = new Unzip((file) => {
+        const chunks: Uint8Array[] = [];
+        file.ondata = (err, data, final) => {
+          if (err) throw err;
+          if (data && data.byteLength > 0) chunks.push(data);
+          if (final) streamedFiles.set(file.name, concatUint8Arrays(chunks));
+        };
+        file.start();
+      });
+      unzip.register(UnzipPassThrough);
+      unzip.push(zipBytes, true);
+
+      expect(strFromU8(streamedFiles.get('manifest.json') ?? new Uint8Array(0))).toBe(manifest);
+      expect(streamedFiles.get('blobs/test.bin')).toEqual(payload);
+    };
+
+    try {
+      // 1. Missing CompressionStream (iPadOS < 16.4)
+      (globalThis as { CompressionStream?: typeof CompressionStream }).CompressionStream =
+        undefined;
+      await verifyStoredRoundTrip();
+
+      // 2. CompressionStream throws TypeError on 'deflate-raw' (Chrome 80-102)
+      (globalThis as { CompressionStream?: typeof CompressionStream }).CompressionStream =
+        class UnsupportedDeflateRaw {
+          constructor() {
+            throw new TypeError("Unsupported compression format: 'deflate-raw'");
+          }
+        } as unknown as typeof CompressionStream;
+      await verifyStoredRoundTrip();
+    } finally {
+      (globalThis as { CompressionStream?: typeof CompressionStream }).CompressionStream =
+        originalCompressionStream;
+    }
+  });
+
+  it('buildStoredZipFromEntries builds a valid multi-file application/zip archive', async () => {
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+    const xmlBytes = new TextEncoder().encode('<igbset><entry title="Test" /></igbset>');
+
+    const zipBlob = await buildStoredZipFromEntries(
+      [
+        { path: '01 - Tune.pdf', blob: new Blob([pdfBytes], { type: 'application/pdf' }) },
+        { path: 'Set_test.igbset', blob: new Blob([xmlBytes], { type: 'application/xml' }) },
+      ],
+      'application/zip',
+    );
+
+    expect(zipBlob.type).toBe('application/zip');
+    const zipBytes = new Uint8Array(await zipBlob.arrayBuffer());
+    const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+    expect(view.getUint16(8, true)).toBe(0);
+
+    const unzipped = unzipSync(zipBytes);
+    expect(unzipped['01 - Tune.pdf']).toEqual(pdfBytes);
+    expect(unzipped['Set_test.igbset']).toEqual(xmlBytes);
   });
 });

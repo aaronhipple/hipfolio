@@ -56,6 +56,7 @@ test.describe('Production PWA Service Worker & Offline Guarantees', () => {
     await page.locator('[data-testid="add-placeholder-btn"]').click();
     await page.getByLabel('Placeholder Title').fill('St. Louis Blues');
     await page.getByLabel('Placeholder Title').press('Enter');
+    await expect(page.getByText('St. Louis Blues')).toBeVisible();
     await page.locator('[data-testid="export-setlist-btn"]').click();
     await page.locator('[data-testid="export-format-floor"]').click();
     const downloadPromise = page.waitForEvent('download');

@@ -1,4 +1,3 @@
-import { deflateSync, strToU8 } from 'fflate';
 import type { PDFPage } from 'pdf-lib';
 import { sha256Hex } from '../storage/hash';
 
@@ -8,6 +7,57 @@ const ZIP16_LIMIT = 0xffff;
 const UTF8_FLAG = 0x0800;
 const METHOD_STORE = 0;
 const METHOD_DEFLATE = 8;
+const UTF8_ENCODER = new TextEncoder();
+
+function encodeUtf8(str: string): Uint8Array {
+  return UTF8_ENCODER.encode(str);
+}
+
+async function deflateRawOrStore(
+  rawBytes: Uint8Array,
+): Promise<{ data: Uint8Array; method: number }> {
+  if (typeof CompressionStream !== 'function') {
+    return { data: rawBytes, method: METHOD_STORE };
+  }
+
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    const input = new Uint8Array(rawBytes);
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+
+    const writePromise = writer.write(input).then(() => writer.close());
+    const chunks: Uint8Array[] = [];
+    let totalLength = 0;
+
+    const readPromise = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(value);
+          totalLength += value.byteLength;
+        }
+      }
+    })();
+
+    await Promise.all([writePromise, readPromise]);
+
+    const compressed = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      compressed.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    if (compressed.byteLength < rawBytes.byteLength) {
+      return { data: compressed, method: METHOD_DEFLATE };
+    }
+    return { data: rawBytes, method: METHOD_STORE };
+  } catch {
+    return { data: rawBytes, method: METHOD_STORE };
+  }
+}
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -345,60 +395,36 @@ export interface ZipBlobEntry {
   blob: Blob;
 }
 
-/**
- * Builds a `.gigbundle` ZIP `Blob` from `manifest.json` (DEFLATE) and binary `Blob` entries
- * (STORE) using a zero-copy composite `BlobPart[]` assembly so OPFS-backed `Blob`s are never
- * buffered in JS heap RAM. Pure & worker-safe.
- */
-export async function buildZipFromBlobs(
-  manifestJson: string,
-  entries: ZipBlobEntry[],
-  onProgress?: (message: string) => void,
-): Promise<Blob> {
+interface PreparedZipEntry {
+  path: string;
+  compressionMethod: number;
+  crc32: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  part: BlobPart;
+}
+
+function assembleZipBlob(preparedEntries: PreparedZipEntry[], mimeType: string): Blob {
   const { dosTime, dosDate } = toDosDateTime(new Date());
   const blobParts: BlobPart[] = [];
   const centralEntries: ZipCentralEntryMeta[] = [];
   let currentOffset = 0;
 
-  const manifestRawBytes = strToU8(manifestJson);
-  const manifestCrc = computeCrc32Bytes(manifestRawBytes);
-  const manifestCompressed = deflateSync(manifestRawBytes, { level: 6 });
-  const manifestMeta: ZipCentralEntryMeta = {
-    filenameBytes: strToU8('manifest.json'),
-    compressionMethod: METHOD_DEFLATE,
-    dosTime,
-    dosDate,
-    crc32: manifestCrc,
-    compressedSize: manifestCompressed.byteLength,
-    uncompressedSize: manifestRawBytes.byteLength,
-    localHeaderOffset: currentOffset,
-  };
-  const manifestLocalHeader = buildLocalFileHeader(manifestMeta);
-  blobParts.push(manifestLocalHeader as BlobPart, manifestCompressed as BlobPart);
-  centralEntries.push(manifestMeta);
-  currentOffset += manifestLocalHeader.byteLength + manifestCompressed.byteLength;
-
-  for (let i = 0; i < entries.length; i++) {
-    const item = entries[i];
-    if (entries.length > 1) {
-      onProgress?.(`Packaging file ${i + 1} of ${entries.length}…`);
-    }
-
-    const crc32 = await computeBlobCrc32(item.blob);
+  for (const item of preparedEntries) {
     const meta: ZipCentralEntryMeta = {
-      filenameBytes: strToU8(item.path),
-      compressionMethod: METHOD_STORE,
+      filenameBytes: encodeUtf8(item.path),
+      compressionMethod: item.compressionMethod,
       dosTime,
       dosDate,
-      crc32,
-      compressedSize: item.blob.size,
-      uncompressedSize: item.blob.size,
+      crc32: item.crc32,
+      compressedSize: item.compressedSize,
+      uncompressedSize: item.uncompressedSize,
       localHeaderOffset: currentOffset,
     };
     const localHeader = buildLocalFileHeader(meta);
-    blobParts.push(localHeader as BlobPart, item.blob);
+    blobParts.push(localHeader as BlobPart, item.part);
     centralEntries.push(meta);
-    currentOffset += localHeader.byteLength + item.blob.size;
+    currentOffset += localHeader.byteLength + item.compressedSize;
   }
 
   const centralDirOffset = currentOffset;
@@ -416,5 +442,70 @@ export async function buildZipFromBlobs(
   );
   blobParts.push(eocd as BlobPart);
 
-  return new Blob(blobParts, { type: 'application/octet-stream' });
+  return new Blob(blobParts, { type: mimeType });
+}
+
+async function prepareStoredBlobEntries(
+  entries: ZipBlobEntry[],
+  onProgress?: (message: string) => void,
+): Promise<PreparedZipEntry[]> {
+  const prepared: PreparedZipEntry[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const item = entries[i];
+    if (entries.length > 1) {
+      onProgress?.(`Packaging file ${i + 1} of ${entries.length}…`);
+    }
+    const crc32 = await computeBlobCrc32(item.blob);
+    prepared.push({
+      path: item.path,
+      compressionMethod: METHOD_STORE,
+      crc32,
+      compressedSize: item.blob.size,
+      uncompressedSize: item.blob.size,
+      part: item.blob,
+    });
+  }
+  return prepared;
+}
+
+/**
+ * Builds an uncompressed (`METHOD_STORE`) ZIP `Blob` from `ZipBlobEntry[]` using zero-copy
+ * composite `BlobPart[]` framing. Pure & worker-safe.
+ */
+export async function buildStoredZipFromEntries(
+  entries: ZipBlobEntry[],
+  mimeType = 'application/zip',
+  onProgress?: (message: string) => void,
+): Promise<Blob> {
+  const prepared = await prepareStoredBlobEntries(entries, onProgress);
+  return assembleZipBlob(prepared, mimeType);
+}
+
+/**
+ * Builds a `.gigbundle` ZIP `Blob` from `manifest.json` (DEFLATE via `CompressionStream` with
+ * automatic `METHOD_STORE` fallback) and binary `Blob` entries (STORE) using a zero-copy composite
+ * `BlobPart[]` assembly so OPFS-backed `Blob`s are never buffered in JS heap RAM. Pure & worker-safe.
+ */
+export async function buildZipFromBlobs(
+  manifestJson: string,
+  entries: ZipBlobEntry[],
+  onProgress?: (message: string) => void,
+): Promise<Blob> {
+  const manifestRawBytes = encodeUtf8(manifestJson);
+  const manifestCrc = computeCrc32Bytes(manifestRawBytes);
+  const manifestDeflated = await deflateRawOrStore(manifestRawBytes);
+
+  const prepared: PreparedZipEntry[] = [
+    {
+      path: 'manifest.json',
+      compressionMethod: manifestDeflated.method,
+      crc32: manifestCrc,
+      compressedSize: manifestDeflated.data.byteLength,
+      uncompressedSize: manifestRawBytes.byteLength,
+      part: manifestDeflated.data as BlobPart,
+    },
+    ...(await prepareStoredBlobEntries(entries, onProgress)),
+  ];
+
+  return assembleZipBlob(prepared, 'application/octet-stream');
 }

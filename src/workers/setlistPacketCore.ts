@@ -17,6 +17,7 @@ import {
   renderIrealChordChartPage,
 } from '../services/chordPdfRenderer';
 import { minimalTtfFontkit } from './minimalTtfFontkit';
+import { buildStoredZipFromEntries, type ZipBlobEntry } from './pdfPackerCore';
 
 let cachedOswaldTtf: { reg: ArrayBuffer; med: ArrayBuffer } | null = null;
 
@@ -675,27 +676,12 @@ export async function buildSetlistPacketCore(
 
   // Individual PDFs (.zip): one numbered PDF per tune in exact setlist order
   if (format === 'individual-zip') {
-    const { Zip, ZipPassThrough } = await import('fflate');
-    const zipChunks: Uint8Array[] = [];
-    let resolveZip!: () => void;
-    let rejectZip!: (err: unknown) => void;
-    const zipDone = new Promise<void>((resolve, reject) => {
-      resolveZip = resolve;
-      rejectZip = reject;
-    });
-    const zipper = new Zip((err, chunk, final) => {
-      if (err) {
-        rejectZip(err);
-        return;
-      }
-      if (chunk && chunk.byteLength > 0) zipChunks.push(chunk);
-      if (final) resolveZip();
-    });
-
+    const zipEntries: ZipBlobEntry[] = [];
     const addFileToZip = (entryName: string, bytes: Uint8Array) => {
-      const entry = new ZipPassThrough(entryName);
-      zipper.add(entry);
-      entry.push(bytes, true);
+      zipEntries.push({
+        path: entryName,
+        blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }),
+      });
     };
 
     const colors: DrawColors = {
@@ -930,10 +916,7 @@ export async function buildSetlistPacketCore(
       );
     }
 
-    zipper.end();
-    await zipDone;
-
-    const blob = new Blob(zipChunks as BlobPart[], { type: 'application/zip' });
+    const blob = await buildStoredZipFromEntries(zipEntries, 'application/zip');
     return {
       blob,
       filename,
@@ -1466,16 +1449,22 @@ export async function buildSetlistPacketCore(
   const pdfBytes = await outDoc.save();
 
   if (format === 'igigbook-zip' && igbsetFilename) {
-    const { zipSync, strToU8 } = await import('fflate');
     const igbsetXml = serializeIgbset(igbsetEntries);
-    const zipBytes = zipSync(
-      {
-        [pdfFilename]: pdfBytes,
-        [igbsetFilename]: strToU8(igbsetXml),
-      },
-      { level: 0 },
+    const blob = await buildStoredZipFromEntries(
+      [
+        {
+          path: pdfFilename,
+          blob: new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }),
+        },
+        {
+          path: igbsetFilename,
+          blob: new Blob([new TextEncoder().encode(igbsetXml) as BlobPart], {
+            type: 'application/xml',
+          }),
+        },
+      ],
+      'application/zip',
     );
-    const blob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
     return {
       blob,
       filename,
