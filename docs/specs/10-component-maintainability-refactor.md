@@ -162,6 +162,28 @@ npx vitest run src/views/StageReaderView.test.tsx src/views/stage/StageReaderV2.
 - **Browser coverage:** Run `npm run test:e2e -- e2e/hipfolio.spec.ts` for desktop Chromium and iPad portrait/landscape WebKit where the browsers and fixtures are available. On a branch that still uses the legacy suite, run locally with the ignored root `set-dec-2026_flat.igbset` and `set-dec-2026.pdf`; if absent, record that run as not run. Where the suite uses Spec 03's committed fixtures, missing fixtures are a failure, not a reason to fall back or skip. Still run production offline coverage for lazy changes when Chromium is available. Do not weaken assertions or commit local fixtures. Record projects run and any skips with reasons.
 - **Focused device QA:** On touch/WebKit, check Library long press vs. scrolling and return from Stage; Import folder/input reselection and Book Manager picker then confirm; Stage rapid pedal/tap while coasting, rotation in each mode, zoom and audible return. Prefer actual iPadOS for picker activation and Safari momentum. Record device gaps.
 
+## Progress log
+
+### First slices (merge base `d2e4756`)
+
+**Revalidation.** `git diff 4266a44 d2e4756 -- src e2e` is empty, so the baseline line/effect counts and the defect register above still hold. All four defects are open and unchanged. In particular, `bookIndexService.test.ts` ("…recording superseded hashes") still does not assert `supersededPdfHashes` and remains Spec 01 evidence. No new test asserts superseded-hash recording, multi-step ribbon turns across item boundaries, or Import late-result behavior. Baseline: 513 Vitest tests. The legacy `e2e/hipfolio.spec.ts` case "2. Stage Reader PDF Rendering & Navigation & HUD" fails identically on base and refactor in all three projects: it expects 2 ribbon canvases but finds 4 (GPU window), and an element is not found in iPad portrait. That stale expectation is not Spec 10's to fix.
+
+Each owner was built on its own branch, reviewed, then rebased and fast-forwarded in this order. Owners touch disjoint files, so no rebase conflicts occurred.
+
+| Order | Owner / commits | Moved to | Shell lines (before → after) |
+| --- | --- | --- | --- |
+| 1 | Library W1 | `src/views/library/libraryConstants.ts` and `libraryModel.ts` (grouping/flatten, scroll-reset key, merge scoring, tag match/sort, page offsets) + test. Persisted singletons, `usePointerRowHeight`, sidebar storage, and the four lazy loaders stay in the shell. | `LibraryView.tsx` 4355 → 4223 |
+| 2 | Setlist W1 | `src/views/setlist/setlistModel.ts` (picker constants, `matchTagToken`, `renumberDefaultSections`, which the shell re-exports, plus `summarizePastePreview` and `countSetlistSongs` behind the same `useMemo` deps) + test | `SetlistView.tsx` 2759 → 2707 |
+| 3 | Import W1 | `src/components/import/importUtils.ts` (`LoadedFile`, ZIP limits / `asyncUnzip`, `hasValidBookmarks`, `formatDetectedBy`) + test. Only the lazy `ImportModal` imports it. | `ImportModal.tsx` 1827 → 1760 |
+| 4 | Settings W0 (test) + W1 | `SettingsView.test.tsx` (41 cases) first. Then `src/views/settings/settingsFormatters.ts`, `settingsConstants.ts`, and controlled `ReaderSettingsSection`, `LibrarySettingsSection`, `PedalSettingsSection`, and `GigSafetySection`. All hooks, listeners, and repair/PWA state stay in the shell. | `SettingsView.tsx` 1252 → 433 |
+| 5 | Book Manager W0 (test) + W1 | Picker/confirm/cancel and all-entry-point characterization first. Then `src/components/bookManager/bookScanLinking.ts` (`linkBookScan`, the single link policy used by auto-match, manual, and per-slot paths) and controlled `MyBooks` / `SharedIndexes` leaves. The per-slot input and the synchronous `.click()` stay in the shell. | `BookManagerModal.tsx` 1089 → 663 |
+| 6 | Stage ribbon W3 | `src/views/stage/ribbonLayout.ts` (constants, `computeHystereticSlideIndex`, `buildVerticalRows`, `getNextTunePreview`), with re-exports from the viewport + test | `StageRibbonViewport.tsx` 1156 → 1049 |
+| 7 | Stage step W3 | `src/views/stage/stageStepModel.ts` (`resolveAdjacentItemTarget`, `resolveAdjacentBookChartIndex`, `resolveRibbonStepTarget(slides…)`, `resolvePagedStep`) + test. Live-position reads and commands stay in the shell. The resolver takes the full reel so a Spec 02 fix can stay model-local. The registered skip arithmetic is preserved, not blessed. | `StageReaderV2.tsx` 2364 → 2440 (call-site wiring; effects unchanged) |
+
+Direct `useEffect` / `useLayoutEffect` counts are unchanged in every shell. Build: the same 29 JS chunks as the base, with no new chunks or eager edges. `index.js` is 291.5 KiB on both. The SW precache has 55 files on both (3753.2 → 3758.0 KiB). `npm run test:pwa` passed 2/2. Vitest: 648 passing.
+
+**Still open (not yet done):** acceptance criteria 1–2 (enablement prototypes and rebase/conflict rehearsals against 01/02/04/07/08 slices); Wave 1 Library table/row/sidebar/dialog leaves; Setlist rows/dialogs; Import panels; all Wave 2 hooks; Stage `useStageReel`, `useStageNavigation`, keyboard/gesture hooks, `ReelPdfSlide`/`MemoChordSlide` moves, the Paged/ribbon page-presentation seam, Fix Page/chord-key hooks; and device QA on actual iPadOS (trusted picker activation, Safari momentum).
+
 ## Documentation and definition of done
 
 Do not change user workflow docs for behavior-preserving moves. In implementation PR descriptions record moved symbols/owners, characterization and defect status, before/after shell and conflict evidence, merge order for overlapping files, and verification. Update the extraction map in this spec as slices land; keep Specs 01–09 responsible for their own behavior and user documentation. The orchestrator reviews Spec 10 directly.
