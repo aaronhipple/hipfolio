@@ -64,6 +64,20 @@ const clampPan = (
 const getTouchDistance = (t1: Touch, t2: Touch): number =>
   Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
+const formatQueueHudPrefix = (queueLabel?: string, fromBook?: boolean): string => {
+  const trimmed = queueLabel?.trim() ?? '';
+  if (!trimmed || trimmed === 'Library Queue' || trimmed === 'All Charts') {
+    return fromBook ? 'Book' : 'Library';
+  }
+  if (trimmed.includes(' · ')) {
+    return 'Search';
+  }
+  if (trimmed === 'Selected Charts') {
+    return 'Selected';
+  }
+  return trimmed.length > 20 ? `${trimmed.slice(0, 19).trimEnd()}…` : trimmed;
+};
+
 const getTouchMidpoint = (t1: Touch, t2: Touch): { x: number; y: number } => ({
   x: (t1.clientX + t2.clientX) / 2,
   y: (t1.clientY + t2.clientY) / 2,
@@ -1984,10 +1998,11 @@ export function StageReaderV2(): JSX.Element {
       settings.cueRotateForMultiPage &&
       !rotateCueDismissed,
   );
+
   const setlistButtonLabel = currentSetlist
     ? `Setlist (${effectiveItemIndex + 1}/${currentSetlist.items.length})`
     : hasQueue && queueChartIds
-      ? `Queue (${effectiveItemIndex + 1}/${queueChartIds.length})`
+      ? `${formatQueueHudPrefix(reader.queueLabel, reader.fromBook)} (${effectiveItemIndex + 1}/${queueChartIds.length})`
       : 'Setlist / Library';
 
   const drawerSetlist = useMemo<Setlist | undefined>(
@@ -1996,7 +2011,7 @@ export function StageReaderV2(): JSX.Element {
       (hasQueue && queueChartIds
         ? {
             id: reader.queueId ?? 'library-queue',
-            name: reader.queueLabel ?? 'Library Queue',
+            name: reader.queueLabel ?? (reader.fromBook ? 'Book' : 'Library'),
             items: queueChartIds.map((cid, idx) => ({
               id: `queue-${idx}-${cid}`,
               kind: 'chart' as const,
@@ -2005,7 +2020,7 @@ export function StageReaderV2(): JSX.Element {
             updatedAt: 0,
           }
         : undefined),
-    [currentSetlist, hasQueue, queueChartIds, reader.queueId, reader.queueLabel],
+    [currentSetlist, hasQueue, queueChartIds, reader.queueId, reader.queueLabel, reader.fromBook],
   );
 
   const canGoPrevPaged = canGoPrevTune || chartPageIndex > 0;

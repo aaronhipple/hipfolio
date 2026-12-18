@@ -15,7 +15,7 @@ import {
 } from '../../state/appState';
 import * as dbModule from '../../storage/db';
 import { StageReaderV2 } from './StageReaderV2';
-import { buildVerticalRows } from './StageRibbonViewport';
+import { buildVerticalRows, computeHystereticSlideIndex } from './StageRibbonViewport';
 
 vi.mock('../../pdf/docCache', () => ({
   sharedDocCache: {
@@ -1209,7 +1209,7 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         '[data-testid="setlist-button"]',
       ) as HTMLButtonElement;
       expect(drawerBtn).not.toBeNull();
-      expect(drawerBtn.textContent).toContain('Queue (1/2)');
+      expect(drawerBtn.textContent).toContain('Search (1/2)');
       drawerBtn.click();
       await flushMicrotasks();
 
@@ -1231,6 +1231,54 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
 
       expect(readerState.value.itemIndex).toBe(1);
       expect(readerState.value.chartId).toBe('chart-2');
+    });
+
+    it('formats contextual queue HUD labels for Library, Search, and Book/Project queues', async () => {
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'paged' };
+      activeView.value = 'reader';
+
+      // 1. Unset queueLabel -> Library (1/2)
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        queueChartIds: ['chart-1', 'chart-2'],
+        queueId: 'q-lib',
+      };
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        'Library (1/2)',
+      );
+
+      // 2. Search filter queueLabel -> Search (1/2)
+      readerState.value = {
+        ...readerState.value,
+        queueLabel: 'Library · "jazz"',
+      };
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        'Search (1/2)',
+      );
+
+      // 3. Book/Project queueLabel -> Real Book (1/2)
+      readerState.value = {
+        ...readerState.value,
+        queueLabel: 'Real Book',
+      };
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        'Real Book (1/2)',
+      );
     });
 
     it('preserves Fix Page button for Book queues (fromBook: true) and switches editions via Edition Picker in Queue Mode', async () => {
@@ -1548,6 +1596,78 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       );
       await flushMicrotasks();
       expect(readerState.value.itemIndex).toBe(0);
+    });
+
+    it('computeHystereticSlideIndex prevents 0.50 midpoint bounce across 4.48 -> 4.59 -> 4.52 -> 4.49', () => {
+      let idx = 4;
+      idx = computeHystereticSlideIndex(4.48, idx, 10);
+      expect(idx).toBe(4);
+      idx = computeHystereticSlideIndex(4.59, idx, 10);
+      expect(idx).toBe(5);
+      idx = computeHystereticSlideIndex(4.52, idx, 10);
+      expect(idx).toBe(5);
+      idx = computeHystereticSlideIndex(4.49, idx, 10);
+      expect(idx).toBe(5);
+    });
+
+    it('ignores intermediate smooth-scroll frames during scrollToSlide(1, "smooth") so activeSlideIndex does not revert to 0', async () => {
+      setViewportSize(768, 1024);
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'horizontal' };
+      activeView.value = 'reader';
+      readerState.value = {
+        setlistId: 'setlist-1',
+        itemIndex: 1,
+        chartId: 'chart-2',
+        audibleChartId: null,
+      };
+
+      render(<StageReaderV2 />, container);
+      await flushMicrotasks();
+
+      // Reveal HUD so setlist-button ("Setlist (2/4)" -> "Setlist (3/4)") is mounted
+      const stage = container.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      expect(scroller).not.toBeNull();
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1024 });
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 768 });
+      let currentScrollLeft = 2050;
+      Object.defineProperty(scroller, 'scrollLeft', {
+        configurable: true,
+        get: () => currentScrollLeft,
+        set: (v: number) => {
+          currentScrollLeft = v;
+        },
+      });
+      const scrollToSpy = vi.fn();
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // Trigger smooth navigation to next slide (slide index 3)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+
+      expect(scrollToSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ left: 3075, behavior: 'smooth' }),
+      );
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        'Setlist (2/4)',
+      );
+
+      // Simulate early smooth-scroll frame at scrollLeft = 120 (slide 0, well before 50% midpoint)
+      currentScrollLeft = 120;
+      scroller.dispatchEvent(new Event('scroll'));
+      await flushMicrotasks();
+
+      // Must NOT revert back to slide 0 ("Setlist (1/4)")
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        'Setlist (2/4)',
+      );
     });
   });
 });

@@ -1551,7 +1551,7 @@ export function LibraryView() {
       }
     }
     const queueIds = orderedIds.length > 0 ? orderedIds : Array.from(selectedChartIds);
-    openQueueInReader(queueIds, { openLabelDock: true });
+    openQueueInReader(queueIds, { openLabelDock: true, queueLabel: 'Selected Charts' });
   };
 
   const handleOpenBulkMetadata = () => {
@@ -1880,7 +1880,7 @@ export function LibraryView() {
         ? 'Other Projects'
         : activeProject
           ? activeProject.name
-          : 'All Charts';
+          : 'Library';
     const filterSuffix = [
       searchQuery.trim() ? `"${searchQuery.trim()}"` : '',
       selectedTag ? `#${selectedTag}` : '',

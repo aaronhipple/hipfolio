@@ -86,8 +86,10 @@ function formatUpdateCheckStatus(status: PwaUpdateCheckResult | null): string | 
   switch (status) {
     case 'up-to-date':
       return 'Up to date';
+    case 'downloading':
+      return 'Update found — downloading in background…';
     case 'update-found':
-      return 'Update available — tap Reload above';
+      return 'Update available — tap Reload Now to apply';
     case 'unsupported':
       return 'Updates unavailable in this browser';
     case 'error':
@@ -130,7 +132,10 @@ export function SettingsView({ onBack }: SettingsViewProps) {
   const pwaEnv = detectPwaEnvironment({ standalone: isStandalone });
   const buildTimestamp = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : '';
   const buildGitSha = typeof __APP_GIT_SHA__ !== 'undefined' ? __APP_GIT_SHA__ : 'dev';
-  const updateFeedback = formatUpdateCheckStatus(lastCheckStatus);
+  const effectiveCheckStatus: PwaUpdateCheckResult | null = needRefresh
+    ? 'update-found'
+    : lastCheckStatus;
+  const updateFeedback = formatUpdateCheckStatus(effectiveCheckStatus);
 
   // Pedal Learn Mode state
   const [learningTarget, setLearningTarget] = useState<'next' | 'prev' | null>(null);
@@ -1123,15 +1128,27 @@ export function SettingsView({ onBack }: SettingsViewProps) {
                 )}
               </div>
               <div className={styles.rowControl}>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  data-testid="check-updates-btn"
-                  disabled={checkingUpdate}
-                  onClick={() => void checkForUpdates()}
-                >
-                  {checkingUpdate ? 'Checking…' : 'Check for Updates'}
-                </button>
+                {needRefresh ? (
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    data-testid="check-updates-reload-btn"
+                    disabled={applyingUpdate}
+                    onClick={applyUpdate}
+                  >
+                    {applyingUpdate ? 'Reloading…' : 'Reload Now'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    data-testid="check-updates-btn"
+                    disabled={checkingUpdate}
+                    onClick={() => void checkForUpdates()}
+                  >
+                    {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+                  </button>
+                )}
               </div>
             </div>
 

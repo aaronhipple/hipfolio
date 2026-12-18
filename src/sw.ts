@@ -29,7 +29,9 @@ interface SharedManifest {
 }
 
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+precacheAndRoute(self.__WB_MANIFEST, {
+  ignoreURLParametersMatching: [/^v$/],
+});
 clientsClaim();
 
 let navHandler: ReturnType<typeof createHandlerBoundToURL> | null = null;

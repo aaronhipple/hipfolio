@@ -2,7 +2,8 @@ import { signal } from '@preact/signals';
 import { useCallback } from 'preact/hooks';
 import { activeView } from '../state/appState';
 
-export type PwaUpdateCheckResult = 'up-to-date' | 'update-found' | 'unsupported' | 'error';
+export type PwaUpdateCheckResult =
+  'up-to-date' | 'downloading' | 'update-found' | 'unsupported' | 'error';
 
 export interface PwaUpdateState {
   needRefresh: boolean;
@@ -41,6 +42,41 @@ let applyUpdateFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingManualUpdateReload = false;
 let hasTriggeredReload = false;
 let reloadOverrideForTests: (() => void) | null = null;
+let trackedUpdateWorkers = new WeakSet<ServiceWorker>();
+
+function markNeedRefreshReady(): void {
+  pwaNeedRefreshSignal.value = true;
+  if (
+    pwaLastCheckStatusSignal.value === 'up-to-date' ||
+    pwaLastCheckStatusSignal.value === 'downloading'
+  ) {
+    pwaLastCheckStatusSignal.value = 'update-found';
+  }
+}
+
+function trackUpdateWorker(
+  registration: ServiceWorkerRegistration,
+  worker: ServiceWorker | null | undefined,
+): void {
+  if (!worker || trackedUpdateWorkers.has(worker)) return;
+  trackedUpdateWorkers.add(worker);
+  const onStateChange = () => {
+    if (worker.state === 'installed') {
+      worker.removeEventListener?.('statechange', onStateChange);
+      if (navigator.serviceWorker.controller && registration.waiting) {
+        markNeedRefreshReady();
+      }
+    } else if (worker.state === 'redundant') {
+      worker.removeEventListener?.('statechange', onStateChange);
+      if (pwaLastCheckStatusSignal.value === 'downloading') {
+        pwaLastCheckStatusSignal.value = 'error';
+      }
+    } else if (worker.state === 'activated') {
+      worker.removeEventListener?.('statechange', onStateChange);
+    }
+  };
+  worker.addEventListener?.('statechange', onStateChange);
+}
 
 function clearApplyUpdateFallbackTimer(): void {
   if (applyUpdateFallbackTimer !== null) {
@@ -218,24 +254,6 @@ export function initPwaUpdateListener(): void {
     worker.addEventListener?.('statechange', onStateChange);
   }
 
-  function trackUpdateWorker(
-    registration: ServiceWorkerRegistration,
-    worker: ServiceWorker | null | undefined,
-  ): void {
-    if (!worker) return;
-    const onStateChange = () => {
-      if (worker.state === 'installed') {
-        worker.removeEventListener?.('statechange', onStateChange);
-        if (navigator.serviceWorker.controller && registration.waiting) {
-          pwaNeedRefreshSignal.value = true;
-        }
-      } else if (worker.state === 'activated' || worker.state === 'redundant') {
-        worker.removeEventListener?.('statechange', onStateChange);
-      }
-    };
-    worker.addEventListener?.('statechange', onStateChange);
-  }
-
   async function initSW(): Promise<void> {
     try {
       const { registerSW } = await import('virtual:pwa-register');
@@ -246,7 +264,7 @@ export function initPwaUpdateListener(): void {
             swRegistration = registration;
             lastUpdateCheckAt = Date.now();
             if (registration.waiting && navigator.serviceWorker.controller) {
-              pwaNeedRefreshSignal.value = true;
+              markNeedRefreshReady();
             }
             if (navigator.serviceWorker.controller) {
               pwaOfflineReadySignal.value = true;
@@ -271,7 +289,7 @@ export function initPwaUpdateListener(): void {
           }
         },
         onNeedRefresh() {
-          pwaNeedRefreshSignal.value = true;
+          markNeedRefreshReady();
         },
         onOfflineReady() {
           pwaCachingOfflineSignal.value = false;
@@ -333,11 +351,25 @@ export async function checkForPwaUpdates(): Promise<PwaUpdateCheckResult> {
     }
 
     if (swRegistration.installing) {
-      await waitForInstallingWorker(swRegistration.installing);
-      if (pwaNeedRefreshSignal.value || swRegistration.waiting) {
+      const installingWorker = swRegistration.installing;
+      trackUpdateWorker(swRegistration, installingWorker);
+      await waitForInstallingWorker(installingWorker);
+      if (
+        pwaNeedRefreshSignal.value ||
+        swRegistration.waiting ||
+        (installingWorker.state === 'installed' && Boolean(navigator.serviceWorker.controller))
+      ) {
         pwaNeedRefreshSignal.value = true;
         pwaLastCheckStatusSignal.value = 'update-found';
         return 'update-found';
+      }
+      if (installingWorker.state === 'installing') {
+        pwaLastCheckStatusSignal.value = 'downloading';
+        return 'downloading';
+      }
+      if (installingWorker.state === 'redundant') {
+        pwaLastCheckStatusSignal.value = 'error';
+        return 'error';
       }
     }
 
@@ -425,6 +457,9 @@ async function resolveRegistrationAndApplyUpdate(): Promise<void> {
 export function dismissPwaUpdate(): void {
   if (pwaApplyingUpdateSignal.value) return;
   pwaNeedRefreshSignal.value = false;
+  if (pwaLastCheckStatusSignal.value === 'update-found') {
+    pwaLastCheckStatusSignal.value = null;
+  }
 }
 
 export function setSwRegistrationForTests(
@@ -466,6 +501,7 @@ export function resetPwaUpdateStateForTests(): void {
   swRegistration = null;
   isListenerInitialized = false;
   lastUpdateCheckAt = 0;
+  trackedUpdateWorkers = new WeakSet<ServiceWorker>();
   pwaNeedRefreshSignal.value = false;
   pwaApplyingUpdateSignal.value = false;
   pwaOfflineReadySignal.value = false;

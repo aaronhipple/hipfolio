@@ -2281,7 +2281,7 @@ describe('LibraryView - Context-Aware Reader Queue', () => {
 
     expect(readerState.value.queueChartIds).toEqual(['chart-alpha-1', 'chart-beta', 'chart-gamma']);
     expect(readerState.value.itemIndex).toBe(1);
-    expect(readerState.value.queueLabel).toBe('All Charts');
+    expect(readerState.value.queueLabel).toBe('Library');
 
     // Expand Alpha Blues -> both editions included in queue
     resetNavigationState();

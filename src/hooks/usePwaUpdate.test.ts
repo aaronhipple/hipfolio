@@ -666,4 +666,62 @@ describe('usePwaUpdate', () => {
 
     expect(pwaNeedRefreshSignal.value).toBe(true);
   });
+
+  it('returns downloading when an installing worker takes longer than 1500ms and promotes status to update-found when it finishes', async () => {
+    vi.useFakeTimers();
+    try {
+      const workerListeners = new Map<string, Set<EventListener>>();
+      const installingWorker = {
+        state: 'installing',
+        addEventListener: (type: string, listener: EventListener) => {
+          const set = workerListeners.get(type) ?? new Set<EventListener>();
+          set.add(listener);
+          workerListeners.set(type, set);
+        },
+        removeEventListener: (type: string, listener: EventListener) => {
+          workerListeners.get(type)?.delete(listener);
+        },
+      };
+
+      const mockReg = {
+        waiting: null as ServiceWorker | null,
+        installing: null as ServiceWorker | null,
+        update: vi.fn().mockImplementation(async () => {
+          mockReg.installing = installingWorker as unknown as ServiceWorker;
+        }),
+      };
+
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          controller: {} as ServiceWorker,
+          getRegistration: vi.fn().mockResolvedValue(mockReg),
+        },
+        configurable: true,
+      });
+
+      setSwRegistrationForTests(mockReg as unknown as ServiceWorkerRegistration);
+
+      const checkPromise = checkForPwaUpdates();
+      await vi.advanceTimersByTimeAsync(1500);
+      const result = await checkPromise;
+
+      expect(result).toBe('downloading');
+      expect(pwaLastCheckStatusSignal.value).toBe('downloading');
+      expect(pwaNeedRefreshSignal.value).toBe(false);
+
+      // 2 seconds later, precaching completes and worker enters installed/waiting
+      await vi.advanceTimersByTimeAsync(2000);
+      installingWorker.state = 'installed';
+      mockReg.waiting = installingWorker as unknown as ServiceWorker;
+      mockReg.installing = null;
+      for (const listener of workerListeners.get('statechange') ?? []) {
+        listener(new Event('statechange'));
+      }
+
+      expect(pwaNeedRefreshSignal.value).toBe(true);
+      expect(pwaLastCheckStatusSignal.value).toBe('update-found');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

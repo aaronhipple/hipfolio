@@ -31,6 +31,24 @@ const VIRTUAL_WINDOW_RADIUS = 24;
 const VIRTUAL_VERTICAL_ROW_THRESHOLD = 40;
 const VIRTUAL_VERTICAL_ROW_RADIUS = 16;
 
+export function computeHystereticSlideIndex(
+  rawRatio: number,
+  currentIdx: number,
+  maxIdx: number,
+  deadband = 0.08,
+): number {
+  if (maxIdx <= 0) return 0;
+  const clampedRatio = Math.max(0, Math.min(maxIdx, rawRatio));
+  if (
+    currentIdx >= 0 &&
+    currentIdx <= maxIdx &&
+    Math.abs(clampedRatio - currentIdx) <= 0.5 + deadband
+  ) {
+    return currentIdx;
+  }
+  return Math.max(0, Math.min(maxIdx, Math.round(clampedRatio)));
+}
+
 export interface VerticalSpreadRow {
   rowIndex: number;
   slideIndices: [number] | [number, number];
@@ -400,6 +418,7 @@ export function StageRibbonViewport({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastAnchoredWidthRef = useRef<number>(0);
   const lastAnchoredHeightRef = useRef<number>(0);
+  const programmaticScrollRef = useRef<{ targetPosPx: number; expiresAt: number } | null>(null);
 
   const isTwoUpRibbon = isLandscape && slides.length > 1;
   const verticalLayout = useMemo(
@@ -461,6 +480,12 @@ export function StageRibbonViewport({
         if (axisRef.current === 'vertical') {
           const rowIdx = verticalLayoutRef.current.rowIndexBySlide[clampedIdx] ?? 0;
           const top = rowIdx * getVerticalRowStepPx(container);
+          const maxScrollY = Math.max(0, container.scrollHeight - container.clientHeight);
+          const targetTop = maxScrollY > 0 ? Math.min(top, maxScrollY) : top;
+          programmaticScrollRef.current =
+            behavior === 'smooth' && typeof container.scrollTo === 'function'
+              ? { targetPosPx: targetTop, expiresAt: Date.now() + 650 }
+              : null;
           if (typeof container.scrollTo === 'function') {
             container.scrollTo({ top, behavior });
           } else {
@@ -470,6 +495,12 @@ export function StageRibbonViewport({
         }
 
         const left = clampedIdx * getRibbonStepPx(container, isTwoUpRibbonRef.current);
+        const maxScrollX = Math.max(0, container.scrollWidth - container.clientWidth);
+        const targetLeft = maxScrollX > 0 ? Math.min(left, maxScrollX) : left;
+        programmaticScrollRef.current =
+          behavior === 'smooth' && typeof container.scrollTo === 'function'
+            ? { targetPosPx: targetLeft, expiresAt: Date.now() + 650 }
+            : null;
         if (typeof container.scrollTo === 'function') {
           container.scrollTo({ left, behavior });
         } else {
@@ -481,6 +512,7 @@ export function StageRibbonViewport({
         if (currentSlides.length === 0) return;
         const clampedIdx = Math.max(0, Math.min(currentSlides.length - 1, idx));
         activeSlideIndexRef.current = clampedIdx;
+        programmaticScrollRef.current = null;
         const container = containerRef.current;
         if (!container) return;
 
@@ -574,6 +606,7 @@ export function StageRibbonViewport({
       0,
       Math.min(slidesRef.current.length - 1, activeSlideIndexRef.current),
     );
+    programmaticScrollRef.current = null;
 
     if (axis === 'vertical') {
       if (container.clientHeight > 0) {
@@ -599,6 +632,22 @@ export function StageRibbonViewport({
     verticalRows.length,
   ]);
 
+  // Clear programmatic smooth-scroll guard immediately if user touches or wheels
+  useEffect(() => {
+    void axis;
+    const container = containerRef.current;
+    if (!container) return;
+    const clearProgrammatic = () => {
+      programmaticScrollRef.current = null;
+    };
+    container.addEventListener('touchstart', clearProgrammatic, { passive: true });
+    container.addEventListener('wheel', clearProgrammatic, { passive: true });
+    return () => {
+      container.removeEventListener('touchstart', clearProgrammatic);
+      container.removeEventListener('wheel', clearProgrammatic);
+    };
+  }, [axis]);
+
   // Strictly one-way scroll -> onActiveSlideChange (ZERO write-back to scrollLeft/scrollTop)
   const handleScroll = useCallback(() => {
     const container = containerRef.current;
@@ -612,6 +661,16 @@ export function StageRibbonViewport({
       window.innerWidth >= window.innerHeight !== isLandscape
     ) {
       return;
+    }
+
+    const prog = programmaticScrollRef.current;
+    const scrollPos = axis === 'vertical' ? container.scrollTop : container.scrollLeft;
+    if (prog !== null) {
+      if (Date.now() >= prog.expiresAt || Math.abs(scrollPos - prog.targetPosPx) <= 4) {
+        programmaticScrollRef.current = null;
+      } else {
+        return;
+      }
     }
 
     if (axis === 'vertical') {
@@ -631,11 +690,12 @@ export function StageRibbonViewport({
       const stepPx = getVerticalRowStepPx(container);
       if (stepPx <= 0) return;
 
-      const nextRow = Math.max(
-        0,
-        Math.min(rows.length - 1, Math.round(container.scrollTop / stepPx)),
+      const currentRow = bySlide[activeSlideIndexRef.current] ?? 0;
+      const nextRow = computeHystereticSlideIndex(
+        container.scrollTop / stepPx,
+        currentRow,
+        rows.length - 1,
       );
-      const currentRow = bySlide[activeSlideIndexRef.current] ?? -1;
       if (nextRow !== currentRow) {
         const nextSlideIdx = rows[nextRow].slideIndices[0];
         activeSlideIndexRef.current = nextSlideIdx;
@@ -658,9 +718,10 @@ export function StageRibbonViewport({
     const stepPx = getRibbonStepPx(container, isTwoUpRibbon);
     if (stepPx <= 0) return;
 
-    const nextIdx = Math.max(
-      0,
-      Math.min(currentSlides.length - 1, Math.round(container.scrollLeft / stepPx)),
+    const nextIdx = computeHystereticSlideIndex(
+      container.scrollLeft / stepPx,
+      activeSlideIndexRef.current,
+      currentSlides.length - 1,
     );
     if (nextIdx !== activeSlideIndexRef.current) {
       activeSlideIndexRef.current = nextIdx;
