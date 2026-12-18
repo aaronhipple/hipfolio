@@ -1489,6 +1489,116 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     expect(savedCharts.every((c) => c.writtenFor === 'Bb')).toBe(true);
   });
 
+  it('auto-dismisses the bulk metadata save toast after 3500 ms', async () => {
+    const song1: Song = {
+      id: 'song-bulk-toast-1',
+      title: 'Toast Tune Alpha',
+      normalizedTitle: 'toast tune alpha',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const song2: Song = {
+      id: 'song-bulk-toast-2',
+      title: 'Toast Tune Beta',
+      normalizedTitle: 'toast tune beta',
+      aliases: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chart1: Chart = {
+      id: 'chart-bulk-toast-1',
+      songId: 'song-bulk-toast-1',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+    const chart2: Chart = {
+      id: 'chart-bulk-toast-2',
+      songId: 'song-bulk-toast-2',
+      pageCount: 1,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+    };
+
+    songsSignal.value = [song1, song2];
+    chartsSignal.value = [chart1, chart2];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    selectedBookId.value = null;
+    selectedProjectId.value = null;
+
+    const bulkPutSongsSpy = vi
+      .spyOn(dbModule.db.songs, 'bulkPut')
+      .mockResolvedValue('song-bulk-toast-2');
+    const bulkGetSongsSpy = vi
+      .spyOn(dbModule.db.songs, 'bulkGet')
+      .mockResolvedValue([song1, song2]);
+    const bulkPutChartsSpy = vi
+      .spyOn(dbModule.db.charts, 'bulkPut')
+      .mockResolvedValue('chart-bulk-toast-2');
+    const bulkGetChartsSpy = vi
+      .spyOn(dbModule.db.charts, 'bulkGet')
+      .mockResolvedValue([chart1, chart2]);
+    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const fn = args[args.length - 1] as () => Promise<unknown>;
+      return fn();
+    }) as never);
+
+    render(<LibraryView />, container);
+
+    const selectAllCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(selectAllCheckbox).not.toBeNull();
+    selectAllCheckbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const editMetaBtn = container.querySelector(
+      '[data-testid="bulk-edit-metadata-btn"]',
+    ) as HTMLButtonElement;
+    editMetaBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const composerInput = container.querySelector(
+      '[data-testid="bulk-composer-input"]',
+    ) as HTMLInputElement;
+    composerInput.value = 'Toast Composer';
+    composerInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    const saveBtn = container.querySelector(
+      '[data-testid="bulk-metadata-save-btn"]',
+    ) as HTMLButtonElement;
+
+    vi.useFakeTimers();
+    try {
+      saveBtn.click();
+      for (let i = 0; i < 20; i++) {
+        await Promise.resolve();
+      }
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(bulkGetSongsSpy).toHaveBeenCalled();
+      expect(bulkPutSongsSpy).toHaveBeenCalledTimes(1);
+      expect(bulkGetChartsSpy).not.toHaveBeenCalled();
+      expect(bulkPutChartsSpy).not.toHaveBeenCalled();
+
+      const toast = () => container.querySelector('[data-testid="library-toast"]');
+      expect(toast()?.textContent).toBe('Updated metadata for 2 songs');
+
+      await vi.advanceTimersByTimeAsync(3499);
+      expect(toast()?.textContent).toBe('Updated metadata for 2 songs');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(toast()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not flash OnboardingGuide or empty-state messages before initial IndexedDB hydration completes', async () => {
     songsSignal.value = [];
     booksSignal.value = [];
