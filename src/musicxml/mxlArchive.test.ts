@@ -67,6 +67,87 @@ describe('mxlArchive', () => {
     expect(honeysuckleMeta.measureCount).toBeGreaterThan(16);
   });
 
+  it('ignores MuseScore template placeholders and falls back to typed <credit> metadata', () => {
+    const osmXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="4.0">
+        <work><work-title>Untitled score</work-title></work>
+        <identification>
+          <creator type="composer">Composer / arranger</creator>
+        </identification>
+        <credit page="1">
+          <credit-type>title</credit-type>
+          <credit-words>O Tannenbaum</credit-words>
+        </credit>
+        <credit page="1">
+          <credit-type>composer</credit-type>
+          <credit-words>Traditional</credit-words>
+        </credit>
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1"><measure number="1"/></part>
+      </score-partwise>`;
+    const meta = extractMusicXmlMetadata(osmXml, 'O Tannenbaum (Traditional).mxl');
+    expect(meta.title).toBe('O Tannenbaum');
+    expect(meta.composer).toBe('Traditional');
+
+    const untitled = osmXml.replace(
+      /<credit page="1">\s*<credit-type>title<\/credit-type>[\s\S]*?<\/credit>/,
+      '',
+    );
+    expect(extractMusicXmlMetadata(untitled, 'Winter Wonderland.mxl').title).toBe(
+      'Winter Wonderland',
+    );
+  });
+
+  it('strips duplicated directions, harmony, and lyrics inside measure-repeat regions', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name print-object="no">Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <direction><direction-type><words>Tempo</words></direction-type></direction>
+            <harmony><root><root-step>C</root-step></root><kind>major</kind></harmony>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><lyric><text>Hi</text></lyric></note>
+          </measure>
+          <measure number="2">
+            <attributes><measure-style><measure-repeat type="start">1</measure-repeat></measure-style></attributes>
+            <direction><direction-type><words>Tempo</words></direction-type></direction>
+            <harmony><root><root-step>C</root-step></root><kind>major</kind></harmony>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><lyric><text>Hi</text></lyric></note>
+          </measure>
+          <measure number="3">
+            <attributes><measure-style><measure-repeat type="stop"/></measure-style></attributes>
+            <direction><direction-type><words>Keep Me</words></direction-type></direction>
+            <harmony><root><root-step>F</root-step></root><kind>major</kind></harmony>
+            <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration></note>
+          </measure>
+        </part>
+      </score-partwise>`;
+    const prepared = prepareMusicXmlForEngraving(xml, {
+      clef: 'auto',
+      showLyrics: true,
+      engine: 'osmd',
+    });
+    const doc = new DOMParser().parseFromString(prepared, 'text/xml');
+    const measures = Array.from(doc.querySelectorAll('part > measure'));
+    expect(measures).toHaveLength(3);
+
+    // Source measure (m1) keeps its annotations
+    expect(measures[0].querySelectorAll('direction')).toHaveLength(1);
+    expect(measures[0].querySelectorAll('harmony')).toHaveLength(1);
+    expect(measures[0].querySelectorAll('lyric')).toHaveLength(1);
+
+    // Repeated measure (m2) keeps notes + measure-style, drops duplicated display annotations
+    expect(measures[1].querySelectorAll('measure-repeat')).toHaveLength(1);
+    expect(measures[1].querySelectorAll('direction')).toHaveLength(0);
+    expect(measures[1].querySelectorAll('harmony')).toHaveLength(0);
+    expect(measures[1].querySelectorAll('lyric')).toHaveLength(0);
+    expect(measures[1].querySelectorAll('note')).toHaveLength(1);
+
+    // Stop measure (m3) is normal content and keeps its annotations
+    expect(measures[2].querySelectorAll('direction')).toHaveLength(1);
+    expect(measures[2].querySelectorAll('harmony')).toHaveLength(1);
+  });
+
   it('rejects MusicXML containing <!ENTITY declarations (XXE protection)', async () => {
     const malicious = `<?xml version="1.0"?>
       <!DOCTYPE score-partwise [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>

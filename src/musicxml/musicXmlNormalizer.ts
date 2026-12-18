@@ -157,29 +157,57 @@ function parseMusicXmlDoc(xml: string): Document {
   return doc;
 }
 
+const PLACEHOLDER_METADATA_RE =
+  /^(?:untitled(?:\s+score)?|composer\s*\/\s*arranger|composer|arranger|lyricist|subtitle)$/i;
+
+function usableMetadataText(raw: string | null | undefined): string {
+  const cleaned = cleanWhitespace(raw);
+  if (!cleaned || PLACEHOLDER_METADATA_RE.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+function readCreditWordsByType(doc: Document, creditType: string): string {
+  for (const credit of Array.from(doc.querySelectorAll('credit'))) {
+    const typeText = cleanWhitespace(
+      credit.querySelector('credit-type')?.textContent,
+    ).toLowerCase();
+    const attrType = (credit.getAttribute('credit-type') ?? '').trim().toLowerCase();
+    if (typeText !== creditType && attrType !== creditType) continue;
+    const words = Array.from(credit.querySelectorAll('credit-words'))
+      .map((el) => usableMetadataText(el.textContent))
+      .filter(Boolean)
+      .join(' ');
+    if (words) return words;
+  }
+  return '';
+}
+
 export function extractMusicXmlMetadata(xml: string, fallbackFilename?: string): MusicXmlMetadata {
   const doc = parseMusicXmlDoc(xml);
 
-  const workTitle = cleanWhitespace(doc.querySelector('work > work-title')?.textContent);
-  const movementTitle = cleanWhitespace(doc.querySelector('movement-title')?.textContent);
-  const creditTitle = cleanWhitespace(
-    doc.querySelector('credit[credit-type="title"] > credit-words')?.textContent,
-  );
+  const workTitle = usableMetadataText(doc.querySelector('work > work-title')?.textContent);
+  const movementTitle = usableMetadataText(doc.querySelector('movement-title')?.textContent);
+  const creditTitle = readCreditWordsByType(doc, 'title');
   const filenameTitle = fallbackFilename
-    ? cleanWhitespace(stripFilenameExtension(fallbackFilename))
+    ? usableMetadataText(stripFilenameExtension(fallbackFilename))
     : '';
 
   const title = workTitle || movementTitle || creditTitle || filenameTitle || 'Untitled Lead Sheet';
 
   const composer =
-    cleanWhitespace(doc.querySelector('identification > creator[type="composer"]')?.textContent) ||
-    cleanWhitespace(
-      doc.querySelector('credit[credit-type="composer"] > credit-words')?.textContent,
+    usableMetadataText(
+      doc.querySelector('identification > creator[type="composer"]')?.textContent,
     ) ||
+    readCreditWordsByType(doc, 'composer') ||
     undefined;
 
   const lyricist =
-    cleanWhitespace(doc.querySelector('identification > creator[type="lyricist"]')?.textContent) ||
+    usableMetadataText(
+      doc.querySelector('identification > creator[type="lyricist"]')?.textContent,
+    ) ||
+    readCreditWordsByType(doc, 'lyricist') ||
     undefined;
 
   const fifthsRaw = doc.querySelector('attributes > key > fifths')?.textContent;
@@ -263,12 +291,63 @@ export function computeVerovioTransposeInterval(
   return `${sign}${quality}${absSteps + 1}`;
 }
 
+/**
+ * MuseScore exports `<measure-repeat>` regions by unrolling the repeated measures
+ * (including full copies of `<direction>` tempo/staff/rehearsal text, `<harmony>` chord symbols,
+ * and `<lyric>` elements) so other readers have playback content. Layout engines then draw
+ * the measure-repeat symbol for the notes while still rendering those duplicated annotations
+ * a second time. Strip non-note display annotations from the repeated measures (leaving the
+ * source measures and `<measure-style><measure-repeat>` markers intact).
+ */
+function stripDuplicatedMeasureRepeatAnnotations(doc: Document): void {
+  for (const part of Array.from(doc.querySelectorAll('part'))) {
+    const measures = Array.from(part.children).filter((el) => el.tagName === 'measure');
+    if (measures.length === 0) continue;
+
+    const stripIndices = new Set<number>();
+    let activeStart = -1;
+    for (let i = 0; i < measures.length; i++) {
+      const measure = measures[i];
+      const repeatEl = measure.querySelector('measure-style > measure-repeat');
+      const type = repeatEl?.getAttribute('type');
+      if (type === 'start') {
+        activeStart = i;
+      } else if (type === 'stop') {
+        if (activeStart >= 0) {
+          for (let k = activeStart; k < i; k++) {
+            stripIndices.add(k);
+          }
+          activeStart = -1;
+        }
+      }
+    }
+    if (activeStart >= 0) {
+      for (let k = activeStart; k < measures.length; k++) {
+        stripIndices.add(k);
+      }
+    }
+
+    for (const idx of stripIndices) {
+      const measure = measures[idx];
+      for (const child of Array.from(measure.children)) {
+        if (child.tagName === 'direction' || child.tagName === 'harmony') {
+          child.remove();
+        }
+      }
+      for (const lyric of Array.from(measure.querySelectorAll('note > lyric'))) {
+        lyric.remove();
+      }
+    }
+  }
+}
+
 export function prepareMusicXmlForEngraving(
   xml: string,
   opts: { clef: MusicXmlClefMode; showLyrics: boolean; engine?: MusicXmlEngineId },
 ): string {
   const doc = parseMusicXmlDoc(xml);
   const forOsmd = opts.engine === 'osmd';
+  stripDuplicatedMeasureRepeatAnnotations(doc);
 
   // 1. Suppress boilerplate single-part <part-name> / <part-abbreviation>
   const scoreParts = doc.querySelectorAll('part-list > score-part');

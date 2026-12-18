@@ -11,6 +11,22 @@ interface OsmdEngravingRules {
   DefaultVexFlowNoteFont?: string;
   DefaultFontFamily?: string;
   VexFlowTextFontFamily?: string;
+  SetWantedStemDirectionByXml?: boolean;
+  RenderMeasureNumbersOnlyAtSystemStart?: boolean;
+  MeasureNumberLabelHeight?: number;
+  MeasureNumberLabelOffset?: number;
+  MeasureNumberLabelXOffset?: number;
+  NewSystemAtXMLNewSystemAttribute?: boolean;
+  RenderXMeasuresPerLineAkaSystem?: number;
+  StretchLastSystemLine?: boolean;
+  RehearsalMarkYOffset?: number;
+  RehearsalMarkYOffsetDefault?: number;
+  RehearsalMarkAboveChordSymbol?: boolean;
+  RehearsalMarkFontSize?: number;
+  RehearsalMarkXOffset?: number;
+  RehearsalMarkXOffsetDefault?: number;
+  RehearsalMarkXOffsetSystemStartMeasure?: number;
+  MetronomeMarkXShift?: number;
   ChordAccidentalTexts?: unknown;
   ChordSymbolYOffset?: number;
   ChordSymbolTextHeight?: number;
@@ -149,9 +165,31 @@ export const osmdEngraver: MusicXmlEngraver = {
         rules.PageTopMargin = 1.0;
         rules.PageTopMarginNarrow = 1.0;
         rules.PageBottomMargin = 2.0;
-        rules.PageLeftMargin = 2.0;
+        rules.PageLeftMargin = 2.6;
         rules.PageRightMargin = 2.0;
         rules.SystemDistance = 6.5;
+
+        // Ergonomic lead-sheet layout rules:
+        // - Compute stem directions from staff position (correct after transposition/clef changes)
+        rules.SetWantedStemDirectionByXml = false;
+        // - Number only system starts (no every-two-measure clutter)
+        rules.RenderMeasureNumbersOnlyAtSystemStart = true;
+        rules.MeasureNumberLabelHeight = 1.25;
+        rules.MeasureNumberLabelOffset = 2;
+        rules.MeasureNumberLabelXOffset = -0.35;
+        // - Consistent classic fakebook 4-measure lines (source MuseScore layout breaks
+        //   often overflow narrow/2-up viewports and create single-bar orphan systems).
+        rules.NewSystemAtXMLNewSystemAttribute = false;
+        rules.RenderXMeasuresPerLineAkaSystem = 4;
+        rules.StretchLastSystemLine = false;
+        // - Place metronome marks above the first note/chord instead of over the clef
+        rules.MetronomeMarkXShift = 0;
+        // - Keep rehearsal marks close above staff/chord skyline like a printed fakebook
+        rules.RehearsalMarkYOffset = -20;
+        rules.RehearsalMarkAboveChordSymbol = false;
+        rules.RehearsalMarkFontSize = 11;
+        rules.RehearsalMarkXOffset = -8;
+        rules.RehearsalMarkXOffsetSystemStartMeasure = -45;
 
         // Upgrade ASCII b/# chord accidentals to real musical ♭/♯ symbols
         if (typeof rules.resetChordAccidentalTexts === 'function' && rules.ChordAccidentalTexts) {
