@@ -15,7 +15,7 @@ Installing HipFolio to your home screen or desktop enables full-screen reading, 
 After installing, open **Settings** (or use the first-time setup card) to set:
 - **Display Theme:** `System`, `Stage Dark`, or `Daylight`
 - **Active Instrument Transposition:** `C (Concert)`, `B♭`, `E♭`, or `Bass`
-- **Offline Storage Persistence:** Click **Enable** so the browser protects your library when disk space runs low.
+- **Offline Storage Persistence:** Click **Enable** to request stronger browser storage protection; keep periodic backups because persistence is not a guarantee.
 
 ---
 
@@ -27,11 +27,16 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 - Drop individual PDFs, a folder of charts, or a `.zip` archive.
 - Filenames are cleaned automatically, horn transpositions (`Bb`, `Eb`, `Bass`) are detected when labeled, identical PDFs are deduplicated by SHA-256 hash, and you can assign the batch directly to a **Project**.
 
+### Batch Re-Import & Updated PDFs
+- Drop a folder, ZIP, or selection of updated PDFs into a **Project**. HipFolio compares hashes and filenames and shows a diff summary: **Unchanged**, **Updated**, **New**, and **Stale** (an older version that was previously replaced).
+- **Updated** generally means a matching standalone Chart in the target Project has the same song and horn transposition but a different, not-yet-registered PDF; a new horn edition is **New**. If the different PDF hash is already registered but no active Chart in the target Project references it, classification stops at **New** rather than **Updated**. Updated entries default to **Replace** and also offer **Keep Both** and **Skip**. Replace preserves the Chart ID, setlist references, project membership, tags, and annotation references, and records the old PDF hash for stale re-import detection. It resets the page count from the new PDF, sets the start page to 1, and clears explicit page lists, so review the page range afterward. Stale files are skipped by default.
+- Note: re-linking a book scan from **Manage Books** is a separate flow and does not yet record the old hash for stale re-import detection.
+
 ### Fakebook Indexes & Scans
 1. Click **Manage Books** in the Library sidebar and open the **Shared Indexes** tab.
 2. Click **Install** next to the fakebook indexes you use.
 3. Switch to **My Books** and drop or pick your PDF scan for each key slot (`C`, `Bb`, `Eb`, or `Bass`).
-4. Known scans calibrate their page offset automatically. If a custom scan is off by a few pages, open any tune from that book in Stage Reader and tap **Fix Page** to set an offset (for the whole book, from that page forward, or for a single song) or mark a page missing.
+4. Known scans calibrate their page offset automatically. If a custom scan is off by a few pages, open a tune **directly from that Book** in Stage Reader (not from a setlist or audible) and tap **Fix Page** to set an offset for the whole book, from that page forward, or for a single song, or to mark a page missing.
 
 ### Chord Charts (`irealb://`)
 - Paste an `irealb://…` URL into the **`+ Import`** dialog, or drop an `.html` / `.ireal` playlist file.
@@ -55,14 +60,14 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 
 1. Click **`+ New Setlist`** in the sidebar.
 2. Add tunes from the Library picker, or click **`Paste Setlist`** to paste a plain-text list from an email or text message. Numbered lines, set headers (`SET 1`, `EXTRAS`), keys (`Eb`, `Gm`), tempos, and notes are parsed automatically.
-3. Use **`+ Section`** to add set dividers and **`+ Placeholder`** for tunes without a chart (rendered on stage as a full-screen Stage Card with title, key, and notes—never skipped).
+3. Use **`+ Section`** to add set dividers and **`+ Placeholder`** for tunes without a chart. Placeholders render as high-contrast Stage Cards with title, key, and notes: full-stage in Paged/portrait and tile-based in some landscape ribbon layouts. **Known issue:** a 2-page horizontal turn can jump past an intervening placeholder instead of activating it; the P0 fix and regression coverage are tracked in the roadmap.
 4. Click a row's source label to swap between editions, or click the edit (pencil) button to add a called key, tempo, stage note, or per-slot horn override.
 5. Click **Export** to share or print:
-   - **Compact Gig Packet (`.gigbundle`):** Portable HipFolio packet containing only the pages needed for this setlist.
-   - **Setlist Sync (`.gigbundle`):** Setlist plus full source PDFs for syncing another HipFolio device.
+   - **Compact Gig Packet (`.gigbundle`):** Self-contained HipFolio packet containing only the pages needed for this setlist plus live chord charts; it does not include annotations or audio.
+   - **Setlist Sync (`.gigbundle`):** Lightweight **metadata-only** setlist sync for a device that already has the required books/PDFs. To transfer full source scans, use **Transfer & Backup → Setlist** with **Include PDF & Audio files** enabled instead.
    - **Merged PDF:** Single printable/universal PDF with optional cover TOC, set dividers, stage cards, horn-specific parts, and vector chord charts.
    - **Individual PDFs (`.zip`):** Numbered per-tune PDFs in a ZIP folder.
-   - **Floor Setlist:** Bold 1-page stage-floor PDF (titles, keys, notes—no sheet music).
+   - **Floor Setlist:** Bold, high-contrast stage-floor PDF (titles, keys, notes—no sheet music), normally one page with continuation pages when a long set needs them.
    - **iGigBook (`.zip`):** Flattened PDF + `.igbset` index.
    - **Copy Plain Text:** Formatted text list for messaging or email.
 
@@ -72,16 +77,20 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 
 Click **`Play Gig`** on a setlist (or click any song in the Library) to open Stage Reader. Controls start hidden so only the music is visible.
 
-### Touch & Pointer
-- **Tap Center (middle 50%):** Show or hide the HUD.
-- **Tap Left / Right edges (25%):** Turn to the previous or next page/tune.
-- **Swipe Left / Right:** Scroll through the horizontal ribbon (default **Horizontal Scroll** mode; switch to **Paged** in Settings or the HUD `⋮` menu if you prefer discrete page snaps).
-- **Landscape Orientation:** Displays 2+ page charts as a **2-page spread**.
-- **Pinch or Double-Tap:** Zoom in; tap **Reset Zoom** to return to fit view.
+### Reading Modes & Touch
+- **Reading Modes:** **Horizontal Scroll** (default), **Vertical Scroll**, and **Paged**. Change the mode in Settings or, for PDF reading, use the HUD `⋮` mode control to cycle **Horizontal → Vertical → Paged**. The HUD mode control is hidden on chord charts.
+- **Tap Zones at Fit Zoom (Horizontal / Paged):** Tap the left 25% for the previous page/tune, the center 50% to show or hide the HUD, and the right 25% for the next page/tune.
+- **Tap Zones at Fit Zoom (Vertical):** Tap the top 30% for the previous page/tune, the center 40% to show or hide the HUD, and the bottom 30% for the next page/tune. While zoomed, viewport taps toggle the HUD instead of turning pages.
+- **Swipe:** Horizontal Scroll scrolls the horizontal ribbon. At fit zoom, Vertical Scroll uses vertical swipes to scroll and left/right swipes to jump tunes; Paged uses left/right swipes for page turns.
+- **Landscape Orientation:** Displays 2+ page charts as a **2-page spread**. In portrait, 2+ page charts can show an optional, dismissible rotate cue.
+- **Zoom:** Pinch is available on PDF slides. In Paged mode, double-tap/double-click also toggles zoom; the dedicated touch double-tap handler is not available from fit zoom in Horizontal/Vertical Scroll, so use pinch there (or Ctrl+wheel on desktop). Tap **Reset Zoom** to return to fit view.
 
 ### On-Stage Tools
 - **Audible Search (`🔍`):** Jump to another slot in the active setlist or pull up any tune from your library. While viewing an audible, a floating **`Return to Setlist`** pill stays on screen so you can jump back in one tap.
-- **Session Key / Edition Switch:** Tap the key or **Editions** button in the top HUD to switch to another chart edition or transpose a chord chart on the fly. Stage changes apply only to the current session and do not overwrite saved setlists.
+- **Session Key / Edition Switch:** For **chord charts**, tap the key control in the HUD to transpose live across all 12 keys and pick a horn transposition; you can optionally save a preferred chart key or write the called key to the setlist slot. For **static PDFs**, use **Editions** to switch to any available sibling edition and watch the called-key **PLAY IN X** banner when the setlist key differs from the PDF's written key. Stage changes apply only to the current session unless you explicitly save a default chord-chart key or setlist target key.
+- **Static 12-key PDFs:** A PDF-level `twelveKeyLayout` can already affect resolved pages using the slot/chart key and PDF instrument. Stage has no general static-PDF key picker and does not use Book-level layouts. Merged/individual/iGigBook PDF exports honor the Book-level fallback; **Compact Gig Packet does not**, so its page selection can differ for Book-only layouts. Further [static 12-key PDF work](./specs/06-static-twelve-key-pdf-stage.md) is deferred due to encrypted-source, circumvention, and other IP concerns; the MusicXML spike is also larger than desired. Existing layout metadata and resolver/export behavior stay intact.
+- **Planned, not shipped:** [Stage annotations](./specs/04-stage-annotations.md) and [Chart arrangement notes and external reference links](./specs/07-chart-arrangement-notes-links.md). Links to music services such as YouTube Music and Spotify are the lightweight alternative to local reference audio.
+- **Deferred for now:** [Local reference audio](./specs/05-reference-audio.md) import, attachments, and playback. Existing legacy audio records and bundle fields remain; no new local audio workflow is planned.
 - **Quick-Label Dock (`Label` or `L`):** Available when reading from the Library or a Book; lets you assign keys, tags, credits, and horn transpositions while stepping through charts.
 - **Bluetooth Pedals:** Open **Settings → Page-Turn Pedals** and use **Learn** to bind any Bluetooth foot pedal or keyboard key.
 
@@ -95,18 +104,20 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 
 ---
 
-## 6. Device Sync & Backups
+## 6. Offline Device Transfer & Backups
 
-To move music between a laptop, iPad, and phone offline:
+HipFolio has no accounts or automatic cloud sync. Moving music between a laptop, iPad, and phone is a manual export/import transfer:
 
 1. Open **Transfer & Backup** in the Library sidebar.
 2. Pick an export scope: **Full Library**, **Project**, **Setlist**, or **Book Indexes** (toggle **Include PDF & Audio files** off if you only want lightweight `.json` metadata/indexes).
-3. Send the `.gigbundle` file via AirDrop, LocalSend, cloud drive, or USB and drop it into **Transfer & Backup** (or **`+ Import`**) on the other device.
+3. Send the resulting `.gigbundle` or `.json` file via AirDrop, LocalSend, cloud drive, or USB and drop it into **Transfer & Backup** (or **`+ Import`**) on the other device.
 
-Imports merge non-destructively: existing PDFs are skipped by SHA-256 hash, tags and project memberships are combined, recipient device Settings are preserved, and newer PDF page calibrations win.
+In **Include PDF & Audio files**, “Audio” refers only to existing legacy audio blobs in scopes that carry them, not an audio import or playback feature. Setlist exports include no audio.
+
+Imports merge non-destructively: existing PDF binary blobs are skipped by SHA-256 hash, while tags and project memberships are combined. Existing recipient Settings are preserved; a Full backup can supply Settings when no local Settings record exists. For a matching PDF hash, strictly newer incoming `updatedAt` replaces page anchors/missing-page calibration; otherwise nonempty local calibration is kept and empty local fields are backfilled from the import.
 
 ### Storage Safety Notes
 Because there is no cloud account, **your browser's site storage holds your library**:
 - Clearing browser **"Site Data"** (or Android **"Clear Storage"**) deletes your local library on that device.
-- On iPadOS / iOS, Safari can evict data for regular browser tabs left unopened for 7 days. Installing HipFolio via **Share → Add to Home Screen** and enabling **Offline Storage Persistence** avoids this.
+- On iPadOS / iOS, Safari can evict data for regular browser tabs left unopened for 7 days. Installing HipFolio via **Share → Add to Home Screen** and enabling **Offline Storage Persistence** reduces that risk, but it does not guarantee storage will never be evicted.
 - Export a **Full Library** `.gigbundle` backup periodically and keep it on a computer, external drive, or cloud folder so restoring on a new or reset device takes one file drop.

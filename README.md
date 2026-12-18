@@ -18,12 +18,12 @@ HipFolio runs entirely in your browser using IndexedDB and the Origin Private Fi
 
 ## Features
 
-- **Local, deduplicated library:** Import loose PDFs, folders, or ZIPs. Identical files are stored once by SHA-256 hash. Group multiple editions (Concert, B♭, E♭, Bass, fakebook pages, and chord charts) under a single song, and organize repertoire into band **Projects**.
+- **Local, deduplicated library:** Import loose PDFs, folders, or ZIPs. Identical files are stored once by SHA-256 hash. Group multiple editions (Concert, B♭, E♭, Bass, fakebook pages, and chord charts) under a single song, and organize repertoire into band **Projects**. Batch re-import a Project folder to review an Unchanged/Updated/New/Stale diff and replace matching same-horn standalone chart revisions in place (or Keep Both/Skip).
 - **Fakebook indexes & scan calibration:** Install curated fakebook indexes, link your own C / B♭ / E♭ / Bass PDF scans, and calibrate page offsets or missing pages per scan.
 - **Transposing chord charts:** Import `irealb://` links or `.html` playlists to render chord charts that transpose live across all 12 keys and horn transpositions, or export them as vector PDFs.
-- **Setlist prep & export:** Build setlists from your library or paste plain-text lists (with set headers, keys, tempos, and stage notes). Override editions or horn transpositions per slot, keep chartless tunes as high-contrast Stage Cards, and export as a `.gigbundle` packet, merged PDF, individual PDF ZIP, 1-page floor setlist, `.igbset` packet, or plain text.
-- **Finger-first Stage Reader:** Stage Dark and Daylight themes, 2-page landscape spreads, 1-page portrait reading, Screen Wake Lock, Bluetooth page-turn pedal learning, mid-set audible search, and a Quick-Label dock for tagging keys and metadata while flipping charts.
-- **Offline device transfer:** Export your full library, a single project, a setlist, or selected book indexes as a `.gigbundle` file and move it between laptop, iPad, and phone over AirDrop, LocalSend, or USB without overwriting recipient device settings or scan calibrations.
+- **Setlist prep & export:** Build setlists from your library or paste plain-text lists (with set headers, keys, tempos, and stage notes). Override editions or horn transpositions per slot, keep chartless tunes as high-contrast Stage Cards, and export as a `.gigbundle` packet, merged PDF, individual PDF ZIP, compact floor setlist (with continuation pages for long sets), `.igbset` packet, or plain text.
+- **Finger-first Stage Reader:** Stage Dark and Daylight themes, Horizontal Scroll / Vertical Scroll / Paged reading modes, 2-page landscape spreads, 1-page portrait reading, Screen Wake Lock, Bluetooth page-turn pedal learning, mid-set audible search, and a Quick-Label dock for tagging keys and metadata while flipping charts.
+- **Offline device transfer:** Export your full library, a single project, a setlist, or selected book indexes and move the file between laptop, iPad, and phone over AirDrop, LocalSend, or USB. Existing app settings are preserved; for matching PDF hashes, strictly newer incoming scan calibration wins, otherwise nonempty local calibration is kept and empty fields are backfilled.
 
 See [**Getting Started**](./docs/GETTING_STARTED.md) for installation, import, stage controls, and backup tips.
 
@@ -31,15 +31,15 @@ See [**Getting Started**](./docs/GETTING_STARTED.md) for installation, import, s
 
 ## Development
 
-Architecture, data schemas, and storage trade-offs are documented in [`PLAN.md`](./PLAN.md). Code conventions live in [`AGENTS.md`](./AGENTS.md).
+Architecture, data schemas, and storage trade-offs are documented in [`PLAN.md`](./PLAN.md). Code conventions live in [`AGENTS.md`](./AGENTS.md). Implementation handoff specs for the roadmap and maintainability refactor are indexed in [`docs/specs/`](./docs/specs/README.md).
 
 ### Stack
 
 - **UI:** Preact, TypeScript (strict), `@preact/signals`, Vite
 - **Styling:** Native CSS + CSS Modules (`*.module.css`) + custom properties (`src/styles/tokens.css`)
 - **Storage:** Dexie.js (IndexedDB) for metadata; OPFS (with Dedicated Worker `createSyncAccessHandle` for Safari and IndexedDB fallback) for SHA-256 PDF blobs
-- **Validation & Archives:** `zod` schemas at import/export/write boundaries; `fflate` for streaming `.gigbundle` and ZIP archives
-- **PDFs:** `pdfjs-dist` Web Worker behind `PdfRenderer` (`src/pdf/`); `pdf-lib` + `@pdf-lib/fontkit` for PDF packet and vector chord-chart export
+- **Validation & Archives:** `zod` schemas at import/export/write boundaries; `fflate` for ZIP import/extraction and native `CompressionStream` in the export worker for `.gigbundle` ZIP creation
+- **PDFs:** `pdfjs-dist` Web Worker behind `PdfRenderer` (`src/pdf/`); `pdf-lib` plus the repository's custom `src/workers/minimalTtfFontkit.ts` (not an npm dependency) for PDF packet and vector chord-chart export
 - **PWA:** `vite-plugin-pwa` (`injectManifest`, `registerType: 'prompt'`)
 - **Testing & Linting:** Biome, Vitest (`happy-dom` + `fake-indexeddb`), Playwright
 
@@ -69,12 +69,15 @@ npm run preview
 | `npm run format` | Format files with Biome (`biome format --write .`) |
 | `npm test` | Run Vitest unit and integration tests |
 | `npm run test:watch` | Run Vitest in watch mode |
-| `npm run test:e2e` | Run Playwright E2E tests (`e2e/`) |
+| `npm run test:e2e` | Run local Playwright E2E tests (real fixtures required; see below) |
+| `npm run check:budgets` | Verify production bundle and service-worker precache size budgets |
+| `npm run test:pwa` | Build production PWA, check budgets, and run Playwright offline/captive-portal smoke tests |
 | `npm run qa:screenshots` | Capture full light/dark interaction-state gallery into `test-results/screenshots/` |
 | `npm run qa:screenshots:baseline` | Freeze current QA screenshots as a `Before` baseline for visual comparison |
+| `npm run qa:chords` | Capture desktop Chromium chord-chart torture visual QA screenshots |
 | `npm run docs:screenshots` | Regenerate public-domain README screenshots in `docs/images/` |
 
-First-time Playwright setup: `npx playwright install chromium`.
+First-time Playwright setup: `npx playwright install chromium webkit`. The full local Playwright config (`playwright.config.ts`) runs desktop Chromium plus iPad WebKit projects (portrait and landscape).
 
 ### Directory Layout
 
@@ -100,7 +103,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 ### Local Test Fixtures
 
-`e2e/hipfolio.spec.ts` and `src/engine/igbsetParser.test.ts` read local fixture files (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) from the repo root. Both files are gitignored so copyrighted sheet music is never committed.
+Both real fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) are gitignored and required by `e2e/hipfolio.spec.ts`, which reads them from the repo root. The real-fixture unit test in `src/engine/igbsetParser.test.ts` skips if `set-dec-2026_flat.igbset` is absent. The fixture-dependent E2E suite is local-only: CI currently runs lint, typecheck, unit tests, build, bundle budgets, and the Chromium production PWA offline smoke spec (`e2e/pwa-offline.spec.ts`), not `e2e/hipfolio.spec.ts`.
 
 ---
 

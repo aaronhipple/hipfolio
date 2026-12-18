@@ -9,14 +9,16 @@ This document outlines the musician workflows HipFolio is built around, what wor
 ### 1. Working Sideman (Multi-Band Prep & Bandstand Reading)
 - **Separate bands without duplicating files:** Assign charts and books to one or more **Projects** (`Friday Quartet`, `Soul Band`) while storing each underlying PDF once by SHA-256 hash.
 - **Clean up messy imports in batches:** Drop a folder or ZIP of PDFs into a Project with automatic filename cleanup and horn detection, then use multi-select **Bulk Edit** or Stage Reader's **Quick-Label Dock** to fill in keys, tags, and credits.
+- **Update revised standalone charts in place:** Batch re-import a Project folder to review an **Unchanged / Updated / New / Stale** diff. **Updated** generally requires the same song/horn and a different, not-yet-registered PDF; an already-registered hash unreferenced in the target Project is **New**. **Replace** keeps the Chart ID, setlist references, projects, tags, and annotation references while recording the old hash, but resets the page count/start page and clears explicit page lists for review. New horn editions are **New**; **Keep Both** and **Skip** are also available.
 - **Fast search across everything:** Multi-token search matches titles, aliases, composers, lyricists, `#tags`, keys, and book names across the Library, Setlist picker, Choose Chart modal, and on-stage Audible drawer.
 - **Assemble setlists from text messages or emails:** Paste a raw text list into **Paste Setlist** to parse set breaks (`SET 1`, `EXTRAS`), numbered tunes, keys, tempos, and notes, prioritizing matches from a chosen Project.
-- **Never skip unlinked tunes on stage:** Chartless `placeholder` slots render as full-screen Stage Cards showing the title, called key, and stage notes.
+- **Keep chartless tunes visible:** `placeholder` slots render as high-contrast Stage Cards showing the title, called key, and stage notes, with full-stage or tile presentation depending on reading mode. Guaranteed placeholder activation during every landscape turn is a P0 open fix, not a closed claim.
 - **Adapt mid-set without mutating saved data:** Call an audible from the search drawer (with a persistent **Return to Setlist** pill), live-transpose chord charts, switch sibling editions for the current session only, and see a clear `"PLAY IN X"` banner when a setlist slot's called key differs from a static PDF's written key.
 
 ### 2. Bandleader / Musical Director (Sharing Packets & Parts)
-- **Hand subs a single ready-to-play file:** Export a Project, Setlist, or selected Books as a `.gigbundle` archive that merges into another HipFolio user's library without overwriting their horn settings or scan offsets.
-- **Universal PDF & print exports for non-HipFolio players:** Export a **Merged PDF** (with optional TOC, set dividers, stage cards, horn-specific parts, and vector chord charts), **Individual PDFs (`.zip`)**, a 1-page **Floor Setlist**, an **iGigBook (`.zip`)** packet, or plain text.
+- **Hand subs the right packet:** Use **Compact Gig Packet** for a self-contained setlist with only the needed pages, or **Transfer & Backup** with blobs enabled when full source scans are required. **Setlist Sync** from the Setlist Export dialog is metadata-only and expects the recipient to already have the books/PDFs.
+- **Merge without surprising the recipient:** Existing app Settings are preserved. For matching PDF hashes, strictly newer incoming scan calibration wins; otherwise nonempty local calibration is kept and empty local fields are backfilled.
+- **Universal PDF & print exports for non-HipFolio players:** Export a **Merged PDF** (with optional TOC, set dividers, stage cards, horn-specific parts, and vector chord charts), **Individual PDFs (`.zip`)**, a compact **Floor Setlist** with continuation pages for long sets, an **iGigBook (`.zip`)** packet, or plain text.
 - **Group multi-horn arrangements:** Keep Concert, B♭, E♭, Bass, and chord-chart editions grouped under one canonical Song.
 
 ### 3. Doubler / Multi-Instrumentalist
@@ -42,9 +44,37 @@ To keep the app fast, predictable on stage, and simple to maintain offline, HipF
 
 ## Roadmap
 
-1. **Stage annotations:** Freehand ink, highlighter, text notes, and musical stamps (`D.S.`, `Coda`) layered over PDFs (storage schema and `.gigbundle` archive fields are already in place).
-2. **Reference audio tracks:** Attach and play local reference recordings per song or chart (storage schema and `.gigbundle` fields already in place).
-3. **Persistent chart-level arrangement notes & links:** Permanent roadmap cues (`"4-bar drum intro"`) and reference URLs stored on a Chart, separate from one-off setlist slot notes.
-4. **In-place chart revision replacement (`v2` → `v1`):** Swap an updated PDF scan into an existing Chart while keeping all setlist references, project memberships, and metadata intact.
-5. **Live setlist tracking on stage:** Mark tunes as played and reorder upcoming slots directly inside the Stage Reader drawer.
-6. **Optional client-side cloud backup:** Incremental blob + manifest sync to user-owned storage (Dropbox, Google Drive, OneDrive, S3/R2, or WebDAV) directly from the browser, with no HipFolio backend server.
+Workstreams and durable dependencies. Spec IDs are stable identifiers, so active numbering skips deferred specs. A feature counts as **done** only when its user-facing workflow, persistence, relevant transfer behavior, tests, and docs exist; schema/resolver support alone is a foundation.
+
+### Foundational maintainability — start now
+10. **[Behavior-preserving component refactor](./specs/10-component-maintainability-refactor.md).** Start the enabling refactor now: characterize behavior and extract the helper, presentation, state, navigation, and viewport seams that feature work will use. Spec 10 has no feature gates; same-file feature/refactor PRs serialize by merge order, and urgent correctness fixes may land independently. Done when features can land mostly in leaf/model/hook files with minimal shell changes, while behavior, lazy-loading, and build budgets remain intact.
+
+### P0 correctness — Phase 1 closure blockers
+1. **[Fix book-scan relink (`linkPdfToBook`)](./specs/01-book-scan-superseded-hashes.md).** Replacing a Book scan must record the old PDF hash in affected Charts' `supersededPdfHashes`, preserve Chart IDs, setlist references, and calibration, and include a regression test proving stale re-import detection. The current test title claims this but does not assert it; the behavior is not done.
+2. **[Guarantee placeholder activation in every reading mode](./specs/02-placeholder-navigation.md).** Next/previous stepping must activate every `placeholder`, including an intervening placeholder during a landscape 2-page horizontal turn, and render its Stage Card without skipping sections or charts. Add regression tests for portrait, landscape, 1-page and 2-page turn steps, then update the Stage docs. Until this ships, Phase 1 remains open.
+
+### P0 engineering enabler (can run in parallel)
+3. **[Synthetic/open E2E fixtures](./specs/03-synthetic-e2e-fixtures-ci.md).** Add committed synthetic or open fixtures so the full fixture-dependent E2E suite can run in CI on Chromium + WebKit; until then it remains local-only. Done when CI runs the full E2E suite on both engines.
+
+### Next features
+- **4. [Stage annotation MVP](./specs/04-stage-annotations.md).** Deliver a normalized SVG overlay with highlighter, text, musical stamps, and freehand ink; finger-first controls; zoom/pan coexistence; per-chart/per-page persistence; non-destructive `.gigbundle` round-trip; tests; and docs. Existing schema/DB/bundle fields are only a foundation. Done when all listed interactions and round-trips work on desktop and iPad.
+- **7. [Persistent chart-level arrangement notes and reference links](./specs/07-chart-arrangement-notes-links.md).** Add canonical Chart fields, metadata editing UI, Stage display, versioned schema/bundle migration, and merge tests; keep these distinct from one-off setlist notes. Arbitrary absolute HTTP(S) links, including external music-service URLs such as YouTube Music and Spotify, are the lightweight alternative to local reference audio. Done when the fields are editable, visible on Stage, migrated/merged safely, and covered by tests/docs.
+- **8. [Live setlist tracking](./specs/08-live-setlist-tracking.md).** Make played markers and upcoming-slot reordering **session-only by default**, with an explicit **Save Order** action to persist a reorder. Sections and placeholders must remain intact and every placeholder must remain reachable. Done when session-versus-saved behavior, the P0 navigation guarantee, tests, and docs all ship.
+
+### Later
+9. **[Optional client-side incremental cloud backup/sync](./specs/09-dropbox-incremental-sync.md).** Start with a **Dropbox** adapter behind `RemoteSyncStore`, using user-owned storage and no HipFolio backend; reuse content-addressed blobs and non-destructive bundle merge. Done when a two-device first sync succeeds, a repeat sync uploads no unchanged blobs, and a concurrent-edit test proves stable-ID and timestamp merging without deleting unrelated local data while surfacing unresolved conflicts. Delta bundles and tombstones are outside this initial milestone. Not started.
+
+### Deferred — WON'T DO for now
+5. **[Reference audio](./specs/05-reference-audio.md).** Local audio import, attachments, and playback are deferred. Existing legacy `AudioTrack` data and bundle behavior stay as-is; Spec 07 external links are the lightweight alternative.
+6. **[Static 12-key PDF Stage support](./specs/06-static-twelve-key-pdf-stage.md).** Further static PDF work is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata is opaque foundation only, and limited resolver/export behavior stays as-is.
+
+### Recently shipped (not all Phase 1 closure criteria are met)
+- Core Gig MVP workflows; Phase 1 remains open until the two P0 correctness items above close.
+- Batch diff and same-horn standalone/project chart revision replacement.
+- Bluetooth pedal Learn mode.
+- Curated versioned indexes plus CSV and PDF-outline index import.
+- Page calibration anchors and missing-page markers.
+- Margin auto-crop.
+- Scoped and full `.gigbundle` ZIP/PDF transfer, with the scope limits documented in `PLAN.md`.
+- Vertical reading mode (alongside Horizontal Scroll and Paged).
+- Portable `.igbset`, merged/PDF, and compact floor-setlist exports.
