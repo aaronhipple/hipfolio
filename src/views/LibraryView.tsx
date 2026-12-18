@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import {
-  IconChevronDown,
-  IconChevronRight,
-  IconCircleSlash,
-  IconMenu,
-  IconPencil,
-  IconX,
-} from '../components/Icons';
+import { IconChevronDown, IconMenu, IconPencil, IconX } from '../components/Icons';
 import {
   dismissOnboarding,
   isOnboardingDismissed,
@@ -58,6 +51,7 @@ import { EditProjectDialog } from './library/dialogs/EditProjectDialog';
 import { MergeSongsDialog } from './library/dialogs/MergeSongsDialog';
 import type { LibraryDialog } from './library/dialogs/types';
 import { LibraryBulkBar } from './library/LibraryBulkBar';
+import { LibraryRow, type LibraryRowSourceKind } from './library/LibraryRow';
 import { LibrarySidebar } from './library/LibrarySidebar';
 import type { LibraryBookSortMode, LibraryChartTypeFilter } from './library/libraryConstants';
 import {
@@ -78,6 +72,7 @@ import {
   matchTagToken,
   sortTagsCanonical,
 } from './library/libraryModel';
+import { buildLibraryRowView } from './library/libraryRowModel';
 
 const LazyImportModal = createLazyComponent(() =>
   import('../components/ImportModal').then((m) => m.ImportModal),
@@ -323,6 +318,12 @@ export function LibraryView() {
     [cancelLongPress],
   );
 
+  const consumeSuppressedRowClick = useCallback(() => {
+    if (!suppressNextRowClickRef.current) return false;
+    suppressNextRowClickRef.current = false;
+    return true;
+  }, []);
+
   useEffect(() => {
     if (selectedChartIds.size === 0) {
       setBulkMoreOpen(false);
@@ -342,6 +343,13 @@ export function LibraryView() {
     for (const s of songs) map.set(s.id, s);
     return map;
   }, [songs]);
+
+  const currentYear = new Date().getFullYear();
+  const publicDomainSongIds = useMemo(
+    () =>
+      new Set(songs.filter((song) => isPublicDomainUS(song, currentYear)).map((song) => song.id)),
+    [songs, currentYear],
+  );
 
   const chartMap = useMemo(() => new Map<string, Chart>(charts.map((c) => [c.id, c])), [charts]);
 
@@ -477,48 +485,6 @@ export function LibraryView() {
     for (const p of projects) map.set(p.id, p.name);
     return map;
   }, [projects]);
-
-  const getChartSource = (chart: Chart): string => {
-    if (chart.chordChart) {
-      if (chart.bookId) {
-        const b = bookMap.get(chart.bookId);
-        if (b?.title) return b.title;
-      }
-      if (chart.projectIds.length > 0) {
-        const names = chart.projectIds
-          .map((pid) => projectNameMap.get(pid))
-          .filter((n): n is string => Boolean(n));
-        if (names.length > 0) return names.join(', ');
-      }
-      return chart.label || 'Chord Chart';
-    }
-    if (chart.bookId) {
-      const b = bookMap.get(chart.bookId);
-      const bookTitle = b?.title ?? 'Book';
-      if (chart.label && chart.label.trim() !== bookTitle.trim()) {
-        return `${bookTitle} (${chart.label})`;
-      }
-      return bookTitle;
-    }
-    const projNames = chart.projectIds
-      .map((pid) => projectNameMap.get(pid))
-      .filter((n): n is string => Boolean(n));
-    if (projNames.length > 0) {
-      const projLabel = projNames.join(', ');
-      if (chart.label && chart.label.trim() !== projLabel.trim()) {
-        return `${projLabel} (${chart.label})`;
-      }
-      return projLabel;
-    }
-    if (chart.label) {
-      return chart.label;
-    }
-    if (chart.pdfId) {
-      const p = pdfMap.get(chart.pdfId);
-      if (p) return p.filename;
-    }
-    return '';
-  };
 
   // Available tags in current scope (for sleek filter pills)
   const availableTags = useMemo(() => {
@@ -751,8 +717,11 @@ export function LibraryView() {
     });
   };
 
-  const handleToggleSelectGroup = (groupCharts: Chart[]) => {
-    const ids = groupCharts.map((c) => c.id);
+  const handleToggleSelectGroup = (songId: string, sourceKind: LibraryRowSourceKind) => {
+    const groupsSource = sourceKind === 'other' ? otherGroups : mainGroups;
+    const group = groupsSource.find((candidate) => candidate.song.id === songId);
+    if (!group) return;
+    const ids = group.charts.map((c) => c.id);
     const allSelected = ids.every((id) => selectedChartIds.has(id));
     setSelectedChartIds((prev) => {
       const next = new Set(prev);
@@ -969,7 +938,8 @@ export function LibraryView() {
   const bottomSpacerHeight = Math.max(0, (flatRows.length - endIndex) * rowHeight);
   const visibleRows = flatRows.slice(startIndex, endIndex);
 
-  const openChartFromLibraryContext = (targetChartId: string, groupsSource: typeof mainGroups) => {
+  const openChartFromLibraryContext = (targetChartId: string, sourceKind: LibraryRowSourceKind) => {
+    const groupsSource = sourceKind === 'other' ? otherGroups : mainGroups;
     const isChartPlayable = (c: Chart) =>
       !(
         !c.chordChart &&
@@ -999,7 +969,7 @@ export function LibraryView() {
       : undefined;
     const scopeName = selectedBook
       ? selectedBook.title
-      : groupsSource === otherGroups
+      : sourceKind === 'other'
         ? 'Other Projects'
         : activeProject
           ? activeProject.name
@@ -1023,422 +993,37 @@ export function LibraryView() {
     }
   };
 
-  const renderFlatRow = (row: FlatRow, groupsSource: typeof mainGroups = mainGroups) => {
-    const { group } = row;
-    const composerPart = group.song.composer
-      ? `${group.song.composer}${group.song.year ? ` (${group.song.year})` : ''}`
-      : group.song.year
-        ? `${group.song.year}`
-        : '';
-    const tagPart = group.song.tags.slice(0, 2).join(' · ');
-    const metaText = [composerPart, tagPart].filter(Boolean).join(' · ');
-
-    if (row.kind === 'single') {
-      const { chart } = row;
-      const bookPageLabel =
-        chart.bookPage !== undefined
-          ? `p. ${chart.bookPage}`
-          : chart.pdfStartPage !== undefined
-            ? `p. ${chart.pdfStartPage}`
-            : '';
-      const source = selectedBook
-        ? bookPageLabel || (chart.chordChart ? 'iReal' : '—')
-        : getChartSource(chart);
-      const isSelected = selectedChartIds.has(chart.id);
-      const isMissingInScan = Boolean(
-        !chart.chordChart &&
-          selectedBook &&
-          isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
-      );
-
-      const chartKeyDisplay = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
-      const mobileSubText = [
-        composerPart,
-        chartKeyDisplay,
-        chart.chordChart ? 'Chords' : source && source !== '—' ? source : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-
-      return (
-        <div
-          key={row.key}
-          className={`${styles.row} ${styles.songRow} ${isSelected ? styles.rowSelected : ''} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
-          data-testid="song-row"
-          onPointerDown={(e) => handleRowPointerDown(e, () => handleToggleSelectChart(chart.id))}
-          onPointerMove={handleRowPointerMove}
-          onPointerUp={cancelLongPress}
-          onPointerCancel={cancelLongPress}
-          onClick={() => {
-            if (suppressNextRowClickRef.current) {
-              suppressNextRowClickRef.current = false;
-              return;
-            }
-            if (mobileSelectionMode) {
-              handleToggleSelectChart(chart.id);
-              return;
-            }
-            if (!isMissingInScan) openChartFromLibraryContext(chart.id, groupsSource);
-          }}
-        >
-          <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              className={styles.rowCheckbox}
-              checked={isSelected}
-              onChange={() => handleToggleSelectChart(chart.id)}
-              aria-label={`Select chart ${group.song.title}`}
-            />
-          </label>
-          <div className={styles.titleCell}>
-            <div className={styles.titleMainLine}>
-              <span className={styles.disclosureSpacer} aria-hidden="true" />
-              <span className={styles.songTitleText}>{group.song.title}</span>
-              {isMissingInScan && (
-                <span className={styles.missingBadge} title="Missing in scan">
-                  ● Missing
-                </span>
-              )}
-              {isPublicDomainUS(group.song) && (
-                <span className={styles.pdBadge} title="Public Domain (US)">
-                  PD
-                </span>
-              )}
-            </div>
-            {metaText && <span className={styles.metaText}>{metaText}</span>}
-            {mobileSubText && <span className={styles.mobileMetaLine}>{mobileSubText}</span>}
-          </div>
-          <div className={styles.keyCell}>
-            {chartKeyDisplay ? (
-              <span className={styles.keyBadge}>{chartKeyDisplay}</span>
-            ) : (
-              <span className={styles.emptyDash}>—</span>
-            )}
-          </div>
-          <div className={styles.pagesCell}>
-            {chart.chordChart ? (
-              <span className={styles.chordBadge}>Chords</span>
-            ) : (
-              <span className={styles.pagesText}>{chart.pageCount}p</span>
-            )}
-          </div>
-          <div className={styles.sourceCell}>
-            <span className={selectedBook ? styles.bookPageText : styles.sourceText} title={source}>
-              {source}
-            </span>
-          </div>
-          <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
-            {isMissingInScan && chart.bookPage !== undefined ? (
-              <button
-                type="button"
-                data-testid="restore-missing-page-btn"
-                className={styles.restoreMissingBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleRestoreMissingPage(chart.bookPage as number);
-                }}
-                disabled={isSavingOffset}
-                title="Restore page in this PDF scan"
-              >
-                Restore
-              </button>
-            ) : (
-              <>
-                {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
-                  <button
-                    type="button"
-                    data-testid="mark-page-missing-btn"
-                    className={styles.markMissingBtn}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleMarkPageMissing(chart.bookPage as number);
-                    }}
-                    disabled={isSavingOffset}
-                    title="Mark page missing in this PDF scan"
-                    aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
-                  >
-                    <IconCircleSlash size={14} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-testid="song-edit-btn"
-                  className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openMetadataModal({ songId: group.song.id, chartId: chart.id });
-                  }}
-                  title="Edit Song & Edition"
-                  aria-label={`Edit metadata for ${group.song.title}`}
-                >
-                  <IconPencil size={14} />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    if (row.kind === 'group') {
-      const { isExpanded } = row;
-      const allGroupSelected = group.charts.every((c) => selectedChartIds.has(c.id));
-      const someGroupSelected = group.charts.some((c) => selectedChartIds.has(c.id));
-      const preferredChart = group.charts[0];
-      const preferredSourceLabel =
-        multiEditionClickAction === 'open-preferred' && preferredChart
-          ? `${getChartSource(preferredChart) || preferredChart.label || 'Edition'} · +${group.charts.length - 1}`
-          : `${group.charts.length} editions`;
-
-      const mobileGroupSubText = [composerPart, preferredSourceLabel].filter(Boolean).join(' · ');
-
-      return (
-        <div
-          key={row.key}
-          className={`${styles.row} ${styles.parentRow} ${allGroupSelected ? styles.rowSelected : ''} ${styles.clickableRow}`}
-          data-testid="song-row"
-          data-song-id={group.song.id}
-          aria-expanded={isExpanded}
-          onPointerDown={(e) =>
-            handleRowPointerDown(e, () => handleToggleSelectGroup(group.charts))
-          }
-          onPointerMove={handleRowPointerMove}
-          onPointerUp={cancelLongPress}
-          onPointerCancel={cancelLongPress}
-          onClick={() => {
-            if (suppressNextRowClickRef.current) {
-              suppressNextRowClickRef.current = false;
-              return;
-            }
-            if (mobileSelectionMode) {
-              handleToggleSelectGroup(group.charts);
-              return;
-            }
-            if (multiEditionClickAction === 'open-preferred' && preferredChart) {
-              openChartFromLibraryContext(preferredChart.id, groupsSource);
-            } else {
-              toggleSongExpand(group.song.id);
-            }
-          }}
-        >
-          <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              className={styles.rowCheckbox}
-              checked={allGroupSelected}
-              ref={(el) => {
-                if (el) el.indeterminate = someGroupSelected && !allGroupSelected;
-              }}
-              onChange={() => handleToggleSelectGroup(group.charts)}
-              aria-label={`Select all editions of ${group.song.title}`}
-            />
-          </label>
-          <div className={styles.titleCell}>
-            <div className={styles.titleMainLine}>
-              <button
-                type="button"
-                data-testid="song-expand-btn"
-                className={styles.expandBtn}
-                aria-expanded={isExpanded}
-                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} editions of ${group.song.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleSongExpand(group.song.id);
-                }}
-              >
-                {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-              </button>
-              <span className={styles.songTitleText}>{group.song.title}</span>
-              <span className={styles.countBadge}>({group.charts.length})</span>
-              {isPublicDomainUS(group.song) && (
-                <span className={styles.pdBadge} title="Public Domain (US)">
-                  PD
-                </span>
-              )}
-            </div>
-            {metaText && <span className={styles.metaText}>{metaText}</span>}
-            {mobileGroupSubText && (
-              <span className={styles.mobileMetaLine}>{mobileGroupSubText}</span>
-            )}
-          </div>
-          <div className={styles.keyCell}>
-            <span className={styles.emptyDash}>—</span>
-          </div>
-          <div className={styles.pagesCell}>
-            <span className={styles.emptyDash}>—</span>
-          </div>
-          <div className={styles.sourceCell}>
-            <span
-              className={
-                multiEditionClickAction === 'open-preferred'
-                  ? styles.sourceText
-                  : styles.multiSourceHint
-              }
-              title={preferredSourceLabel}
-            >
-              {preferredSourceLabel}
-            </span>
-          </div>
-          <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              data-testid="song-edit-btn"
-              className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                openMetadataModal({ songId: group.song.id, chartId: null });
-              }}
-              title="Edit Song Metadata"
-              aria-label={`Edit metadata for ${group.song.title}`}
-            >
-              <IconPencil size={14} />
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    // subchart row
-    const { chart, idx } = row;
-    const chartSource = getChartSource(chart);
-    const book = chart.bookId ? bookMap.get(chart.bookId) : undefined;
-    const editionTitle =
-      chart.label ||
-      book?.title ||
-      (chartSource && chartSource !== 'Standalone' ? chartSource : undefined) ||
-      (chart.bookPage
-        ? `Page ${chart.bookPage}`
-        : chart.pdfStartPage
-          ? `Page ${chart.pdfStartPage}`
-          : `Edition ${idx + 1}`);
-    const standaloneWrittenFor =
-      !chart.bookId && !chart.chordChart
-        ? (chart.writtenFor ??
-          (chart.pdfId ? pdfMap.get(chart.pdfId)?.writtenFor : undefined) ??
-          'C')
-        : undefined;
-    const detailParts: string[] = [];
-    if (chart.bookPage !== undefined) detailParts.push(`p. ${chart.bookPage}`);
-    else if (selectedBook && chart.pdfStartPage !== undefined)
-      detailParts.push(`p. ${chart.pdfStartPage}`);
-    if (standaloneWrittenFor) detailParts.push(standaloneWrittenFor);
-    if (chart.chordChart && detailParts.length === 0) detailParts.push('iReal');
-    const subRowSource =
-      selectedBook || editionTitle === chartSource
-        ? detailParts.join(' · ') || '—'
-        : standaloneWrittenFor
-          ? `${chartSource} · ${standaloneWrittenFor}`
-          : chartSource;
-    const isSelected = selectedChartIds.has(chart.id);
-    const isMissingInScan = Boolean(
-      !chart.chordChart &&
-        selectedBook &&
-        isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
-    );
-
-    return (
-      <div
-        key={row.key}
-        className={`${styles.row} ${styles.subRow} ${styles.chartRow} ${isSelected ? styles.rowSelected : ''} ${isMissingInScan ? styles.missingRow : styles.clickableRow}`}
-        data-parent-song-id={group.song.id}
-        onClick={() => {
-          if (!isMissingInScan) openChartFromLibraryContext(chart.id, groupsSource);
-        }}
-      >
-        <label className={styles.checkboxCell} onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            className={styles.rowCheckbox}
-            checked={isSelected}
-            onChange={() => handleToggleSelectChart(chart.id)}
-            aria-label={`Select edition ${editionTitle}`}
-          />
-        </label>
-        <div className={styles.titleCell}>
-          <span className={styles.disclosureSpacer} aria-hidden="true" />
-          <span className={styles.subRowIndent} aria-hidden="true">
-            ↳
-          </span>
-          <span className={styles.editionTitleText}>{editionTitle}</span>
-          {isMissingInScan && (
-            <span className={styles.missingBadge} title="Missing in scan">
-              ● Missing
-            </span>
-          )}
-        </div>
-        <div className={styles.keyCell}>
-          {(chart.chordChart?.preferredKey?.display ?? chart.key?.display) ? (
-            <span className={styles.keyBadge}>
-              {chart.chordChart?.preferredKey?.display ?? chart.key?.display}
-            </span>
-          ) : (
-            <span className={styles.emptyDash}>—</span>
-          )}
-        </div>
-        <div className={styles.pagesCell}>
-          {chart.chordChart ? (
-            <span className={styles.chordBadge}>Chords</span>
-          ) : (
-            <span className={styles.pagesText}>{chart.pageCount}p</span>
-          )}
-        </div>
-        <div className={styles.sourceCell}>
-          <span className={styles.sourceText} title={subRowSource}>
-            {subRowSource}
-          </span>
-        </div>
-        <div className={styles.actionCell} onClick={(e) => e.stopPropagation()}>
-          {isMissingInScan && chart.bookPage !== undefined ? (
-            <button
-              type="button"
-              data-testid="restore-missing-page-btn"
-              className={styles.restoreMissingBtn}
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleRestoreMissingPage(chart.bookPage as number);
-              }}
-              disabled={isSavingOffset}
-              title="Restore page in this PDF scan"
-            >
-              Restore
-            </button>
-          ) : (
-            <>
-              {selectedBook && activeBookPdf && chart.bookPage !== undefined && (
-                <button
-                  type="button"
-                  data-testid="mark-page-missing-btn"
-                  className={styles.markMissingBtn}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleMarkPageMissing(chart.bookPage as number);
-                  }}
-                  disabled={isSavingOffset}
-                  title="Mark page missing in this PDF scan"
-                  aria-label={`Mark page ${chart.bookPage} missing in this PDF scan`}
-                >
-                  <IconCircleSlash size={14} />
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid="chart-edit-btn"
-                className={`${styles.rowEditBtn} ${styles.editMetaBtn}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openMetadataModal({ songId: group.song.id, chartId: chart.id });
-                }}
-                title="Edit Edition Metadata"
-                aria-label={`Edit metadata for ${editionTitle}`}
-              >
-                <IconPencil size={14} />
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  };
+  const renderFlatRow = (row: FlatRow, sourceKind: LibraryRowSourceKind) => (
+    <LibraryRow
+      key={row.key}
+      view={buildLibraryRowView(row, {
+        bookMap,
+        pdfMap,
+        projectNameMap,
+        selectedBook,
+        activeBookPdf,
+        selectedChartIds,
+        expandedSongIds,
+        publicDomainSongIds,
+        mobileSelectionMode,
+        multiEditionClickAction,
+        isSavingOffset,
+      })}
+      sourceKind={sourceKind}
+      onOpenChart={openChartFromLibraryContext}
+      onToggleSelectChart={handleToggleSelectChart}
+      onToggleSelectGroup={(songId) => handleToggleSelectGroup(songId, sourceKind)}
+      onToggleExpand={toggleSongExpand}
+      onEditMetadata={openMetadataModal}
+      onMarkPageMissing={handleMarkPageMissing}
+      onRestoreMissingPage={handleRestoreMissingPage}
+      onRowPointerDown={handleRowPointerDown}
+      onRowPointerMove={handleRowPointerMove}
+      onRowPointerUp={cancelLongPress}
+      onRowPointerCancel={cancelLongPress}
+      consumeSuppressedClick={consumeSuppressedRowClick}
+    />
+  );
 
   return (
     <div className={styles.container}>
@@ -1860,7 +1445,7 @@ export function LibraryView() {
                       aria-hidden="true"
                     />
                   )}
-                  {visibleRows.map((row) => renderFlatRow(row, mainGroups))}
+                  {visibleRows.map((row) => renderFlatRow(row, 'main'))}
                   {bottomSpacerHeight > 0 && (
                     <div
                       className={styles.virtualFlowSpacer}
@@ -1884,7 +1469,7 @@ export function LibraryView() {
                     <div className={styles.otherTableBody}>
                       {otherFlatRows
                         .slice(0, MAX_OTHER_PROJECT_ROWS)
-                        .map((row) => renderFlatRow(row, otherGroups))}
+                        .map((row) => renderFlatRow(row, 'other'))}
                       {otherFlatRows.length > MAX_OTHER_PROJECT_ROWS && (
                         <div
                           data-testid="other-projects-truncated"
