@@ -22,13 +22,7 @@ import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
-import { ChartSchema } from '../model/schemas';
-import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
-import {
-  clearBookProjectAssignments,
-  deleteChartsAtomically,
-  deleteChordBook,
-} from '../services/integrityService';
+import type { Book, Chart, PageAnchor, PdfFile, Project, Song } from '../model/types';
 import { isPublicDomainUS } from '../services/metadataService';
 import {
   booksSignal,
@@ -45,13 +39,17 @@ import {
   searchIndexSignal,
   selectedBookId,
   selectedProjectId,
-  setlistsSignal,
   settingsSignal,
   songsSignal,
 } from '../state/appState';
-import { db, putPdfFile, putSetlist } from '../storage/db';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './LibraryView.module.css';
+import { BookViewBanner } from './library/BookViewBanner';
+import {
+  saveBookAnchors as persistBookAnchors,
+  markBookPageMissing as persistMarkBookPageMissing,
+  restoreMissingBookPage as persistRestoreMissingBookPage,
+} from './library/bookCalibrationActions';
 import { BulkMetadataDialog } from './library/dialogs/BulkMetadataDialog';
 import { BulkNewProjectDialog } from './library/dialogs/BulkNewProjectDialog';
 import { BulkNewSetlistDialog } from './library/dialogs/BulkNewSetlistDialog';
@@ -59,6 +57,7 @@ import { DeletePacketDialog } from './library/dialogs/DeletePacketDialog';
 import { EditProjectDialog } from './library/dialogs/EditProjectDialog';
 import { MergeSongsDialog } from './library/dialogs/MergeSongsDialog';
 import type { LibraryDialog } from './library/dialogs/types';
+import { LibraryBulkBar } from './library/LibraryBulkBar';
 import { LibrarySidebar } from './library/LibrarySidebar';
 import type { LibraryBookSortMode, LibraryChartTypeFilter } from './library/libraryConstants';
 import {
@@ -75,8 +74,6 @@ import {
   buildLibraryBookModel,
   buildLibraryPacketModel,
   flattenSongGroups,
-  formatPageOffset,
-  getPdfGlobalOffset,
   makeLibraryScrollResetKey,
   matchTagToken,
   sortTagsCanonical,
@@ -148,9 +145,6 @@ export function LibraryView() {
   );
   const [showMissing, setShowMissing] = useState(false);
   const [isSavingOffset, setIsSavingOffset] = useState(false);
-  const [isClearingBookProjects, setIsClearingBookProjects] = useState(false);
-  const [isConfirmingDeleteChordBook, setIsConfirmingDeleteChordBook] = useState(false);
-  const [isDeletingChordBook, setIsDeletingChordBook] = useState(false);
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState<LibraryDialog | null>(null);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
@@ -158,9 +152,6 @@ export function LibraryView() {
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextRowClickRef = useRef(false);
-  const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
-  const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
-  const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
   const [selectedChartIds, setSelectedChartIds] = useState<Set<string>>(new Set());
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [sharedImportPayload, setSharedImportPayload] = useState<{
@@ -243,7 +234,6 @@ export function LibraryView() {
 
   // Signal values
   const projects = projectsSignal.value;
-  const setlists = setlistsSignal.value;
   const songs = songsSignal.value;
   const charts = chartsSignal.value;
   const books = booksSignal.value;
@@ -410,42 +400,9 @@ export function LibraryView() {
     return stats !== undefined && stats.total > 0 && stats.chordCount === stats.total;
   }, [selectedBook, bookChartStatsMap]);
 
-  const selectedBookHasProjectAssignments = useMemo(() => {
-    if (!selectedBook) return false;
-    if (selectedBook.projectIds.length > 0) return true;
-    return charts.some((c) => c.bookId === selectedBook.id && c.projectIds.length > 0);
-  }, [selectedBook, charts]);
-
   useEffect(() => {
     setShowMissing(false);
-    setIsConfirmingDeleteChordBook(false);
   }, [currentBookId]);
-
-  const handleClearBookProjectAssignments = async () => {
-    if (!selectedBook || isClearingBookProjects) return;
-    setIsClearingBookProjects(true);
-    try {
-      await clearBookProjectAssignments(selectedBook.id);
-      showToast(`Removed "${selectedBook.title}" from project`);
-    } finally {
-      setIsClearingBookProjects(false);
-    }
-  };
-
-  const handleConfirmDeleteChordBook = async () => {
-    if (!selectedBook || isDeletingChordBook) return;
-    const title = selectedBook.title;
-    setIsDeletingChordBook(true);
-    try {
-      await deleteChordBook(selectedBook.id);
-      setIsConfirmingDeleteChordBook(false);
-      selectedBookId.value = null;
-      selectedProjectId.value = null;
-      showToast(`Deleted "${title}"`);
-    } finally {
-      setIsDeletingChordBook(false);
-    }
-  };
 
   const prevSelectionScopeRef = useRef<{ projectId: string | null; bookId: string | null } | null>(
     null,
@@ -474,101 +431,11 @@ export function LibraryView() {
 
   const activeBookPdf = selectedBook ? (activeBookPdfByBookId.get(selectedBook.id) ?? null) : null;
 
-  const activeBookMissingPages = useMemo(() => {
-    if (!activeBookPdf?.missingBookPages || activeBookPdf.missingBookPages.length === 0) {
-      return [];
-    }
-    return Array.from(new Set(activeBookPdf.missingBookPages)).sort((a, b) => a - b);
-  }, [activeBookPdf]);
-
-  const activeBookPdfOffset = activeBookPdf ? getPdfGlobalOffset(activeBookPdf) : 0;
-
-  const sortedBookAnchors = useMemo(() => {
-    if (!activeBookPdf?.pageAnchors) return [];
-    return [...activeBookPdf.pageAnchors].sort((a, b) => a.bookPage - b.bookPage);
-  }, [activeBookPdf]);
-
-  const saveBookAnchors = async (nextAnchors: PageAnchor[]) => {
+  const handleSaveBookAnchors = async (nextAnchors: PageAnchor[]) => {
     if (!activeBookPdf || isSavingOffset) return;
-    const sorted = [...nextAnchors].sort((a, b) => a.bookPage - b.bookPage);
-    const updatedPdf: PdfFile = {
-      ...activeBookPdf,
-      pageAnchors: sorted,
-      updatedAt: Date.now(),
-    };
     setIsSavingOffset(true);
     try {
-      await putPdfFile(updatedPdf);
-      pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
-        p.id === updatedPdf.id ? updatedPdf : p,
-      );
-    } finally {
-      setIsSavingOffset(false);
-    }
-  };
-
-  const handleNudgeBookOffset = async (delta: number) => {
-    if (!activeBookPdf || isSavingOffset) return;
-    const existing = activeBookPdf.pageAnchors ?? [];
-    let nextAnchors: PageAnchor[];
-    if (existing.length > 1) {
-      nextAnchors = existing.map((a) => ({
-        ...a,
-        pdfPage: Math.max(1, a.pdfPage + delta),
-      }));
-    } else {
-      const nextOffset = activeBookPdfOffset + delta;
-      nextAnchors = [
-        {
-          bookPage: Math.max(1, 1 - nextOffset),
-          pdfPage: Math.max(1, 1 + nextOffset),
-        },
-      ];
-    }
-    await saveBookAnchors(nextAnchors);
-  };
-
-  const handleAddBookAnchor = async (e?: Event) => {
-    e?.preventDefault();
-    if (!activeBookPdf || isSavingOffset) return;
-    const bookPage = Number.parseInt(anchorBookPageInput.trim(), 10);
-    const pdfPage = Number.parseInt(anchorPdfPageInput.trim(), 10);
-    if (!Number.isFinite(bookPage) || !Number.isFinite(pdfPage) || pdfPage < 1) return;
-
-    const remaining = (activeBookPdf.pageAnchors ?? []).filter((a) => a.bookPage !== bookPage);
-    await saveBookAnchors([...remaining, { bookPage, pdfPage }]);
-    setAnchorBookPageInput('');
-    setAnchorPdfPageInput('');
-  };
-
-  const handleRemoveBookAnchor = async (bookPage: number) => {
-    if (!activeBookPdf || isSavingOffset) return;
-    const remaining = (activeBookPdf.pageAnchors ?? []).filter((a) => a.bookPage !== bookPage);
-    await saveBookAnchors(remaining);
-  };
-
-  const handleResetBookAnchors = async () => {
-    if (!activeBookPdf || isSavingOffset) return;
-    await saveBookAnchors([]);
-  };
-
-  const saveMissingBookPages = async (nextPages: number[]) => {
-    if (!activeBookPdf || isSavingOffset) return;
-    const normalized = Array.from(new Set(nextPages)).sort((a, b) => a - b);
-    const updatedPdf: PdfFile = {
-      ...activeBookPdf,
-      missingBookPages: normalized.length > 0 ? normalized : undefined,
-      updatedAt: Date.now(),
-    };
-    setIsSavingOffset(true);
-    try {
-      await putPdfFile(updatedPdf);
-      pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
-        p.id === updatedPdf.id ? updatedPdf : p,
-      );
-      if (normalized.length === 0) {
-        setShowMissing(false);
-      }
+      await persistBookAnchors(activeBookPdf, nextAnchors);
     } finally {
       setIsSavingOffset(false);
     }
@@ -576,15 +443,26 @@ export function LibraryView() {
 
   const handleMarkPageMissing = async (bookPage: number) => {
     if (!activeBookPdf || isSavingOffset) return;
-    const existing = activeBookPdf.missingBookPages ?? [];
-    await saveMissingBookPages([...existing, bookPage]);
+    setIsSavingOffset(true);
+    try {
+      await persistMarkBookPageMissing(activeBookPdf, bookPage);
+    } finally {
+      setIsSavingOffset(false);
+    }
     showToast(`Marked book p. ${bookPage} missing in ${activeBookPdf.filename}`);
   };
 
   const handleRestoreMissingPage = async (bookPage: number) => {
     if (!activeBookPdf || isSavingOffset) return;
-    const remaining = (activeBookPdf.missingBookPages ?? []).filter((p) => p !== bookPage);
-    await saveMissingBookPages(remaining);
+    setIsSavingOffset(true);
+    try {
+      const updatedPdf = await persistRestoreMissingBookPage(activeBookPdf, bookPage);
+      if (!updatedPdf.missingBookPages || updatedPdf.missingBookPages.length === 0) {
+        setShowMissing(false);
+      }
+    } finally {
+      setIsSavingOffset(false);
+    }
     showToast(`Restored book p. ${bookPage} in ${activeBookPdf.filename}`);
   };
 
@@ -973,63 +851,6 @@ export function LibraryView() {
     });
   };
 
-  const handleAddToSetlist = async (setlistId: string) => {
-    if (!setlistId || selectedChartIds.size === 0) return;
-    if (setlistId === '__new__') {
-      setOpenDialog({ kind: 'bulkNewSetlist' });
-      return;
-    }
-    const targetSetlist = setlists.find((s) => s.id === setlistId);
-    if (!targetSetlist) return;
-
-    const newItems = Array.from(selectedChartIds).map((cid) => ({
-      id: crypto.randomUUID(),
-      kind: 'chart' as const,
-      chartId: cid,
-    }));
-
-    const updated: Setlist = {
-      ...targetSetlist,
-      items: [...targetSetlist.items, ...newItems],
-      updatedAt: Date.now(),
-    };
-
-    await putSetlist(updated);
-    setSelectedChartIds(new Set());
-    showToast(
-      `Added ${newItems.length} ${newItems.length === 1 ? 'chart' : 'charts'} to ${targetSetlist.name}`,
-    );
-  };
-
-  const handleAssignToProject = async (projId: string) => {
-    if (!projId || selectedChartIds.size === 0) return;
-    if (projId === '__new__') {
-      setOpenDialog({ kind: 'bulkNewProject' });
-      return;
-    }
-    const ids = Array.from(selectedChartIds);
-    await db.transaction('rw', db.charts, async () => {
-      const freshCharts = await db.charts.bulkGet(ids);
-      const now = Date.now();
-      const chartsToUpdate: Chart[] = [];
-      for (const chart of freshCharts) {
-        if (chart && !chart.projectIds.includes(projId)) {
-          chartsToUpdate.push(
-            ChartSchema.parse({
-              ...chart,
-              projectIds: [...chart.projectIds, projId],
-              updatedAt: now,
-            }),
-          );
-        }
-      }
-      if (chartsToUpdate.length > 0) {
-        await db.charts.bulkPut(chartsToUpdate);
-      }
-    });
-    setSelectedChartIds(new Set());
-  };
-
   const handleOpenQuickLabel = () => {
     const orderedIds: string[] = [];
     const seen = new Set<string>();
@@ -1055,19 +876,6 @@ export function LibraryView() {
   const handleOpenBulkMetadata = () => {
     if (selectedChartIds.size === 0) return;
     setOpenDialog({ kind: 'bulkMetadata' });
-  };
-
-  const handleDeleteSelected = async () => {
-    const count = selectedChartIds.size;
-    if (count === 0) return;
-    if (
-      window.confirm(
-        `Are you sure you want to delete ${count} selected chart${count === 1 ? '' : 's'}?`,
-      )
-    ) {
-      await deleteChartsAtomically(Array.from(selectedChartIds));
-      setSelectedChartIds(new Set());
-    }
   };
 
   const handleOpenEditProject = (proj: Project) => {
@@ -1854,218 +1662,20 @@ export function LibraryView() {
 
         {/* Bulk Action Bar */}
         {selectedChartIds.size > 0 && (
-          <div className={styles.bulkActionBar}>
-            <div className={styles.bulkInfo}>
-              <span className={styles.bulkCount}>{selectedChartIds.size} selected</span>
-              <button type="button" className={styles.bulkTextBtn} onClick={handleSelectAll}>
-                Select All
-              </button>
-              <button type="button" className={styles.bulkTextBtn} onClick={handleClearSelection}>
-                Clear
-              </button>
-            </div>
-
-            {/* Desktop inline bulk actions (> 960px) */}
-            <div className={`${styles.bulkActions} ${styles.bulkActionsDesktop}`}>
-              <button
-                type="button"
-                data-testid="bulk-edit-metadata-btn"
-                className={styles.mergeBtn}
-                onClick={handleOpenBulkMetadata}
-              >
-                Edit…
-              </button>
-
-              <button
-                type="button"
-                data-testid="bulk-quick-label-btn"
-                className={styles.mergeBtn}
-                onClick={handleOpenQuickLabel}
-              >
-                Label
-              </button>
-
-              {selectedDistinctSongIds.length >= 2 && (
-                <button
-                  type="button"
-                  data-testid="merge-songs-btn"
-                  className={styles.mergeBtn}
-                  onClick={handleOpenMergeModal}
-                >
-                  Merge
-                </button>
-              )}
-
-              <select
-                className={styles.bulkSelect}
-                aria-label="Add selected to Setlist"
-                value=""
-                onChange={(e) => {
-                  const val = e.currentTarget.value;
-                  e.currentTarget.value = '';
-                  void handleAddToSetlist(val);
-                }}
-              >
-                <option value="" disabled>
-                  + Setlist…
-                </option>
-                <option value="__new__">+ New Setlist…</option>
-                {setlists.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                className={styles.bulkSelect}
-                aria-label="Assign selected to Project"
-                data-testid="bulk-assign-project-select"
-                value=""
-                onChange={(e) => {
-                  const val = e.currentTarget.value;
-                  e.currentTarget.value = '';
-                  void handleAssignToProject(val);
-                }}
-              >
-                <option value="" disabled>
-                  Project…
-                </option>
-                <option value="__new__">+ New Project…</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-
-              <button type="button" className={styles.deleteBtn} onClick={handleDeleteSelected}>
-                Delete
-              </button>
-            </div>
-
-            {/* Mobile/tablet 4-slot + More menu (<= 960px, zero horizontal scroll!) */}
-            <div className={styles.bulkActionsMobile}>
-              <select
-                className={styles.bulkMobileSelect}
-                aria-label="Add selected to Setlist"
-                value=""
-                onChange={(e) => {
-                  const val = e.currentTarget.value;
-                  e.currentTarget.value = '';
-                  setBulkMoreOpen(false);
-                  void handleAddToSetlist(val);
-                }}
-              >
-                <option value="" disabled>
-                  + Setlist
-                </option>
-                <option value="__new__">+ New Setlist…</option>
-                {setlists.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                className={styles.bulkMobileSelect}
-                aria-label="Assign selected to Project"
-                data-testid="bulk-mobile-assign-project-select"
-                value=""
-                onChange={(e) => {
-                  const val = e.currentTarget.value;
-                  e.currentTarget.value = '';
-                  setBulkMoreOpen(false);
-                  void handleAssignToProject(val);
-                }}
-              >
-                <option value="" disabled>
-                  Project
-                </option>
-                <option value="__new__">+ New Project…</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                className={styles.bulkMobileBtn}
-                onClick={() => {
-                  setBulkMoreOpen(false);
-                  handleOpenBulkMetadata();
-                }}
-              >
-                Edit
-              </button>
-
-              <div className={styles.bulkMoreWrap}>
-                <button
-                  type="button"
-                  className={`${styles.bulkMobileBtn} ${bulkMoreOpen ? styles.bulkMobileBtnActive : ''}`}
-                  data-testid="bulk-more-btn"
-                  aria-haspopup="menu"
-                  aria-expanded={bulkMoreOpen}
-                  onClick={() => setBulkMoreOpen((prev) => !prev)}
-                >
-                  More
-                </button>
-                {bulkMoreOpen && (
-                  <>
-                    <div
-                      className={styles.bulkMoreBackdrop}
-                      onClick={() => setBulkMoreOpen(false)}
-                    />
-                    <div
-                      className={styles.bulkMorePopover}
-                      role="menu"
-                      data-testid="bulk-more-menu"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className={styles.bulkMoreItem}
-                        onClick={() => {
-                          setBulkMoreOpen(false);
-                          handleOpenQuickLabel();
-                        }}
-                      >
-                        Quick Label in Stage
-                      </button>
-                      {selectedDistinctSongIds.length >= 2 && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className={styles.bulkMoreItem}
-                          onClick={() => {
-                            setBulkMoreOpen(false);
-                            handleOpenMergeModal();
-                          }}
-                        >
-                          Merge into 1 Song
-                        </button>
-                      )}
-                      <div className={styles.bulkMoreDivider} />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className={`${styles.bulkMoreItem} ${styles.bulkMoreItemDanger}`}
-                        onClick={() => {
-                          setBulkMoreOpen(false);
-                          void handleDeleteSelected();
-                        }}
-                      >
-                        Delete Selected ({selectedChartIds.size})
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+          <LibraryBulkBar
+            selectedChartIds={selectedChartIds}
+            selectedDistinctSongIds={selectedDistinctSongIds}
+            isMoreOpen={bulkMoreOpen}
+            onMoreOpenChange={setBulkMoreOpen}
+            onSelectAll={handleSelectAll}
+            onClearSelection={handleClearSelection}
+            onOpenBulkMetadata={handleOpenBulkMetadata}
+            onOpenQuickLabel={handleOpenQuickLabel}
+            onOpenMerge={handleOpenMergeModal}
+            onOpenDialog={(kind) => setOpenDialog({ kind })}
+            onCompleted={() => setSelectedChartIds(new Set())}
+            showToast={showToast}
+          />
         )}
 
         {/* Song-Grouped List Area */}
@@ -2104,298 +1714,21 @@ export function LibraryView() {
               </div>
             </section>
           )}
-          {selectedBook && (
-            <section className={styles.bookBanner} data-testid="book-view-banner">
-              {isSelectedBookChordBook ? (
-                <div className={styles.bookBannerTop}>
-                  <div className={styles.chordBookHeaderInfo}>
-                    <h2 className={styles.bookBannerTitle}>{selectedBook.title}</h2>
-                    <span className={styles.chordBookSubtitle}>
-                      Chord Book · {(bookChartCounts.get(selectedBook.id) ?? 0).toLocaleString()}{' '}
-                      {(bookChartCounts.get(selectedBook.id) ?? 0) === 1 ? 'chart' : 'charts'}
-                    </span>
-                  </div>
-
-                  <div className={styles.chordBookActions}>
-                    {selectedBookHasProjectAssignments && (
-                      <button
-                        type="button"
-                        data-testid="clear-book-project-btn"
-                        className={styles.chordBookActionBtn}
-                        disabled={isClearingBookProjects}
-                        onClick={() => void handleClearBookProjectAssignments()}
-                      >
-                        {isClearingBookProjects ? 'Removing...' : 'Remove from Project'}
-                      </button>
-                    )}
-
-                    {isConfirmingDeleteChordBook ? (
-                      <div className={styles.chordBookDeleteConfirm}>
-                        <button
-                          type="button"
-                          data-testid="confirm-delete-chord-book-btn"
-                          className={styles.deleteBtn}
-                          disabled={isDeletingChordBook}
-                          onClick={() => void handleConfirmDeleteChordBook()}
-                        >
-                          {isDeletingChordBook ? 'Deleting...' : 'Confirm Delete'}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="cancel-delete-chord-book-btn"
-                          className={styles.chordBookActionBtn}
-                          disabled={isDeletingChordBook}
-                          onClick={() => setIsConfirmingDeleteChordBook(false)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        data-testid="delete-chord-book-btn"
-                        className={styles.deleteBtn}
-                        onClick={() => setIsConfirmingDeleteChordBook(true)}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className={styles.bookBannerTop}>
-                    <div className={styles.bookBannerTitleGroup}>
-                      <h2 className={styles.bookBannerTitle}>{selectedBook.title}</h2>
-                      {selectedBook.igbBookCode && (
-                        <span className={styles.bookCodePill}>{selectedBook.igbBookCode}</span>
-                      )}
-                      <span className={styles.bookChartCountBadge}>
-                        {bookChartCounts.get(selectedBook.id) ?? 0} charts
-                      </span>
-                    </div>
-
-                    <div
-                      className={styles.bookSortToggle}
-                      data-testid="book-sort-toggle"
-                      role="group"
-                      aria-label="Sort book charts"
-                    >
-                      <button
-                        type="button"
-                        data-testid="book-sort-page-btn"
-                        className={`${styles.bookSortBtn} ${bookSortMode === 'page' ? styles.bookSortBtnActive : ''}`}
-                        aria-pressed={bookSortMode === 'page'}
-                        onClick={() => setBookSortMode('page')}
-                      >
-                        Sort: Page Order
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="book-sort-alpha-btn"
-                        className={`${styles.bookSortBtn} ${bookSortMode === 'alpha' ? styles.bookSortBtnActive : ''}`}
-                        aria-pressed={bookSortMode === 'alpha'}
-                        onClick={() => setBookSortMode('alpha')}
-                      >
-                        A–Z
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className={styles.bookBannerBottom}>
-                    {activeBookPdf ? (
-                      <>
-                        <div className={styles.bookPdfStatus}>
-                          <span className={styles.bookPdfBadge}>{activeBookPdf.writtenFor}</span>
-                          <span className={styles.bookPdfFilename} title={activeBookPdf.filename}>
-                            {activeBookPdf.filename}
-                          </span>
-                          <span className={styles.bookPdfPages}>
-                            ({activeBookPdf.pageCount} pgs)
-                          </span>
-                        </div>
-
-                        <div className={styles.bookOffsetControl}>
-                          <span className={styles.bookOffsetLabel} data-testid="book-offset-value">
-                            Offset: {formatPageOffset(activeBookPdfOffset)}
-                          </span>
-                          <div className={styles.bookOffsetBtns}>
-                            <button
-                              type="button"
-                              data-testid="book-offset-minus"
-                              className={styles.bookOffsetBtn}
-                              onClick={() => handleNudgeBookOffset(-1)}
-                              disabled={isSavingOffset}
-                              aria-label="Decrease page offset by 1"
-                            >
-                              -1
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="book-offset-plus"
-                              className={styles.bookOffsetBtn}
-                              onClick={() => handleNudgeBookOffset(1)}
-                              disabled={isSavingOffset}
-                              aria-label="Increase page offset by 1"
-                            >
-                              +1
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            data-testid="book-anchors-toggle"
-                            className={`${styles.bookAnchorsToggleBtn} ${isAnchorsOpen ? styles.bookAnchorsToggleBtnActive : ''}`}
-                            aria-expanded={isAnchorsOpen}
-                            onClick={() => setIsAnchorsOpen((prev) => !prev)}
-                          >
-                            Anchors ({sortedBookAnchors.length})
-                          </button>
-                          {activeBookMissingPages.length > 0 && (
-                            <button
-                              type="button"
-                              data-testid="book-show-missing-toggle"
-                              className={`${styles.bookShowMissingBtn} ${showMissing ? styles.bookShowMissingBtnActive : ''}`}
-                              aria-pressed={showMissing}
-                              onClick={() => setShowMissing((prev) => !prev)}
-                            >
-                              {showMissing
-                                ? `Hide ${activeBookMissingPages.length} missing`
-                                : `Show ${activeBookMissingPages.length} missing`}
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <div className={styles.bookNoPdfRow}>
-                        <span className={styles.bookNoPdfText}>No PDF scan linked yet</span>
-                        <button
-                          type="button"
-                          data-testid="book-link-pdf-btn"
-                          className={styles.bookLinkPdfBtn}
-                          onClick={() => setIsBookManagerOpen(true)}
-                        >
-                          Link PDF
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {activeBookPdf && isAnchorsOpen && (
-                    <div className={styles.bookAnchorsPanel} data-testid="book-anchors-panel">
-                      <div className={styles.bookAnchorsHeader}>
-                        <span className={styles.bookAnchorsTitle}>Page Anchors</span>
-                        <button
-                          type="button"
-                          data-testid="reset-anchors-btn"
-                          className={styles.bookAnchorsResetBtn}
-                          onClick={handleResetBookAnchors}
-                          disabled={isSavingOffset || sortedBookAnchors.length === 0}
-                        >
-                          Reset
-                        </button>
-                      </div>
-
-                      {sortedBookAnchors.length === 0 ? (
-                        <div className={styles.bookAnchorsEmpty}>
-                          Default (offset 0 — no custom anchors)
-                        </div>
-                      ) : (
-                        <ul className={styles.bookAnchorsList}>
-                          {sortedBookAnchors.map((anchor) => {
-                            const offset = anchor.pdfPage - anchor.bookPage;
-                            return (
-                              <li key={anchor.bookPage} className={styles.bookAnchorRow}>
-                                <span className={styles.bookAnchorText}>
-                                  From book p. {anchor.bookPage} → PDF p. {anchor.pdfPage} (offset{' '}
-                                  {formatPageOffset(offset)})
-                                </span>
-                                <button
-                                  type="button"
-                                  data-testid="remove-anchor-btn"
-                                  className={styles.bookAnchorRemoveBtn}
-                                  onClick={() => handleRemoveBookAnchor(anchor.bookPage)}
-                                  disabled={isSavingOffset}
-                                  aria-label={`Remove anchor at book page ${anchor.bookPage}`}
-                                >
-                                  <IconX size={12} />
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-
-                      <form className={styles.bookAnchorForm} onSubmit={handleAddBookAnchor}>
-                        <label className={styles.bookAnchorField}>
-                          <span className={styles.bookAnchorFieldLabel}>Book p.</span>
-                          <input
-                            type="number"
-                            data-testid="anchor-book-page-input"
-                            className={styles.bookAnchorInput}
-                            value={anchorBookPageInput}
-                            onInput={(e) => setAnchorBookPageInput(e.currentTarget.value)}
-                            placeholder="e.g. 200"
-                            step="1"
-                          />
-                        </label>
-                        <label className={styles.bookAnchorField}>
-                          <span className={styles.bookAnchorFieldLabel}>PDF p.</span>
-                          <input
-                            type="number"
-                            data-testid="anchor-pdf-page-input"
-                            className={styles.bookAnchorInput}
-                            value={anchorPdfPageInput}
-                            onInput={(e) => setAnchorPdfPageInput(e.currentTarget.value)}
-                            placeholder="e.g. 213"
-                            min="1"
-                            step="1"
-                          />
-                        </label>
-                        <button
-                          type="submit"
-                          data-testid="add-anchor-btn"
-                          className={styles.bookAnchorAddBtn}
-                          disabled={
-                            isSavingOffset ||
-                            !anchorBookPageInput.trim() ||
-                            !anchorPdfPageInput.trim() ||
-                            Number.parseInt(anchorPdfPageInput.trim(), 10) < 1
-                          }
-                        >
-                          + Add
-                        </button>
-                      </form>
-
-                      {activeBookMissingPages.length > 0 && (
-                        <div
-                          className={styles.bookMissingPagesSection}
-                          data-testid="book-missing-pages-row"
-                        >
-                          <span className={styles.bookAnchorsTitle}>Missing Pages</span>
-                          <div className={styles.bookMissingPills}>
-                            {activeBookMissingPages.map((page) => (
-                              <button
-                                key={page}
-                                type="button"
-                                data-testid="panel-restore-missing-page-btn"
-                                className={styles.bookMissingPill}
-                                onClick={() => void handleRestoreMissingPage(page)}
-                                disabled={isSavingOffset}
-                                title={`Restore book page ${page}`}
-                                aria-label={`Restore missing book page ${page}`}
-                              >
-                                p. {page} <IconX size={12} />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
-          )}
+          <BookViewBanner
+            selectedBook={selectedBook}
+            activeBookPdf={activeBookPdf}
+            isSelectedBookChordBook={isSelectedBookChordBook}
+            bookChartCount={selectedBook ? (bookChartCounts.get(selectedBook.id) ?? 0) : 0}
+            bookSortMode={bookSortMode}
+            onBookSortModeChange={setBookSortMode}
+            showMissing={showMissing}
+            onShowMissingChange={setShowMissing}
+            isSavingOffset={isSavingOffset}
+            onSaveBookAnchors={handleSaveBookAnchors}
+            onRestoreMissingPage={handleRestoreMissingPage}
+            onOpenBookManager={() => setIsBookManagerOpen(true)}
+            showToast={showToast}
+          />
 
           {totalMainChartCount === 0 && otherGroups.length === 0 ? (
             !isHydrated ? null : songs.length === 0 &&
