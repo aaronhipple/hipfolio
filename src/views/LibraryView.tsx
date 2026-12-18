@@ -27,25 +27,14 @@ import { matchesQueryTokens, normalizeSearchText } from '../engine/searchIndex';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import { usePwaUpdate } from '../hooks/usePwaUpdate';
-import { ChartSchema, SongSchema } from '../model/schemas';
-import type {
-  Book,
-  Chart,
-  InstrumentTransposition,
-  PageAnchor,
-  PdfFile,
-  Project,
-  Setlist,
-  Song,
-} from '../model/types';
+import { ChartSchema } from '../model/schemas';
+import type { Book, Chart, PageAnchor, PdfFile, Project, Setlist, Song } from '../model/types';
 import {
   clearBookProjectAssignments,
   deleteChartsAtomically,
   deleteChordBook,
-  deleteFlattenedPacketAtomically,
-  deleteProjectAtomically,
 } from '../services/integrityService';
-import { isPublicDomainUS, mergeSongs } from '../services/metadataService';
+import { isPublicDomainUS } from '../services/metadataService';
 import {
   booksSignal,
   buildBookProjectMap,
@@ -71,6 +60,13 @@ import {
 import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './LibraryView.module.css';
+import { BulkMetadataDialog } from './library/dialogs/BulkMetadataDialog';
+import { BulkNewProjectDialog } from './library/dialogs/BulkNewProjectDialog';
+import { BulkNewSetlistDialog } from './library/dialogs/BulkNewSetlistDialog';
+import { DeletePacketDialog } from './library/dialogs/DeletePacketDialog';
+import { EditProjectDialog } from './library/dialogs/EditProjectDialog';
+import { MergeSongsDialog } from './library/dialogs/MergeSongsDialog';
+import type { LibraryDialog } from './library/dialogs/types';
 import type {
   LibraryBookSortMode,
   LibraryChartTypeFilter,
@@ -82,7 +78,6 @@ import {
   MAX_OTHER_PROJECT_ROWS,
   OVERSCAN,
   PALETTE,
-  QUICK_BULK_TAGS,
   ROW_HEIGHT_COARSE,
   ROW_HEIGHT_FINE,
   SIDEBAR_COLLAPSE_STORAGE_KEY,
@@ -95,7 +90,6 @@ import {
   getPdfGlobalOffset,
   makeLibraryScrollResetKey,
   matchTagToken,
-  pickBestTargetSong,
   sortTagsCanonical,
 } from './library/libraryModel';
 
@@ -188,20 +182,12 @@ export function LibraryView() {
   const [isConfirmingDeleteChordBook, setIsConfirmingDeleteChordBook] = useState(false);
   const [isDeletingChordBook, setIsDeletingChordBook] = useState(false);
   const [selectedPacketPdfId, setSelectedPacketPdfId] = useState<string | null>(null);
-  const [confirmDeletePacketId, setConfirmDeletePacketId] = useState<string | null>(null);
-  const [isDeletingPacket, setIsDeletingPacket] = useState(false);
+  const [openDialog, setOpenDialog] = useState<LibraryDialog | null>(null);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
   const [mobileSelectionMode, setMobileSelectionMode] = useState(false);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextRowClickRef = useRef(false);
-  const [isBulkNewSetlistOpen, setIsBulkNewSetlistOpen] = useState(false);
-  const [bulkNewSetlistName, setBulkNewSetlistName] = useState('');
-  const [isBulkNewProjectOpen, setIsBulkNewProjectOpen] = useState(false);
-  const [bulkNewProjectName, setBulkNewProjectName] = useState('');
-  const [isCreatingBulkProject, setIsCreatingBulkProject] = useState(false);
-  const isCreatingBulkProjectRef = useRef(false);
-  const bulkNewProjectInputRef = useRef<HTMLInputElement | null>(null);
   const [isAnchorsOpen, setIsAnchorsOpen] = useState(false);
   const [anchorBookPageInput, setAnchorBookPageInput] = useState('');
   const [anchorPdfPageInput, setAnchorPdfPageInput] = useState('');
@@ -274,12 +260,6 @@ export function LibraryView() {
   );
   const [viewportHeight, setViewportHeight] = useState(FALLBACK_VIEWPORT_HEIGHT);
 
-  // Merge Songs modal state
-  const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
-  const [mergeTargetSongId, setMergeTargetSongId] = useState<string | null>(null);
-  const [mergeCanonicalTitle, setMergeCanonicalTitle] = useState('');
-  const [isMerging, setIsMerging] = useState(false);
-
   // Toast notification state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -306,22 +286,10 @@ export function LibraryView() {
   // Inline project creator
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
-  const [editingProject, setEditingProject] = useState<Project | null>(null);
-  const [editProjectName, setEditProjectName] = useState('');
-  const [editProjectColor, setEditProjectColor] = useState<string>(PALETTE[0]);
 
   // Inline setlist creator
   const [isCreatingSetlist, setIsCreatingSetlist] = useState(false);
   const [newSetlistName, setNewSetlistName] = useState('');
-
-  // Bulk Edit Metadata modal state
-  const [isBulkMetadataOpen, setIsBulkMetadataOpen] = useState(false);
-  const [bulkComposer, setBulkComposer] = useState('');
-  const [bulkLyricist, setBulkLyricist] = useState('');
-  const [bulkAddTagsText, setBulkAddTagsText] = useState('');
-  const [bulkSelectedTags, setBulkSelectedTags] = useState<Set<string>>(new Set());
-  const [bulkWrittenFor, setBulkWrittenFor] = useState<'' | InstrumentTransposition>('');
-  const [isSavingBulkMetadata, setIsSavingBulkMetadata] = useState(false);
 
   // Signal values
   const projects = projectsSignal.value;
@@ -380,45 +348,23 @@ export function LibraryView() {
     [flattenedPackets, selectedPacketPdfId],
   );
 
-  const confirmDeletePacketPdf = useMemo(
-    () =>
-      confirmDeletePacketId
-        ? (flattenedPackets.find((p) => p.id === confirmDeletePacketId) ?? null)
-        : null,
-    [flattenedPackets, confirmDeletePacketId],
-  );
-
-  useEscapeKey(() => setConfirmDeletePacketId(null), confirmDeletePacketId !== null);
   useEscapeKey(() => setBulkMoreOpen(false), bulkMoreOpen);
-  useEscapeKey(() => setIsBulkNewSetlistOpen(false), isBulkNewSetlistOpen);
-  useEscapeKey(() => setIsBulkNewProjectOpen(false), isBulkNewProjectOpen);
   useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
 
   const hasActiveOverlay =
-    confirmDeletePacketId !== null ||
+    openDialog !== null ||
     bulkMoreOpen ||
-    isBulkNewSetlistOpen ||
-    isBulkNewProjectOpen ||
     isTagPopoverOpen ||
     isImportOpen ||
     isBookManagerOpen ||
     isDuplicateTriageOpen ||
     editingTarget !== null ||
-    isDrawerOpen ||
-    isMergeModalOpen ||
-    editingProject !== null ||
-    isBulkMetadataOpen;
+    isDrawerOpen;
 
   useEscapeKey(
     () => handleClearSelection(),
     (selectedChartIds.size > 0 || mobileSelectionMode) && !hasActiveOverlay,
   );
-
-  useEffect(() => {
-    if (isBulkNewProjectOpen) {
-      bulkNewProjectInputRef.current?.focus();
-    }
-  }, [isBulkNewProjectOpen]);
 
   const isMobileSelecting = mobileSelectionMode || selectedChartIds.size > 0;
 
@@ -470,19 +416,6 @@ export function LibraryView() {
 
   useEffect(() => cancelLongPress, [cancelLongPress]);
 
-  const handleConfirmDeletePacket = async (pdfId: string) => {
-    if (isDeletingPacket) return;
-    setIsDeletingPacket(true);
-    try {
-      await deleteFlattenedPacketAtomically(pdfId);
-      if (selectedPacketPdfId === pdfId) {
-        setSelectedPacketPdfId(null);
-      }
-      setConfirmDeletePacketId(null);
-    } finally {
-      setIsDeletingPacket(false);
-    }
-  };
   const preferredBookIds = settingsSignal.value.preferredBookIds;
   const multiEditionClickAction = settingsSignal.value.multiEditionClickAction;
 
@@ -1176,30 +1109,16 @@ export function LibraryView() {
     return Array.from(ids);
   }, [selectedChartIds, chartMap]);
 
-  const selectedSongsForMerge = useMemo(() => {
-    const result: Song[] = [];
-    for (const id of selectedDistinctSongIds) {
-      const song = songMap.get(id);
-      if (song) result.push(song);
-    }
-    return result;
-  }, [selectedDistinctSongIds, songMap]);
-
   const handleOpenMergeModal = () => {
-    if (selectedSongsForMerge.length < 2) return;
-    const best = pickBestTargetSong(selectedSongsForMerge);
-    setMergeTargetSongId(best.id);
-    setMergeCanonicalTitle(best.title);
-    setIsMergeModalOpen(true);
-  };
-
-  const handleCloseMergeModal = () => {
-    if (isMerging) return;
-    setIsMergeModalOpen(false);
+    let selectedSongCount = 0;
+    for (const id of selectedDistinctSongIds) {
+      if (songMap.has(id)) selectedSongCount++;
+    }
+    if (selectedSongCount < 2) return;
+    setOpenDialog({ kind: 'merge' });
   };
 
   const handleRemoveSongFromMerge = (songIdToRemove: string) => {
-    if (isMerging) return;
     const chartIdsToRemove = new Set(
       charts.filter((c) => c.songId === songIdToRemove).map((c) => c.id),
     );
@@ -1210,51 +1129,22 @@ export function LibraryView() {
       }
       return next;
     });
-
-    const remainingSongs = selectedSongsForMerge.filter((s) => s.id !== songIdToRemove);
-    if (remainingSongs.length < 2) {
-      setIsMergeModalOpen(false);
-    } else if (mergeTargetSongId === songIdToRemove) {
-      const nextTarget = pickBestTargetSong(remainingSongs);
-      setMergeTargetSongId(nextTarget.id);
-      setMergeCanonicalTitle(nextTarget.title);
-    }
   };
 
-  const handleConfirmMerge = async () => {
-    if (isMerging || selectedSongsForMerge.length < 2) return;
-    const trimmedTitle = mergeCanonicalTitle.trim();
-    if (!trimmedTitle) return;
-
-    const targetId =
-      mergeTargetSongId && selectedDistinctSongIds.includes(mergeTargetSongId)
-        ? mergeTargetSongId
-        : selectedSongsForMerge[0].id;
-    const sourceIds = selectedDistinctSongIds.filter((id) => id !== targetId);
-    const totalCount = selectedDistinctSongIds.length;
-
-    setIsMerging(true);
-    try {
-      const result = await mergeSongs(targetId, sourceIds, { canonicalTitle: trimmedTitle });
-      setIsMergeModalOpen(false);
-      setSelectedChartIds(new Set());
-      setExpandedSongIds((prev) => {
-        if (prev.has(result.survivingSong.id)) return prev;
-        const next = new Set(prev);
-        next.add(result.survivingSong.id);
-        return next;
-      });
-      showToast(`Merged ${totalCount} songs into "${result.survivingSong.title}"`);
-    } finally {
-      setIsMerging(false);
-    }
+  const handleMerged = (survivingSongId: string) => {
+    setSelectedChartIds(new Set());
+    setExpandedSongIds((prev) => {
+      if (prev.has(survivingSongId)) return prev;
+      const next = new Set(prev);
+      next.add(survivingSongId);
+      return next;
+    });
   };
 
   const handleAddToSetlist = async (setlistId: string) => {
     if (!setlistId || selectedChartIds.size === 0) return;
     if (setlistId === '__new__') {
-      setBulkNewSetlistName('');
-      setIsBulkNewSetlistOpen(true);
+      setOpenDialog({ kind: 'bulkNewSetlist' });
       return;
     }
     const targetSetlist = setlists.find((s) => s.id === setlistId);
@@ -1279,35 +1169,10 @@ export function LibraryView() {
     );
   };
 
-  const handleCreateSetlistFromSelection = async () => {
-    const name = bulkNewSetlistName.trim();
-    if (!name || selectedChartIds.size === 0) return;
-    const newItems = Array.from(selectedChartIds).map((cid) => ({
-      id: crypto.randomUUID(),
-      kind: 'chart' as const,
-      chartId: cid,
-    }));
-    const newSetlist: Setlist = {
-      id: crypto.randomUUID(),
-      name,
-      projectId: currentProjectId ?? undefined,
-      items: newItems,
-      updatedAt: Date.now(),
-    };
-    await putSetlist(newSetlist);
-    setIsBulkNewSetlistOpen(false);
-    setBulkNewSetlistName('');
-    setSelectedChartIds(new Set());
-    showToast(
-      `Created "${name}" with ${newItems.length} ${newItems.length === 1 ? 'chart' : 'charts'}`,
-    );
-  };
-
   const handleAssignToProject = async (projId: string) => {
     if (!projId || selectedChartIds.size === 0) return;
     if (projId === '__new__') {
-      setBulkNewProjectName('');
-      setIsBulkNewProjectOpen(true);
+      setOpenDialog({ kind: 'bulkNewProject' });
       return;
     }
     const ids = Array.from(selectedChartIds);
@@ -1333,73 +1198,6 @@ export function LibraryView() {
     setSelectedChartIds(new Set());
   };
 
-  const handleCreateProjectFromSelection = async () => {
-    if (isCreatingBulkProjectRef.current || isCreatingBulkProject) return;
-    const name = bulkNewProjectName.trim();
-    if (!name || selectedChartIds.size === 0) return;
-    isCreatingBulkProjectRef.current = true;
-    setIsCreatingBulkProject(true);
-    try {
-      const color = PALETTE[projects.length % PALETTE.length];
-      const newProj: Project = {
-        id: crypto.randomUUID(),
-        name,
-        color,
-        updatedAt: Date.now(),
-      };
-      const ids = Array.from(selectedChartIds);
-      let updatedCount = 0;
-      await db.transaction('rw', db.projects, db.charts, async () => {
-        await putProject(newProj);
-        const freshCharts = await db.charts.bulkGet(ids);
-        const now = Date.now();
-        const chartsToUpdate: Chart[] = [];
-        for (const chart of freshCharts) {
-          if (chart && !chart.projectIds.includes(newProj.id)) {
-            chartsToUpdate.push(
-              ChartSchema.parse({
-                ...chart,
-                projectIds: [...chart.projectIds, newProj.id],
-                updatedAt: now,
-              }),
-            );
-          }
-        }
-        if (chartsToUpdate.length > 0) {
-          await db.charts.bulkPut(chartsToUpdate);
-        }
-        updatedCount = chartsToUpdate.length;
-      });
-      setIsBulkNewProjectOpen(false);
-      setBulkNewProjectName('');
-      setSelectedChartIds(new Set());
-      showToast(
-        `Created "${name}" and assigned ${updatedCount} ${updatedCount === 1 ? 'chart' : 'charts'}`,
-      );
-    } finally {
-      isCreatingBulkProjectRef.current = false;
-      setIsCreatingBulkProject(false);
-    }
-  };
-
-  const existingComposers = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of songs) {
-      const c = s.composer?.trim();
-      if (c) set.add(c);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [songs]);
-
-  const existingLyricists = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of songs) {
-      const l = s.lyricist?.trim();
-      if (l) set.add(l);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [songs]);
-
   const handleOpenQuickLabel = () => {
     const orderedIds: string[] = [];
     const seen = new Set<string>();
@@ -1424,121 +1222,7 @@ export function LibraryView() {
 
   const handleOpenBulkMetadata = () => {
     if (selectedChartIds.size === 0) return;
-    setBulkComposer('');
-    setBulkLyricist('');
-    setBulkAddTagsText('');
-    setBulkSelectedTags(new Set());
-    setBulkWrittenFor('');
-    setIsBulkMetadataOpen(true);
-  };
-
-  const handleToggleBulkTag = (tag: string) => {
-    setBulkSelectedTags((prev) => {
-      const next = new Set(prev);
-      if (next.has(tag)) {
-        next.delete(tag);
-      } else {
-        next.add(tag);
-      }
-      return next;
-    });
-  };
-
-  const handleSaveBulkMetadata = async () => {
-    if (selectedChartIds.size === 0 || isSavingBulkMetadata) return;
-    const composerVal = bulkComposer.trim();
-    const lyricistVal = bulkLyricist.trim();
-    const extraTags = bulkAddTagsText
-      .split(',')
-      .map((t) => t.trim().toLowerCase())
-      .filter(Boolean);
-    const tagsToAdd = Array.from(new Set([...bulkSelectedTags, ...extraTags]));
-    const hasSongEdits = Boolean(composerVal || lyricistVal || tagsToAdd.length > 0);
-    const hasChartEdits = bulkWrittenFor !== '';
-
-    if (!hasSongEdits && !hasChartEdits) {
-      setIsBulkMetadataOpen(false);
-      return;
-    }
-
-    setIsSavingBulkMetadata(true);
-    try {
-      const chartIds = Array.from(selectedChartIds);
-      const songIds = Array.from(new Set(selectedDistinctSongIds));
-      const now = Date.now();
-      const updatedSongs: Song[] = [];
-      const updatedCharts: Chart[] = [];
-
-      await db.transaction('rw', [db.songs, db.charts], async () => {
-        if (hasSongEdits && songIds.length > 0) {
-          const freshSongs = await db.songs.bulkGet(songIds);
-          for (const song of freshSongs) {
-            if (!song) continue;
-            const mergedTags =
-              tagsToAdd.length > 0 ? Array.from(new Set([...song.tags, ...tagsToAdd])) : song.tags;
-            const nextSong = SongSchema.parse({
-              ...song,
-              ...(composerVal ? { composer: composerVal } : {}),
-              ...(lyricistVal ? { lyricist: lyricistVal } : {}),
-              tags: mergedTags,
-              updatedAt: now,
-            });
-            updatedSongs.push(nextSong);
-          }
-          if (updatedSongs.length > 0) {
-            await db.songs.bulkPut(updatedSongs);
-          }
-        }
-
-        if (hasChartEdits) {
-          const freshCharts = await db.charts.bulkGet(chartIds);
-          for (const chart of freshCharts) {
-            if (!chart || chart.chordChart) continue;
-            const nextChart = ChartSchema.parse({
-              ...chart,
-              writtenFor: bulkWrittenFor,
-              updatedAt: now,
-            });
-            updatedCharts.push(nextChart);
-          }
-          if (updatedCharts.length > 0) {
-            await db.charts.bulkPut(updatedCharts);
-          }
-        }
-      });
-
-      if (updatedSongs.length > 0) {
-        const songUpdatesMap = new Map(updatedSongs.map((s) => [s.id, s]));
-        songsSignal.value = songsSignal.value.map((s) => songUpdatesMap.get(s.id) ?? s);
-      }
-      if (updatedCharts.length > 0) {
-        const chartUpdatesMap = new Map(updatedCharts.map((c) => [c.id, c]));
-        chartsSignal.value = chartsSignal.value.map((c) => chartUpdatesMap.get(c.id) ?? c);
-      }
-
-      if (updatedSongs.length === 0 && updatedCharts.length === 0) {
-        showToast('No eligible items to update');
-      } else if (updatedSongs.length > 0 && updatedCharts.length > 0) {
-        showToast(
-          `Updated ${updatedSongs.length} ${updatedSongs.length === 1 ? 'song' : 'songs'} and ${updatedCharts.length} ${updatedCharts.length === 1 ? 'chart' : 'charts'}`,
-        );
-      } else if (updatedSongs.length > 0) {
-        showToast(
-          `Updated metadata for ${updatedSongs.length} ${updatedSongs.length === 1 ? 'song' : 'songs'}`,
-        );
-      } else {
-        showToast(
-          `Updated metadata for ${updatedCharts.length} ${updatedCharts.length === 1 ? 'chart' : 'charts'}`,
-        );
-      }
-      setIsBulkMetadataOpen(false);
-      setSelectedChartIds(new Set());
-    } catch (err) {
-      console.error('Bulk metadata save failed:', err);
-      showToast('Failed to save metadata changes');
-    } finally {
-      setIsSavingBulkMetadata(false);
-    }
+    setOpenDialog({ kind: 'bulkMetadata' });
   };
 
   const handleDeleteSelected = async () => {
@@ -1573,43 +1257,7 @@ export function LibraryView() {
   };
 
   const handleOpenEditProject = (proj: Project) => {
-    setEditingProject(proj);
-    setEditProjectName(proj.name);
-    setEditProjectColor(proj.color);
-  };
-
-  const handleSaveEditProject = async () => {
-    if (!editingProject) return;
-    const trimmed = editProjectName.trim();
-    if (!trimmed) return;
-    const updated: Project = {
-      ...editingProject,
-      name: trimmed,
-      color: editProjectColor,
-      updatedAt: Date.now(),
-    };
-    await putProject(updated);
-    setEditingProject(null);
-    showToast(`Updated project "${updated.name}"`);
-  };
-
-  const handleDeleteEditProject = async () => {
-    if (!editingProject) return;
-    if (
-      !window.confirm(
-        `Delete project "${editingProject.name}"? All charts, books, PDFs, and setlists will be kept in your library.`,
-      )
-    ) {
-      return;
-    }
-    const deletedName = editingProject.name;
-    const deletedId = editingProject.id;
-    await deleteProjectAtomically(deletedId);
-    if (selectedProjectId.value === deletedId) {
-      selectedProjectId.value = null;
-    }
-    setEditingProject(null);
-    showToast(`Deleted project "${deletedName}"`);
+    setOpenDialog({ kind: 'editProject', projectId: proj.id });
   };
 
   const handleSaveNewSetlist = async () => {
@@ -2618,7 +2266,7 @@ export function LibraryView() {
                           title={`Delete ${pdf.filename} and its exclusive charts`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setConfirmDeletePacketId(pdf.id);
+                            setOpenDialog({ kind: 'deletePacket', pdfId: pdf.id });
                           }}
                         >
                           <IconX size={13} />
@@ -3135,7 +2783,9 @@ export function LibraryView() {
                     type="button"
                     className={`${styles.chordBookActionBtn} ${styles.chordBookDeleteBtn}`}
                     data-testid="packet-banner-delete-btn"
-                    onClick={() => setConfirmDeletePacketId(selectedPacketPdf.id)}
+                    onClick={() =>
+                      setOpenDialog({ kind: 'deletePacket', pdfId: selectedPacketPdf.id })
+                    }
                   >
                     Delete Packet
                   </button>
@@ -3656,560 +3306,68 @@ export function LibraryView() {
       )}
 
       {/* Merge Songs Confirmation Modal */}
-      {isMergeModalOpen && (
-        <div
-          className={styles.modalBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="merge-songs-modal-title"
-          data-testid="merge-songs-modal"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) handleCloseMergeModal();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') handleCloseMergeModal();
-          }}
-        >
-          <div className={styles.mergeDialog}>
-            <header className={styles.mergeHeader}>
-              <h2 id="merge-songs-modal-title" className={styles.mergeTitle}>
-                Merge {selectedSongsForMerge.length} Songs
-              </h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={handleCloseMergeModal}
-                aria-label="Close merge dialog"
-              >
-                &times;
-              </button>
-            </header>
-
-            <div className={styles.mergeBody}>
-              <p className={styles.mergeDescription}>
-                Merging {selectedSongsForMerge.length} songs into one canonical song. All editions
-                and setlist references will be preserved.
-              </p>
-
-              <div className={styles.mergeSongList} role="radiogroup" aria-label="Songs to merge">
-                {selectedSongsForMerge.map((song) => {
-                  const isTarget = song.id === mergeTargetSongId;
-                  const editionCount = charts.filter((c) => c.songId === song.id).length;
-                  const details = [
-                    song.composer,
-                    song.year ? String(song.year) : undefined,
-                    `${editionCount} ${editionCount === 1 ? 'edition' : 'editions'}`,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
-
-                  return (
-                    <div key={song.id} className={styles.mergeSongRow}>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isTarget}
-                        className={`${styles.mergeSongOption} ${
-                          isTarget ? styles.mergeSongOptionSelected : ''
-                        }`}
-                        onClick={() => {
-                          setMergeTargetSongId(song.id);
-                          setMergeCanonicalTitle(song.title);
-                        }}
-                      >
-                        <span className={styles.mergeSongOptionTitle}>{song.title}</span>
-                        {details && <span className={styles.mergeSongOptionMeta}>{details}</span>}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="merge-remove-song-btn"
-                        className={styles.mergeRemoveBtn}
-                        onClick={() => handleRemoveSongFromMerge(song.id)}
-                        disabled={isMerging}
-                        aria-label={`Remove ${song.title} from merge`}
-                        title={`Remove ${song.title} from merge`}
-                      >
-                        <IconX size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <label className={styles.mergeField}>
-                <span className={styles.mergeFieldLabel}>Canonical Song Title</span>
-                <input
-                  type="text"
-                  data-testid="merge-canonical-title-input"
-                  className={styles.mergeTitleInput}
-                  value={mergeCanonicalTitle}
-                  onInput={(e) => setMergeCanonicalTitle(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleConfirmMerge();
-                    if (e.key === 'Escape') handleCloseMergeModal();
-                  }}
-                  placeholder="Enter canonical song title..."
-                />
-              </label>
-            </div>
-
-            <footer className={styles.mergeFooter}>
-              <button
-                type="button"
-                data-testid="merge-cancel-btn"
-                className={styles.mergeCancelBtn}
-                onClick={handleCloseMergeModal}
-                disabled={isMerging}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="merge-confirm-btn"
-                className={styles.mergeConfirmBtn}
-                onClick={handleConfirmMerge}
-                disabled={isMerging || !mergeCanonicalTitle.trim()}
-              >
-                {isMerging ? 'Merging...' : 'Merge Songs'}
-              </button>
-            </footer>
-          </div>
-        </div>
+      {openDialog?.kind === 'merge' && (
+        <MergeSongsDialog
+          selectedDistinctSongIds={selectedDistinctSongIds}
+          onClose={() => setOpenDialog(null)}
+          onRemoveSong={handleRemoveSongFromMerge}
+          onMerged={handleMerged}
+          showToast={showToast}
+        />
       )}
 
       {/* Edit Project Modal */}
-      {editingProject && (
-        <div
-          className={styles.modalBackdrop}
-          data-testid="edit-project-modal"
-          onClick={() => setEditingProject(null)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setEditingProject(null);
-          }}
-        >
-          <div
-            className={styles.mergeDialog}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setEditingProject(null);
-            }}
-          >
-            <div className={styles.mergeHeader}>
-              <h2 className={styles.mergeTitle}>Edit Project</h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={() => setEditingProject(null)}
-                aria-label="Close modal"
-              >
-                <IconX size={16} />
-              </button>
-            </div>
-            <div className={styles.mergeBody}>
-              <label className={styles.modalFieldLabel}>
-                <span>Project Name</span>
-                <input
-                  type="text"
-                  className={styles.inlineInput}
-                  data-testid="edit-project-name-input"
-                  value={editProjectName}
-                  onInput={(e) => setEditProjectName(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleSaveEditProject();
-                  }}
-                />
-              </label>
-              <div className={styles.modalFieldLabel}>
-                <span>Color</span>
-                <div className={styles.colorSwatchRow}>
-                  {PALETTE.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      className={`${styles.colorSwatch} ${editProjectColor === hex ? styles.colorSwatchActive : ''}`}
-                      style={{ backgroundColor: hex }}
-                      aria-label={`Select color ${hex}`}
-                      aria-pressed={editProjectColor === hex}
-                      onClick={() => setEditProjectColor(hex)}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className={styles.projectModalFooter}>
-              <button
-                type="button"
-                className={styles.projectDeleteBtn}
-                data-testid="delete-project-btn"
-                onClick={() => void handleDeleteEditProject()}
-              >
-                Delete Project
-              </button>
-              <div className={styles.projectModalActions}>
-                <button
-                  type="button"
-                  className={styles.mergeCancelBtn}
-                  onClick={() => setEditingProject(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className={styles.mergeConfirmBtn}
-                  data-testid="save-project-btn"
-                  disabled={!editProjectName.trim()}
-                  onClick={() => void handleSaveEditProject()}
-                >
-                  Save
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {openDialog?.kind === 'editProject' && (
+        <EditProjectDialog
+          projectId={openDialog.projectId}
+          onClose={() => setOpenDialog(null)}
+          showToast={showToast}
+        />
       )}
 
       {/* Bulk Edit Metadata Modal */}
-      {isBulkMetadataOpen && (
-        <div
-          className={styles.modalBackdrop}
-          data-testid="bulk-metadata-modal"
-          onClick={() => setIsBulkMetadataOpen(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setIsBulkMetadataOpen(false);
-          }}
-        >
-          <div
-            className={styles.mergeDialog}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setIsBulkMetadataOpen(false);
-            }}
-          >
-            <div className={styles.mergeHeader}>
-              <h2 className={styles.mergeTitle}>
-                Edit Metadata ({selectedDistinctSongIds.length}{' '}
-                {selectedDistinctSongIds.length === 1 ? 'song' : 'songs'})
-              </h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={() => setIsBulkMetadataOpen(false)}
-                aria-label="Close modal"
-              >
-                <IconX size={16} />
-              </button>
-            </div>
-            <div className={styles.mergeBody}>
-              <p className={styles.bulkMetaHint}>
-                Only filled fields are applied. Blank fields leave existing values untouched.
-              </p>
-
-              <label className={styles.modalFieldLabel}>
-                <span>Composer</span>
-                <input
-                  type="text"
-                  list="bulk-composer-suggestions"
-                  className={styles.inlineInput}
-                  data-testid="bulk-composer-input"
-                  placeholder="Leave unchanged"
-                  value={bulkComposer}
-                  onInput={(e) => setBulkComposer(e.currentTarget.value)}
-                />
-                <datalist id="bulk-composer-suggestions">
-                  {existingComposers.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </label>
-
-              <label className={styles.modalFieldLabel}>
-                <span>Lyricist</span>
-                <input
-                  type="text"
-                  list="bulk-lyricist-suggestions"
-                  className={styles.inlineInput}
-                  data-testid="bulk-lyricist-input"
-                  placeholder="Leave unchanged"
-                  value={bulkLyricist}
-                  onInput={(e) => setBulkLyricist(e.currentTarget.value)}
-                />
-                <datalist id="bulk-lyricist-suggestions">
-                  {existingLyricists.map((l) => (
-                    <option key={l} value={l} />
-                  ))}
-                </datalist>
-              </label>
-
-              <div className={styles.modalFieldLabel}>
-                <span>Add Tags (appends to existing)</span>
-                <div className={styles.bulkTagChipRow}>
-                  {QUICK_BULK_TAGS.map((tag) => {
-                    const active = bulkSelectedTags.has(tag);
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        data-testid={`bulk-tag-chip-${tag}`}
-                        aria-pressed={active}
-                        className={`${styles.bulkTagChip} ${active ? styles.bulkTagChipActive : ''}`}
-                        onClick={() => handleToggleBulkTag(tag)}
-                      >
-                        {tag}
-                      </button>
-                    );
-                  })}
-                </div>
-                <input
-                  type="text"
-                  className={styles.inlineInput}
-                  data-testid="bulk-tags-input"
-                  placeholder="Extra tags (comma-separated, e.g. uptempo, horn-line)"
-                  value={bulkAddTagsText}
-                  onInput={(e) => setBulkAddTagsText(e.currentTarget.value)}
-                />
-              </div>
-
-              <label className={styles.modalFieldLabel}>
-                <span>Written For (PDF charts)</span>
-                <select
-                  className={styles.bulkSelect}
-                  data-testid="bulk-written-for-select"
-                  value={bulkWrittenFor}
-                  onChange={(e) =>
-                    setBulkWrittenFor(e.currentTarget.value as '' | InstrumentTransposition)
-                  }
-                >
-                  <option value="">Leave unchanged</option>
-                  <option value="C">C instruments</option>
-                  <option value="Bb">B♭ instruments</option>
-                  <option value="Eb">E♭ instruments</option>
-                  <option value="Bass">Bass clef</option>
-                </select>
-              </label>
-            </div>
-            <div className={styles.mergeFooter}>
-              <button
-                type="button"
-                className={styles.mergeCancelBtn}
-                onClick={() => setIsBulkMetadataOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.mergeConfirmBtn}
-                data-testid="bulk-metadata-save-btn"
-                disabled={
-                  isSavingBulkMetadata ||
-                  (!bulkComposer.trim() &&
-                    !bulkLyricist.trim() &&
-                    bulkSelectedTags.size === 0 &&
-                    !bulkAddTagsText.trim() &&
-                    bulkWrittenFor === '')
-                }
-                onClick={() => void handleSaveBulkMetadata()}
-              >
-                {isSavingBulkMetadata ? 'Saving…' : 'Apply to Selected'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {openDialog?.kind === 'bulkMetadata' && (
+        <BulkMetadataDialog
+          selectedChartIds={selectedChartIds}
+          selectedDistinctSongIds={selectedDistinctSongIds}
+          onClose={() => setOpenDialog(null)}
+          onCompleted={() => setSelectedChartIds(new Set())}
+          showToast={showToast}
+        />
       )}
 
       {/* Inline New Setlist from Selection Modal */}
-      {isBulkNewSetlistOpen && (
-        <div
-          className={styles.mergeBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="bulk-new-setlist-title"
-          data-testid="bulk-new-setlist-modal"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsBulkNewSetlistOpen(false);
-          }}
-        >
-          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.mergeHeader}>
-              <h2 id="bulk-new-setlist-title" className={styles.mergeTitle}>
-                New Setlist ({selectedChartIds.size}{' '}
-                {selectedChartIds.size === 1 ? 'chart' : 'charts'})
-              </h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={() => setIsBulkNewSetlistOpen(false)}
-                aria-label="Close modal"
-              >
-                <IconX size={16} />
-              </button>
-            </div>
-            <div className={styles.mergeBody}>
-              <label className={styles.modalFieldLabel}>
-                <span>Setlist Name</span>
-                <input
-                  type="text"
-                  className={styles.inlineInput}
-                  data-testid="bulk-new-setlist-input"
-                  placeholder="e.g. Friday Quartet"
-                  value={bulkNewSetlistName}
-                  onInput={(e) => setBulkNewSetlistName(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && bulkNewSetlistName.trim()) {
-                      void handleCreateSetlistFromSelection();
-                    }
-                  }}
-                />
-              </label>
-            </div>
-            <div className={styles.mergeFooter}>
-              <button
-                type="button"
-                className={styles.mergeCancelBtn}
-                onClick={() => setIsBulkNewSetlistOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.mergeConfirmBtn}
-                data-testid="bulk-new-setlist-create-btn"
-                disabled={!bulkNewSetlistName.trim()}
-                onClick={() => void handleCreateSetlistFromSelection()}
-              >
-                Create &amp; Add
-              </button>
-            </div>
-          </div>
-        </div>
+      {openDialog?.kind === 'bulkNewSetlist' && (
+        <BulkNewSetlistDialog
+          selectedChartIds={selectedChartIds}
+          currentProjectId={currentProjectId}
+          onClose={() => setOpenDialog(null)}
+          onCompleted={() => setSelectedChartIds(new Set())}
+          showToast={showToast}
+        />
       )}
 
       {/* Inline New Project from Selection Modal */}
-      {isBulkNewProjectOpen && (
-        <div
-          className={styles.mergeBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="bulk-new-project-title"
-          data-testid="bulk-new-project-modal"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsBulkNewProjectOpen(false);
-          }}
-        >
-          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.mergeHeader}>
-              <h2 id="bulk-new-project-title" className={styles.mergeTitle}>
-                New Project ({selectedChartIds.size}{' '}
-                {selectedChartIds.size === 1 ? 'chart' : 'charts'})
-              </h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={() => setIsBulkNewProjectOpen(false)}
-                aria-label="Close modal"
-              >
-                <IconX size={16} />
-              </button>
-            </div>
-            <div className={styles.mergeBody}>
-              <label className={styles.modalFieldLabel}>
-                <span>Project Name</span>
-                <input
-                  ref={bulkNewProjectInputRef}
-                  type="text"
-                  className={styles.inlineInput}
-                  data-testid="bulk-new-project-input"
-                  placeholder="e.g. Quartet Standards"
-                  value={bulkNewProjectName}
-                  onInput={(e) => setBulkNewProjectName(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && bulkNewProjectName.trim() && !isCreatingBulkProject) {
-                      void handleCreateProjectFromSelection();
-                    }
-                  }}
-                />
-              </label>
-            </div>
-            <div className={styles.mergeFooter}>
-              <button
-                type="button"
-                className={styles.mergeCancelBtn}
-                onClick={() => setIsBulkNewProjectOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.mergeConfirmBtn}
-                data-testid="bulk-new-project-create-btn"
-                disabled={isCreatingBulkProject || !bulkNewProjectName.trim()}
-                onClick={() => void handleCreateProjectFromSelection()}
-              >
-                {isCreatingBulkProject ? 'Creating…' : 'Create & Assign'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {openDialog?.kind === 'bulkNewProject' && (
+        <BulkNewProjectDialog
+          selectedChartIds={selectedChartIds}
+          onClose={() => setOpenDialog(null)}
+          onCompleted={() => setSelectedChartIds(new Set())}
+          showToast={showToast}
+        />
       )}
 
       {/* Delete Setlist Packet Confirmation Modal */}
-      {confirmDeletePacketPdf && (
-        <div
-          className={styles.mergeBackdrop}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-packet-modal-title"
-          data-testid="delete-packet-modal"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setConfirmDeletePacketId(null);
+      {openDialog?.kind === 'deletePacket' && (
+        <DeletePacketDialog
+          pdfId={openDialog.pdfId}
+          onClose={() => setOpenDialog(null)}
+          onDeleted={(pdfId) => {
+            if (selectedPacketPdfId === pdfId) {
+              setSelectedPacketPdfId(null);
+            }
           }}
-        >
-          <div className={styles.mergeDialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.mergeHeader}>
-              <h2 id="delete-packet-modal-title" className={styles.mergeTitle}>
-                Delete Setlist Packet
-              </h2>
-              <button
-                type="button"
-                className={styles.mergeCloseBtn}
-                onClick={() => setConfirmDeletePacketId(null)}
-                aria-label="Close modal"
-              >
-                <IconX size={16} />
-              </button>
-            </div>
-            <div className={styles.mergeBody}>
-              <p className={styles.packetDeleteLead}>
-                Permanently delete <strong>{confirmDeletePacketPdf.filename}</strong> and its{' '}
-                <strong>{packetChartCounts.get(confirmDeletePacketPdf.id) ?? 0}</strong> exclusive{' '}
-                {(packetChartCounts.get(confirmDeletePacketPdf.id) ?? 0) === 1 ? 'chart' : 'charts'}
-                ?
-              </p>
-              <p className={styles.bulkMetaHint}>
-                The PDF file will be removed from local storage. Any songs that also appear in your
-                books or other PDFs will remain untouched.
-              </p>
-            </div>
-            <div className={styles.mergeFooter}>
-              <button
-                type="button"
-                className={styles.mergeCancelBtn}
-                data-testid="cancel-delete-packet-btn"
-                onClick={() => setConfirmDeletePacketId(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={styles.packetDeleteModalBtn}
-                data-testid="confirm-delete-packet-btn"
-                disabled={isDeletingPacket}
-                onClick={() => void handleConfirmDeletePacket(confirmDeletePacketPdf.id)}
-              >
-                {isDeletingPacket ? 'Deleting…' : 'Delete Packet'}
-              </button>
-            </div>
-          </div>
-        </div>
+        />
       )}
 
       {/* Toast Notification */}
