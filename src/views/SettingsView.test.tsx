@@ -1072,4 +1072,21 @@ describe('SettingsView characterization', () => {
       expect(appStateMocks.hydrateAppState).not.toHaveBeenCalled();
     });
   });
+
+  describe('Setup Guide', () => {
+    it('opens the onboarding modal from Settings and dismisses it', async () => {
+      await renderSettings();
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+      await clickElement(getButton(container, 'Open Setup Guide'));
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+      });
+
+      await clickElement(getButton(container, 'Close Setup Guide'));
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="dialog"]')).toBeNull();
+      });
+    });
+  });
 });
