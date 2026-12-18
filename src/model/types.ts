@@ -14,6 +14,9 @@ import type {
   InstrumentTranspositionSchema,
   KnownPdfScanSchema,
   MusicalKeySchema,
+  MusicXmlChartSchema,
+  MusicXmlClefModeSchema,
+  MusicXmlEngineIdSchema,
   PageAnchorSchema,
   PageAnnotationKindSchema,
   PageAnnotationSchema,
@@ -43,6 +46,9 @@ export type PdfFile = z.infer<typeof PdfFileSchema>;
 export type SongCopyrightStatus = z.infer<typeof SongCopyrightStatusSchema>;
 export type Song = z.infer<typeof SongSchema>;
 export type ChordChart = z.infer<typeof ChordChartSchema>;
+export type MusicXmlEngineId = z.infer<typeof MusicXmlEngineIdSchema>;
+export type MusicXmlClefMode = z.infer<typeof MusicXmlClefModeSchema>;
+export type MusicXmlChart = z.infer<typeof MusicXmlChartSchema>;
 export type Chart = z.infer<typeof ChartSchema>;
 export type Project = z.infer<typeof ProjectSchema>;
 export type SetlistSectionItem = z.infer<typeof SetlistSectionItemSchema>;

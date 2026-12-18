@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ChordChartCanvas } from '../../components/ChordChartCanvas';
 import { IconChevronLeft, IconChevronRight } from '../../components/Icons';
+import { MusicXmlCanvas } from '../../components/MusicXmlCanvas';
 import type {
   Chart,
   InstrumentTransposition,
@@ -12,6 +13,7 @@ import type {
 } from '../../model/types';
 import { sharedDocCache, sharedPageCache } from '../../pdf/docCache';
 import { PageCache } from '../../pdf/pageCache';
+import { settingsSignal } from '../../state/appState';
 import { blobStore } from '../../storage/blobStore';
 import styles from '../StageReaderView.module.css';
 import {
@@ -97,6 +99,8 @@ export function StagePagedViewport({
   }));
 
   const isChordChart = Boolean(currentChart?.chordChart);
+  const isMusicXmlChart = Boolean(currentChart?.musicXmlChart);
+  const isTransposableChart = isChordChart || isMusicXmlChart;
   const isPlaceholder = !isSectionLanding && currentItem?.kind === 'placeholder';
   const isLandscapeSpread = isLandscape && resolvedPages.length >= 2;
   const page1Num = resolvedPages[chartPageIndex];
@@ -104,7 +108,7 @@ export function StagePagedViewport({
   const isMissingPdf =
     !isSectionLanding &&
     !isPlaceholder &&
-    !isChordChart &&
+    !isTransposableChart &&
     Boolean(currentChart) &&
     (!currentPdfFile || resolvedPages.length === 0);
 
@@ -161,13 +165,13 @@ export function StagePagedViewport({
 
     if (
       !currentChart ||
-      isChordChart ||
+      isTransposableChart ||
       !currentPdfFile ||
       resolvedPages.length === 0 ||
       isPlaceholder ||
       isSectionLanding
     ) {
-      if (isChordChart || isPlaceholder || isSectionLanding) {
+      if (isTransposableChart || isPlaceholder || isSectionLanding) {
         setErrorMsg(null);
       }
       if (canvas1Ref.current) clearCanvas(canvas1Ref.current);
@@ -466,7 +470,7 @@ export function StagePagedViewport({
     };
   }, [
     currentChart,
-    isChordChart,
+    isTransposableChart,
     currentPdfFile,
     resolvedPages,
     chartPageIndex,
@@ -485,7 +489,7 @@ export function StagePagedViewport({
 
   // Debounced vector-sharp post-zoom re-render (> 1.15x) & instant 1x restore on zoom reset
   useEffect(() => {
-    if (isChordChart || isSectionLanding || isPlaceholder || !currentPdfFile) return;
+    if (isTransposableChart || isSectionLanding || isPlaceholder || !currentPdfFile) return;
 
     const availW = Math.max(100, containerSize.width);
     const availH = Math.max(100, containerSize.height);
@@ -598,7 +602,7 @@ export function StagePagedViewport({
     };
   }, [
     zoom,
-    isChordChart,
+    isTransposableChart,
     isSectionLanding,
     isPlaceholder,
     currentPdfFile,
@@ -619,7 +623,7 @@ export function StagePagedViewport({
         };
 
   const isPdfSheetView =
-    !isSectionLanding && !isPlaceholder && !isChordChart && !isMissingPdf && !errorMsg;
+    !isSectionLanding && !isPlaceholder && !isTransposableChart && !isMissingPdf && !errorMsg;
 
   return (
     <div
@@ -695,6 +699,24 @@ export function StagePagedViewport({
             originalKey={currentChart.key}
             targetConcertKey={chordConcertKey}
             activeInstrument={chordInstrument}
+            note={chordNote}
+            tempo={chordTempo}
+          />
+        </div>
+      ) : isMusicXmlChart && currentChart?.musicXmlChart ? (
+        <div className={styles.chordChartStageWrapper} data-testid="stage-musicxml-chart-view">
+          <MusicXmlCanvas
+            title={currentSong?.title ?? currentChart.label ?? 'Lead Sheet'}
+            composer={currentSong?.composer}
+            musicXmlChart={currentChart.musicXmlChart}
+            originalKey={currentChart.key}
+            targetConcertKey={chordConcertKey}
+            activeInstrument={chordInstrument}
+            engineId={settingsSignal.value.musicXmlEngine ?? 'osmd'}
+            avoidDoubleAccidentals={settingsSignal.value.musicXmlAvoidDoubleAccidentals ?? true}
+            octaveShift={currentChart.musicXmlChart.octaveShift}
+            clef={currentChart.musicXmlChart.clef}
+            showLyrics={currentChart.musicXmlChart.showLyrics}
             note={chordNote}
             tempo={chordTempo}
           />

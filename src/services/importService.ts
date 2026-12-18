@@ -23,6 +23,8 @@ import type {
   SetlistItem,
   Song,
 } from '../model/types';
+import { extractMusicXmlMetadata } from '../musicxml/musicXmlNormalizer';
+import { extractMusicXmlFromBytes } from '../musicxml/mxlArchive';
 import { loadPdfJs } from '../pdf/pdfJsLoader';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
@@ -1414,3 +1416,203 @@ export function isChordBook(book: Book, charts: Chart[]): boolean {
 }
 
 export { clearBookProjectAssignments, deleteChordBook } from './integrityService';
+
+export interface ImportMusicXmlResult {
+  createdSongs: number;
+  matchedSongs: number;
+  createdCharts: number;
+  updatedCharts: number;
+  importedChartIds: string[];
+  skippedFiles: Array<{ filename: string; reason: string }>;
+}
+
+/**
+ * Imports one or more `.mxl` / `.musicxml` lead sheets into the library.
+ *
+ * - Extracts MusicXML text from `.mxl` (ZIP) or plain `.musicxml`/`.xml` bytes.
+ * - Parses metadata (`title`, `composer`, `lyricist`, `key`, `fifths`).
+ * - Matches or creates canonical `Song` records by `normalizeTitle(meta.title)`.
+ * - Upserts a `musicXmlChart` `Chart` per song (updating existing MusicXML chart if present).
+ */
+export async function importMusicXmlFiles(params: {
+  files: Array<{ name: string; bytes: Uint8Array }>;
+  projectId?: string | null;
+  db?: HipFolioDb;
+}): Promise<ImportMusicXmlResult> {
+  const { files, projectId, db = defaultDb } = params;
+
+  let createdSongs = 0;
+  let matchedSongs = 0;
+  let createdCharts = 0;
+  let updatedCharts = 0;
+  const importedChartIds: string[] = [];
+  const skippedFiles: Array<{ filename: string; reason: string }> = [];
+
+  if (files.length === 0) {
+    return {
+      createdSongs,
+      matchedSongs,
+      createdCharts,
+      updatedCharts,
+      importedChartIds,
+      skippedFiles,
+    };
+  }
+
+  interface ParsedMusicXmlItem {
+    xml: string;
+    meta: ReturnType<typeof extractMusicXmlMetadata>;
+  }
+
+  const parsedItems: ParsedMusicXmlItem[] = [];
+  for (const file of files) {
+    try {
+      const xml = await extractMusicXmlFromBytes(file.bytes, file.name);
+      const meta = extractMusicXmlMetadata(xml, file.name);
+      parsedItems.push({ xml, meta });
+    } catch (err) {
+      skippedFiles.push({
+        filename: file.name,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (parsedItems.length === 0) {
+    return {
+      createdSongs,
+      matchedSongs,
+      createdCharts,
+      updatedCharts,
+      importedChartIds,
+      skippedFiles,
+    };
+  }
+
+  const now = Date.now();
+
+  await db.transaction('rw', [db.songs, db.charts], async () => {
+    const [existingSongs, existingCharts] = await Promise.all([
+      db.songs.toArray(),
+      db.charts.toArray(),
+    ]);
+
+    const songByNormTitle = new Map<string, Song>();
+    const preExistingSongIds = new Set<string>();
+    for (const s of existingSongs) {
+      const norm = s.normalizedTitle || normalizeTitle(s.title);
+      if (norm && !songByNormTitle.has(norm)) {
+        songByNormTitle.set(norm, s);
+      }
+      preExistingSongIds.add(s.id);
+    }
+
+    const countedMatchedSongIds = new Set<string>();
+
+    for (const { xml, meta } of parsedItems) {
+      const normTitle = normalizeTitle(meta.title);
+      let song = normTitle ? songByNormTitle.get(normTitle) : undefined;
+
+      if (song) {
+        if (preExistingSongIds.has(song.id) && !countedMatchedSongIds.has(song.id)) {
+          countedMatchedSongIds.add(song.id);
+          matchedSongs++;
+        }
+        const needsComposer = !song.composer && Boolean(meta.composer);
+        const needsLyricist = !song.lyricist && Boolean(meta.lyricist);
+        if (needsComposer || needsLyricist) {
+          song = {
+            ...song,
+            ...(needsComposer ? { composer: meta.composer } : {}),
+            ...(needsLyricist ? { lyricist: meta.lyricist } : {}),
+            updatedAt: now,
+          };
+          await putSong(song, db);
+          if (normTitle) {
+            songByNormTitle.set(normTitle, song);
+          }
+        }
+      } else {
+        song = {
+          id: crypto.randomUUID(),
+          title: meta.title,
+          normalizedTitle: normTitle,
+          ...(meta.composer ? { composer: meta.composer } : {}),
+          ...(meta.lyricist ? { lyricist: meta.lyricist } : {}),
+          aliases: [],
+          tags: [],
+          updatedAt: now,
+        };
+        await putSong(song, db);
+        if (normTitle) {
+          songByNormTitle.set(normTitle, song);
+        }
+        createdSongs++;
+      }
+
+      const existingChart = existingCharts.find(
+        (c) => c.songId === song.id && Boolean(c.musicXmlChart),
+      );
+
+      if (existingChart?.musicXmlChart) {
+        const mergedProjectIds = Array.from(
+          new Set([...existingChart.projectIds, ...(projectId ? [projectId] : [])]),
+        );
+        const updatedChart: Chart = {
+          ...existingChart,
+          key: meta.key,
+          musicXmlChart: {
+            ...existingChart.musicXmlChart,
+            formatVersion: 1,
+            xml,
+            sourceFifths: meta.fifths,
+            ...(meta.composer ? { composer: meta.composer } : {}),
+          },
+          projectIds: mergedProjectIds,
+          updatedAt: now,
+        };
+        await putChart(updatedChart, db);
+        const idx = existingCharts.indexOf(existingChart);
+        if (idx !== -1) {
+          existingCharts[idx] = updatedChart;
+        }
+        updatedCharts++;
+        importedChartIds.push(updatedChart.id);
+      } else {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: song.id,
+          label: 'Lead Sheet',
+          key: meta.key,
+          pageCount: 1,
+          musicXmlChart: {
+            formatVersion: 1,
+            xml,
+            sourceFifths: meta.fifths,
+            octaveShift: 0,
+            clef: 'auto',
+            showLyrics: true,
+            ...(meta.composer ? { composer: meta.composer } : {}),
+          },
+          supersededPdfHashes: [],
+          projectIds: projectId ? [projectId] : [],
+          tags: [],
+          updatedAt: now,
+        };
+        await putChart(newChart, db);
+        existingCharts.push(newChart);
+        createdCharts++;
+        importedChartIds.push(newChart.id);
+      }
+    }
+  });
+
+  return {
+    createdSongs,
+    matchedSongs,
+    createdCharts,
+    updatedCharts,
+    importedChartIds,
+    skippedFiles,
+  };
+}

@@ -40,6 +40,20 @@ export type ReelSlideChord = {
   tempo?: string;
 };
 
+export type ReelSlideMusicXml = {
+  kind: 'musicxml';
+  id: string;
+  setlistItemIndex: number;
+  chartId: string;
+  pageOffset: 0;
+  title: string;
+  composer?: string;
+  concertKey: MusicalKey;
+  instrument: InstrumentTransposition;
+  note?: string;
+  tempo?: string;
+};
+
 export type ReelSlideSection = {
   kind: 'section';
   id: string;
@@ -73,6 +87,7 @@ export type ReelSlideMissingPdf = {
 export type ReelSlide =
   | ReelSlidePdfPages
   | ReelSlideChord
+  | ReelSlideMusicXml
   | ReelSlideSection
   | ReelSlidePlaceholder
   | ReelSlideMissingPdf;
@@ -122,13 +137,19 @@ function resolveEffectiveChartId(
   }
 
   const baseChart = chartsById.get(item.chartId);
-  if (baseChart && !baseChart.bookId && !baseChart.chordChart && item.instrumentOverride) {
+  if (
+    baseChart &&
+    !baseChart.bookId &&
+    !baseChart.chordChart &&
+    !baseChart.musicXmlChart &&
+    item.instrumentOverride
+  ) {
     const basePdf = baseChart.pdfId ? pdfFilesById.get(baseChart.pdfId) : undefined;
     const baseHorn = baseChart.writtenFor ?? basePdf?.writtenFor;
     if (baseHorn !== item.instrumentOverride) {
       const siblings = chartsBySongId.get(baseChart.songId) ?? [];
       const siblingMatch = siblings.find((c) => {
-        if (c.bookId || c.chordChart) return false;
+        if (c.bookId || c.chordChart || c.musicXmlChart) return false;
         const sibPdf = c.pdfId ? pdfFilesById.get(c.pdfId) : undefined;
         return (c.writtenFor ?? sibPdf?.writtenFor) === item.instrumentOverride;
       });
@@ -316,6 +337,30 @@ export function buildStageReel(params: BuildStageReelParams): ReelSlide[] {
       if (item.note) chordSlide.note = item.note;
       if (item.tempo) chordSlide.tempo = item.tempo;
       slides.push(chordSlide);
+      continue;
+    }
+
+    if (chart.musicXmlChart) {
+      const concertKey: MusicalKey =
+        liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === idx
+          ? liveConcertKeyOverride.key
+          : (item.targetKey ??
+            chart.musicXmlChart.preferredKey ??
+            chart.key ?? { pitchClass: 0, display: 'C', quality: 'maj' });
+      const musicXmlSlide: ReelSlideMusicXml = {
+        kind: 'musicxml',
+        id: `slide-${idx}-musicxml-${chart.id}`,
+        setlistItemIndex: idx,
+        chartId: chart.id,
+        pageOffset: 0,
+        title: song?.title ?? chart.label ?? 'Lead Sheet',
+        concertKey,
+        instrument: desiredInstrument,
+      };
+      if (song?.composer) musicXmlSlide.composer = song.composer;
+      if (item.note) musicXmlSlide.note = item.note;
+      if (item.tempo) musicXmlSlide.tempo = item.tempo;
+      slides.push(musicXmlSlide);
       continue;
     }
 

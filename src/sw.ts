@@ -48,7 +48,8 @@ if (navHandler) {
   registerRoute(new NavigationRoute(navHandler, { denylist: [/\/share-target$/] }));
 }
 
-const OPTIONAL_ASSET_PATH_RE = /(?:^|\/)(?:indexes|fonts)\/|pdfjs-wasm\/[^/]*_nowasm_fallback\.js$/;
+const OPTIONAL_ASSET_PATH_RE =
+  /(?:^|\/)(?:indexes|fonts)\/|pdfjs-wasm\/[^/]*_nowasm_fallback\.js$|(?:mxl-engine-|opensheetmusicdisplay|verovio)[^/]*\.(?:js|mjs|wasm)$/;
 
 registerRoute(
   ({ request, url }) =>

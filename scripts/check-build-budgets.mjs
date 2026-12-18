@@ -45,6 +45,10 @@ const FORBIDDEN_PATTERN_PRECACHE_URLS = [
   { label: 'removed fontkit chunk', regex: /^assets\/fontkit[^/]*\.js$/ },
   { label: 'Tier-2 pdfjs nowasm JS fallback', regex: /^pdfjs-wasm\/[^/]*_nowasm_fallback\.js$/ },
   { label: 'legacy WOFF1 font', regex: /\.woff$/ },
+  {
+    label: 'Tier-2 MusicXML engine chunk leaked into Tier-1 precache',
+    regex: /^assets\/(?:mxl-engine-|opensheetmusicdisplay|verovio)/,
+  },
 ];
 
 const errors = [];

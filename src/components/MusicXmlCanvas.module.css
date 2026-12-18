@@ -1,0 +1,187 @@
+.container {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: auto;
+  background: #ffffff;
+  color: #111111;
+  position: relative;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sheetHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 22px 8px;
+  border-bottom: 1.5px solid #1f2937;
+  margin: 0 14px 2px;
+}
+
+.sheetTitleGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sheetTitle {
+  margin: 0;
+  font-family: "Oswald", "Arial Narrow", sans-serif;
+  font-size: clamp(1.25rem, 2.3vw, 1.65rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+}
+
+.sheetTempo {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.sheetMetaGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.sheetKeyPill {
+  font-family: "Oswald", "Arial Narrow", sans-serif;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: #1e293b;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+}
+
+.sheetComposer {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #334155;
+}
+
+.stageBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 16px;
+  background: #f5f5f7;
+  border-bottom: 1px solid #e2e2e7;
+  font-size: 0.875rem;
+  color: #111111;
+}
+
+.stageBannerTempo {
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.stageBannerNote {
+  font-weight: 500;
+  color: #374151;
+}
+
+.pagesWrapper {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 8px calc(env(safe-area-inset-bottom, 0px) + 28px);
+  box-sizing: border-box;
+  transition: opacity 0.14s ease;
+}
+
+.pagesWrapperLoading {
+  opacity: 0.6;
+}
+
+.svgPage {
+  width: 100%;
+  max-width: 1120px;
+  display: flex;
+  justify-content: center;
+}
+
+.svgPage svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.loadingPill {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  float: right;
+  margin-right: 12px;
+  z-index: 5;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.82);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+.initialLoading {
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #4b5563;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.initialLoadingTitle {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #111111;
+}
+
+.errorBox {
+  margin: 32px auto;
+  max-width: 480px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.engineBadge {
+  position: sticky;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  float: right;
+  margin-right: 10px;
+  margin-top: 8px;
+  z-index: 4;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(243, 244, 246, 0.9);
+  border: 1px solid #e5e7eb;
+  color: #4b5563;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}

@@ -11,6 +11,7 @@ export interface ChartVariantOption {
   pdfFile?: PdfFile;
   isFakebookScan: boolean;
   isChordChart?: boolean;
+  isMusicXmlChart?: boolean;
   title: string;
   writtenFor: InstrumentTransposition;
   keyDisplay?: string;

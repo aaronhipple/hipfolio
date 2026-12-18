@@ -1,0 +1,357 @@
+import type { MusicalKey, PitchClass } from '../model/types';
+import type { MusicXmlClefMode, MusicXmlMetadata } from './types';
+
+const MAJOR_KEYS_BY_FIFTHS: ReadonlyArray<{ pitchClass: PitchClass; display: string }> = [
+  { pitchClass: 11, display: 'Cb' }, // -7
+  { pitchClass: 6, display: 'Gb' }, // -6
+  { pitchClass: 1, display: 'Db' }, // -5
+  { pitchClass: 8, display: 'Ab' }, // -4
+  { pitchClass: 3, display: 'Eb' }, // -3
+  { pitchClass: 10, display: 'Bb' }, // -2
+  { pitchClass: 5, display: 'F' }, // -1
+  { pitchClass: 0, display: 'C' }, // 0
+  { pitchClass: 7, display: 'G' }, // +1
+  { pitchClass: 2, display: 'D' }, // +2
+  { pitchClass: 9, display: 'A' }, // +3
+  { pitchClass: 4, display: 'E' }, // +4
+  { pitchClass: 11, display: 'B' }, // +5
+  { pitchClass: 6, display: 'F#' }, // +6
+  { pitchClass: 1, display: 'C#' }, // +7
+];
+
+const MINOR_KEYS_BY_FIFTHS: ReadonlyArray<{ pitchClass: PitchClass; display: string }> = [
+  { pitchClass: 8, display: 'Abm' }, // -7
+  { pitchClass: 3, display: 'Ebm' }, // -6
+  { pitchClass: 10, display: 'Bbm' }, // -5
+  { pitchClass: 5, display: 'Fm' }, // -4
+  { pitchClass: 0, display: 'Cm' }, // -3
+  { pitchClass: 7, display: 'Gm' }, // -2
+  { pitchClass: 2, display: 'Dm' }, // -1
+  { pitchClass: 9, display: 'Am' }, // 0
+  { pitchClass: 4, display: 'Em' }, // +1
+  { pitchClass: 11, display: 'Bm' }, // +2
+  { pitchClass: 6, display: 'F#m' }, // +3
+  { pitchClass: 1, display: 'C#m' }, // +4
+  { pitchClass: 8, display: 'G#m' }, // +5
+  { pitchClass: 3, display: 'D#m' }, // +6
+  { pitchClass: 10, display: 'A#m' }, // +7
+];
+
+// Major tonic letter index (C=0..B=6) for fifths -7..7
+const MAJOR_LETTER_BY_FIFTHS: ReadonlyArray<number> = [
+  6, // -7 Cb
+  4, // -6 Gb
+  1, // -5 Db
+  5, // -4 Ab
+  2, // -3 Eb
+  6, // -2 Bb
+  3, // -1 F
+  0, //  0 C
+  4, // +1 G
+  1, // +2 D
+  5, // +3 A
+  2, // +4 E
+  6, // +5 B
+  3, // +6 F#
+  0, // +7 C#
+];
+
+const LETTER_TO_INDEX: Readonly<Record<string, number>> = {
+  C: 0,
+  D: 1,
+  E: 2,
+  F: 3,
+  G: 4,
+  A: 5,
+  B: 6,
+};
+
+const MAJOR_SCALE_SEMITONES = [0, 2, 4, 5, 7, 9, 11] as const;
+
+const KIND_TEXT_MAP: Readonly<Record<string, string>> = {
+  major: '',
+  minor: 'm',
+  dominant: '7',
+  'major-seventh': 'maj7',
+  'minor-seventh': 'm7',
+  'half-diminished': 'm7b5',
+  diminished: 'dim',
+  'diminished-seventh': 'dim7',
+  augmented: '+',
+  'augmented-seventh': '7#5',
+  'major-sixth': '6',
+  'minor-sixth': 'm6',
+  'dominant-ninth': '9',
+  'major-ninth': 'maj9',
+  'minor-ninth': 'm9',
+  'dominant-11th': '11',
+  'dominant-13th': '13',
+  'suspended-fourth': 'sus4',
+  'suspended-second': 'sus2',
+  none: 'N.C.',
+};
+
+function clampFifths(fifths: number): number {
+  if (!Number.isFinite(fifths)) return 0;
+  return Math.max(-7, Math.min(7, Math.round(fifths)));
+}
+
+function cleanWhitespace(text: string | null | undefined): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function stripFilenameExtension(filename: string): string {
+  const base = filename.split(/[\\/]/).pop() ?? filename;
+  return base.replace(/\.(?:mxl|musicxml|xml)$/i, '').trim();
+}
+
+export function fifthsToMusicalKey(fifths: number, mode?: string | null): MusicalKey {
+  const clamped = clampFifths(fifths);
+  const idx = clamped + 7;
+  const isMinor = mode?.trim().toLowerCase() === 'minor';
+
+  if (isMinor) {
+    const entry = MINOR_KEYS_BY_FIFTHS[idx];
+    return {
+      pitchClass: entry.pitchClass,
+      display: entry.display,
+      quality: 'min',
+    };
+  }
+
+  const entry = MAJOR_KEYS_BY_FIFTHS[idx];
+  return {
+    pitchClass: entry.pitchClass,
+    display: entry.display,
+    quality: 'maj',
+  };
+}
+
+function parseMusicXmlDoc(xml: string): Document {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  if (doc.querySelector('parsererror')) {
+    throw new Error('Invalid MusicXML: XML parsing failed');
+  }
+  return doc;
+}
+
+export function extractMusicXmlMetadata(xml: string, fallbackFilename?: string): MusicXmlMetadata {
+  const doc = parseMusicXmlDoc(xml);
+
+  const workTitle = cleanWhitespace(doc.querySelector('work > work-title')?.textContent);
+  const movementTitle = cleanWhitespace(doc.querySelector('movement-title')?.textContent);
+  const creditTitle = cleanWhitespace(
+    doc.querySelector('credit[credit-type="title"] > credit-words')?.textContent,
+  );
+  const filenameTitle = fallbackFilename
+    ? cleanWhitespace(stripFilenameExtension(fallbackFilename))
+    : '';
+
+  const title = workTitle || movementTitle || creditTitle || filenameTitle || 'Untitled Lead Sheet';
+
+  const composer =
+    cleanWhitespace(doc.querySelector('identification > creator[type="composer"]')?.textContent) ||
+    cleanWhitespace(
+      doc.querySelector('credit[credit-type="composer"] > credit-words')?.textContent,
+    ) ||
+    undefined;
+
+  const lyricist =
+    cleanWhitespace(doc.querySelector('identification > creator[type="lyricist"]')?.textContent) ||
+    undefined;
+
+  const fifthsRaw = doc.querySelector('attributes > key > fifths')?.textContent;
+  const fifths = fifthsRaw !== null && fifthsRaw !== undefined ? clampFifths(Number(fifthsRaw)) : 0;
+  const mode =
+    cleanWhitespace(doc.querySelector('attributes > key > mode')?.textContent) || undefined;
+  const key = fifthsToMusicalKey(fifths, mode);
+
+  const hasLyrics = Boolean(doc.querySelector('lyric > text'));
+  const firstPart = doc.querySelector('part');
+  const measureCount =
+    (firstPart ? firstPart.querySelectorAll('measure').length : 0) ||
+    doc.querySelectorAll('part > measure').length ||
+    1;
+
+  return {
+    title,
+    composer,
+    lyricist,
+    key,
+    fifths,
+    hasLyrics,
+    measureCount,
+  };
+}
+
+export function computeVerovioTransposeInterval(
+  sourceFifths: number,
+  semitoneOffset: number,
+  targetWrittenKey: MusicalKey,
+): string {
+  if (semitoneOffset === 0) return '';
+
+  const clampedFifths = clampFifths(sourceFifths);
+  const sourceMajorLetter = MAJOR_LETTER_BY_FIFTHS[clampedFifths + 7];
+
+  const firstChar = targetWrittenKey.display.trim().charAt(0).toUpperCase();
+  const writtenLetter = LETTER_TO_INDEX[firstChar] ?? 0;
+  const targetMajorLetter =
+    targetWrittenKey.quality === 'min' ? (writtenLetter + 2) % 7 : writtenLetter;
+
+  const modSteps = (((targetMajorLetter - sourceMajorLetter) % 7) + 7) % 7;
+  const targetApproxSteps = (semitoneOffset * 7) / 12;
+  const k = Math.round((targetApproxSteps - modSteps) / 7);
+  const dSteps = modSteps + 7 * k;
+
+  const fallbackSemitones = semitoneOffset > 0 ? `+${semitoneOffset}` : String(semitoneOffset);
+
+  if (
+    (semitoneOffset > 0 && dSteps < 0) ||
+    (semitoneOffset < 0 && dSteps > 0) ||
+    (dSteps === 0 && Math.abs(semitoneOffset) > 2)
+  ) {
+    return fallbackSemitones;
+  }
+
+  const sign = semitoneOffset >= 0 ? '+' : '-';
+  const absSteps = Math.abs(dSteps);
+  const absSemis = Math.abs(semitoneOffset);
+  const octaves = Math.floor(absSteps / 7);
+  const stepInOctave = absSteps % 7;
+  const standardSemis = octaves * 12 + MAJOR_SCALE_SEMITONES[stepInOctave];
+  const diff = absSemis - standardSemis;
+
+  const isPerfect = stepInOctave === 0 || stepInOctave === 3 || stepInOctave === 4;
+  let quality: string;
+
+  if (isPerfect) {
+    if (diff === 0) quality = 'P';
+    else if (diff === 1) quality = 'A';
+    else if (diff === -1) quality = 'd';
+    else return fallbackSemitones;
+  } else {
+    if (diff === 0) quality = 'M';
+    else if (diff === -1) quality = 'm';
+    else if (diff === 1) quality = 'A';
+    else if (diff === -2) quality = 'd';
+    else return fallbackSemitones;
+  }
+
+  return `${sign}${quality}${absSteps + 1}`;
+}
+
+export function prepareMusicXmlForEngraving(
+  xml: string,
+  opts: { clef: MusicXmlClefMode; showLyrics: boolean },
+): string {
+  const doc = parseMusicXmlDoc(xml);
+
+  // 1. Suppress boilerplate single-part <part-name> / <part-abbreviation>
+  const scoreParts = doc.querySelectorAll('part-list > score-part');
+  if (scoreParts.length === 1) {
+    const singlePart = scoreParts[0];
+    for (const el of singlePart.querySelectorAll('part-name, part-abbreviation')) {
+      el.setAttribute('print-object', 'no');
+    }
+  }
+
+  // 1b. Strip <credit> page-title elements because MusicXmlCanvas renders a uniform Fakebook header
+  for (const credit of Array.from(doc.querySelectorAll('credit'))) {
+    credit.remove();
+  }
+
+  // 2. Normalize <harmony> <kind> text and fold/deduplicate <degree> children
+  for (const harmony of doc.querySelectorAll('harmony')) {
+    const kind = harmony.querySelector('kind');
+    if (!kind) continue;
+
+    const kindVal = cleanWhitespace(kind.textContent);
+    const existingText = kind.getAttribute('text');
+
+    if (existingText === null) {
+      if (kindVal in KIND_TEXT_MAP) {
+        kind.setAttribute('text', KIND_TEXT_MAP[kindVal]);
+      }
+    } else if (existingText === 'major') {
+      kind.setAttribute('text', '');
+    }
+
+    let kindText = kind.getAttribute('text') ?? '';
+    let normalizedKindText = kindText.replace(/♭/g, 'b').replace(/♯/g, '#');
+    for (const degree of Array.from(harmony.querySelectorAll('degree'))) {
+      const degVal = cleanWhitespace(degree.querySelector('degree-value')?.textContent);
+      const degAlter = cleanWhitespace(degree.querySelector('degree-alter')?.textContent);
+      const degType = cleanWhitespace(degree.querySelector('degree-type')?.textContent);
+
+      if (!degVal) continue;
+
+      let token = degVal;
+      if (degType === 'subtract') {
+        token = `no${degVal}`;
+      } else if (degAlter === '-1') {
+        token = `b${degVal}`;
+      } else if (degAlter === '1') {
+        token = `#${degVal}`;
+      } else if (degType === 'add') {
+        token = `add${degVal}`;
+      }
+
+      if (!normalizedKindText.includes(token)) {
+        kindText = `${kindText}${token}`;
+        normalizedKindText = `${normalizedKindText}${token}`;
+      }
+      degree.remove();
+    }
+    kind.setAttribute('text', kindText);
+  }
+
+  // 3. Clean ASCII fake-volta <direction><direction-type><words> hacks
+  for (const words of Array.from(doc.querySelectorAll('direction > direction-type > words'))) {
+    const text = cleanWhitespace(words.textContent);
+    if (/^-+$/.test(text)) {
+      const direction = words.closest('direction');
+      direction?.remove();
+      continue;
+    }
+    const voltaMatch = text.match(/^([12]\.?)\s*-{3,}$/);
+    if (voltaMatch?.[1]) {
+      words.textContent = voltaMatch[1];
+    }
+  }
+
+  // 4. Strip lyrics if disabled
+  if (!opts.showLyrics) {
+    for (const lyric of Array.from(doc.querySelectorAll('lyric'))) {
+      lyric.remove();
+    }
+  }
+
+  // 5. Override clef if requested
+  if (opts.clef === 'treble' || opts.clef === 'bass') {
+    const targetSign = opts.clef === 'treble' ? 'G' : 'F';
+    const targetLine = opts.clef === 'treble' ? '2' : '4';
+
+    for (const clefEl of doc.querySelectorAll('clef')) {
+      let signEl = clefEl.querySelector('sign');
+      if (!signEl) {
+        signEl = doc.createElement('sign');
+        clefEl.appendChild(signEl);
+      }
+      signEl.textContent = targetSign;
+
+      let lineEl: Element | null = clefEl.querySelector('line');
+      if (!lineEl) {
+        lineEl = doc.createElement('line');
+        clefEl.appendChild(lineEl);
+      }
+      lineEl.textContent = targetLine;
+
+      for (const oct of Array.from(clefEl.querySelectorAll('clef-octave-change'))) {
+        oct.remove();
+      }
+    }
+  }
+
+  return new XMLSerializer().serializeToString(doc);
+}

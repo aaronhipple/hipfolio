@@ -712,7 +712,7 @@ export function LibraryView() {
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
-      if (chart.chordChart || !chart.bookId) return false;
+      if (chart.chordChart || chart.musicXmlChart || !chart.bookId) return false;
       const resolvedPdf = activeBookPdfByBookId.get(chart.bookId);
       return isBookPageMissingInPdf(chart.bookPage, resolvedPdf);
     },
@@ -968,7 +968,7 @@ export function LibraryView() {
   }, [projects]);
 
   const getChartSource = (chart: Chart): string => {
-    if (chart.chordChart) {
+    if (chart.chordChart || chart.musicXmlChart) {
       if (chart.bookId) {
         const b = bookMap.get(chart.bookId);
         if (b?.title) return b.title;
@@ -979,7 +979,7 @@ export function LibraryView() {
           .filter((n): n is string => Boolean(n));
         if (names.length > 0) return names.join(', ');
       }
-      return chart.label || 'Chord Chart';
+      return chart.label || (chart.musicXmlChart ? 'Lead Sheet' : 'Chord Chart');
     }
     if (chart.bookId) {
       const b = bookMap.get(chart.bookId);
@@ -1850,6 +1850,7 @@ export function LibraryView() {
     const isChartPlayable = (c: Chart) =>
       !(
         !c.chordChart &&
+        !c.musicXmlChart &&
         selectedBook &&
         isBookPageMissingInPdf(c.bookPage, activeBookPdf ?? undefined)
       );
@@ -1919,20 +1920,30 @@ export function LibraryView() {
             ? `p. ${chart.pdfStartPage}`
             : '';
       const source = selectedBook
-        ? bookPageLabel || (chart.chordChart ? 'iReal' : '—')
+        ? bookPageLabel || (chart.chordChart ? 'iReal' : chart.musicXmlChart ? 'MusicXML' : '—')
         : getChartSource(chart);
       const isSelected = selectedChartIds.has(chart.id);
       const isMissingInScan = Boolean(
         !chart.chordChart &&
+          !chart.musicXmlChart &&
           selectedBook &&
           isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
       );
 
-      const chartKeyDisplay = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
+      const chartKeyDisplay =
+        chart.chordChart?.preferredKey?.display ??
+        chart.musicXmlChart?.preferredKey?.display ??
+        chart.key?.display;
       const mobileSubText = [
         composerPart,
         chartKeyDisplay,
-        chart.chordChart ? 'Chords' : source && source !== '—' ? source : '',
+        chart.chordChart
+          ? 'Chords'
+          : chart.musicXmlChart
+            ? 'Lead Sheet'
+            : source && source !== '—'
+              ? source
+              : '',
       ]
         .filter(Boolean)
         .join(' · ');
@@ -1995,6 +2006,8 @@ export function LibraryView() {
           <div className={styles.pagesCell}>
             {chart.chordChart ? (
               <span className={styles.chordBadge}>Chords</span>
+            ) : chart.musicXmlChart ? (
+              <span className={styles.chordBadge}>Score</span>
             ) : (
               <span className={styles.pagesText}>{chart.pageCount}p</span>
             )}
@@ -2189,7 +2202,7 @@ export function LibraryView() {
           ? `Page ${chart.pdfStartPage}`
           : `Edition ${idx + 1}`);
     const standaloneWrittenFor =
-      !chart.bookId && !chart.chordChart
+      !chart.bookId && !chart.chordChart && !chart.musicXmlChart
         ? (chart.writtenFor ??
           (chart.pdfId ? pdfMap.get(chart.pdfId)?.writtenFor : undefined) ??
           'C')
@@ -2200,6 +2213,7 @@ export function LibraryView() {
       detailParts.push(`p. ${chart.pdfStartPage}`);
     if (standaloneWrittenFor) detailParts.push(standaloneWrittenFor);
     if (chart.chordChart && detailParts.length === 0) detailParts.push('iReal');
+    if (chart.musicXmlChart && detailParts.length === 0) detailParts.push('MusicXML');
     const subRowSource =
       selectedBook || editionTitle === chartSource
         ? detailParts.join(' · ') || '—'
@@ -2209,6 +2223,7 @@ export function LibraryView() {
     const isSelected = selectedChartIds.has(chart.id);
     const isMissingInScan = Boolean(
       !chart.chordChart &&
+        !chart.musicXmlChart &&
         selectedBook &&
         isBookPageMissingInPdf(chart.bookPage, activeBookPdf ?? undefined),
     );
@@ -2244,9 +2259,13 @@ export function LibraryView() {
           )}
         </div>
         <div className={styles.keyCell}>
-          {(chart.chordChart?.preferredKey?.display ?? chart.key?.display) ? (
+          {(chart.chordChart?.preferredKey?.display ??
+          chart.musicXmlChart?.preferredKey?.display ??
+          chart.key?.display) ? (
             <span className={styles.keyBadge}>
-              {chart.chordChart?.preferredKey?.display ?? chart.key?.display}
+              {chart.chordChart?.preferredKey?.display ??
+                chart.musicXmlChart?.preferredKey?.display ??
+                chart.key?.display}
             </span>
           ) : (
             <span className={styles.emptyDash}>—</span>
@@ -2255,6 +2274,8 @@ export function LibraryView() {
         <div className={styles.pagesCell}>
           {chart.chordChart ? (
             <span className={styles.chordBadge}>Chords</span>
+          ) : chart.musicXmlChart ? (
+            <span className={styles.chordBadge}>Score</span>
           ) : (
             <span className={styles.pagesText}>{chart.pageCount}p</span>
           )}

@@ -486,6 +486,38 @@ export function SettingsView({ onBack }: SettingsViewProps) {
               </div>
             </div>
 
+            {/* Lead Sheet Engraving Engine */}
+            <div className={styles.settingRow}>
+              <div className={styles.settingMeta}>
+                <span className={styles.settingLabel}>Lead Sheet Engraving Engine</span>
+                <span className={styles.settingHelp}>
+                  Renderer used for transposable MusicXML lead sheets.
+                </span>
+              </div>
+              <div className={styles.segmentedGroup} aria-label="Lead Sheet Engraving Engine">
+                {(
+                  [
+                    { id: 'osmd', label: 'OSMD (VexFlow)' },
+                    { id: 'verovio', label: 'Verovio (SMuFL)' },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = (settings.musicXmlEngine ?? 'osmd') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`${styles.segmentedBtn} ${isActive ? styles.segmentedBtnActive : ''}`}
+                      data-testid={`settings-mxl-engine-${opt.id}`}
+                      onClick={() => void updateSettings({ musicXmlEngine: opt.id })}
+                      aria-pressed={isActive}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Cue to rotate iPad toggle */}
             <div className={`${styles.settingRow} ${styles.settingRowInline}`}>
               <div className={styles.settingMeta}>

@@ -89,6 +89,20 @@ export const ChordChartSchema = z.object({
   repeats: z.optional(z.int().check(z.positive())),
 });
 
+export const MusicXmlEngineIdSchema = z.enum(['osmd', 'verovio']);
+export const MusicXmlClefModeSchema = z.enum(['auto', 'treble', 'bass']);
+
+export const MusicXmlChartSchema = z.object({
+  formatVersion: z.literal(1),
+  xml: z.string(),
+  sourceFifths: z._default(z.int(), 0),
+  preferredKey: z.optional(MusicalKeySchema),
+  octaveShift: z._default(z.int(), 0),
+  clef: z._default(MusicXmlClefModeSchema, 'auto'),
+  showLyrics: z._default(z.boolean(), true),
+  composer: z.optional(z.string()),
+});
+
 export const ChartSchema = z.object({
   id: z.string(),
   songId: z.string(),
@@ -102,6 +116,7 @@ export const ChartSchema = z.object({
   pdfPages: z.optional(z.array(z.int().check(z.positive()))),
   pageCount: z.int().check(z.positive()),
   chordChart: z.optional(ChordChartSchema),
+  musicXmlChart: z.optional(MusicXmlChartSchema),
   supersededPdfHashes: z._default(z.array(z.string()), []),
   projectIds: z._default(z.array(z.string()), []),
   tags: z._default(z.array(z.string()), []),
@@ -213,6 +228,8 @@ export const AppSettingsSchema = z.object({
   preferredBookIds: z._default(z.array(z.string()), []),
   multiEditionClickAction: z._default(z.enum(['expand', 'open-preferred']), 'expand'),
   showBuildShaOverlay: z._default(z.boolean(), false),
+  musicXmlEngine: z._default(MusicXmlEngineIdSchema, 'osmd'),
+  musicXmlAvoidDoubleAccidentals: z._default(z.boolean(), true),
 });
 
 export const DEFAULT_APP_SETTINGS: z.infer<typeof AppSettingsSchema> = AppSettingsSchema.parse({});

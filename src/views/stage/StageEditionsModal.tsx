@@ -1,7 +1,12 @@
 import type { JSX } from 'preact';
 import { IconX } from '../../components/Icons';
 import { PITCH_CLASS_LABELS } from '../../engine/transposition';
-import type { InstrumentTransposition, MusicalKey } from '../../model/types';
+import type {
+  InstrumentTransposition,
+  MusicalKey,
+  MusicXmlClefMode,
+  MusicXmlEngineId,
+} from '../../model/types';
 import styles from '../StageReaderView.module.css';
 import {
   CHORD_KEY_DISPLAY_LABELS,
@@ -31,7 +36,11 @@ export function StageEditionsModal({
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
       }}
     >
       <div className={styles.popover} data-testid="switch-edition-popover" data-interactive="true">
@@ -67,11 +76,14 @@ export function StageEditionsModal({
                     {variant.isChordChart && (
                       <span className={styles.variantChordBadge}>Chords</span>
                     )}
+                    {variant.isMusicXmlChart && (
+                      <span className={styles.variantChordBadge}>Lead Sheet</span>
+                    )}
                     {variant.isActive && <span className={styles.placeholderBadge}>Active</span>}
                   </span>
                 </div>
                 <div className={styles.editionItemMeta}>
-                  {variant.isChordChart ? (
+                  {variant.isChordChart || variant.isMusicXmlChart ? (
                     <>
                       {variant.keyDisplay && (
                         <>
@@ -79,7 +91,11 @@ export function StageEditionsModal({
                           <span className={styles.editionMetaSep}>·</span>
                         </>
                       )}
-                      <span>Interactive Chords · 12-Key</span>
+                      <span>
+                        {variant.isMusicXmlChart
+                          ? 'Transposable Lead Sheet · 12-Key'
+                          : 'Interactive Chords · 12-Key'}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -108,12 +124,27 @@ export function StageEditionsModal({
   );
 }
 
+export interface StageMusicXmlControlsProps {
+  engineId: MusicXmlEngineId;
+  octaveShift: number;
+  clef: MusicXmlClefMode;
+  showLyrics: boolean;
+  hasLyrics?: boolean;
+  avoidDoubleAccidentals: boolean;
+  onSelectEngine: (engine: MusicXmlEngineId) => void;
+  onSelectOctaveShift: (octave: number) => void;
+  onSelectClef: (clef: MusicXmlClefMode) => void;
+  onToggleLyrics: (show: boolean) => void;
+  onToggleAvoidDoubleAccidentals: (avoid: boolean) => void;
+}
+
 export interface StageChordKeyPopoverProps {
   subtitle: string;
   effectiveConcertKey: MusicalKey;
   activeInstrument: InstrumentTransposition;
   canSetAsDefault?: boolean;
   canSaveToSetlist: boolean;
+  musicXmlControls?: StageMusicXmlControlsProps;
   onSelectConcertKey: (key: MusicalKey) => void;
   onResetToOriginal: () => void;
   onSetAsDefault?: () => void;
@@ -128,6 +159,7 @@ export function StageChordKeyPopover({
   activeInstrument,
   canSetAsDefault = false,
   canSaveToSetlist,
+  musicXmlControls,
   onSelectConcertKey,
   onResetToOriginal,
   onSetAsDefault,
@@ -144,7 +176,11 @@ export function StageChordKeyPopover({
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
       }}
     >
       <div className={styles.popover} data-testid="chord-key-popover" data-interactive="true">
@@ -249,6 +285,106 @@ export function StageChordKeyPopover({
               })}
             </div>
           </div>
+
+          {musicXmlControls && (
+            <>
+              <div className={styles.popoverSection}>
+                <div className={styles.popoverSectionHeader}>Lead Sheet Notation</div>
+                <div className={styles.mxlControlRow} data-testid="mxl-octave-group">
+                  {(
+                    [
+                      { value: -1, label: '-1 Oct' },
+                      { value: 0, label: 'As Written' },
+                      { value: 1, label: '+1 Oct' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = musicXmlControls.octaveShift === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`${styles.chordInstrumentBtn} ${active ? styles.chordInstrumentBtnActive : ''}`}
+                        data-testid={`mxl-octave-${opt.value}`}
+                        onClick={() => musicXmlControls.onSelectOctaveShift(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className={styles.mxlControlRow} data-testid="mxl-clef-group">
+                  {(
+                    [
+                      { value: 'auto', label: 'Auto' },
+                      { value: 'treble', label: 'Treble 𝄞' },
+                      { value: 'bass', label: 'Bass 𝄢' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = musicXmlControls.clef === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`${styles.chordInstrumentBtn} ${active ? styles.chordInstrumentBtnActive : ''}`}
+                        data-testid={`mxl-clef-${opt.value}`}
+                        onClick={() => musicXmlControls.onSelectClef(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className={styles.mxlToggleRow}>
+                  <button
+                    type="button"
+                    className={`${styles.mxlTogglePill} ${musicXmlControls.showLyrics ? styles.mxlTogglePillActive : ''}`}
+                    data-testid="mxl-lyrics-toggle"
+                    aria-pressed={musicXmlControls.showLyrics}
+                    onClick={() => musicXmlControls.onToggleLyrics(!musicXmlControls.showLyrics)}
+                  >
+                    Lyrics: {musicXmlControls.showLyrics ? 'On' : 'Off'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.mxlTogglePill} ${musicXmlControls.avoidDoubleAccidentals ? styles.mxlTogglePillActive : ''}`}
+                    data-testid="mxl-avoid-double-acc-toggle"
+                    aria-pressed={musicXmlControls.avoidDoubleAccidentals}
+                    onClick={() =>
+                      musicXmlControls.onToggleAvoidDoubleAccidentals(
+                        !musicXmlControls.avoidDoubleAccidentals,
+                      )
+                    }
+                  >
+                    Simplify Double-Sharps/Flats
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.popoverSection}>
+                <div className={styles.popoverSectionHeader}>Engraving Engine (Compare)</div>
+                <div className={styles.mxlEngineGrid}>
+                  <button
+                    type="button"
+                    className={`${styles.chordInstrumentBtn} ${musicXmlControls.engineId === 'osmd' ? styles.chordInstrumentBtnActive : ''}`}
+                    data-testid="mxl-engine-osmd"
+                    onClick={() => musicXmlControls.onSelectEngine('osmd')}
+                  >
+                    OSMD (VexFlow)
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.chordInstrumentBtn} ${musicXmlControls.engineId === 'verovio' ? styles.chordInstrumentBtnActive : ''}`}
+                    data-testid="mxl-engine-verovio"
+                    onClick={() => musicXmlControls.onSelectEngine('verovio')}
+                  >
+                    Verovio (SMuFL)
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

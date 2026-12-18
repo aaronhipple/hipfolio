@@ -5,6 +5,7 @@ import { parseIgbset } from '../engine/igbsetParser';
 import { normalizeFilenameKey, normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { InstrumentTransposition } from '../model/types';
+import { isMusicXmlFilename } from '../musicxml/mxlArchive';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
 import {
@@ -22,6 +23,7 @@ import {
 import type {
   ImportIgbsetResult,
   ImportIrealResult,
+  ImportMusicXmlResult,
   LoosePdfTranspositionChoice,
   ProjectBookDiffEntry,
   ProjectBookDiffPlan,
@@ -31,8 +33,15 @@ import {
   applyProjectBookImport,
   importIgbsetWithPdfs,
   importIrealPlaylist,
+  importMusicXmlFiles,
 } from '../services/importService';
-import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
+import {
+  chartsSignal,
+  openSetlist,
+  pdfFilesSignal,
+  projectsSignal,
+  songsSignal,
+} from '../state/appState';
 import { db, putProject } from '../storage/db';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
@@ -105,6 +114,11 @@ function hasValidBookmarks(items: PdfOutlineItem[]): boolean {
   return false;
 }
 
+function isMusicXmlBytes(bytes: Uint8Array): boolean {
+  const head = new TextDecoder().decode(bytes.subarray(0, 4096));
+  return /<score-(?:partwise|timewise)\b/i.test(head);
+}
+
 function formatDetectedBy(detectedBy?: string): string {
   switch (detectedBy) {
     case 'folder':
@@ -135,8 +149,16 @@ export function ImportModal({
   const [error, setError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<
-    'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle-preview' | 'bundle' | 'ireal'
+    | 'idle'
+    | 'igbset'
+    | 'project-book'
+    | 'csv-fakebook'
+    | 'bundle-preview'
+    | 'bundle'
+    | 'ireal'
+    | 'musicxml'
   >('idle');
+  const [musicXmlResult, setMusicXmlResult] = useState<ImportMusicXmlResult | null>(null);
   const [pendingBundle, setPendingBundle] = useState<{
     file: File;
     inspection: BundleInspection;
@@ -214,6 +236,7 @@ export function ImportModal({
       setBundleResult(null);
       setIrealLinkInput('');
       setIrealResult(null);
+      setMusicXmlResult(null);
       setIgbsetFile(null);
       setCompanionPdfs([]);
       setSetlistName('');
@@ -456,6 +479,7 @@ export function ImportModal({
         }
 
         const extracted: LoadedFile[] = [];
+        const mxlFiles: Array<{ name: string; bytes: Uint8Array }> = [];
         for (let i = 0; i < filesArr.length; i++) {
           const file = filesArr[i];
           const buffer = await file.arrayBuffer();
@@ -469,7 +493,9 @@ export function ImportModal({
               }
               const name = path.split('/').pop() || path;
               const lower = name.toLowerCase();
-              if (
+              if (isMusicXmlFilename(name) || (lower.endsWith('.xml') && isMusicXmlBytes(ubytes))) {
+                mxlFiles.push({ name, bytes: ubytes });
+              } else if (
                 lower.endsWith('.pdf') ||
                 lower.endsWith('.igbset') ||
                 lower.endsWith('.csv') ||
@@ -483,6 +509,11 @@ export function ImportModal({
           } else {
             const lower = file.name.toLowerCase();
             if (
+              isMusicXmlFilename(file.name) ||
+              (lower.endsWith('.xml') && isMusicXmlBytes(bytes))
+            ) {
+              mxlFiles.push({ name: file.name, bytes });
+            } else if (
               lower.endsWith('.pdf') ||
               lower.endsWith('.igbset') ||
               lower.endsWith('.csv') ||
@@ -497,12 +528,33 @@ export function ImportModal({
           }
         }
 
-        if (extracted.length === 0) {
+        if (extracted.length === 0 && mxlFiles.length === 0) {
           setError(
-            'No valid .pdf, .gigbundle, .json, .igbset, .csv, .html, or .ireal files found in selection.',
+            'No valid .pdf, .mxl, .musicxml, .gigbundle, .json, .igbset, .csv, .html, or .ireal files found in selection.',
           );
           setIsLoading(false);
           return;
+        }
+
+        if (mxlFiles.length > 0) {
+          setImportProgress('Importing MusicXML lead sheets...');
+          const res = await importMusicXmlFiles({
+            files: mxlFiles,
+            projectId: activeTargetProjectId || null,
+          });
+          const [allSongs, allCharts] = await Promise.all([
+            db.songs.toArray(),
+            db.charts.toArray(),
+          ]);
+          songsSignal.value = allSongs;
+          chartsSignal.value = allCharts;
+          if (extracted.length === 0) {
+            setMusicXmlResult(res);
+            setMode('musicxml');
+            setImportProgress(null);
+            setIsLoading(false);
+            return;
+          }
         }
 
         const irealFiles = extracted.filter((f) => {
@@ -867,11 +919,13 @@ export function ImportModal({
               ? 'Import .igbset Setlist'
               : mode === 'csv-fakebook'
                 ? 'Import CSV Fakebook Index'
-                : mode === 'project-book'
-                  ? outlineResult
-                    ? 'Fakebook Bookmarks Imported'
-                    : 'Import Project Book PDFs'
-                  : 'Import Music'}
+                : mode === 'musicxml'
+                  ? 'MusicXML Lead Sheets Imported'
+                  : mode === 'project-book'
+                    ? outlineResult
+                      ? 'Fakebook Bookmarks Imported'
+                      : 'Import Project Book PDFs'
+                    : 'Import Music'}
           </h2>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
             <IconX size={18} />
@@ -892,6 +946,7 @@ export function ImportModal({
                 ref={fileInputRef}
                 type="file"
                 multiple
+                accept=".pdf,.gigbundle,.json,.igbset,.csv,.html,.htm,.ireal,.mxl,.musicxml,.xml,.zip"
                 data-testid="import-file-input"
                 className={styles.fileInput}
                 onChange={handleFileInputChange}
@@ -917,12 +972,12 @@ export function ImportModal({
               <h3 className={styles.dropzoneTitle} data-testid="import-modal-status">
                 {isLoading && importProgress
                   ? importProgress
-                  : 'Drop PDFs, .gigbundle, .igbset, .csv, .html, or .zip here'}
+                  : 'Drop PDFs, .mxl/.musicxml, .gigbundle, .igbset, .csv, .html, or .zip here'}
               </h3>
               <p className={styles.dropzoneHint}>
                 {isLoading && importProgress
                   ? 'Please keep this tab open while importing...'
-                  : 'Auto-detects HipFolio backups, chord-chart playlists (.html/.ireal), .igbset setlists, CSV indexes, and Project Book PDFs.'}
+                  : 'Auto-detects HipFolio backups, MusicXML lead sheets (.mxl/.musicxml), chord-chart playlists (.html/.ireal), .igbset setlists, CSV indexes, and Project Book PDFs.'}
               </p>
               <div className={styles.dropzoneActions}>
                 <button
@@ -981,6 +1036,57 @@ export function ImportModal({
               <p className={styles.irealPasteHint}>
                 Imported as a top-level Chord Book in the sidebar
               </p>
+            </div>
+          )}
+
+          {mode === 'musicxml' && musicXmlResult && (
+            <div className={styles.summaryCard} data-testid="musicxml-import-summary">
+              {musicXmlResult.createdCharts + musicXmlResult.updatedCharts > 0 ? (
+                <>
+                  <h3 className={styles.summaryTitle}>
+                    <IconCheck size={16} />
+                    MusicXML Lead Sheets Imported
+                  </h3>
+                  <p className={styles.irealSummaryText}>
+                    Imported {musicXmlResult.createdCharts + musicXmlResult.updatedCharts}{' '}
+                    transposable lead sheet
+                    {musicXmlResult.createdCharts + musicXmlResult.updatedCharts === 1 ? '' : 's'}{' '}
+                    (MusicXML)
+                  </p>
+                </>
+              ) : (
+                <h3 className={styles.summaryTitle}>No Valid MusicXML Lead Sheets Imported</h3>
+              )}
+              <div className={styles.summaryStats}>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{musicXmlResult.createdCharts}</div>
+                  <div className={styles.statLabel}>Charts Created</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{musicXmlResult.updatedCharts}</div>
+                  <div className={styles.statLabel}>Charts Updated</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{musicXmlResult.matchedSongs}</div>
+                  <div className={styles.statLabel}>Matched Songs</div>
+                </div>
+                <div className={styles.statBox}>
+                  <div className={styles.statValue}>{musicXmlResult.createdSongs}</div>
+                  <div className={styles.statLabel}>New Songs</div>
+                </div>
+              </div>
+              {musicXmlResult.skippedFiles.length > 0 && (
+                <p className={styles.diffItemDetail}>
+                  Skipped {musicXmlResult.skippedFiles.length} file
+                  {musicXmlResult.skippedFiles.length === 1 ? '' : 's'}:{' '}
+                  {musicXmlResult.skippedFiles.map((f) => `${f.filename} (${f.reason})`).join('; ')}
+                </p>
+              )}
+              <div className={styles.summaryActions}>
+                <button type="button" className={styles.primaryButton} onClick={onClose}>
+                  Done
+                </button>
+              </div>
             </div>
           )}
 

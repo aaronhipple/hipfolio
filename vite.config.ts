@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import path from 'node:path';
 import preact from '@preact/preset-vite';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -19,7 +20,15 @@ function resolveGitSha(): string {
 
 export default defineConfig({
   base,
+  resolve: {
+    alias: {
+      jszip: path.resolve(import.meta.dirname, 'src/musicxml/jszipStub.ts'),
+    },
+  },
   worker: { format: 'es' },
+  optimizeDeps: {
+    exclude: ['verovio', 'verovio/wasm', 'verovio/esm'],
+  },
   define: {
     __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
     __APP_GIT_SHA__: JSON.stringify(resolveGitSha()),
@@ -34,7 +43,13 @@ export default defineConfig({
       includeManifestIcons: false,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,mjs,wasm,woff2,ttf}'],
-        globIgnores: ['indexes/**', '**/pdfjs-wasm/*_nowasm_fallback.js'],
+        globIgnores: [
+          'indexes/**',
+          '**/pdfjs-wasm/*_nowasm_fallback.js',
+          '**/mxl-engine-*',
+          '**/opensheetmusicdisplay*',
+          '**/verovio*',
+        ],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       manifest: {
@@ -79,6 +94,8 @@ export default defineConfig({
             action: base,
             accept: {
               'application/x-hipfolio-bundle': ['.gigbundle'],
+              'application/vnd.recordare.musicxml+xml': ['.musicxml'],
+              'application/vnd.recordare.musicxml': ['.mxl'],
             },
           },
         ],
@@ -100,6 +117,8 @@ export default defineConfig({
                   '.json',
                   '.igbset',
                   '.gigbundle',
+                  '.mxl',
+                  '.musicxml',
                   'text/html',
                   '.html',
                   '.ireal',

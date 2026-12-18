@@ -455,6 +455,8 @@ export function StageReaderV2(): JSX.Element {
   );
 
   const isChordChart = Boolean(currentChart?.chordChart);
+  const isMusicXmlChart = Boolean(currentChart?.musicXmlChart);
+  const isTransposableChart = isChordChart || isMusicXmlChart;
 
   const isChartMissingInBookPdf = useCallback(
     (chart: Chart): boolean => {
@@ -479,7 +481,7 @@ export function StageReaderV2(): JSX.Element {
         : undefined;
 
   const currentPdfFile = useMemo<PdfFile | null>(() => {
-    if (!currentChart || isChordChart) return null;
+    if (!currentChart || isTransposableChart) return null;
     if (isRibbonMode && activeReelSlide?.kind === 'pdf-pages') {
       return pdfFiles.find((p) => p.id === activeReelSlide.pdfId) ?? null;
     }
@@ -508,7 +510,7 @@ export function StageReaderV2(): JSX.Element {
     return null;
   }, [
     currentChart,
-    isChordChart,
+    isTransposableChart,
     isRibbonMode,
     activeReelSlide,
     pdfFiles,
@@ -517,7 +519,7 @@ export function StageReaderV2(): JSX.Element {
     settings.activeInstrument,
   ]);
 
-  // Chord Chart live override (declared before activeKey so precedence stays unified)
+  // Chord / MusicXML Chart live override (declared before activeKey so precedence stays unified)
   const activeLiveConcertKey =
     liveConcertKeyOverride && liveConcertKeyOverride.itemIndex === effectiveItemIndex
       ? liveConcertKeyOverride.key
@@ -525,7 +527,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Active key & writtenFor
   const activeKey = useMemo<MusicalKey | null>(() => {
-    if (isChordChart && activeLiveConcertKey) {
+    if (isTransposableChart && activeLiveConcertKey) {
       return activeLiveConcertKey;
     }
     if (!isAudible && currentItem?.kind === 'chart' && currentItem.targetKey) {
@@ -537,16 +539,19 @@ export function StageReaderV2(): JSX.Element {
     if (currentChart?.chordChart?.preferredKey) {
       return currentChart.chordChart.preferredKey;
     }
+    if (currentChart?.musicXmlChart?.preferredKey) {
+      return currentChart.musicXmlChart.preferredKey;
+    }
     return currentChart?.key ?? null;
-  }, [isChordChart, activeLiveConcertKey, isAudible, currentItem, currentChart]);
+  }, [isTransposableChart, activeLiveConcertKey, isAudible, currentItem, currentChart]);
 
   const activeWrittenFor: InstrumentTransposition = useMemo(() => {
-    if (isChordChart) {
+    if (isTransposableChart) {
       return activeInstrumentOverride ?? settings.activeInstrument;
     }
     return currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
   }, [
-    isChordChart,
+    isTransposableChart,
     activeInstrumentOverride,
     settings.activeInstrument,
     currentPdfFile?.writtenFor,
@@ -555,7 +560,7 @@ export function StageReaderV2(): JSX.Element {
 
   // Resolved PDF pages (for Paged mode, rotate cue, and Fix Page calibration)
   const baseResolvedPages = useMemo<number[]>(() => {
-    if (!currentChart || isChordChart || !currentPdfFile) return [];
+    if (!currentChart || isTransposableChart || !currentPdfFile) return [];
     if (currentChart.bookId && isBookPageMissingInPdf(currentChart.bookPage, currentPdfFile)) {
       return [];
     }
@@ -563,7 +568,7 @@ export function StageReaderV2(): JSX.Element {
       targetKey: activeKey ?? undefined,
       activeInstrument: activeWrittenFor,
     });
-  }, [currentChart, isChordChart, currentPdfFile, activeKey, activeWrittenFor]);
+  }, [currentChart, isTransposableChart, currentPdfFile, activeKey, activeWrittenFor]);
 
   const resolvedStartPage = baseResolvedPages[0] ?? 1;
   const fixPageMaxPdfPage = Math.max(1, currentPdfFile?.pageCount || resolvedStartPage);
@@ -589,9 +594,12 @@ export function StageReaderV2(): JSX.Element {
     fixPageMaxPdfPage,
   ]);
 
-  // Chord Chart effective key & instrument
+  // Chord / MusicXML Chart effective key & instrument
   const effectiveChordConcertKey: MusicalKey = useMemo(() => {
-    if (isRibbonMode && activeReelSlide?.kind === 'chord') {
+    if (
+      isRibbonMode &&
+      (activeReelSlide?.kind === 'chord' || activeReelSlide?.kind === 'musicxml')
+    ) {
       return activeReelSlide.concertKey;
     }
     if (activeLiveConcertKey) return activeLiveConcertKey;
@@ -600,6 +608,7 @@ export function StageReaderV2(): JSX.Element {
     }
     return (
       currentChart?.chordChart?.preferredKey ??
+      currentChart?.musicXmlChart?.preferredKey ??
       currentChart?.key ?? { pitchClass: 0, display: 'C', quality: 'maj' }
     );
   }, [
@@ -609,18 +618,22 @@ export function StageReaderV2(): JSX.Element {
     isAudible,
     currentItem,
     currentChart?.chordChart?.preferredKey,
+    currentChart?.musicXmlChart?.preferredKey,
     currentChart?.key,
   ]);
 
   const activeChordInstrument: InstrumentTransposition = useMemo(() => {
-    if (isRibbonMode && activeReelSlide?.kind === 'chord') {
+    if (
+      isRibbonMode &&
+      (activeReelSlide?.kind === 'chord' || activeReelSlide?.kind === 'musicxml')
+    ) {
       return activeReelSlide.instrument;
     }
     return activeInstrumentOverride ?? settings.activeInstrument;
   }, [isRibbonMode, activeReelSlide, activeInstrumentOverride, settings.activeInstrument]);
 
   const chordKeyHudLabel = useMemo(() => {
-    if (!isChordChart) return '';
+    if (!isTransposableChart) return '';
     const { concertDisplay, writtenDisplay, instrumentLabel } = formatChordChartKeyLabels(
       effectiveChordConcertKey,
       activeChordInstrument,
@@ -629,14 +642,14 @@ export function StageReaderV2(): JSX.Element {
       return `${writtenDisplay} (${instrumentLabel})`;
     }
     return concertDisplay;
-  }, [isChordChart, effectiveChordConcertKey, activeChordInstrument]);
+  }, [isTransposableChart, effectiveChordConcertKey, activeChordInstrument]);
 
   // Called key mismatch pill
   const calledKeyMismatchLabel = useMemo<string | null>(() => {
     if (isRibbonMode && activeReelSlide?.kind === 'pdf-pages') {
       return activeReelSlide.calledKeyMismatchLabel ?? null;
     }
-    if (isChordChart || !currentItem || currentItem.kind !== 'chart') return null;
+    if (isTransposableChart || !currentItem || currentItem.kind !== 'chart') return null;
     const target = currentItem.targetKey;
     const printed = currentChart?.key;
     if (!target) return null;
@@ -645,7 +658,7 @@ export function StageReaderV2(): JSX.Element {
       return `PLAY IN ${target.display} (chart in ${printed.display})`;
     }
     return null;
-  }, [isRibbonMode, activeReelSlide, isChordChart, currentItem, currentChart?.key]);
+  }, [isRibbonMode, activeReelSlide, isTransposableChart, currentItem, currentChart?.key]);
 
   // Reset per-tune dismissed states when tune changes
   const prevTuneKeyRef = useRef<string>('');
@@ -664,7 +677,11 @@ export function StageReaderV2(): JSX.Element {
       if (activeReelSlide.kind === 'section' || activeReelSlide.kind === 'placeholder') {
         return activeReelSlide.title;
       }
-      if (activeReelSlide.kind === 'chord' || activeReelSlide.kind === 'missing-pdf') {
+      if (
+        activeReelSlide.kind === 'chord' ||
+        activeReelSlide.kind === 'musicxml' ||
+        activeReelSlide.kind === 'missing-pdf'
+      ) {
         return activeReelSlide.title;
       }
       if (activeReelSlide.kind === 'pdf-pages' && activeReelSlide.title) {
@@ -714,6 +731,23 @@ export function StageReaderV2(): JSX.Element {
           title,
           writtenFor: settings.activeInstrument,
           keyDisplay: c.chordChart.preferredKey?.display ?? c.key?.display,
+          pageCount: c.pageCount,
+          isActive: c.id === currentChart?.id,
+        });
+        continue;
+      }
+
+      if (c.musicXmlChart) {
+        const book = c.bookId ? books.find((b) => b.id === c.bookId) : undefined;
+        const title = book?.title || c.label || 'Lead Sheet';
+        variants.push({
+          id: c.id,
+          chart: c,
+          isFakebookScan: false,
+          isMusicXmlChart: true,
+          title,
+          writtenFor: settings.activeInstrument,
+          keyDisplay: c.musicXmlChart.preferredKey?.display ?? c.key?.display,
           pageCount: c.pageCount,
           isActive: c.id === currentChart?.id,
         });
@@ -845,7 +879,11 @@ export function StageReaderV2(): JSX.Element {
         const s = c ? songs.find((sg) => sg.id === c.songId) : undefined;
         return {
           title: s?.title ?? c?.label ?? 'Chart',
-          key: it.targetKey?.display ?? c?.chordChart?.preferredKey?.display ?? c?.key?.display,
+          key:
+            it.targetKey?.display ??
+            c?.chordChart?.preferredKey?.display ??
+            c?.musicXmlChart?.preferredKey?.display ??
+            c?.key?.display,
         };
       }
       if (it.kind === 'placeholder') {
@@ -865,7 +903,7 @@ export function StageReaderV2(): JSX.Element {
       const it = reelSetlistItems[i];
       if (it.kind !== 'chart') continue;
       const c = charts.find((ch) => ch.id === it.chartId);
-      if (!c || c.chordChart) return null;
+      if (!c || c.chordChart || c.musicXmlChart) return null;
       const pdf = c.bookId
         ? resolveActiveBookPdf(c.bookId, pdfFiles, settings.activeInstrument)
         : c.pdfId
@@ -1050,7 +1088,7 @@ export function StageReaderV2(): JSX.Element {
     if (
       !isSectionLanding &&
       !isPlaceholder &&
-      !isChordChart &&
+      !isTransposableChart &&
       visibleEnd < resolvedPages.length - 1
     ) {
       const nextIdx = Math.min(
@@ -1080,7 +1118,7 @@ export function StageReaderV2(): JSX.Element {
     chartPageIndex,
     isSectionLanding,
     isPlaceholder,
-    isChordChart,
+    isTransposableChart,
     resetZoom,
     goToNextTune,
   ]);
@@ -1116,7 +1154,7 @@ export function StageReaderV2(): JSX.Element {
     const isSpread = isLandscape && resolvedPages.length >= 2;
     const step = isSpread ? (settings.landscapeSpreadStep ?? 2) : 1;
 
-    if (!isSectionLanding && !isPlaceholder && !isChordChart && chartPageIndex > 0) {
+    if (!isSectionLanding && !isPlaceholder && !isTransposableChart && chartPageIndex > 0) {
       setChartPageIndex(Math.max(0, chartPageIndex - step));
       resetZoom();
       return;
@@ -1161,7 +1199,7 @@ export function StageReaderV2(): JSX.Element {
     chartPageIndex,
     isSectionLanding,
     isPlaceholder,
-    isChordChart,
+    isTransposableChart,
     resetZoom,
     totalItemsCount,
     effectiveItemIndex,
@@ -1601,7 +1639,7 @@ export function StageReaderV2(): JSX.Element {
   const isZoomableSlide = Boolean(
     !isSectionLanding &&
       !isPlaceholder &&
-      !isChordChart &&
+      !isTransposableChart &&
       (isRibbonMode ? activeReelSlide?.kind === 'pdf-pages' : Boolean(currentPdfFile)),
   );
   const isZoomableSlideRef = useRef(isZoomableSlide);
@@ -1986,13 +2024,13 @@ export function StageReaderV2(): JSX.Element {
     reader.fromBook &&
       !currentSetlist &&
       !isAudible &&
-      !isChordChart &&
+      !isTransposableChart &&
       currentChart?.bookId &&
       currentPdfFile &&
       currentPdfFile.kind === 'fakebook',
   );
   const showRotateCue = Boolean(
-    !isChordChart &&
+    !isTransposableChart &&
       !isLandscape &&
       resolvedPages.length >= 2 &&
       settings.cueRotateForMultiPage &&
@@ -2028,7 +2066,7 @@ export function StageReaderV2(): JSX.Element {
     canGoNextTune ||
     (!isSectionLanding &&
       !isPlaceholder &&
-      !isChordChart &&
+      !isTransposableChart &&
       chartPageIndex < resolvedPages.length - 1);
 
   const memoizedRibbonViewport = useMemo(
@@ -2148,7 +2186,7 @@ export function StageReaderV2(): JSX.Element {
         onCloseReader={closeReader}
         chartVariantsCount={chartVariants.length}
         hasCurrentChart={Boolean(currentChart)}
-        isChordChart={isChordChart}
+        isChordChart={isTransposableChart}
         chordKeyHudLabel={chordKeyHudLabel}
         activeKey={activeKey}
         activeWrittenFor={activeWrittenFor}
@@ -2201,16 +2239,23 @@ export function StageReaderV2(): JSX.Element {
       )}
 
       {/* 4. 12-Key Live Transposition & Instrument Popover (only mounted when open) */}
-      {isChordChart && isChordKeyPickerOpen && (
+      {isTransposableChart && isChordKeyPickerOpen && (
         <StageChordKeyPopover
-          subtitle={currentSong?.title || currentChart?.label || 'Chord Chart'}
+          subtitle={
+            currentSong?.title ||
+            currentChart?.label ||
+            (isMusicXmlChart ? 'Lead Sheet' : 'Chord Chart')
+          }
           effectiveConcertKey={effectiveChordConcertKey}
           activeInstrument={activeChordInstrument}
           canSetAsDefault={Boolean(
-            currentChart?.chordChart &&
+            (currentChart?.chordChart || currentChart?.musicXmlChart) &&
               activeLiveConcertKey !== null &&
               (() => {
-                const defaultKey = currentChart.chordChart.preferredKey ?? currentChart.key;
+                const defaultKey =
+                  currentChart.chordChart?.preferredKey ??
+                  currentChart.musicXmlChart?.preferredKey ??
+                  currentChart.key;
                 return (
                   !defaultKey ||
                   activeLiveConcertKey.pitchClass !== defaultKey.pitchClass ||
@@ -2224,6 +2269,69 @@ export function StageReaderV2(): JSX.Element {
               currentItem?.kind === 'chart' &&
               activeLiveConcertKey !== null,
           )}
+          musicXmlControls={
+            currentChart?.musicXmlChart
+              ? {
+                  engineId: settings.musicXmlEngine ?? 'osmd',
+                  octaveShift: currentChart.musicXmlChart.octaveShift ?? 0,
+                  clef: currentChart.musicXmlChart.clef ?? 'auto',
+                  showLyrics: currentChart.musicXmlChart.showLyrics ?? true,
+                  avoidDoubleAccidentals: settings.musicXmlAvoidDoubleAccidentals ?? true,
+                  onSelectEngine: (engine) => {
+                    void updateSettings({ musicXmlEngine: engine });
+                    showToast(`Engraving engine: ${engine === 'osmd' ? 'OSMD' : 'Verovio'}`);
+                  },
+                  onSelectOctaveShift: (octave) => {
+                    if (!currentChart.musicXmlChart) return;
+                    const updatedChart: Chart = {
+                      ...currentChart,
+                      musicXmlChart: {
+                        ...currentChart.musicXmlChart,
+                        octaveShift: octave,
+                      },
+                      updatedAt: Date.now(),
+                    };
+                    chartsSignal.value = chartsSignal.value.map((c) =>
+                      c.id === updatedChart.id ? updatedChart : c,
+                    );
+                    void putChart(updatedChart);
+                  },
+                  onSelectClef: (nextClef) => {
+                    if (!currentChart.musicXmlChart) return;
+                    const updatedChart: Chart = {
+                      ...currentChart,
+                      musicXmlChart: {
+                        ...currentChart.musicXmlChart,
+                        clef: nextClef,
+                      },
+                      updatedAt: Date.now(),
+                    };
+                    chartsSignal.value = chartsSignal.value.map((c) =>
+                      c.id === updatedChart.id ? updatedChart : c,
+                    );
+                    void putChart(updatedChart);
+                  },
+                  onToggleLyrics: (show) => {
+                    if (!currentChart.musicXmlChart) return;
+                    const updatedChart: Chart = {
+                      ...currentChart,
+                      musicXmlChart: {
+                        ...currentChart.musicXmlChart,
+                        showLyrics: show,
+                      },
+                      updatedAt: Date.now(),
+                    };
+                    chartsSignal.value = chartsSignal.value.map((c) =>
+                      c.id === updatedChart.id ? updatedChart : c,
+                    );
+                    void putChart(updatedChart);
+                  },
+                  onToggleAvoidDoubleAccidentals: (avoid) => {
+                    void updateSettings({ musicXmlAvoidDoubleAccidentals: avoid });
+                  },
+                }
+              : undefined
+          }
           onSelectConcertKey={(key) => {
             setLiveConcertKeyOverride({ itemIndex: effectiveItemIndex, key });
           }}
@@ -2235,7 +2343,10 @@ export function StageReaderV2(): JSX.Element {
             };
             const setlistTarget =
               !isAudible && currentItem?.kind === 'chart' ? currentItem.targetKey : undefined;
-            const fallbackKey = setlistTarget ?? currentChart?.chordChart?.preferredKey;
+            const fallbackKey =
+              setlistTarget ??
+              currentChart?.chordChart?.preferredKey ??
+              currentChart?.musicXmlChart?.preferredKey;
             if (
               fallbackKey &&
               (fallbackKey.pitchClass !== original.pitchClass ||
@@ -2248,21 +2359,36 @@ export function StageReaderV2(): JSX.Element {
             showToast(`Reset to original key (${original.display})`);
           }}
           onSetAsDefault={() => {
-            if (!currentChart?.chordChart || !activeLiveConcertKey) {
+            if (!activeLiveConcertKey) return;
+            if (currentChart?.chordChart) {
+              const updatedChart: Chart = {
+                ...currentChart,
+                chordChart: {
+                  ...currentChart.chordChart,
+                  preferredKey: activeLiveConcertKey,
+                },
+                updatedAt: Date.now(),
+              };
+              chartsSignal.value = chartsSignal.value.map((c) =>
+                c.id === updatedChart.id ? updatedChart : c,
+              );
+              void putChart(updatedChart);
+            } else if (currentChart?.musicXmlChart) {
+              const updatedChart: Chart = {
+                ...currentChart,
+                musicXmlChart: {
+                  ...currentChart.musicXmlChart,
+                  preferredKey: activeLiveConcertKey,
+                },
+                updatedAt: Date.now(),
+              };
+              chartsSignal.value = chartsSignal.value.map((c) =>
+                c.id === updatedChart.id ? updatedChart : c,
+              );
+              void putChart(updatedChart);
+            } else {
               return;
             }
-            const updatedChart: Chart = {
-              ...currentChart,
-              chordChart: {
-                ...currentChart.chordChart,
-                preferredKey: activeLiveConcertKey,
-              },
-              updatedAt: Date.now(),
-            };
-            chartsSignal.value = chartsSignal.value.map((c) =>
-              c.id === updatedChart.id ? updatedChart : c,
-            );
-            void putChart(updatedChart);
             const hasSetlistTarget = Boolean(
               currentSetlist &&
                 !isAudible &&
@@ -2350,7 +2476,7 @@ export function StageReaderV2(): JSX.Element {
           currentChart={currentChart}
           currentSong={currentSong}
           allSongs={songs}
-          isChordChart={isChordChart}
+          isChordChart={isTransposableChart}
           activeWrittenFor={activeWrittenFor}
           canGoPrevTune={canGoPrevTune}
           canGoNextTune={canGoNextTune}

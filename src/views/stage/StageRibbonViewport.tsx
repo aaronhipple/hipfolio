@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ChordChartCanvas } from '../../components/ChordChartCanvas';
 import { IconChevronLeft, IconChevronRight } from '../../components/Icons';
+import { MusicXmlCanvas } from '../../components/MusicXmlCanvas';
 import {
   isSlideInRenderWindow,
   type ReelSlide,
@@ -10,6 +11,7 @@ import {
 import type { Chart, Setlist, Song } from '../../model/types';
 import { sharedDocCache, sharedPageCache } from '../../pdf/docCache';
 import { PageCache } from '../../pdf/pageCache';
+import { settingsSignal } from '../../state/appState';
 import { blobStore } from '../../storage/blobStore';
 import styles from '../StageReaderView.module.css';
 import {
@@ -186,7 +188,11 @@ function getNextTunePreview(
       const s = c ? songsById.get(c.songId) : undefined;
       return {
         title: s?.title ?? c?.label ?? 'Chart',
-        key: it.targetKey?.display ?? c?.chordChart?.preferredKey?.display ?? c?.key?.display,
+        key:
+          it.targetKey?.display ??
+          c?.chordChart?.preferredKey?.display ??
+          c?.musicXmlChart?.preferredKey?.display ??
+          c?.key?.display,
       };
     }
     if (it.kind === 'placeholder') {
@@ -395,6 +401,54 @@ function MemoChordSlide({ slide, chart }: MemoChordSlideProps): JSX.Element {
     slide.tempo,
     chordChart,
     originalKey,
+  ]);
+}
+
+interface MemoMusicXmlSlideProps {
+  slide: Extract<ReelSlide, { kind: 'musicxml' }>;
+  chart: Chart;
+}
+
+function MemoMusicXmlSlide({ slide, chart }: MemoMusicXmlSlideProps): JSX.Element {
+  const musicXmlChart = chart.musicXmlChart;
+  const originalKey = chart.key;
+  const engineId = settingsSignal.value.musicXmlEngine ?? 'osmd';
+  const avoidDoubleAccidentals = settingsSignal.value.musicXmlAvoidDoubleAccidentals ?? true;
+
+  return useMemo(() => {
+    if (!musicXmlChart) {
+      return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+    }
+    return (
+      <div className={styles.chordChartStageWrapper} data-testid="stage-musicxml-chart-view">
+        <MusicXmlCanvas
+          title={slide.title}
+          composer={slide.composer}
+          musicXmlChart={musicXmlChart}
+          originalKey={originalKey}
+          targetConcertKey={slide.concertKey}
+          activeInstrument={slide.instrument}
+          engineId={engineId}
+          avoidDoubleAccidentals={avoidDoubleAccidentals}
+          octaveShift={musicXmlChart.octaveShift}
+          clef={musicXmlChart.clef}
+          showLyrics={musicXmlChart.showLyrics}
+          note={slide.note}
+          tempo={slide.tempo}
+        />
+      </div>
+    );
+  }, [
+    slide.title,
+    slide.composer,
+    slide.concertKey,
+    slide.instrument,
+    slide.note,
+    slide.tempo,
+    musicXmlChart,
+    originalKey,
+    engineId,
+    avoidDoubleAccidentals,
   ]);
 }
 
@@ -873,6 +927,14 @@ export function StageRibbonViewport({
           return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
         }
         return <MemoChordSlide slide={slide} chart={slideChart} />;
+      }
+
+      if (slide.kind === 'musicxml') {
+        const slideChart = chartsById.get(slide.chartId);
+        if (!slideChart?.musicXmlChart) {
+          return <div className={styles.reelSlidePlaceholder} aria-hidden="true" />;
+        }
+        return <MemoMusicXmlSlide slide={slide} chart={slideChart} />;
       }
 
       if (slide.kind === 'section') {
