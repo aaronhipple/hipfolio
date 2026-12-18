@@ -1403,7 +1403,7 @@ export function LibraryView() {
   const handleOpenQuickLabel = () => {
     const orderedIds: string[] = [];
     const seen = new Set<string>();
-    for (const row of visibleRows) {
+    for (const row of flatRows) {
       if (row.kind === 'single' || row.kind === 'subchart') {
         if (selectedChartIds.has(row.chart.id) && !seen.has(row.chart.id)) {
           seen.add(row.chart.id);

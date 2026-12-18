@@ -746,6 +746,84 @@ describe('LibraryView - Virtualized Row Windowing', () => {
   });
 });
 
+describe('LibraryView - Bulk Quick Label', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+
+    resetNavigationState();
+    projectsSignal.value = [];
+    booksSignal.value = [];
+    pdfFilesSignal.value = [];
+    setlistsSignal.value = [];
+    selectedProjectId.value = null;
+    selectedBookId.value = null;
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    resetNavigationState();
+    vi.restoreAllMocks();
+  });
+
+  it('queues every selected chart in flattened-row order even when many are outside the virtualized window', async () => {
+    const manySongs: Song[] = [];
+    const manyCharts: Chart[] = [];
+    for (let i = 1; i <= 300; i++) {
+      const padded = String(i).padStart(3, '0');
+      const songId = `song-${padded}`;
+      manySongs.push({
+        id: songId,
+        title: `Tune ${padded}`,
+        normalizedTitle: `tune ${padded}`,
+        aliases: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+      manyCharts.push({
+        id: `chart-${padded}`,
+        songId,
+        label: `Sheet ${padded}`,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1000,
+      });
+    }
+
+    songsSignal.value = manySongs;
+    chartsSignal.value = manyCharts;
+
+    render(<LibraryView />, container);
+
+    const initialRows = container.querySelectorAll('[data-testid="song-row"]');
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(60);
+    expect(container.textContent).not.toContain('Tune 300');
+
+    const selectAllCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(selectAllCheckbox).not.toBeNull();
+    selectAllCheckbox.click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const quickLabelBtn = container.querySelector(
+      '[data-testid="bulk-quick-label-btn"]',
+    ) as HTMLButtonElement;
+    expect(quickLabelBtn).not.toBeNull();
+    quickLabelBtn.click();
+
+    expect(readerState.value.queueChartIds).toEqual(manyCharts.map((c) => c.id));
+    expect(readerState.value.chartId).toBe('chart-001');
+    expect(readerState.value.queueLabel).toBe('Selected Charts');
+    expect(readerState.value.openLabelDock).toBe(true);
+    expect(activeView.value).toBe('reader');
+  });
+});
+
 describe('LibraryView - Multi-Edition Expand/Collapse & Alignment', () => {
   let container: HTMLDivElement;
 
