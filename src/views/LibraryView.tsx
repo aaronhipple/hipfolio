@@ -71,6 +71,33 @@ import {
 import { db, putPdfFile, putProject, putSetlist } from '../storage/db';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './LibraryView.module.css';
+import type {
+  LibraryBookSortMode,
+  LibraryChartTypeFilter,
+  SidebarSectionKey,
+} from './library/libraryConstants';
+import {
+  FALLBACK_VIEWPORT_HEIGHT,
+  FINE_POINTER_QUERY,
+  MAX_OTHER_PROJECT_ROWS,
+  OVERSCAN,
+  PALETTE,
+  QUICK_BULK_TAGS,
+  ROW_HEIGHT_COARSE,
+  ROW_HEIGHT_FINE,
+  SIDEBAR_COLLAPSE_STORAGE_KEY,
+  titleCollator,
+} from './library/libraryConstants';
+import type { FlatRow, SongGroup } from './library/libraryModel';
+import {
+  flattenSongGroups,
+  formatPageOffset,
+  getPdfGlobalOffset,
+  makeLibraryScrollResetKey,
+  matchTagToken,
+  pickBestTargetSong,
+  sortTagsCanonical,
+} from './library/libraryModel';
 
 const LazyImportModal = createLazyComponent(() =>
   import('../components/ImportModal').then((m) => m.ImportModal),
@@ -84,36 +111,6 @@ const LazyBookManagerModal = createLazyComponent(() =>
 const LazyDuplicateTriageModal = createLazyComponent(() =>
   import('../components/DuplicateTriageModal').then((m) => m.DuplicateTriageModal),
 );
-
-const PALETTE = [
-  '#38bdf8',
-  '#34d399',
-  '#f472b6',
-  '#fbbf24',
-  '#a78bfa',
-  '#fb923c',
-  '#4ade80',
-  '#e879f9',
-];
-
-const FINE_POINTER_QUERY = '(pointer: fine) and (hover: hover)';
-const QUICK_BULK_TAGS = [
-  'swing',
-  'ballad',
-  'bossa',
-  'latin',
-  'funk',
-  'blues',
-  'waltz',
-  'bebop',
-  'trad',
-  'holiday',
-] as const;
-const ROW_HEIGHT_FINE = 38;
-const ROW_HEIGHT_COARSE = 58;
-const OVERSCAN = 12;
-const FALLBACK_VIEWPORT_HEIGHT = 600;
-const MAX_OTHER_PROJECT_ROWS = 100;
 
 function usePointerRowHeight(): number {
   const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
@@ -144,12 +141,6 @@ function usePointerRowHeight(): number {
   return isFinePointer ? ROW_HEIGHT_FINE : ROW_HEIGHT_COARSE;
 }
 
-const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
-
-const SIDEBAR_COLLAPSE_STORAGE_KEY = 'hipfolio.sidebar.collapsed';
-
-type SidebarSectionKey = 'projects' | 'books' | 'chordBooks' | 'setlists' | 'packets';
-
 function loadCollapsedSections(): Record<SidebarSectionKey, boolean> {
   try {
     const raw = window.localStorage?.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY);
@@ -168,31 +159,6 @@ function loadCollapsedSections(): Record<SidebarSectionKey, boolean> {
   }
   return { projects: false, books: false, chordBooks: false, setlists: false, packets: false };
 }
-const CANONICAL_TAG_ORDER = [
-  'swing',
-  'ballad',
-  'bossa',
-  'latin',
-  'waltz',
-  'blues',
-  'funk',
-  'bebop',
-  'trad',
-  'holiday',
-];
-
-function sortTagsCanonical(tags: Iterable<string>): string[] {
-  const rank = new Map(CANONICAL_TAG_ORDER.map((t, i) => [t, i]));
-  return Array.from(tags).sort((a, b) => {
-    const ra = rank.get(a.toLowerCase()) ?? 999;
-    const rb = rank.get(b.toLowerCase()) ?? 999;
-    if (ra !== rb) return ra - rb;
-    return a.localeCompare(b);
-  });
-}
-
-type LibraryBookSortMode = 'page' | 'alpha';
-type LibraryChartTypeFilter = 'all' | 'pdf' | 'chords';
 
 let persistedLibraryScrollTop = 0;
 let persistedLibraryScrollKey: string | null = null;
@@ -201,104 +167,6 @@ let persistedLibrarySelectedTag: string | null = null;
 let persistedLibraryBookSortMode: LibraryBookSortMode = 'page';
 let persistedLibraryChartTypeFilter: LibraryChartTypeFilter = 'all';
 let persistedExpandedSongIds: Set<string> = new Set();
-
-function makeLibraryScrollResetKey(
-  projectId: string | null,
-  bookId: string | null,
-  search: string,
-  tag: string | null,
-  sortMode: LibraryBookSortMode,
-  chartType: LibraryChartTypeFilter,
-): string {
-  return `${projectId ?? ''}|${bookId ?? ''}|${search}|${tag ?? ''}|${sortMode}|${chartType}`;
-}
-
-interface SongGroup {
-  song: Song;
-  charts: Chart[];
-}
-
-type FlatRow =
-  | { kind: 'single'; key: string; group: SongGroup; chart: Chart }
-  | { kind: 'group'; key: string; group: SongGroup; isExpanded: boolean }
-  | { kind: 'subchart'; key: string; group: SongGroup; chart: Chart; idx: number };
-
-function flattenSongGroups(groups: SongGroup[], expandedIds: Set<string>): FlatRow[] {
-  const rows: FlatRow[] = [];
-  for (const group of groups) {
-    if (group.charts.length === 1) {
-      rows.push({
-        kind: 'single',
-        key: `single:${group.song.id}`,
-        group,
-        chart: group.charts[0],
-      });
-    } else {
-      const isExpanded = expandedIds.has(group.song.id);
-      rows.push({
-        kind: 'group',
-        key: `group:${group.song.id}`,
-        group,
-        isExpanded,
-      });
-      if (isExpanded) {
-        group.charts.forEach((chart, idx) => {
-          rows.push({
-            kind: 'subchart',
-            key: `sub:${group.song.id}:${chart.id}`,
-            group,
-            chart,
-            idx,
-          });
-        });
-      }
-    }
-  }
-  return rows;
-}
-
-function scoreSongMetadata(song: Song): number {
-  let score = 0;
-  if (song.composer?.trim()) score += 3;
-  if (song.lyricist?.trim()) score += 2;
-  if (song.year !== undefined) score += 2;
-  if (song.copyrightStatus && song.copyrightStatus !== 'unknown') score += 2;
-  if (song.tags.length > 0) score += 1;
-  if (song.aliases.length > 0) score += 1;
-  if (!/\([^)]*\)/.test(song.title)) score += 1;
-  return score;
-}
-
-function pickBestTargetSong(selectedSongs: Song[]): Song {
-  const sorted = [...selectedSongs].sort((a, b) => {
-    const scoreDiff = scoreSongMetadata(b) - scoreSongMetadata(a);
-    if (scoreDiff !== 0) return scoreDiff;
-    const lenDiff = a.title.trim().length - b.title.trim().length;
-    if (lenDiff !== 0) return lenDiff;
-    return titleCollator.compare(a.title, b.title);
-  });
-  return sorted[0];
-}
-
-function getPdfGlobalOffset(pdfFile: PdfFile): number {
-  const anchors = pdfFile.pageAnchors;
-  if (!anchors || anchors.length === 0) return 0;
-  const firstAnchor = [...anchors].sort((a, b) => a.bookPage - b.bookPage)[0];
-  return firstAnchor.pdfPage - firstAnchor.bookPage;
-}
-
-function formatPageOffset(offset: number): string {
-  if (offset > 0) return `+${offset}`;
-  return String(offset);
-}
-
-const matchTagToken = (rawTag: string, token: string): boolean => {
-  const norm = rawTag.trim().toLowerCase();
-  if (!norm) return false;
-  if (norm === token || norm.startsWith(token)) return true;
-  const hyphenated = norm.replace(/\s+/g, '-');
-  return hyphenated === token || hyphenated.startsWith(token);
-};
 
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
