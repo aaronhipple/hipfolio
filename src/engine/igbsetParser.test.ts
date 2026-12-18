@@ -1,9 +1,91 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  checkSyntheticE2eFixtures,
+  SYNTHETIC_IGBSET_PATH,
+} from '../test/checkSyntheticE2eFixtures';
 import { parseIgbset } from './igbsetParser';
 
+describe('igbsetParser — committed synthetic fixture (required)', () => {
+  beforeAll(() => {
+    checkSyntheticE2eFixtures();
+  });
+
+  it('parses e2e/fixtures/synthetic-gig.igbset entries, page ranges, subtitles, and XML', () => {
+    const entries = parseIgbset(fs.readFileSync(SYNTHETIC_IGBSET_PATH, 'utf-8'));
+
+    expect(entries).toHaveLength(17);
+    expect(entries.map((e) => e.title)).toEqual([
+      'Call Time Blues',
+      'Lobby Shuffle',
+      'Green Room Bossa',
+      'Soundcheck Swing & Sway',
+      'Two-Page Feature',
+      'One Page Interlude',
+      'Three-Page Suite',
+      'Almost There',
+      'Duplicate Theme',
+      'Duplicate Theme',
+      'Nightcap Waltz',
+      'Encore Blues',
+      'Finale Rag',
+      'Slow Cadence',
+      'Last Call',
+      'Impromptu Encore',
+      'House Lights',
+    ]);
+
+    // PDF-backed entries reference the underscore filename variant and tile pages 1–18 exactly.
+    const backed = entries.slice(0, 15);
+    expect(new Set(backed.map((e) => e.pdfFilename))).toEqual(new Set(['synthetic_gig.pdf']));
+    let nextPage = 1;
+    for (const e of backed) {
+      expect(e.startPage).toBe(nextPage);
+      expect(e.sourceTypeId).toBe(70);
+      nextPage += e.pageCount;
+    }
+    expect(nextPage - 1).toBe(18);
+
+    // Multi-page (2-page) chart at index 4 and odd 3-page chart at index 6.
+    expect(entries[4]).toMatchObject({ title: 'Two-Page Feature', startPage: 5, pageCount: 2 });
+    expect(entries[6]).toMatchObject({ title: 'Three-Page Suite', startPage: 8, pageCount: 3 });
+
+    // Duplicate-title pair: same title, one with a `||` edition subtitle.
+    expect(entries[8]).toMatchObject({ startPage: 12, title: 'Duplicate Theme' });
+    expect(entries[8].subtitle).toBeUndefined();
+    expect(entries[9]).toMatchObject({
+      startPage: 13,
+      title: 'Duplicate Theme',
+      subtitle: 'Alternate Edition',
+      rawTitle: 'Duplicate Theme||Alternate Edition',
+    });
+
+    // Final PDF-backed tune.
+    expect(entries[14]).toMatchObject({ title: 'Last Call', startPage: 18, pageCount: 1 });
+
+    // Unmatched entries reference a PDF that is never shipped; one carries a subtitle note.
+    expect(entries[15]).toMatchObject({
+      pdfFilename: 'missing-encore-sheet.pdf',
+      startPage: 1,
+      title: 'Impromptu Encore',
+      subtitle: 'By Ear',
+    });
+    expect(entries[16]).toMatchObject({
+      pdfFilename: 'missing-encore-sheet.pdf',
+      startPage: 2,
+      title: 'House Lights',
+    });
+    expect(entries[16].subtitle).toBeUndefined();
+
+    // XML handling: leading whitespace is trimmed from the title (raw preserved) and entities decode.
+    expect(entries[0].rawTitle).toBe('  Call Time Blues');
+    expect(entries[3].rawTitle).toBe('Soundcheck Swing & Sway');
+  });
+});
+
 describe('igbsetParser', () => {
+  // Optional local-only real fixture (gitignored, copyrighted). Not required in CI.
   const fixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
   const hasFixture = fs.existsSync(fixturePath);
 
@@ -29,7 +111,7 @@ describe('igbsetParser', () => {
     expect(entries[2]).toMatchObject({ startPage: 3, pageCount: 2, title: 'Along Came Betty' });
   });
 
-  it.skipIf(!hasFixture)('parses real fixture set-dec-2026_flat.igbset correctly', () => {
+  it.skipIf(!hasFixture)('local-only (optional): parses the real root fixture', () => {
     const fixtureContent = fs.readFileSync(fixturePath, 'utf-8');
     const entries = parseIgbset(fixtureContent);
 

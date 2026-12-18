@@ -103,7 +103,9 @@ First-time Playwright setup: `npx playwright install chromium webkit`. The full 
 
 ### Local Test Fixtures
 
-Both real fixtures (`set-dec-2026.pdf` and `set-dec-2026_flat.igbset`) are gitignored and required by `e2e/hipfolio.spec.ts`, which reads them from the repo root. The real-fixture unit test in `src/engine/igbsetParser.test.ts` skips if `set-dec-2026_flat.igbset` is absent. The fixture-dependent E2E suite is local-only: CI currently runs lint, typecheck, unit tests, build, bundle budgets, and the Chromium production PWA offline smoke spec (`e2e/pwa-offline.spec.ts`), not `e2e/hipfolio.spec.ts`.
+**Committed synthetic fixtures.** `e2e/fixtures/synthetic-gig.pdf` (18 pages) and `e2e/fixtures/synthetic-gig.igbset` (17 entries) are original synthetic content dedicated under CC0-1.0. See [`e2e/fixtures/README.md`](./e2e/fixtures/README.md) for provenance, the page/entry map, and the expected import counts. `node scripts/generate-e2e-fixtures.mjs --write` regenerates them deterministically. `node scripts/generate-e2e-fixtures.mjs --check` is a read-only byte check that exits non-zero on missing, unreadable, or drifted files. The parser and import unit suites (`src/engine/igbsetParser.test.ts`, `src/services/importService.test.ts`) run that check first, then parse and import the fixtures with no skip guard, so `npm test` fails on fixture drift.
+
+**Optional local real fixtures.** `set-dec-2026.pdf` and `set-dec-2026_flat.igbset` are copyrighted and gitignored. Their unit tests are named `local-only (optional)` and skip when the files are absent. `e2e/hipfolio.spec.ts` still reads them from the repo root until its migration to the synthetic fixtures lands (Spec 03 follow-up), so that suite is still local-only. CI runs lint, typecheck, unit tests (including the synthetic fixture check), build, bundle budgets, and the Chromium production PWA offline smoke spec (`e2e/pwa-offline.spec.ts`). It does not run `e2e/hipfolio.spec.ts`.
 
 ---
 

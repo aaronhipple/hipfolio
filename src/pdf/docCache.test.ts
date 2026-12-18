@@ -217,7 +217,7 @@ describe('DocHandleCache', () => {
       expect(mockRenderer.openDocument).toHaveBeenCalledTimes(1);
     });
 
-    it('PdfJsRenderer.openBlob opens a real PDF via BlobRangeTransport', async () => {
+    it('local-only (optional): PdfJsRenderer.openBlob opens root set-dec-2026.pdf via BlobRangeTransport when present', async () => {
       const pdfPath = path.resolve(process.cwd(), 'set-dec-2026.pdf');
       if (!fs.existsSync(pdfPath)) {
         return;

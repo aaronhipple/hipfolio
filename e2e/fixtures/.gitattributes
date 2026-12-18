@@ -1,0 +1,3 @@
+# The checker compares exact bytes, including the plist's LF line endings.
+synthetic-gig.igbset -text
+synthetic-gig.pdf binary

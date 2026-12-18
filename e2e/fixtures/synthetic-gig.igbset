@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<string>1~70~synthetic_gig.pdf~9001~0~0~1~  Call Time Blues</string>
+	<string>2~70~synthetic_gig.pdf~9002~0~0~1~Lobby Shuffle</string>
+	<string>3~70~synthetic_gig.pdf~9003~0~0~1~Green Room Bossa</string>
+	<string>4~70~synthetic_gig.pdf~9004~0~0~1~Soundcheck Swing &amp; Sway</string>
+	<string>5~70~synthetic_gig.pdf~9005~0~0~2~Two-Page Feature</string>
+	<string>7~70~synthetic_gig.pdf~9006~0~0~1~One Page Interlude</string>
+	<string>8~70~synthetic_gig.pdf~9007~0~0~3~Three-Page Suite</string>
+	<string>11~70~synthetic_gig.pdf~9008~0~0~1~Almost There</string>
+	<string>12~70~synthetic_gig.pdf~9009~0~0~1~Duplicate Theme</string>
+	<string>13~70~synthetic_gig.pdf~9009~0~0~1~Duplicate Theme||Alternate Edition</string>
+	<string>14~70~synthetic_gig.pdf~9010~0~0~1~Nightcap Waltz</string>
+	<string>15~70~synthetic_gig.pdf~9011~0~0~1~Encore Blues</string>
+	<string>16~70~synthetic_gig.pdf~9012~0~0~1~Finale Rag</string>
+	<string>17~70~synthetic_gig.pdf~9013~0~0~1~Slow Cadence</string>
+	<string>18~70~synthetic_gig.pdf~9014~0~0~1~Last Call</string>
+	<string>1~70~missing-encore-sheet.pdf~9015~0~0~1~Impromptu Encore||By Ear</string>
+	<string>2~70~missing-encore-sheet.pdf~9016~0~0~1~House Lights</string>
+</array>
+</plist>

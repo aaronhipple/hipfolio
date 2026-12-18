@@ -17,7 +17,7 @@ Read `PLAN.md` for the full architecture, data model, and phased roadmap.
 - **Finger-first iPad UX:** Minimum `52px` touch targets for stage controls, high-contrast dark stage chrome, `overscroll-behavior: none`, Screen Wake Lock in Stage Reader.
 - **Landscape = 2-page spread:** Never use 1-page fit-width in landscape reading mode.
 - **Setlist Placeholders:** Never skip `kind: 'placeholder'` items when stepping through a setlist—render a high-contrast Stage Card.
-- **Test fixtures:** Real sample files `set-dec-2026.pdf` (31 pages) and `set-dec-2026_flat.igbset` (29 entries) live in the repo root for import & E2E verification.
+- **Test fixtures:** The committed synthetic fixtures `e2e/fixtures/synthetic-gig.pdf` (18 pages) and `e2e/fixtures/synthetic-gig.igbset` (17 entries) are required and fail fast. Verify them with `node scripts/generate-e2e-fixtures.mjs --check`; never skip them or repair them silently. See `e2e/fixtures/README.md`. The copyrighted root files `set-dec-2026.pdf` and `set-dec-2026_flat.igbset` are optional and local-only (gitignored). `e2e/hipfolio.spec.ts` still uses them until its synthetic migration lands.
 
 ## Subagent Workflow (Orchestrator Rules)
 Project agents live in `.pi/agents/` (always call the `subagent` tool with `agentScope: "both"`). Goal: good results in few cycles at modest spend.

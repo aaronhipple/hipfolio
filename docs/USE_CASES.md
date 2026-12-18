@@ -54,7 +54,7 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 2. **[Guarantee placeholder activation in every reading mode](./specs/02-placeholder-navigation.md).** Next/previous stepping must activate every `placeholder`, including an intervening placeholder during a landscape 2-page horizontal turn, and render its Stage Card without skipping sections or charts. Add regression tests for portrait, landscape, 1-page and 2-page turn steps, then update the Stage docs. Until this ships, Phase 1 remains open.
 
 ### P0 engineering enabler (can run in parallel)
-3. **[Synthetic/open E2E fixtures](./specs/03-synthetic-e2e-fixtures-ci.md).** Add committed synthetic or open fixtures so the full fixture-dependent E2E suite can run in CI on Chromium + WebKit; until then it remains local-only. Done when CI runs the full E2E suite on both engines.
+3. **[Synthetic/open E2E fixtures](./specs/03-synthetic-e2e-fixtures-ci.md).** Committed synthetic PDF and `.igbset` fixtures, a read-only byte checker, and parser/import unit coverage are in place. Playwright migration and CI wiring remain open; done when CI runs the full E2E suite on Chromium + WebKit.
 
 ### Next features
 - **4. [Stage annotation MVP](./specs/04-stage-annotations.md).** Deliver a normalized SVG overlay with highlighter, text, musical stamps, and freehand ink; finger-first controls; zoom/pan coexistence; per-chart/per-page persistence; non-destructive `.gigbundle` round-trip; tests; and docs. Existing schema/DB/bundle fields are only a foundation. Done when all listed interactions and round-trips work on desktop and iPad.

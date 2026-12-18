@@ -1,9 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import {
+  checkSyntheticE2eFixtures,
+  SYNTHETIC_IGBSET_PATH,
+  SYNTHETIC_PDF_PATH,
+} from '../test/checkSyntheticE2eFixtures';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
@@ -15,6 +21,115 @@ import {
   isChordBook,
   resolvePlaceholdersForPdf,
 } from './importService';
+
+describe('importService — committed synthetic fixture (required)', () => {
+  let testDb: HipFolioDb;
+  let blobStore: IdbBlobStore;
+  let igbsetText: string;
+  let pdfBytes: Uint8Array;
+  const realPageCount = async (bytes: Uint8Array) =>
+    (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount();
+
+  beforeAll(() => {
+    checkSyntheticE2eFixtures();
+    igbsetText = fs.readFileSync(SYNTHETIC_IGBSET_PATH, 'utf-8');
+    pdfBytes = new Uint8Array(fs.readFileSync(SYNTHETIC_PDF_PATH));
+  });
+
+  beforeEach(async () => {
+    testDb = createDb(`test-synthetic-import-db-${Math.random()}`);
+    await testDb.open();
+    blobStore = new IdbBlobStore(testDb);
+  });
+
+  it('imports synthetic-gig.igbset + PDF bytes with placeholders, grouping, and re-import dedupe', async () => {
+    // Uploaded hyphenated filename; the .igbset references `synthetic_gig.pdf`.
+    const result = await importIgbsetWithPdfs({
+      igbsetText,
+      igbsetFilename: 'synthetic-gig.igbset',
+      pdfFiles: [{ name: 'synthetic-gig.pdf', bytes: pdfBytes }],
+      projectId: 'proj-synth',
+      db: testDb,
+      blobStore,
+      getPageCount: realPageCount,
+    });
+
+    expect(result.setlist.name).toBe('synthetic-gig');
+    expect(result.setlist.items).toHaveLength(17);
+    expect(result.importedPdfs).toBe(1);
+    expect(result.reusedPdfs).toBe(0);
+    expect(result.createdCharts).toBe(15);
+    expect(result.createdSongs).toBe(16); // 17 entries, duplicate-title pair shares one Song
+    expect(result.unmatchedEntries).toEqual(['Impromptu Encore', 'House Lights']);
+
+    const pdfs = await testDb.pdfFiles.toArray();
+    expect(pdfs).toHaveLength(1);
+    expect(pdfs[0]).toMatchObject({
+      id: await sha256Hex(pdfBytes),
+      filename: 'synthetic-gig.pdf',
+      pageCount: 18,
+      byteSize: pdfBytes.byteLength,
+    });
+    expect(await blobStore.has(pdfs[0].id)).toBe(true);
+
+    const items = result.setlist.items;
+    expect(items.slice(0, 15).every((i) => i.kind === 'chart')).toBe(true);
+    const placeholders = items.filter((i) => i.kind === 'placeholder');
+    expect(placeholders).toHaveLength(2);
+    expect(placeholders[0]).toMatchObject({
+      title: 'Impromptu Encore',
+      note: 'By Ear',
+      sourceHint: { pdfFilename: 'missing-encore-sheet.pdf', startPage: 1, pageCount: 1 },
+    });
+    expect(placeholders[1]).toMatchObject({
+      title: 'House Lights',
+      sourceHint: { pdfFilename: 'missing-encore-sheet.pdf', startPage: 2, pageCount: 1 },
+    });
+    expect(items[15]).toBe(placeholders[0]);
+    expect(items[16]).toBe(placeholders[1]);
+
+    const charts = await testDb.charts.toArray();
+    const songs = await testDb.songs.toArray();
+    const songTitle = (songId: string) => songs.find((s) => s.id === songId)?.title;
+    const chartFor = (title: string) => charts.filter((c) => songTitle(c.songId) === title);
+
+    expect(chartFor('Two-Page Feature')).toMatchObject([{ pdfStartPage: 5, pageCount: 2 }]);
+    expect(chartFor('Three-Page Suite')).toMatchObject([{ pdfStartPage: 8, pageCount: 3 }]);
+    expect(chartFor('Last Call')).toMatchObject([{ pdfStartPage: 18, pageCount: 1 }]);
+    expect(chartFor('Soundcheck Swing & Sway')).toHaveLength(1);
+
+    // Duplicate-title pair groups into one Song with two chart editions.
+    const dupSongs = songs.filter((s) => s.normalizedTitle === 'duplicate theme');
+    expect(dupSongs).toHaveLength(1);
+    const dupCharts = chartFor('Duplicate Theme').sort(
+      (a, b) => (a.pdfStartPage ?? 0) - (b.pdfStartPage ?? 0),
+    );
+    expect(dupCharts).toHaveLength(2);
+    expect(dupCharts[0]).toMatchObject({ pdfStartPage: 12, label: undefined });
+    expect(dupCharts[1]).toMatchObject({ pdfStartPage: 13, label: 'Alternate Edition' });
+
+    // Re-import with the underscore filename variant: same bytes are reused, no new charts.
+    const chartCountBefore = charts.length;
+    const again = await importIgbsetWithPdfs({
+      igbsetText,
+      igbsetFilename: 'synthetic-gig.igbset',
+      pdfFiles: [{ name: 'synthetic_gig.pdf', bytes: pdfBytes }],
+      projectId: 'proj-synth',
+      db: testDb,
+      blobStore,
+      getPageCount: realPageCount,
+    });
+    expect(again.importedPdfs).toBe(0);
+    expect(again.reusedPdfs).toBe(1);
+    expect(again.createdCharts).toBe(0);
+    expect(again.createdSongs).toBe(0);
+    expect(again.setlist.items).toHaveLength(17);
+    expect(await testDb.charts.count()).toBe(chartCountBefore);
+    const reusedPdf = await testDb.pdfFiles.get(pdfs[0].id);
+    expect(reusedPdf?.aliases).toContain('synthetic_gig.pdf');
+    expect(await testDb.pdfFiles.count()).toBe(1);
+  });
+});
 
 describe('importService', () => {
   let testDb: HipFolioDb;
@@ -63,9 +178,10 @@ describe('importService', () => {
     expect(res2.createdCharts).toBe(0);
   });
 
+  // Optional local-only real fixture (gitignored, copyrighted). Not required in CI.
   const realFixturePath = path.resolve(__dirname, '../../set-dec-2026_flat.igbset');
   it.skipIf(!fs.existsSync(realFixturePath))(
-    'imports set-dec-2026_flat.igbset with PDF normalization and deduplication',
+    'local-only (optional): imports root set-dec-2026_flat.igbset when present',
     async () => {
       const igbsetText = fs.readFileSync(realFixturePath, 'utf-8');
 
