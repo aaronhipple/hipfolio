@@ -7,17 +7,23 @@ interface OsmdTransposeCalculatorInstance {
   AvoidDoubleAccidentals?: boolean;
 }
 
+interface OsmdEngravingRules {
+  DefaultVexFlowNoteFont?: string;
+  ChordAccidentalTexts?: unknown;
+  ChordSymbolYOffset?: number;
+  ChordSymbolTextHeight?: number;
+  PageTopMargin?: number;
+  PageTopMarginNarrow?: number;
+  PageBottomMargin?: number;
+  PageLeftMargin?: number;
+  PageRightMargin?: number;
+  SystemDistance?: number;
+  resetChordAccidentalTexts?(texts: unknown, useUnicode: boolean): void;
+  setChordSymbolLabelText?(key: number, value: string): void;
+}
+
 interface OsmdInstance {
-  EngravingRules?: {
-    ChordSymbolYOffset?: number;
-    ChordSymbolTextHeight?: number;
-    PageTopMargin?: number;
-    PageTopMarginNarrow?: number;
-    PageBottomMargin?: number;
-    PageLeftMargin?: number;
-    PageRightMargin?: number;
-    SystemDistance?: number;
-  };
+  EngravingRules?: OsmdEngravingRules;
   TransposeCalculator?: OsmdTransposeCalculatorInstance;
   Sheet?: {
     Transpose?: number;
@@ -34,17 +40,21 @@ type OsmdConstructor = new (
 ) => OsmdInstance;
 
 type TransposeCalcConstructor = new () => OsmdTransposeCalculatorInstance;
+type OsmdChordSymbolEnum = Record<string, number>;
 
 function resolveOsmdExports(): {
   OpenSheetMusicDisplay: OsmdConstructor;
   IntervalTransposeCalculator?: TransposeCalcConstructor;
+  ChordSymbolEnum?: OsmdChordSymbolEnum;
 } {
   const pkg = osmdPkg as unknown as {
     OpenSheetMusicDisplay?: OsmdConstructor;
     IntervalTransposeCalculator?: TransposeCalcConstructor;
+    ChordSymbolEnum?: OsmdChordSymbolEnum;
     default?: {
       OpenSheetMusicDisplay?: OsmdConstructor;
       IntervalTransposeCalculator?: TransposeCalcConstructor;
+      ChordSymbolEnum?: OsmdChordSymbolEnum;
     };
   };
 
@@ -55,8 +65,9 @@ function resolveOsmdExports(): {
 
   const IntervalTransposeCalculator =
     pkg.IntervalTransposeCalculator ?? pkg.default?.IntervalTransposeCalculator;
+  const ChordSymbolEnum = pkg.ChordSymbolEnum ?? pkg.default?.ChordSymbolEnum;
 
-  return { OpenSheetMusicDisplay, IntervalTransposeCalculator };
+  return { OpenSheetMusicDisplay, IntervalTransposeCalculator, ChordSymbolEnum };
 }
 
 export const osmdEngraver: MusicXmlEngraver = {
@@ -67,6 +78,7 @@ export const osmdEngraver: MusicXmlEngraver = {
     const preparedXml = prepareMusicXmlForEngraving(req.xml, {
       clef: req.clef,
       showLyrics: req.showLyrics,
+      engine: 'osmd',
     });
 
     const targetWidth = Math.max(460, Math.min(1200, Math.round(req.widthPx || 900)));
@@ -75,7 +87,8 @@ export const osmdEngraver: MusicXmlEngraver = {
     document.body.appendChild(hostDiv);
 
     try {
-      const { OpenSheetMusicDisplay, IntervalTransposeCalculator } = resolveOsmdExports();
+      const { OpenSheetMusicDisplay, IntervalTransposeCalculator, ChordSymbolEnum } =
+        resolveOsmdExports();
 
       const osmd = new OpenSheetMusicDisplay(hostDiv, {
         backend: 'svg',
@@ -91,15 +104,46 @@ export const osmdEngraver: MusicXmlEngraver = {
         pageBackgroundColor: '#FFFFFF',
       });
 
-      if (osmd.EngravingRules) {
-        osmd.EngravingRules.ChordSymbolYOffset = 0.25;
-        osmd.EngravingRules.ChordSymbolTextHeight = 1.9;
-        osmd.EngravingRules.PageTopMargin = 1.0;
-        osmd.EngravingRules.PageTopMarginNarrow = 1.0;
-        osmd.EngravingRules.PageBottomMargin = 2.0;
-        osmd.EngravingRules.PageLeftMargin = 2.0;
-        osmd.EngravingRules.PageRightMargin = 2.0;
-        osmd.EngravingRules.SystemDistance = 6.5;
+      const rules = osmd.EngravingRules;
+      if (rules) {
+        // Activate Steinberg's Petaluma handwritten jazz fakebook notation font
+        rules.DefaultVexFlowNoteFont = 'petaluma';
+        rules.ChordSymbolYOffset = 0.25;
+        rules.ChordSymbolTextHeight = 1.95;
+        rules.PageTopMargin = 1.0;
+        rules.PageTopMarginNarrow = 1.0;
+        rules.PageBottomMargin = 2.0;
+        rules.PageLeftMargin = 2.0;
+        rules.PageRightMargin = 2.0;
+        rules.SystemDistance = 6.5;
+
+        // Upgrade ASCII b/# chord accidentals to real musical ♭/♯ symbols
+        if (typeof rules.resetChordAccidentalTexts === 'function' && rules.ChordAccidentalTexts) {
+          rules.resetChordAccidentalTexts(rules.ChordAccidentalTexts, true);
+        }
+
+        // Standardize jazz chord symbol nomenclature (Δ, ø, °, 6, +)
+        if (typeof rules.setChordSymbolLabelText === 'function' && ChordSymbolEnum) {
+          const jazzLabels: ReadonlyArray<[string, string]> = [
+            ['majorseventh', 'Δ'],
+            ['majorninth', 'Δ9'],
+            ['major11th', 'Δ11'],
+            ['major13th', 'Δ13'],
+            ['majorsixth', '6'],
+            ['minorsixth', 'm6'],
+            ['halfdiminished', 'ø'],
+            ['diminished', '°'],
+            ['diminishedseventh', '°7'],
+            ['augmented', '+'],
+            ['augmentedseventh', '+7'],
+          ];
+          for (const [enumKey, text] of jazzLabels) {
+            const idx = ChordSymbolEnum[enumKey];
+            if (idx !== undefined) {
+              rules.setChordSymbolLabelText(idx, text);
+            }
+          }
+        }
       }
 
       if (IntervalTransposeCalculator) {

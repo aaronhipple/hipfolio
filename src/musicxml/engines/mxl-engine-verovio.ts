@@ -39,6 +39,7 @@ export const verovioEngraver: MusicXmlEngraver = {
     const preparedXml = prepareMusicXmlForEngraving(req.xml, {
       clef: req.clef,
       showLyrics: req.showLyrics,
+      engine: 'verovio',
     });
 
     const transpose = computeVerovioTransposeInterval(
@@ -56,6 +57,7 @@ export const verovioEngraver: MusicXmlEngraver = {
 
     tk.setOptions({
       svgViewBox: true,
+      font: 'Petaluma',
       pageWidth,
       pageHeight: 60000,
       adjustPageHeight: true,

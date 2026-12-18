@@ -99,9 +99,9 @@ describe('musicXmlNormalizer', () => {
       expect(k.getAttribute('text')).toBe('');
     }
 
-    // Duplicate <degree> on 7b9 (like C7b9 in 'S Wonderful) should be removed
+    // Duplicate <degree> on 7b9 (like C7b9 in 'S Wonderful) should be removed and formatted to 7♭9
     const sevenFlatNineHarmonies = Array.from(doc.querySelectorAll('harmony')).filter((h) =>
-      h.querySelector('kind')?.getAttribute('text')?.includes('7b9'),
+      h.querySelector('kind')?.getAttribute('text')?.includes('7♭9'),
     );
     expect(sevenFlatNineHarmonies.length).toBeGreaterThan(0);
     for (const h of sevenFlatNineHarmonies) {
@@ -112,6 +112,12 @@ describe('musicXmlNormalizer', () => {
       );
       expect(b9Degrees.length).toBe(0);
     }
+
+    // Half-diminished (Am7b5 in 'S Wonderful m.16) should normalize to 'ø'
+    const halfDimHarmonies = Array.from(doc.querySelectorAll('harmony')).filter(
+      (h) => h.querySelector('kind')?.getAttribute('text') === 'ø',
+    );
+    expect(halfDimHarmonies.length).toBeGreaterThan(0);
 
     // Lyrics stripped
     expect(doc.querySelectorAll('lyric').length).toBe(0);

@@ -1,5 +1,5 @@
 import type { MusicalKey, PitchClass } from '../model/types';
-import type { MusicXmlClefMode, MusicXmlMetadata } from './types';
+import type { MusicXmlClefMode, MusicXmlEngineId, MusicXmlMetadata } from './types';
 
 const MAJOR_KEYS_BY_FIFTHS: ReadonlyArray<{ pitchClass: PitchClass; display: string }> = [
   { pitchClass: 11, display: 'Cb' }, // -7
@@ -72,24 +72,46 @@ const KIND_TEXT_MAP: Readonly<Record<string, string>> = {
   major: '',
   minor: 'm',
   dominant: '7',
-  'major-seventh': 'maj7',
+  'major-seventh': 'Δ',
   'minor-seventh': 'm7',
-  'half-diminished': 'm7b5',
-  diminished: 'dim',
-  'diminished-seventh': 'dim7',
+  'half-diminished': 'ø',
+  diminished: '°',
+  'diminished-seventh': '°7',
   augmented: '+',
-  'augmented-seventh': '7#5',
+  'augmented-seventh': '+7',
   'major-sixth': '6',
   'minor-sixth': 'm6',
   'dominant-ninth': '9',
-  'major-ninth': 'maj9',
+  'major-ninth': 'Δ9',
   'minor-ninth': 'm9',
   'dominant-11th': '11',
+  'major-11th': 'Δ11',
+  'minor-11th': 'm11',
   'dominant-13th': '13',
+  'major-13th': 'Δ13',
+  'minor-13th': 'm13',
   'suspended-fourth': 'sus4',
   'suspended-second': 'sus2',
   none: 'N.C.',
 };
+
+function formatJazzChordKindText(raw: string): string {
+  const s = raw.trim();
+  if (!s || s === 'major') return '';
+  return s
+    .replace(/^(?:Maj|maj|M)7\b/, 'Δ')
+    .replace(/^(?:Maj|maj|M)9\b/, 'Δ9')
+    .replace(/^(?:Maj|maj|M)11\b/, 'Δ11')
+    .replace(/^(?:Maj|maj|M)13\b/, 'Δ13')
+    .replace(/^(?:Maj|maj|M)6\b/, '6')
+    .replace(/^(?:m7b5|mi7b5|-7b5|m7♭5)\b/i, 'ø')
+    .replace(/^dim7\b/i, '°7')
+    .replace(/^dim\b/i, '°')
+    .replace(/^aug7\b/i, '+7')
+    .replace(/^aug\b/i, '+')
+    .replace(/b(5|9|11|13)/g, '♭$1')
+    .replace(/#(5|9|11|13)/g, '♯$1');
+}
 
 function clampFifths(fifths: number): number {
   if (!Number.isFinite(fifths)) return 0;
@@ -243,9 +265,10 @@ export function computeVerovioTransposeInterval(
 
 export function prepareMusicXmlForEngraving(
   xml: string,
-  opts: { clef: MusicXmlClefMode; showLyrics: boolean },
+  opts: { clef: MusicXmlClefMode; showLyrics: boolean; engine?: MusicXmlEngineId },
 ): string {
   const doc = parseMusicXmlDoc(xml);
+  const forOsmd = opts.engine === 'osmd';
 
   // 1. Suppress boilerplate single-part <part-name> / <part-abbreviation>
   const scoreParts = doc.querySelectorAll('part-list > score-part');
@@ -261,7 +284,12 @@ export function prepareMusicXmlForEngraving(
     credit.remove();
   }
 
-  // 2. Normalize <harmony> <kind> text and fold/deduplicate <degree> children
+  // 2. Normalize <harmony> <kind> text and handle <degree> alterations per engine:
+  // - Verovio prints `kind@text` verbatim, so we fold `<degree>` tokens into `kind@text`, remove `<degree>`,
+  //   and format into jazz symbols (`Δ`, `ø`, `°`, `♭9`, `♯9`, `6`).
+  // - OSMD parses `<kind>` enum + `<degree>` children (ignoring `kind@text`), so we preserve `<degree>`
+  //   children (ensuring `<degree-alter>` exists so OSMD never drops a chord!) while OSMD's EngravingRules
+  //   apply `Δ`, `ø`, `°`, `6`, and Unicode `♭`/`♯`.
   for (const harmony of doc.querySelectorAll('harmony')) {
     const kind = harmony.querySelector('kind');
     if (!kind) continue;
@@ -275,6 +303,17 @@ export function prepareMusicXmlForEngraving(
       }
     } else if (existingText === 'major') {
       kind.setAttribute('text', '');
+    }
+
+    if (forOsmd) {
+      for (const degree of Array.from(harmony.querySelectorAll('degree'))) {
+        if (!degree.querySelector('degree-alter')) {
+          const alterEl = doc.createElement('degree-alter');
+          alterEl.textContent = '0';
+          degree.appendChild(alterEl);
+        }
+      }
+      continue;
     }
 
     let kindText = kind.getAttribute('text') ?? '';
@@ -303,7 +342,7 @@ export function prepareMusicXmlForEngraving(
       }
       degree.remove();
     }
-    kind.setAttribute('text', kindText);
+    kind.setAttribute('text', formatJazzChordKindText(kindText));
   }
 
   // 3. Clean ASCII fake-volta <direction><direction-type><words> hacks
