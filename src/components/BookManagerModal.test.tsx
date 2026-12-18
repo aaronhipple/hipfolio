@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CuratedBookIndexFileSchema, CuratedIndexManifestSchema } from '../model/schemas';
-import type { Book, CuratedIndexManifest } from '../model/types';
+import type { Book, CuratedIndexManifest, PdfFile } from '../model/types';
 import * as bookIndexService from '../services/bookIndexService';
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
 import { db } from '../storage/db';
@@ -937,5 +937,334 @@ describe('BookManagerModal & Pilot Index', () => {
       expect(container.textContent).not.toContain('iReal Pro Jazz 1350');
       expect(container.textContent).not.toContain('Custom Chord Book');
     });
+  });
+});
+
+describe('BookManagerModal scan linking characterization', () => {
+  let container: HTMLDivElement;
+
+  const makeBook = (): Book => ({
+    id: 'book:characterization',
+    title: 'Characterization Fakebook',
+    igbBookCode: 'characterization',
+    projectIds: [],
+    updatedAt: Date.now(),
+  });
+
+  const makePdf = (overrides: Partial<PdfFile> = {}): PdfFile => ({
+    id: 'pdf-existing-hash',
+    filename: 'existing-c.pdf',
+    aliases: [],
+    pageCount: 120,
+    byteSize: 2048,
+    bookId: 'book:characterization',
+    kind: 'fakebook',
+    writtenFor: 'C',
+    projectIds: [],
+    pageAnchors: [],
+    createdAt: Date.now(),
+    ...overrides,
+  });
+
+  const getPerSlotInput = (root: HTMLElement): HTMLInputElement => {
+    const input = root.querySelector(
+      'input[type="file"]:not([data-testid])',
+    ) as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    return input as HTMLInputElement;
+  };
+
+  const setInputSelection = (
+    input: HTMLInputElement,
+    files: File[],
+    fakeValue = files[0] ? `C:\\fakepath\\${files[0].name}` : 'C:\\fakepath\\stale.pdf',
+  ) => {
+    Object.defineProperty(input, 'files', {
+      value: files,
+      writable: true,
+      configurable: true,
+    });
+    Object.defineProperty(input, 'value', {
+      value: fakeValue,
+      writable: true,
+      configurable: true,
+    });
+  };
+
+  const flushUi = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  const stubConfirm = (returnValue: boolean) => {
+    const confirmSpy = vi.fn(() => returnValue);
+    Object.defineProperty(window, 'confirm', {
+      value: confirmSpy,
+      writable: true,
+      configurable: true,
+    });
+    return confirmSpy;
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    booksSignal.value = [];
+    chartsSignal.value = [];
+    pdfFilesSignal.value = [];
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(window, 'confirm');
+  });
+
+  it('clicks the hidden slot picker synchronously and defers confirm until a file is selected', () => {
+    const book = makeBook();
+    const linkedPdf = makePdf();
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [linkedPdf];
+
+    render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+    const perSlotInput = getPerSlotInput(container);
+    const inputClickSpy = vi.spyOn(perSlotInput, 'click').mockImplementation(() => {});
+    const confirmSpy = stubConfirm(false);
+    const replaceButton = container.querySelector(
+      'button[title$="click to replace"]',
+    ) as HTMLButtonElement | null;
+    expect(replaceButton).not.toBeNull();
+
+    (replaceButton as HTMLButtonElement).click();
+
+    // The native picker trigger must already have happened before the click handler returns.
+    expect(inputClickSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('asks for replacement confirmation and leaves the link untouched when declined', async () => {
+    const book = makeBook();
+    const linkedPdf = makePdf();
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [linkedPdf];
+
+    vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+      schemaVersion: 1,
+      indexes: [],
+    });
+    const linkSpy = vi.spyOn(bookIndexService, 'linkPdfToBook');
+    const confirmSpy = stubConfirm(false);
+
+    render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+    const perSlotInput = getPerSlotInput(container);
+    const replaceButton = container.querySelector(
+      'button[title$="click to replace"]',
+    ) as HTMLButtonElement;
+    replaceButton.click();
+    await flushUi();
+
+    const replacement = new File([new Uint8Array([4, 5, 6])], 'replacement-c.pdf', {
+      type: 'application/pdf',
+    });
+    setInputSelection(perSlotInput, [replacement]);
+    perSlotInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(perSlotInput.value).toBe('');
+    });
+
+    expect(confirmSpy).toHaveBeenCalledWith(
+      `Replace linked C scan "${linkedPdf.filename}" with "replacement-c.pdf"?`,
+    );
+    expect(linkSpy).not.toHaveBeenCalled();
+  });
+
+  it('links the replacement scan with replaceExistingForInstrument when confirmed', async () => {
+    const book = makeBook();
+    const linkedPdf = makePdf();
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [linkedPdf];
+
+    vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+      schemaVersion: 1,
+      indexes: [],
+    });
+    const linkSpy = vi.spyOn(bookIndexService, 'linkPdfToBook').mockResolvedValue({
+      pdfFile: makePdf({
+        id: 'pdf-replacement-hash',
+        filename: 'replacement-c.pdf',
+        byteSize: 3,
+      }),
+      updatedCharts: 0,
+    });
+    const confirmSpy = stubConfirm(true);
+
+    render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+    const perSlotInput = getPerSlotInput(container);
+    const replaceButton = container.querySelector(
+      'button[title$="click to replace"]',
+    ) as HTMLButtonElement;
+    replaceButton.click();
+    await flushUi();
+
+    const replacement = new File([new Uint8Array([4, 5, 6])], 'replacement-c.pdf', {
+      type: 'application/pdf',
+    });
+    setInputSelection(perSlotInput, [replacement]);
+    perSlotInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(linkSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: book.id,
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        pdfFilename: 'replacement-c.pdf',
+      }),
+    );
+    expect(perSlotInput.value).toBe('');
+  });
+
+  it('clears the input without linking when selection is cancelled or non-PDF', async () => {
+    const book = makeBook();
+    const linkedPdf = makePdf();
+    booksSignal.value = [book];
+    pdfFilesSignal.value = [linkedPdf];
+
+    vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+      schemaVersion: 1,
+      indexes: [],
+    });
+    const linkSpy = vi.spyOn(bookIndexService, 'linkPdfToBook');
+    const confirmSpy = stubConfirm(true);
+
+    render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+    const perSlotInput = getPerSlotInput(container);
+    const replaceButton = container.querySelector(
+      'button[title$="click to replace"]',
+    ) as HTMLButtonElement;
+    replaceButton.click();
+    await flushUi();
+
+    // Cancelled picker: change event with no file
+    setInputSelection(perSlotInput, []);
+    perSlotInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushUi();
+    expect(perSlotInput.value).toBe('');
+
+    // Non-PDF file selection
+    const nonPdf = new File([new TextEncoder().encode('not a pdf')], 'notes.txt', {
+      type: 'text/plain',
+    });
+    setInputSelection(perSlotInput, [nonPdf]);
+    perSlotInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await flushUi();
+    expect(perSlotInput.value).toBe('');
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(linkSpy).not.toHaveBeenCalled();
+  });
+
+  it('passes replaceExistingForInstrument true from auto-match, manual unmatched link, and per-slot picker', async () => {
+    const book = makeBook();
+    booksSignal.value = [book];
+
+    vi.spyOn(bookIndexService, 'fetchCuratedIndexManifest').mockResolvedValue({
+      schemaVersion: 1,
+      indexes: [],
+    });
+    const linkSpy = vi
+      .spyOn(bookIndexService, 'linkPdfToBook')
+      .mockImplementation(async (params) => ({
+        pdfFile: makePdf({
+          id: `pdf-hash-${params.pdfFilename}`,
+          filename: params.pdfFilename,
+          bookId: params.bookId,
+          writtenFor: params.writtenFor,
+          byteSize: params.pdfBytes.byteLength,
+        }),
+        updatedCharts: 0,
+      }));
+    vi.spyOn(db.charts, 'where').mockReturnValue({
+      equals: () => ({
+        count: async () => 0,
+      }),
+    } as unknown as ReturnType<typeof db.charts.where>);
+
+    render(<BookManagerModal open={true} onClose={vi.fn()} />, container);
+
+    const autoInput = container.querySelector(
+      '[data-testid="book-automatch-input"]',
+    ) as HTMLInputElement;
+
+    // 1. Auto-match input
+    const autoMatchedFile = new File([new Uint8Array([1])], 'characterization.pdf', {
+      type: 'application/pdf',
+    });
+    setInputSelection(autoInput, [autoMatchedFile]);
+    autoInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(linkSpy).toHaveBeenCalledTimes(1);
+      const results = container.querySelector('[data-testid="book-automatch-results"]');
+      expect(results?.textContent).toContain('Matched & linked "characterization.pdf"');
+    });
+
+    // 2. Manual link of an unmatched PDF
+    const unmatchedFile = new File([new Uint8Array([2])], 'mystery-fakebook.pdf', {
+      type: 'application/pdf',
+    });
+    setInputSelection(autoInput, [unmatchedFile]);
+    autoInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).not.toBeNull();
+    });
+    const linkButton = container.querySelector(
+      '[data-testid="unmatched-link-button"]',
+    ) as HTMLButtonElement;
+    linkButton.click();
+    await vi.waitFor(() => {
+      expect(linkSpy).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="unmatched-pdfs-list"]')).toBeNull();
+    });
+
+    // 3. Per-slot picker
+    const slotButton = container.querySelector(
+      'button[title="Link Concert (C) PDF scan"]',
+    ) as HTMLButtonElement;
+    expect(slotButton).not.toBeNull();
+    slotButton.click();
+    await flushUi();
+    const perSlotInput = getPerSlotInput(container);
+    const pickerFile = new File([new Uint8Array([3])], 'picker-c.pdf', {
+      type: 'application/pdf',
+    });
+    setInputSelection(perSlotInput, [pickerFile]);
+    perSlotInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(linkSpy).toHaveBeenCalledTimes(3);
+    });
+
+    expect(linkSpy.mock.calls.map(([params]) => params.pdfFilename)).toEqual([
+      'characterization.pdf',
+      'mystery-fakebook.pdf',
+      'picker-c.pdf',
+    ]);
+    for (const [params] of linkSpy.mock.calls) {
+      expect(params).toEqual(
+        expect.objectContaining({
+          bookId: book.id,
+          replaceExistingForInstrument: true,
+        }),
+      );
+    }
   });
 });
