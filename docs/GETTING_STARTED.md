@@ -30,7 +30,7 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 ### Batch Re-Import & Updated PDFs
 - Drop a folder, ZIP, or selection of updated PDFs into a **Project**. HipFolio compares hashes and filenames and shows a diff summary: **Unchanged**, **Updated**, **New**, and **Stale** (an older version that was previously replaced).
 - **Updated** generally means a matching standalone Chart in the target Project has the same song and horn transposition but a different, not-yet-registered PDF; a new horn edition is **New**. If the different PDF hash is already registered but no active Chart in the target Project references it, classification stops at **New** rather than **Updated**. Updated entries default to **Replace** and also offer **Keep Both** and **Skip**. Replace preserves the Chart ID, setlist references, project membership, tags, and annotation references, and records the old PDF hash for stale re-import detection. It resets the page count from the new PDF, sets the start page to 1, and clears explicit page lists, so review the page range afterward. Stale files are skipped by default.
-- Note: re-linking a book scan from **Manage Books** is a separate flow and does not yet record the old hash for stale re-import detection.
+- Replacing a scan in **Manage Books** records its old PDF hash only on affected charts, preserving unrelated instrument/PDF overrides and page calibration. Project Book re-import marks the old scan **Stale** if an affected chart recorded its hash. A relink is rejected if an affected chart already records the incoming hash as superseded. If no charts are eligible, the relink can proceed: it records no history, provides no stale-classification guarantee, and does not block reactivation.
 
 ### Fakebook Indexes & Scans
 1. Click **Manage Books** in the Library sidebar and open the **Shared Indexes** tab.
@@ -60,7 +60,7 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 
 1. Click **`+ New Setlist`** in the sidebar.
 2. Add tunes from the Library picker, or click **`Paste Setlist`** to paste a plain-text list from an email or text message. Numbered lines, set headers (`SET 1`, `EXTRAS`), keys (`Eb`, `Gm`), tempos, and notes are parsed automatically.
-3. Use **`+ Section`** to add set dividers and **`+ Placeholder`** for tunes without a chart. Placeholders render as high-contrast Stage Cards with title, key, and notes: full-stage in Paged/portrait and tile-based in some landscape ribbon layouts. **Known issue:** a 2-page horizontal turn can jump past an intervening placeholder instead of activating it; the P0 fix and regression coverage are tracked in the roadmap.
+3. Use **`+ Section`** to add set dividers and **`+ Placeholder`** for tunes without a chart. Placeholders render as high-contrast Stage Cards with title, key, and notes: full-stage in Paged mode and as tiles in ribbon modes. Next and Previous activate every section and placeholder in order in Horizontal, Vertical, and Paged modes. A landscape 2-page horizontal turn stops on the first boundary it reaches instead of skipping an item.
 4. Click a row's source label to swap between editions, or click the edit (pencil) button to add a called key, tempo, stage note, or per-slot horn override.
 5. Click **Export** to share or print:
    - **Compact Gig Packet (`.gigbundle`):** Self-contained HipFolio packet containing only the pages needed for this setlist plus live chord charts; it does not include annotations or audio.

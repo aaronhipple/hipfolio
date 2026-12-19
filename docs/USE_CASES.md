@@ -12,7 +12,7 @@ This document outlines the musician workflows HipFolio is built around, what wor
 - **Update revised standalone charts in place:** Batch re-import a Project folder to review an **Unchanged / Updated / New / Stale** diff. **Updated** generally requires the same song/horn and a different, not-yet-registered PDF; an already-registered hash unreferenced in the target Project is **New**. **Replace** keeps the Chart ID, setlist references, projects, tags, and annotation references while recording the old hash, but resets the page count/start page and clears explicit page lists for review. New horn editions are **New**; **Keep Both** and **Skip** are also available.
 - **Fast search across everything:** Multi-token search matches titles, aliases, composers, lyricists, `#tags`, keys, and book names across the Library, Setlist picker, Choose Chart modal, and on-stage Audible drawer.
 - **Assemble setlists from text messages or emails:** Paste a raw text list into **Paste Setlist** to parse set breaks (`SET 1`, `EXTRAS`), numbered tunes, keys, tempos, and notes, prioritizing matches from a chosen Project.
-- **Keep chartless tunes visible:** `placeholder` slots render as high-contrast Stage Cards showing the title, called key, and stage notes, with full-stage or tile presentation depending on reading mode. Guaranteed placeholder activation during every landscape turn is a P0 open fix, not a closed claim.
+- **Keep chartless tunes visible:** `placeholder` slots render as high-contrast Stage Cards showing the title, called key, and stage notes, with full-stage or tile presentation depending on reading mode. Next and Previous activate every section and placeholder in order in all reading modes, including landscape 2-page turns.
 - **Adapt mid-set without mutating saved data:** Call an audible from the search drawer (with a persistent **Return to Setlist** pill), live-transpose chord charts, switch sibling editions for the current session only, and see a clear `"PLAY IN X"` banner when a setlist slot's called key differs from a static PDF's written key.
 
 ### 2. Bandleader / Musical Director (Sharing Packets & Parts)
@@ -49,9 +49,9 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 ### Foundational maintainability — start now
 10. **[Behavior-preserving component refactor](./specs/10-component-maintainability-refactor.md).** Start the enabling refactor now: characterize behavior and extract the helper, presentation, state, navigation, and viewport seams that feature work will use. Spec 10 has no feature gates; same-file feature/refactor PRs serialize by merge order, and urgent correctness fixes may land independently. Done when features can land mostly in leaf/model/hook files with minimal shell changes, while behavior, lazy-loading, and build budgets remain intact.
 
-### P0 correctness — Phase 1 closure blockers
-1. **[Fix book-scan relink (`linkPdfToBook`)](./specs/01-book-scan-superseded-hashes.md).** Replacing a Book scan must record the old PDF hash in affected Charts' `supersededPdfHashes`, preserve Chart IDs, setlist references, and calibration, and include a regression test proving stale re-import detection. The current test title claims this but does not assert it; the behavior is not done.
-2. **[Guarantee placeholder activation in every reading mode](./specs/02-placeholder-navigation.md).** Next/previous stepping must activate every `placeholder`, including an intervening placeholder during a landscape 2-page horizontal turn, and render its Stage Card without skipping sections or charts. Add regression tests for portrait, landscape, 1-page and 2-page turn steps, then update the Stage docs. Until this ships, Phase 1 remains open.
+### P0 correctness — Phase 1 blockers resolved
+1. **Done — [Book-scan relink history](./specs/01-book-scan-superseded-hashes.md).** **Manage Books** records the replaced PDF hash only on affected charts and preserves unrelated overrides, IDs, references, and calibration. Project Book re-import marks the replaced hash **Stale** when recorded. Relinking rejects an incoming hash already recorded by an affected chart. With no eligible charts, it can proceed without writing chart history, guaranteeing stale classification, or blocking reactivation.
+2. **Done — [Item-ordered Stage navigation](./specs/02-placeholder-navigation.md).** Forward and backward turns activate sections, placeholders, and charts in order across reading modes. Landscape 2-page turns stop at the first boundary, while keeping the two-page spread.
 
 ### Next features
 - **4. [Stage annotation MVP](./specs/04-stage-annotations.md).** Deliver a normalized SVG overlay with highlighter, text, musical stamps, and freehand ink; finger-first controls; zoom/pan coexistence; per-chart/per-page persistence; non-destructive `.gigbundle` round-trip; tests; and docs. Existing schema/DB/bundle fields are only a foundation. Done when all listed interactions and round-trips work on desktop and iPad.
@@ -65,9 +65,9 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 5. **[Reference audio](./specs/05-reference-audio.md).** Local audio import, attachments, and playback are deferred. Existing legacy `AudioTrack` data and bundle behavior stay as-is; Spec 07 external links are the lightweight alternative.
 6. **[Static 12-key PDF Stage support](./specs/06-static-twelve-key-pdf-stage.md).** Further static PDF work is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata is opaque foundation only, and limited resolver/export behavior stays as-is.
 
-### Recently shipped (not all Phase 1 closure criteria are met)
+### Recently shipped
 - **[Spec 03 — Synthetic E2E fixtures and CI](./specs/archive/03-synthetic-e2e-fixtures-ci.md).** Required, byte-verified synthetic PDF and `.igbset` fixtures cover parser/import units and the full CI Playwright suite on desktop Chromium and iPad WebKit. The production offline smoke stays Chromium-only.
-- Core Gig MVP workflows; Phase 1 remains open until the two P0 correctness items above close.
+- Core Gig MVP workflows and the two Phase 1 correctness fixes above.
 - Batch diff and same-horn standalone/project chart revision replacement.
 - Bluetooth pedal Learn mode.
 - Curated versioned indexes plus CSV and PDF-outline index import.

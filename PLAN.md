@@ -158,7 +158,7 @@ type SetlistItem =
   | {
       id: string;
       kind: 'placeholder';
-      title: string;          // Chartless tune; requirement: activate its Stage Card on every step (P0 navigation fix open)
+      title: string;          // Chartless tune; activate its Stage Card when a turn reaches this slot
       songId?: string;        // Optional link to a logical Song
       key?: MusicalKey;
       tempo?: string;         // e.g. "Med Swing ~140"
@@ -211,7 +211,7 @@ interface PageAnnotation {
    - **Exact SHA-256 match** against an active chart in the project → *Unchanged*. A hash found in any Chart's `supersededPdfHashes` is classified *Stale* first and skipped by default.
    - **Updated** generally requires a fuzzy title/song match to an existing standalone Chart in the target Project with the **same horn transposition** and a different, not-yet-registered PDF. A new horn edition is *New*. Classification exception: if the different hash is already registered but no active Chart in the target Project references it, the existing-PDF branch classifies it *New* before the same-horn replacement check.
    - **Replace** keeps `Chart.id`, setlist references, project membership, tags, and annotation references, and pushes the old hash to `supersededPdfHashes`. It resets `pageCount` from the new PDF, sets `pdfStartPage` to 1, and clears `pdfPages`; review page ranges after replacement. *Keep Both* and *Skip* are also available.
-   - The standalone/project batch path records superseded hashes. The separate **Manage Books → relink scan** path currently unlinks the old scan and clears chart overrides without recording that history; this is a P0 correctness item.
+   - **Manage Books → relink scan** records the replaced hash only on affected Book charts, clears matching overrides, preserves unrelated overrides and calibration, and retains the old unlinked PDF row and blob. Project Book re-import classifies the old hash as *Stale* when an affected chart recorded it. Relinking rejects an incoming hash already recorded by an affected chart before writing anything. If no charts are eligible, the relink can proceed without writing chart history, guaranteeing stale classification, or blocking reactivation.
    - **Batch Diff Summary:** Shows *Unchanged / Updated / New / Stale* counts with **Apply All** (never auto-deletes charts missing from the drop).
 2. **Paste-to-Setlist (for Google Docs / email / text setlists):**
    - Paste a plain-text setlist (including `"Set 1:"`, `"Set 2:"`, `"Encore:"` headers).
@@ -246,7 +246,7 @@ interface PageAnnotation {
    - **Portrait:** 1-page fit with an optional, dismissible *"Rotate for 2-page spread"* cue on 2+ page charts.
    - **Landscape:** 2-page side-by-side PDF spreads. Pinch/double-tap zoom and pan already ship; a future annotation mode must coexist with them.
    - **Multi-page (>2 pages):** Horizontal or Vertical continuous scroll, or Paged advancement with configurable landscape turn/spread steps.
-   - **Chartless Placeholders:** Placeholder items render high-contrast **Stage Cards** with title, key, tempo, and notes. Paged/portrait presents a full-stage card; ribbon layouts can use half-width landscape tiles. **Known P0 edge case:** a 2-page horizontal turn can jump past an intervening placeholder instead of activating it, so the "never skip placeholders" requirement is not yet closed.
+   - **Chartless Placeholders:** Placeholder items render high-contrast **Stage Cards** with title, key, tempo, and notes. Paged presents a full-stage card; ribbon layouts can use half-width landscape tiles. Turns activate each item in both directions across reading modes. Multi-page horizontal turns traverse consecutive PDF pages of the same item and stop on the first boundary slide they reach. Vertical turns activate each tile, including the second tile of a paired row.
    - **HUD & Audibles:** Context-dependent tap-zone HUD with Setlist Drawer, quick library search and "Return to Setlist", live 12-key picker for chord charts, sibling-edition picker and called-key guidance for static PDFs, direct-Book **Fix Page** calibration, and Screen Wake Lock.
 4. **Backup / Transfer & Settings View:** Full `.gigbundle` (ZIP + PDFs) & metadata-only `.json` export/import (manual PC ↔ iPad transfer), Bluetooth HID pedal key-learning, reading-mode and margin auto-crop settings, Orientation Cue toggle, "Offline Ready ✓" verification badge, and storage usage readout.
 
@@ -255,7 +255,7 @@ interface PageAnnotation {
 ## 5. Phased Roadmap
 Implementation handoff specs for every roadmap item and the parallel component refactor are indexed in [`docs/specs/`](./docs/specs/README.md).
 
-- **Phase 1 — Gig MVP (Core shipped; closure blocked by P0 correctness fixes):** The PWA shell, OPFS/Dexie SHA-256 dedupe, `.igbset` + PDF import, Project batch diff/replace, Library/Projects/Setlists, Stage Reader, granular export/import, and prompt-to-update flow are implemented. The parser and import unit suites and the full Playwright suite use byte-verified, committed synthetic fixtures ([Spec 03](./docs/specs/archive/03-synthetic-e2e-fixtures-ci.md)). CI runs the main suite on desktop Chromium and iPad WebKit and keeps a separate Chromium-only production PWA smoke suite. Phase 1 is **not closed** until book-scan superseded-hash recording and placeholder activation during landscape 2-page turns are fixed and regression-tested (see `docs/USE_CASES.md`).
+- **Phase 1 — Gig MVP (P0 correctness blockers resolved):** The PWA shell, OPFS/Dexie SHA-256 dedupe, `.igbset` + PDF import, Project batch diff/replace, Library/Projects/Setlists, Stage Reader, granular export/import, and prompt-to-update flow are implemented. The parser and import unit suites and the full Playwright suite use byte-verified, committed synthetic fixtures ([Spec 03](./docs/specs/archive/03-synthetic-e2e-fixtures-ci.md)). CI runs the main suite on desktop Chromium and iPad WebKit and keeps a separate Chromium-only production PWA smoke suite. Scoped book-scan history and item-ordered navigation are implemented and regression-tested (see `docs/USE_CASES.md`).
 - **Phase 2 — Stage Polish (In Progress):**
   - **SHIPPED:** Bluetooth HID pedal "Learn" mode; CSV & PDF-outline fakebook index importers; curated versioned `public/indexes/` catalog with non-destructive updates; `PageAnchor` / missing-page calibration UI; margin auto-crop; scoped/full `.gigbundle` transfer; Horizontal, Vertical, and Paged reading modes.
   - **ACTIVE, NOT SHIPPED:** Stage annotations ([Spec 04](./docs/specs/04-stage-annotations.md)) have schema/DB/bundle plumbing only. Chart arrangement notes and arbitrary external HTTP(S) reference links ([Spec 07](./docs/specs/07-chart-arrangement-notes-links.md)), including music-service links, are planned; links are the lightweight alternative to local audio. Live setlist tracking ([Spec 08](./docs/specs/08-live-setlist-tracking.md)) is planned.
