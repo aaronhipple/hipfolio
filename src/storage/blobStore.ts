@@ -21,6 +21,57 @@ export interface BlobStore {
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
 
+const OPFS_LIST_SIZE_CHECK_CONCURRENCY = 8;
+
+interface OpfsDirectoryIterators {
+  entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+  keys?: () => AsyncIterable<string>;
+}
+
+async function listNonEmptyOpfsFiles(dir: FileSystemDirectoryHandle): Promise<string[]> {
+  const iterableDir = dir as unknown as OpfsDirectoryIterators;
+  const entries: Array<{ name: string; handle: FileSystemHandle | null }> = [];
+
+  // Prefer entries() so each handle comes from the directory walk instead of
+  // issuing an extra getFileHandle() round trip per blob (notably on WebKit).
+  if (typeof iterableDir.entries === 'function') {
+    for await (const [name, handle] of iterableDir.entries()) {
+      entries.push({ name, handle });
+    }
+  } else if (typeof iterableDir.keys === 'function') {
+    for await (const name of iterableDir.keys()) {
+      entries.push({ name, handle: null });
+    }
+  } else {
+    return [];
+  }
+
+  const keep = new Array<boolean>(entries.length).fill(false);
+  let nextIndex = 0;
+  const workerCount = Math.min(OPFS_LIST_SIZE_CHECK_CONCURRENCY, entries.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < entries.length) {
+      const index = nextIndex++;
+      const entry = entries[index];
+      try {
+        const handle = entry.handle ?? (await dir.getFileHandle(entry.name));
+        if (handle.kind === 'directory') {
+          continue;
+        }
+        // getFile() exposes metadata including size; never read the file body here.
+        const file = await (handle as FileSystemFileHandle).getFile();
+        if (file.size > 0) {
+          keep[index] = true;
+        }
+      } catch {
+        // Missing/unreadable entries are not reusable. Leave unknown entries untouched.
+      }
+    }
+  });
+  await Promise.all(workers);
+  return entries.filter((_, index) => keep[index]).map((entry) => entry.name);
+}
+
 export async function isOpfsSupported(): Promise<boolean> {
   if (opfsSupportedPromise !== null) {
     return opfsSupportedPromise;
@@ -376,12 +427,7 @@ export class OpfsBlobStore implements BlobStore {
 
   async listHashes(): Promise<string[]> {
     const dir = await this.getBlobsDir();
-    const hashes: string[] = [];
-    const dirWithKeys = dir as unknown as { keys(): AsyncIterable<string> };
-    for await (const name of dirWithKeys.keys()) {
-      hashes.push(name);
-    }
-    return hashes;
+    return await listNonEmptyOpfsFiles(dir);
   }
 
   async clear(): Promise<void> {
