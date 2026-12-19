@@ -229,6 +229,8 @@ function copyFields(
       const opfsRestore = readTrustedField(source, 'opfsRestore');
       if (opfsRestore !== undefined)
         output.opfsRestore = opfsRestore as TransferFields['opfsRestore'];
+      const recovery = readTrustedField(source, 'opfsRecovery');
+      if (recovery !== undefined) output.opfsRecovery = recovery as TransferFields['opfsRecovery'];
     }
     const usageBytes = readTrustedField(source, 'usageBytes');
     if (usageBytes !== undefined) output.usageBytes = usageBytes as number;

@@ -5,6 +5,7 @@ import {
   type OpfsLifecycleTransition,
   type OpfsRestoreFailureDetails,
   type OpfsVisibility,
+  sanitizeOpfsRecovery,
   sanitizeOpfsRestoreDetails,
 } from '../storage/opfsFailure';
 import { isDiagnosticsRecordingAvailable } from './availability';
@@ -545,7 +546,8 @@ function removableIndex(events: readonly Event[]): number {
     confirmed = -1,
     confirmation = -1,
     postCommit = -1,
-    latestOpfsFailure = -1;
+    latestOpfsFailure = -1,
+    latestRecoverySuccess = -1;
   for (let i = 0; i < events.length; i++) {
     if (isTerminal(events[i])) terminal = i;
     if (isCommit(events[i])) commit = i;
@@ -553,6 +555,7 @@ function removableIndex(events: readonly Event[]): number {
     if (isCommitConfirmation(events[i])) confirmation = i;
     if (events[i].phase === 'post-commit') postCommit = i;
     if (isOpfsRestoreFailure(events[i])) latestOpfsFailure = i;
+    if (events[i].opfsRecovery?.stored === 'pass') latestRecoverySuccess = i;
   }
   // The specific OPFS evidence is more useful than its generic wrapper error.
   for (let i = 0; i < events.length; i++) {
@@ -565,7 +568,8 @@ function removableIndex(events: readonly Event[]): number {
       i !== confirmed &&
       i !== confirmation &&
       i !== postCommit &&
-      i !== latestOpfsFailure
+      i !== latestOpfsFailure &&
+      i !== latestRecoverySuccess
     ) {
       return i;
     }
@@ -1014,7 +1018,7 @@ const numberValue = (value: unknown, max = Number.MAX_SAFE_INTEGER) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
     ? value
     : undefined;
-function sanitizeEvent(event: Event, elapsed: number): Event | null {
+function sanitizeEvent(event: Event, elapsed: number, allowRecovery: boolean): Event | null {
   try {
     if (!event || typeof event !== 'object') return null;
     const input = event as Record<string, unknown>;
@@ -1044,6 +1048,7 @@ function sanitizeEvent(event: Event, elapsed: number): Event | null {
       handoff: handoff.success ? handoff.data : undefined,
       site: site.success ? site.data : undefined,
       errorKind: errorKind.success ? errorKind.data : undefined,
+      opfsRecovery: allowRecovery ? event.opfsRecovery : undefined,
       at: Math.min(TTL, Math.max(0, Math.round(elapsed))),
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
@@ -1158,6 +1163,14 @@ export function emitTransferDiagnostic(
         });
       }
     }
+    const recovery =
+      phase === 'blob-write' &&
+      direction === 'import' &&
+      source?.backend === 'opfs-worker' &&
+      (outcome === 'ok' || outcome === 'error') &&
+      captureActive(capture)
+        ? sanitizeOpfsRecovery(readField(source, 'opfsRecovery'))
+        : undefined;
     const event = {
       subsystem: 'transfer',
       phase,
@@ -1177,6 +1190,8 @@ export function emitTransferDiagnostic(
       handoff: source?.handoff,
       site: sourceSite,
       errorKind: sourceErrorKind,
+      opfsRecovery:
+        recovery && (recovery.stored === 'pass') === (outcome === 'ok') ? recovery : undefined,
       usageBytes: source?.usageBytes,
       quotaBytes: source?.quotaBytes,
     } as Event;
@@ -1230,7 +1245,12 @@ function shouldCheckpoint(event: Event, mode: CheckpointMode): boolean {
   if (mode === 'force') return true;
   if (mode === 'suppress') return false;
   if (event.phase === 'metadata-batch' && event.outcome === 'ok') return false;
-  return isTerminal(event) || isCommit(event) || event.phase === 'post-commit';
+  return (
+    isTerminal(event) ||
+    isCommit(event) ||
+    event.phase === 'post-commit' ||
+    event.opfsRecovery?.stored === 'pass'
+  );
 }
 
 function reserveBurstSlot(event: Event): boolean {
@@ -1247,6 +1267,7 @@ function reserveBurstSlot(event: Event): boolean {
   if (event.phase === 'post-commit' && tryReserve('post-commit')) return true;
   if (isCommit(event) && tryReserve('commit')) return true;
   if (isTerminal(event) && tryReserve('terminal')) return true;
+  if (event.opfsRecovery?.stored === 'pass' && tryReserve('opfs-recovery')) return true;
   return false;
 }
 
@@ -1273,7 +1294,7 @@ function appendDiagnostic(
         : null;
     if (object && state.seen.has(object)) return;
     const now = Date.now(),
-      sanitized = sanitizeEvent(event, now - report.createdAt);
+      sanitized = sanitizeEvent(event, now - report.createdAt, capture != null);
     if (!sanitized) return;
     if (
       capture &&

@@ -1,17 +1,26 @@
 import { captureStackFrames } from '../diagnostics/stackFrames';
+import { StreamingSha256 } from './hash';
 import {
   classifyOpfsErrorKind,
   createOpfsStructuredError,
+  isOpfsConnectionLost,
   OPFS_DIAGNOSTIC_LIMITS,
   OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsConnectionProbe,
   type OpfsErrorKind,
   type OpfsFailureSite,
+  type OpfsRecoveryEvidence,
   type OpfsRestoreFailureDetails,
   type OpfsWriteAttempt,
+  readOpfsErrorMessage,
   sanitizeOpfsRestoreDetails,
 } from './opfsFailure';
 import { acquireOpfsBlobLock, type HeldOpfsBlobLock, withOpfsBlobLock } from './opfsLocks';
+import {
+  StorageDeadlineError,
+  StorageRecoveryBudget,
+  withStorageDeadline,
+} from './storageRecovery';
 
 interface SyncAccessHandle {
   truncate(newSize: number): void;
@@ -65,7 +74,7 @@ export type OpfsWorkerWriteRequest = Extract<OpfsWorkerRequest, { op?: 'write' }
 export type OpfsWorkerErrorCode = 'quota-exceeded';
 
 export type OpfsWorkerResponse =
-  | { id: number; ok: true }
+  | { id: number; ok: true; opfsRecovery?: OpfsRecoveryEvidence }
   | {
       id: number;
       ok: false;
@@ -75,6 +84,7 @@ export type OpfsWorkerResponse =
       stackFrames?: string[];
       stackAtFailureSite?: true;
       opfsRestore?: OpfsRestoreFailureDetails;
+      opfsRecovery?: OpfsRecoveryEvidence;
     };
 
 interface WriteProgress {
@@ -85,13 +95,16 @@ interface WriteProgress {
   recentWrites: OpfsWriteAttempt[];
 }
 
-/** Only durable stream metadata survives between worker messages. */
+/** Stream state between messages; never retain a native sync access handle. */
 interface ActiveStream extends WriteProgress {
   hash: string;
   /** Held from open through close/abort, including failed-batch cleanup. */
   lock: HeldOpfsBlobLock;
   /** Set while terminal error cleanup retires the stream; never close as committed. */
   failed: boolean;
+  recoveryBudget: StorageRecoveryBudget;
+  /** Pending until final persisted proof under the same hash lock. */
+  recovered?: { trigger: WorkerFailure; evidence?: OpfsRecoveryEvidence };
 }
 
 interface WorkerFailure {
@@ -100,18 +113,6 @@ interface WorkerFailure {
   stackFrames?: string[];
   stackAtFailureSite?: true;
   opfsRestore?: OpfsRestoreFailureDetails;
-}
-
-function readOriginalMessage(error: unknown): string | undefined {
-  try {
-    if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
-      return undefined;
-    }
-    const message = (error as { message?: unknown }).message;
-    return typeof message === 'string' ? message : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function rememberWrite(progress: WriteProgress, attempt: OpfsWriteAttempt): void {
@@ -152,17 +153,19 @@ function probeSizeAtFailedWrite(
   } catch (probeError) {
     details.write.sizeProbe = {
       ...details.write.sizeProbe,
-      error: readOriginalMessage(probeError),
+      error: readOpfsErrorMessage(probeError),
     };
   }
 }
 
 let blobsDirPromise: Promise<FileSystemDirectoryHandle> | null = null;
+let directoryGeneration = 0;
 const activeStreams = new Map<number, ActiveStream>();
 const activeHashes = new Map<string, number>();
 
 function getBlobsDir(): Promise<FileSystemDirectoryHandle> {
   if (!blobsDirPromise) {
+    directoryGeneration++;
     blobsDirPromise = (async () => {
       const root = await navigator.storage.getDirectory();
       return await root.getDirectoryHandle('blobs', { create: true });
@@ -172,55 +175,88 @@ function getBlobsDir(): Promise<FileSystemDirectoryHandle> {
 }
 
 const CONNECTION_PROBE_TIMEOUT_MS = 250;
+// Exceptional verification only; enough for bounded reads and software SHA-256
+// on the affected large PDFs, but a wedged snapshot must not hold ownership forever.
+const STORED_PROOF_TIMEOUT_MS = 60_000;
 
-/** A single deadline across all steps. Late native settlements cannot continue the probe. */
-async function probeFreshConnection(hash: string): Promise<OpfsConnectionProbe> {
+async function inspectFreshConnection(
+  hash: string,
+  check: () => void,
+  observe: (probe: OpfsConnectionProbe) => void,
+): Promise<{ dir: FileSystemDirectoryHandle; file: FileHandleWithSync; size: number } | null> {
   let stage: OpfsConnectionProbe['stage'] = 'root';
-  const deadline = performance.now() + CONNECTION_PROBE_TIMEOUT_MS;
-  let expired = false;
-  const isExpired = () => expired || performance.now() >= deadline;
-  const timedOut = (): OpfsConnectionProbe => ({ stage, outcome: 'timeout' });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<OpfsConnectionProbe>((resolve) => {
-    timer = setTimeout(() => {
-      expired = true;
-      resolve(timedOut());
-    }, CONNECTION_PROBE_TIMEOUT_MS);
-  });
-  const probe = async (): Promise<OpfsConnectionProbe> => {
-    try {
-      // Do not populate the cache, create entries, open sync handles or read bytes.
-      const root = await navigator.storage.getDirectory();
-      if (isExpired()) return timedOut();
-      stage = 'blobs-directory';
-      const dir = await root.getDirectoryHandle('blobs');
-      if (isExpired()) return timedOut();
-      stage = 'file-lookup';
-      const file = await dir.getFileHandle(hash);
-      if (isExpired()) return timedOut();
-      stage = 'file-size';
-      if (typeof file.getFile !== 'function') return { stage, outcome: 'unavailable' };
-      const { size } = await file.getFile();
-      if (isExpired()) return timedOut();
-      return Number.isSafeInteger(size) && size >= 0
-        ? { stage, outcome: 'ok', size }
-        : { stage, outcome: 'failed' };
-    } catch (err) {
-      if (isExpired()) return timedOut();
-      return {
-        stage,
-        outcome: classifyOpfsErrorKind(err) === 'not-found' ? 'not-found' : 'failed',
-      };
-    }
+  const enter = (next: typeof stage) => {
+    stage = next;
+    observe({ stage, outcome: 'timeout' }); // If the read-only step never settles.
   };
+  enter('root');
   try {
-    return await Promise.race([timeout, probe()]);
-  } finally {
-    clearTimeout(timer);
+    const root = await navigator.storage.getDirectory();
+    check();
+    enter('blobs-directory');
+    const dir = await root.getDirectoryHandle('blobs');
+    check();
+    enter('file-lookup');
+    const file = await dir.getFileHandle(hash);
+    check();
+    enter('file-size');
+    if (typeof file.getFile !== 'function') {
+      observe({ stage, outcome: 'unavailable' });
+      return null;
+    }
+    const { size } = await file.getFile();
+    check();
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid OPFS file size');
+    observe({ stage, outcome: 'ok', size });
+    return { dir, file, size };
+  } catch (err) {
+    check();
+    observe({
+      stage,
+      outcome: classifyOpfsErrorKind(err) === 'not-found' ? 'not-found' : 'failed',
+    });
+    throw err;
+  }
+}
+
+async function proveStoredStream(
+  file: FileHandleWithSync,
+  stream: ActiveStream,
+): Promise<NonNullable<OpfsRecoveryEvidence['stored']>> {
+  try {
+    return await withStorageDeadline(STORED_PROOF_TIMEOUT_MS, async (check) => {
+      const snapshot = await file.getFile();
+      check();
+      if (snapshot.size !== stream.offset) return 'size-mismatch';
+      const hasher = new StreamingSha256();
+      for (let offset = 0; offset < snapshot.size; offset += OPFS_STREAM_BATCH_CAP_BYTES) {
+        const end = Math.min(offset + OPFS_STREAM_BATCH_CAP_BYTES, snapshot.size);
+        const bytes = await snapshot.slice(offset, end).arrayBuffer();
+        check();
+        if (bytes.byteLength !== end - offset) return 'read-failed';
+        hasher.update(new Uint8Array(bytes));
+      }
+      const digest = hasher.digestHex();
+      check();
+      return digest === stream.hash ? 'pass' : 'hash-mismatch';
+    });
+  } catch (err) {
+    return err instanceof StorageDeadlineError ? 'timeout' : 'read-failed';
   }
 }
 
 type RecordWorkerFailure = (error: unknown, site: OpfsFailureSite) => void;
+type SyncTarget = {
+  dir: FileSystemDirectoryHandle;
+  file: FileHandleWithSync;
+  handle: SyncAccessHandle;
+};
+type OnConnectionLost = (
+  error: unknown,
+  hash: string,
+  dir: FileSystemDirectoryHandle,
+  invalidatedGeneration: number | undefined,
+) => Promise<SyncTarget | undefined>;
 
 /**
  * Acquires a handle only after all directory/file awaits are complete. Callers
@@ -231,9 +267,9 @@ async function acquireSyncHandle(
   hash: string,
   create: boolean,
   recordFailure: RecordWorkerFailure,
-  onConnectionLost: (hash: string, dir: FileSystemDirectoryHandle) => Promise<void>,
+  onConnectionLost: OnConnectionLost,
   onOpening?: () => void,
-): Promise<{ dir: FileSystemDirectoryHandle; handle: SyncAccessHandle }> {
+): Promise<SyncTarget> {
   let dir: FileSystemDirectoryHandle;
   let directoryPromise: Promise<FileSystemDirectoryHandle>;
   try {
@@ -248,12 +284,26 @@ async function acquireSyncHandle(
     fileHandle = (await dir.getFileHandle(hash, { create })) as FileHandleWithSync;
   } catch (err) {
     recordFailure(err, 'get-file');
-    if (readOriginalMessage(err) === 'Connection is lost') {
-      if (blobsDirPromise === directoryPromise) blobsDirPromise = null;
-      await onConnectionLost(hash, dir);
+    if (isOpfsConnectionLost(err)) {
+      let generation: number | undefined;
+      if (blobsDirPromise === directoryPromise) {
+        blobsDirPromise = null;
+        generation = ++directoryGeneration;
+      }
+      const recovered = await onConnectionLost(err, hash, dir, generation);
+      if (recovered) return recovered;
     }
     throw err;
   }
+  return openSyncHandle(dir, fileHandle, recordFailure, onOpening);
+}
+
+async function openSyncHandle(
+  dir: FileSystemDirectoryHandle,
+  fileHandle: FileHandleWithSync,
+  recordFailure: RecordWorkerFailure,
+  onOpening?: () => void,
+): Promise<SyncTarget> {
   if (typeof fileHandle.createSyncAccessHandle !== 'function') {
     const err = createOpfsStructuredError(
       'unsupported',
@@ -265,7 +315,7 @@ async function acquireSyncHandle(
   onOpening?.();
   try {
     const handle = await fileHandle.createSyncAccessHandle();
-    return { dir, handle };
+    return { dir, file: fileHandle, handle };
   } catch (err) {
     recordFailure(err, 'open-sync-handle');
     throw err;
@@ -329,7 +379,7 @@ async function dispatchWorkerMessageUnlocked(
       // Read the native message only after the request-level opt-in. The
       // sanitizer keeps an exact bounded prefix and marks any truncation.
       opfsRestore = sanitizeOpfsRestoreDetails({
-        message: readOriginalMessage(err),
+        message: readOpfsErrorMessage(err),
         correlation,
         ...(write ? { write } : {}),
       });
@@ -349,24 +399,82 @@ async function dispatchWorkerMessageUnlocked(
     };
   };
 
-  let failedLookupDir: FileSystemDirectoryHandle | undefined;
-  const onConnectionLost = async (hash: string, dir: FileSystemDirectoryHandle): Promise<void> => {
-    failedLookupDir = dir;
+  let cleanupDirectory: FileSystemDirectoryHandle | undefined;
+  let recoveryEvidence: OpfsRecoveryEvidence | undefined;
+  const onConnectionLost: OnConnectionLost = async (_err, hash, dir) => {
+    cleanupDirectory = dir;
     const details = failure?.opfsRestore;
     if (!details) return;
     try {
-      details.connectionProbe = await probeFreshConnection(hash);
+      await withStorageDeadline(CONNECTION_PROBE_TIMEOUT_MS, (check) =>
+        inspectFreshConnection(hash, check, (probe) => {
+          details.connectionProbe = probe;
+        }),
+      );
     } catch {
-      // Even an unexpected diagnostic failure must preserve the lookup error.
+      // Evidence from the last completed/started stage is already recorded.
     }
   };
+  const recoverStreamLookup =
+    (stream: ActiveStream): OnConnectionLost =>
+    async (original, hash, dir, generation) => {
+      const trigger = failure;
+      if (!trigger || !stream.recoveryBudget.available) {
+        return onConnectionLost(original, hash, dir, generation);
+      }
+      cleanupDirectory = dir;
+      const evidence: OpfsRecoveryEvidence | undefined = captureStack
+        ? { offset: stream.offset, lookup: { stage: 'root', outcome: 'timeout' } }
+        : undefined;
+      recoveryEvidence = evidence;
+      const target = await stream.recoveryBudget.recover('positioned-write-before-open', original, {
+        eligible: isOpfsConnectionLost,
+        reacquire: async (check) => {
+          const fresh = await inspectFreshConnection(hash, check, (probe) => {
+            if (evidence) evidence.lookup = probe;
+          });
+          check();
+          // EOF is only a prerequisite. The entire persisted stream will be proven at close.
+          if (!fresh || fresh.size !== stream.offset) throw original;
+          if (evidence) evidence.retry = 'timeout';
+          let target: SyncTarget;
+          try {
+            target = await openSyncHandle(fresh.dir, fresh.file, recordFailure, () => {
+              stream.openedAt = Date.now();
+            });
+          } catch (error) {
+            check();
+            if (evidence) {
+              evidence.retry = 'failed';
+              evidence.retryFailureSite = 'open-sync-handle';
+            }
+            throw error;
+          }
+          try {
+            check();
+          } catch (error) {
+            // Late native opens can only close their own handle, never write,
+            // publish a directory, or touch the next stream generation.
+            closeAfterFailure(target.handle, false, 'stream-close', () => {});
+            throw error;
+          }
+          if (generation !== undefined && directoryGeneration === generation) {
+            blobsDirPromise = Promise.resolve(fresh.dir);
+            directoryGeneration++;
+          }
+          return target;
+        },
+      });
+      stream.recovered = { trigger, evidence };
+      return target;
+    };
   const removeFailedTarget = async (hash: string): Promise<void> => {
     // Keep existing best-effort cleanup on the directory this job already used.
-    // Invalidation affects later jobs. Cleanup cannot wait on the fresh probe's
-    // native request or remove via a different directory as a side effect of opt-in.
-    const probe = failure?.opfsRestore?.connectionProbe;
+    // Invalidation affects later jobs. Cleanup after a failed lookup cannot
+    // wait on the fresh native request or remove via the fresh directory.
+    const probe = failure?.opfsRestore?.connectionProbe ?? recoveryEvidence?.lookup;
     try {
-      const dir = failedLookupDir ?? (await getBlobsDir());
+      const dir = cleanupDirectory ?? (await getBlobsDir());
       await dir.removeEntry(hash);
       if (probe) probe.cleanup = 'removed';
     } catch (err) {
@@ -398,6 +506,11 @@ async function dispatchWorkerMessageUnlocked(
       recordFailure(err, site);
       throw err;
     }
+    if (!captureStack && stream.recovered?.evidence) {
+      const { site, errorKind } = stream.recovered.trigger;
+      stream.recovered = { trigger: { site, errorKind } };
+    }
+    recoveryEvidence = stream.recovered?.evidence;
     return stream;
   };
 
@@ -453,6 +566,7 @@ async function dispatchWorkerMessageUnlocked(
           recentWrites: [],
           lock: ownedLock,
           failed: false,
+          recoveryBudget: new StorageRecoveryBudget(),
         };
         activeStreams.set(msg.streamId, stream);
         activeHashes.set(msg.hash, msg.streamId);
@@ -491,12 +605,20 @@ async function dispatchWorkerMessageUnlocked(
         );
         let handle: SyncAccessHandle | null = null;
         let closeAttempted = false;
+        let batchFailureSite: OpfsRecoveryEvidence['retryFailureSite'];
         try {
           handle = (
-            await acquireSyncHandle(stream.hash, false, recordFailure, onConnectionLost, () => {
-              stream.openedAt = Date.now();
-            })
+            await acquireSyncHandle(
+              stream.hash,
+              false,
+              recordFailure,
+              recoverStreamLookup(stream),
+              () => {
+                stream.openedAt = Date.now();
+              },
+            )
           ).handle;
+          batchFailureSite = 'stream-write';
           let batchOffset = 0;
           let nextOffset = stream.offset;
           while (batchOffset < batch.byteLength) {
@@ -551,12 +673,14 @@ async function dispatchWorkerMessageUnlocked(
             batchOffset += written;
             nextOffset += written;
           }
+          batchFailureSite = 'stream-flush';
           try {
             handle.flush();
           } catch (err) {
             recordFailure(err, 'stream-flush');
             throw err;
           }
+          batchFailureSite = 'stream-close';
           closeAttempted = true;
           try {
             handle.close();
@@ -566,7 +690,22 @@ async function dispatchWorkerMessageUnlocked(
           }
           // Publish the offset only after the complete batch flushed and closed.
           stream.offset = nextOffset;
+          if (failure?.site === 'get-file') {
+            if (recoveryEvidence) recoveryEvidence.retry = 'ok';
+            failure = undefined;
+            cleanupDirectory = undefined;
+          }
         } catch (err) {
+          // Only classify the batch that followed the fresh open. Neither a
+          // later batch nor cleanup may change the guarded attempt's evidence.
+          if (
+            batchFailureSite &&
+            failure?.site === 'get-file' &&
+            recoveryEvidence?.retry === 'timeout'
+          ) {
+            recoveryEvidence.retry = 'failed';
+            recoveryEvidence.retryFailureSite = batchFailureSite;
+          }
           stream.failed = true;
           closeAfterFailure(handle, closeAttempted, 'stream-close', recordFailure);
           throw err;
@@ -581,8 +720,8 @@ async function dispatchWorkerMessageUnlocked(
       let handle: SyncAccessHandle | null = null;
       let closeAttempted = false;
       try {
-        handle = (await acquireSyncHandle(stream.hash, false, recordFailure, onConnectionLost))
-          .handle;
+        const target = await acquireSyncHandle(stream.hash, false, recordFailure, onConnectionLost);
+        handle = target.handle;
         try {
           handle.flush();
         } catch (err) {
@@ -596,11 +735,24 @@ async function dispatchWorkerMessageUnlocked(
           recordFailure(err, 'stream-close');
           throw err;
         }
-        // Keep the metadata on every failure so the caller's abort can still
-        // remove the partial target. No native handle is retained for abort.
+        if (stream.recovered) {
+          const stored = await proveStoredStream(target.file, stream);
+          if (recoveryEvidence) recoveryEvidence.stored = stored;
+          if (stored !== 'pass') {
+            // Use the directory this close actually opened, even if an
+            // unrelated hash invalidated/replaced the shared cache meanwhile.
+            cleanupDirectory = target.dir;
+            failure = stream.recovered.trigger;
+            throw new Error('Recovered OPFS stream failed persisted verification');
+          }
+        }
         deleteActiveStream(msg.streamId, stream);
         await stream.lock.release();
-        self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
+        self.postMessage({
+          id,
+          ok: true,
+          ...(recoveryEvidence ? { opfsRecovery: recoveryEvidence } : {}),
+        } satisfies OpfsWorkerResponse);
         return;
       } catch (err) {
         stream.failed = true;
@@ -776,6 +928,7 @@ async function dispatchWorkerMessageUnlocked(
         ? { stackFrames: detail.stackFrames, stackAtFailureSite: detail.stackAtFailureSite }
         : {}),
       ...(opfsRestore ? { opfsRestore } : {}),
+      ...(captureStack && recoveryEvidence ? { opfsRecovery: recoveryEvidence } : {}),
     } satisfies OpfsWorkerResponse);
   }
 }

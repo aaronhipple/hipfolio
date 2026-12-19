@@ -91,6 +91,73 @@ export interface OpfsConnectionProbe {
   cleanup?: (typeof OPFS_CONNECTION_CLEANUP_OUTCOMES)[number];
 }
 
+/** A single guarded attempt, with no paths, messages or content identifiers. */
+export const OPFS_RETRY_OUTCOMES = ['ok', 'failed', 'timeout'] as const;
+export const OPFS_RETRY_FAILURE_SITES = [
+  'open-sync-handle',
+  'stream-write',
+  'stream-flush',
+  'stream-close',
+] as const;
+export const OPFS_STORED_OUTCOMES = [
+  'pass',
+  'size-mismatch',
+  'hash-mismatch',
+  'read-failed',
+  'timeout',
+] as const;
+
+export interface OpfsRecoveryEvidence {
+  offset: number;
+  /** On success, size vs. offset describes the EOF prerequisite, not integrity. */
+  lookup: OpfsConnectionProbe;
+  retry?: (typeof OPFS_RETRY_OUTCOMES)[number];
+  retryFailureSite?: (typeof OPFS_RETRY_FAILURE_SITES)[number];
+  stored?: (typeof OPFS_STORED_OUTCOMES)[number];
+}
+
+export function isConsistentOpfsRecovery(evidence: OpfsRecoveryEvidence): boolean {
+  if (evidence.retry && evidence.lookup.size !== evidence.offset) return false;
+  if (evidence.retryFailureSite !== undefined && evidence.retry !== 'failed') return false;
+  return evidence.stored === undefined || evidence.retry === 'ok';
+}
+
+export function sanitizeOpfsRecovery(input: unknown): OpfsRecoveryEvidence | undefined {
+  const offset = metric(readField(input, 'offset'));
+  const lookup = sanitizeConnectionProbe(readField(input, 'lookup'));
+  if (offset === undefined || !lookup) return undefined;
+  const rawRetry = readField(input, 'retry');
+  const rawRetryFailureSite = readField(input, 'retryFailureSite');
+  const rawStored = readField(input, 'stored');
+  const retry = OPFS_RETRY_OUTCOMES.find((value) => value === rawRetry);
+  const retryFailureSite = OPFS_RETRY_FAILURE_SITES.find((value) => value === rawRetryFailureSite);
+  const stored = OPFS_STORED_OUTCOMES.find((value) => value === rawStored);
+  if (
+    (rawRetry !== undefined && !retry) ||
+    (rawRetryFailureSite !== undefined && !retryFailureSite) ||
+    (rawStored !== undefined && !stored)
+  ) {
+    return undefined;
+  }
+  const evidence = {
+    offset,
+    lookup,
+    ...(retry ? { retry } : {}),
+    ...(retryFailureSite ? { retryFailureSite } : {}),
+    ...(stored ? { stored } : {}),
+  };
+  return isConsistentOpfsRecovery(evidence) ? evidence : undefined;
+}
+
+export function readOpfsErrorMessage(error: unknown): string | undefined {
+  const message = readField(error, 'message');
+  return typeof message === 'string' ? message : undefined;
+}
+
+export function isOpfsConnectionLost(error: unknown): boolean {
+  return readOpfsErrorMessage(error) === 'Connection is lost';
+}
+
 export interface OpfsWorkerCorrelation {
   requestId: number;
   streamId?: number;
@@ -148,6 +215,7 @@ export interface OpfsFailureDetails {
   stackFrames?: string[];
   stackAtFailureSite?: true;
   opfsRestore?: OpfsRestoreFailureDetails;
+  opfsRecovery?: OpfsRecoveryEvidence;
 }
 
 const SITE_SET: ReadonlySet<string> = new Set(OPFS_FAILURE_SITES);
@@ -569,6 +637,7 @@ export function copyOpfsFailureDetails(
         .map((frame) => frame.slice(0, 512))
     : undefined;
   const opfsRestore = sanitizeOpfsRestoreDetails(readField(details, 'opfsRestore'));
+  const opfsRecovery = sanitizeOpfsRecovery(readField(details, 'opfsRecovery'));
   return {
     ...(site ? { site } : {}),
     errorKind,
@@ -581,6 +650,7 @@ export function copyOpfsFailureDetails(
         }
       : {}),
     ...(opfsRestore ? { opfsRestore } : {}),
+    ...(opfsRecovery ? { opfsRecovery } : {}),
   };
 }
 

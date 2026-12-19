@@ -1,12 +1,22 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as recorder from '../diagnostics/recorder';
-import { type DiagnosticReport, DiagnosticReportSchema } from '../diagnostics/reportSchema';
+import {
+  CheckpointReportSchema,
+  type DiagnosticReport,
+  DiagnosticReportSchema,
+  MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+} from '../diagnostics/reportSchema';
 import { startTransferTrace } from '../diagnostics/transferTrace';
 import { type BlobStore, type BlobStoreOperationOptions, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
-import { tagOpfsFailure } from '../storage/opfsFailure';
+import {
+  OPFS_STREAM_BATCH_CAP_BYTES,
+  sanitizeOpfsRecovery,
+  tagOpfsFailure,
+} from '../storage/opfsFailure';
+import { installFakeOpfsLocks } from '../test/fakeOpfsLocks';
 import { deliverPreparedExport } from '../utils/exportDelivery';
 import { buildZipOffThread } from '../workers/exportWorkerClient';
 import { buildZipFromBlobs } from '../workers/pdfPackerCore';
@@ -139,7 +149,217 @@ afterEach(async () => {
   }
 });
 
+describe('guarded OPFS recovery report and checkpoint', () => {
+  beforeEach(async () => {
+    installFakeOpfsLocks();
+    await recorder.clearDiagnostics();
+    await recorder.enableDiagnostics();
+    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
+  });
+
+  const lookup = { stage: 'file-size', outcome: 'ok', size: 2, path: '/private/pdf' } as const;
+
+  it.each(['ok', 'error'] as const)(
+    'preserves bounded %s recovery evidence without changing commit precedence',
+    async (outcome) => {
+      const trace = startTransferTrace('import', 'transfer');
+      trace.event('blob-write', outcome, {
+        backend: 'opfs-worker',
+        irreversible: 'partial',
+        opfsRestore: outcome === 'error' ? { message: 'Connection is lost' } : undefined,
+        opfsRecovery: {
+          offset: 2,
+          lookup,
+          retry: 'ok',
+          stored: outcome === 'ok' ? 'pass' : 'hash-mismatch',
+        },
+      });
+      if (outcome === 'error') trace.event('extract-verify', 'error', { irreversible: 'partial' });
+      const { raw, report } = readReport();
+      expect(raw).not.toContain('/private/pdf');
+      const event = report.events[0];
+      expect(event).toMatchObject({
+        outcome,
+        irreversible: 'partial',
+        opfsRecovery: {
+          offset: 2,
+          retry: 'ok',
+          stored: outcome === 'ok' ? 'pass' : 'hash-mismatch',
+        },
+      });
+      await vi.waitFor(() => {
+        const encoded = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+        expect(encoded).toContain('opfsRecovery');
+        expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(
+          MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+        );
+        const checkpoint = CheckpointReportSchema.parse(JSON.parse(encoded));
+        expect(checkpoint.events).toEqual([
+          expect.objectContaining({
+            phase: 'blob-write',
+            outcome,
+            opfsRecovery: event?.opfsRecovery,
+          }),
+        ]);
+        // The new reader still accepts the v1 shape from before recovery evidence.
+        const older = {
+          ...checkpoint,
+          events: checkpoint.events.map(({ opfsRecovery: _, ...old }) => old),
+        };
+        expect(older.version).toBe(1);
+        expect(CheckpointReportSchema.safeParse(older).success).toBe(true);
+      });
+      if (outcome === 'ok') {
+        trace.event('commit', 'ok', { irreversible: 'committed' });
+        await vi.waitFor(() => {
+          const encoded = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+          expect(CheckpointReportSchema.parse(JSON.parse(encoded)).events[0]).toMatchObject({
+            phase: 'commit',
+            irreversible: 'committed',
+          });
+        });
+        expect(readReport().report.events[0]?.opfsRecovery?.stored).toBe('pass');
+      }
+    },
+  );
+
+  it('checkpoints only allowlisted retry failure sites on failed retries', async () => {
+    const trace = startTransferTrace('import', 'transfer');
+    const evidence = {
+      offset: 2,
+      lookup,
+      retry: 'failed',
+      retryFailureSite: 'stream-flush',
+    } as const;
+    trace.event('blob-write', 'error', {
+      backend: 'opfs-worker',
+      irreversible: 'partial',
+      opfsRecovery: evidence,
+    });
+    expect(readReport().report.events[0]?.opfsRecovery?.retryFailureSite).toBe('stream-flush');
+    const checkpoint = await vi.waitFor(() => {
+      const encoded = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+      const report = CheckpointReportSchema.parse(JSON.parse(encoded));
+      expect(report.events[0]?.opfsRecovery?.retryFailureSite).toBe('stream-flush');
+      return report;
+    });
+    const { opfsRecovery, ...event } = checkpoint.events[0];
+    expect(opfsRecovery?.lookup).not.toHaveProperty('path');
+    const validate = (recovery: unknown) => {
+      const input = { ...checkpoint, events: [{ ...event, opfsRecovery: recovery }] };
+      return [
+        DiagnosticReportSchema.safeParse(input).success,
+        CheckpointReportSchema.safeParse(input).success,
+        sanitizeOpfsRecovery(recovery) !== undefined,
+      ];
+    };
+    const { retryFailureSite: _, ...legacy } = opfsRecovery ?? evidence;
+    expect(validate(legacy)).toEqual([true, true, true]);
+    for (const invalid of [
+      { ...opfsRecovery, retryFailureSite: '/private/error' },
+      { ...opfsRecovery, retryFailureSite: 'get-file' },
+      { ...opfsRecovery, retry: 'ok' },
+      { ...opfsRecovery, retry: 'timeout' },
+      { ...opfsRecovery, retry: undefined },
+    ]) {
+      expect(validate(invalid)).toEqual([false, false, false]);
+    }
+  });
+
+  it('does not read or persist evidence from a revoked or recording-off trace', async () => {
+    const beforeClear = startTransferTrace('import', 'transfer');
+    await recorder.clearDiagnostics();
+    const disabled = startTransferTrace('import', 'transfer');
+    const readRecovery = vi.fn(() => ({ offset: 2, lookup, retry: 'ok', stored: 'pass' }) as const);
+    const fields: Parameters<typeof disabled.event>[2] = {
+      backend: 'opfs-worker',
+      get opfsRecovery() {
+        return readRecovery();
+      },
+    };
+    disabled.event('blob-write', 'ok', fields);
+    expect(recorder.diagnosticStatus.value.hasReport).toBe(false);
+    await recorder.enableDiagnostics();
+    beforeClear.event('blob-write', 'ok', fields);
+    expect(readRecovery).not.toHaveBeenCalled();
+    expect(readReport().report.events).toHaveLength(0);
+    expect(window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '').not.toContain(
+      'opfsRecovery',
+    );
+  });
+});
+
 describe('bundle transfer trace', () => {
+  it.each(['reject', 'null', 'empty', 'oversized', 'past EOF'] as const)(
+    'does not overwrite a candidate when its bounded proof fails (%s)',
+    async (fault) => {
+      const db = makeDb();
+      await db.open();
+      const store = new IdbBlobStore(db);
+      const pdf = strToU8('%PDF-1.7\nproof read failure');
+      const hash = await sha256Hex(pdf);
+      await store.put(hash, pdf);
+      const original = new Error('Connection is lost');
+      const readBlob = vi.spyOn(store, 'readBlob');
+      const read = vi.fn(async (offset: number, maxBytes: number) => {
+        expect(maxBytes).toBe(OPFS_STREAM_BATCH_CAP_BYTES);
+        if (offset === 0) return pdf.subarray(0, 1);
+        expect(offset).toBe(1);
+        switch (fault) {
+          case 'null':
+            return null;
+          case 'empty':
+            return new Uint8Array(0);
+          case 'oversized':
+            return new Uint8Array(maxBytes + 1);
+          case 'past EOF':
+            return pdf;
+          case 'reject':
+            throw new Error('Unexpected read');
+        }
+      });
+      if (fault === 'reject') readBlob.mockRejectedValueOnce(original);
+      else readBlob.mockResolvedValueOnce({ size: pdf.byteLength, read });
+      const put = vi.spyOn(store, 'put');
+      const putBlob = vi.spyOn(store, 'putBlob');
+      const zip = zipSync({
+        'manifest.json': strToU8(
+          JSON.stringify(
+            makeManifest({
+              includesPdfBlobs: true,
+              pdfFiles: [
+                {
+                  id: hash,
+                  filename: 'read-failed.pdf',
+                  aliases: [],
+                  pageCount: 1,
+                  byteSize: pdf.byteLength,
+                  kind: 'standalone',
+                  writtenFor: 'C',
+                  pageAnchors: [],
+                  projectIds: [],
+                  createdAt: Date.now(),
+                },
+              ],
+            }),
+          ),
+        ),
+        [`blobs/${hash}.bin`]: pdf,
+      });
+      const result = importBundle(zip, { db, blobStore: store });
+      if (fault === 'reject') {
+        await expect(result).rejects.toBe(original);
+      } else {
+        await expect(result).rejects.toThrow('Bounded read did not prove the existing blob');
+        expect(read).toHaveBeenCalledTimes(2);
+      }
+      expect(put).not.toHaveBeenCalled();
+      expect(putBlob).not.toHaveBeenCalled();
+      expect(await store.get(hash)).toEqual(pdf);
+      expect(await db.pdfFiles.count()).toBe(0);
+    },
+  );
+
   it('keeps direction and operation across export prepare/package/handoff with a real ZIP artifact', async () => {
     const sourceDb = makeDb();
     await sourceDb.open();

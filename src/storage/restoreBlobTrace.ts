@@ -19,8 +19,10 @@ import {
   type OpfsErrorKind,
   type OpfsFailureDetails,
   type OpfsFailureSite,
+  type OpfsRecoveryEvidence,
   type OpfsRestoreFailureDetails,
   type OpfsRestoreImportContext,
+  sanitizeOpfsRecovery,
   sanitizeOpfsRestoreDetails,
   takeOpfsFailure,
 } from './opfsFailure';
@@ -42,6 +44,7 @@ interface WriteOperation {
   backend: TransferBackend | null;
   workerBatches: number;
   failure?: OpfsFailureDetails;
+  recovery?: OpfsRecoveryEvidence;
   importContext?: OpfsRestoreImportContext;
 }
 
@@ -167,11 +170,15 @@ export function traceRestoreBlobs(
       }
     };
     if (captureRequested) {
+      next.onOpfsRecovery = (evidence) => {
+        if (!op.done && canCaptureStack(trace)) op.recovery = sanitizeOpfsRecovery(evidence);
+      };
       next.captureStack = true;
       next.shouldCaptureStack = () => {
         const allowSensitive = canCaptureStack(trace);
         if (!allowSensitive) {
           op.importContext = undefined;
+          op.recovery = undefined;
           if (op.failure) op.failure = copyOpfsFailureDetails(op.failure, false);
         }
         return allowSensitive;
@@ -204,7 +211,8 @@ export function traceRestoreBlobs(
   const noteWorkerBatch = (op: WriteOperation, byteLength: number): void => {
     if (byteLength <= 0 || op.done || op.backend !== 'opfs-worker') return;
     op.workerBatches++;
-    // Confirm each worker response before the next subbatch is dispatched.
+    // Confirm partial bytes before dispatching the next subbatch. This is
+    // transfer state, not a completed (or content-proven) PDF count.
     noteStarted(op);
     anyWriteSucceeded = true;
     reportWriteState(onWrite, 'written');
@@ -215,10 +223,17 @@ export function traceRestoreBlobs(
     const backend = op.backend ?? reportedBackend ?? 'unknown';
     anyWriteSucceeded = true;
     reportWriteState(onWrite, 'written');
-    if (!reportedSuccess && !reportedTerminalError) {
-      reportTraceEvent(trace, 'ok', { backend, irreversible: 'partial' });
+    const recovery =
+      op.recovery?.stored === 'pass' && canCaptureStack(trace) ? op.recovery : undefined;
+    if ((!reportedSuccess || recovery) && !reportedTerminalError) {
+      reportTraceEvent(trace, 'ok', {
+        backend,
+        irreversible: 'partial',
+        ...(recovery ? { opfsRecovery: recovery } : {}),
+      });
       reportedSuccess = true;
     }
+    op.recovery = undefined;
     op.failure = undefined;
     op.importContext = undefined;
     op.done = true;
@@ -250,6 +265,8 @@ export function traceRestoreBlobs(
     };
     if (site !== undefined) fields.site = site;
     if (captureAllowed) {
+      const recovery = failure?.opfsRecovery;
+      if (recovery) fields.opfsRecovery = recovery;
       let frames: string[] | undefined;
       try {
         // Source-tagged OPFS/worker failures must never gain a replacement local

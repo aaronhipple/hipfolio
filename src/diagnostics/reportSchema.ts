@@ -2,16 +2,21 @@ import * as z from 'zod/mini';
 import {
   diagnosticStringByteLength,
   isConsistentOpfsConnectionProbe,
+  isConsistentOpfsRecovery,
   OPFS_CONNECTION_CLEANUP_OUTCOMES,
   OPFS_CONNECTION_PROBE_OUTCOMES,
   OPFS_CONNECTION_PROBE_STAGES,
   OPFS_DIAGNOSTIC_LIMITS,
   OPFS_ERROR_KINDS,
   OPFS_FAILURE_SITES,
+  OPFS_RETRY_FAILURE_SITES,
+  OPFS_RETRY_OUTCOMES,
+  OPFS_STORED_OUTCOMES,
   OPFS_TRUNCATED_FIELDS,
   type OpfsErrorKind,
   type OpfsFailureSite,
   type OpfsLifecycleContext,
+  type OpfsRecoveryEvidence,
   type OpfsRestoreFailureDetails,
   type OpfsRestoreImportContext,
   type OpfsWorkerCorrelation,
@@ -226,6 +231,16 @@ const OpfsConnectionProbeSchema = z
     cleanup: z.optional(z.enum(OPFS_CONNECTION_CLEANUP_OUTCOMES)),
   })
   .check(z.refine(isConsistentOpfsConnectionProbe, 'invalid-connection-probe'));
+const OpfsRecoverySchema = z
+  .strictObject({
+    offset: OperationSchema,
+    lookup: OpfsConnectionProbeSchema,
+    retry: z.optional(z.enum(OPFS_RETRY_OUTCOMES)),
+    retryFailureSite: z.optional(z.enum(OPFS_RETRY_FAILURE_SITES)),
+    stored: z.optional(z.enum(OPFS_STORED_OUTCOMES)),
+  })
+  .check(z.refine(isConsistentOpfsRecovery, 'invalid-opfs-recovery'));
+
 export const OpfsWorkerCorrelationSchema = z.strictObject({
   requestId: PositiveMetricSchema,
   streamId: z.optional(PositiveMetricSchema),
@@ -273,33 +288,49 @@ export const DiagnosticEnvironmentSchema = z.strictObject({
   browser: z.optional(DiagnosticBrowserFamilySchema),
   mode: z.optional(DiagnosticRuntimeModeSchema),
 });
-export const DiagnosticEventSchema = z.strictObject({
-  subsystem: DiagnosticSubsystemSchema,
-  phase: DiagnosticPhaseSchema,
-  outcome: DiagnosticOutcomeSchema,
-  operation: z.optional(OperationSchema),
-  entry: z.optional(TransferEntrySchema),
-  direction: z.optional(TransferDirectionSchema),
-  code: z.optional(DiagnosticCodeSchema),
-  irreversible: z.optional(IrreversibleStatusSchema),
-  irreversibleStatus: z.optional(IrreversibleStatusSchema),
-  backend: z.optional(TransferBackendSchema),
-  delivery: z.optional(TransferDeliverySchema),
-  handoff: z.optional(TransferHandoffSchema),
-  site: z.optional(OpfsFailureSiteSchema),
-  errorKind: z.optional(OpfsErrorKindSchema),
-  stackFrames: z.optional(StackFramesSchema),
-  stackAtFailureSite: z.optional(z.literal(true)),
-  opfsRestore: z.optional(OpfsRestoreFailureSchema),
-  at: z.optional(RelativeTimeSchema),
-  durationMs: z.optional(RelativeTimeSchema),
-  bytes: z.optional(MetricSchema),
-  count: z.optional(MetricSchema),
-  writtenPdfCount: z.optional(MetricSchema),
-  skippedPdfCount: z.optional(MetricSchema),
-  usageBytes: z.optional(MetricSchema),
-  quotaBytes: z.optional(MetricSchema),
-});
+export const DiagnosticEventSchema = z
+  .strictObject({
+    subsystem: DiagnosticSubsystemSchema,
+    phase: DiagnosticPhaseSchema,
+    outcome: DiagnosticOutcomeSchema,
+    operation: z.optional(OperationSchema),
+    entry: z.optional(TransferEntrySchema),
+    direction: z.optional(TransferDirectionSchema),
+    code: z.optional(DiagnosticCodeSchema),
+    irreversible: z.optional(IrreversibleStatusSchema),
+    irreversibleStatus: z.optional(IrreversibleStatusSchema),
+    backend: z.optional(TransferBackendSchema),
+    delivery: z.optional(TransferDeliverySchema),
+    handoff: z.optional(TransferHandoffSchema),
+    site: z.optional(OpfsFailureSiteSchema),
+    errorKind: z.optional(OpfsErrorKindSchema),
+    stackFrames: z.optional(StackFramesSchema),
+    stackAtFailureSite: z.optional(z.literal(true)),
+    opfsRestore: z.optional(OpfsRestoreFailureSchema),
+    opfsRecovery: z.optional(OpfsRecoverySchema),
+    at: z.optional(RelativeTimeSchema),
+    durationMs: z.optional(RelativeTimeSchema),
+    bytes: z.optional(MetricSchema),
+    count: z.optional(MetricSchema),
+    writtenPdfCount: z.optional(MetricSchema),
+    skippedPdfCount: z.optional(MetricSchema),
+    usageBytes: z.optional(MetricSchema),
+    quotaBytes: z.optional(MetricSchema),
+  })
+  .check(
+    z.refine(
+      (event) =>
+        !event.opfsRecovery ||
+        (event.subsystem === 'transfer' &&
+          event.phase === 'blob-write' &&
+          event.direction === 'import' &&
+          event.backend === 'opfs-worker' &&
+          (event.opfsRecovery.stored === 'pass'
+            ? event.outcome === 'ok'
+            : event.outcome === 'error')),
+      'invalid-opfs-recovery-event',
+    ),
+  );
 export const EventSchema = DiagnosticEventSchema;
 export const DiagnosticReportSchema = z
   .strictObject({
@@ -400,6 +431,7 @@ export interface TransferFields {
   stackFrames?: string[];
   stackAtFailureSite?: true;
   opfsRestore?: OpfsRestoreFailureDetails;
+  opfsRecovery?: OpfsRecoveryEvidence;
   usageBytes?: number;
   quotaBytes?: number;
 }

@@ -139,6 +139,7 @@ async function proveExistingBlob(
   store: BlobStore,
   hash: string,
   expectedBytes?: number,
+  failOnReadError = false,
 ): Promise<number | null> {
   try {
     const reader = typeof store.readBlob === 'function' ? await store.readBlob(hash) : null;
@@ -150,12 +151,16 @@ async function proveExistingBlob(
       let offset = 0;
       while (offset < size) {
         const chunk = await reader.read(offset, OPFS_STREAM_BATCH_CAP_BYTES);
-        if (!chunk || chunk.byteLength === 0 || chunk.byteLength > OPFS_STREAM_BATCH_CAP_BYTES) {
-          return null;
+        if (
+          !chunk ||
+          chunk.byteLength === 0 ||
+          chunk.byteLength > OPFS_STREAM_BATCH_CAP_BYTES ||
+          chunk.byteLength > size - offset
+        ) {
+          throw new Error('Bounded read did not prove the existing blob');
         }
         hasher.update(chunk);
         offset += chunk.byteLength;
-        if (offset > size) return null;
       }
       return hasher.digestHex() === hash ? size : null;
     }
@@ -190,7 +195,10 @@ async function proveExistingBlob(
     );
     if (totalBytes !== size || hasher.digestHex() !== hash) return null;
     return size;
-  } catch {
+  } catch (error) {
+    // Before writing, an unavailable candidate is not a proven mismatch.
+    // Keep post-commit availability reporting best-effort as before.
+    if (failOnReadError) throw error;
     return null;
   }
 }
@@ -511,7 +519,7 @@ async function streamUnzipBundle(
     const key = `${hash}:${expectedBytes === undefined ? 'any' : expectedBytes}`;
     const cached = verificationCache.get(key);
     if (cached) return cached;
-    const proof = proveExistingBlob(targetBlobStore, hash, expectedBytes);
+    const proof = proveExistingBlob(targetBlobStore, hash, expectedBytes, true);
     verificationCache.set(key, proof);
     return proof;
   };

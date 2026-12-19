@@ -4,16 +4,19 @@ import { beginWriteActivity } from '../state/writeActivity';
 import { db as defaultDb, type HipFolioDb } from './db';
 import {
   classifyOpfsErrorKind,
+  isOpfsConnectionLost,
   isOpfsErrorKind,
   isOpfsFailureSite,
   OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsErrorKind,
   type OpfsFailureDetails,
   type OpfsFailureSite,
+  type OpfsRecoveryEvidence,
   type OpfsRestoreFailureDetails,
   type OpfsRestoreImportContext,
   type OpfsWorkerCorrelation,
   peekOpfsFailure,
+  sanitizeOpfsRecovery,
   sanitizeOpfsWorkerRestoreDetails,
   tagOpfsFailure,
 } from './opfsFailure';
@@ -24,6 +27,7 @@ import {
   withOpfsBlobLock,
 } from './opfsLocks';
 import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
+import { StorageRecoveryBudget } from './storageRecovery';
 
 export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
 
@@ -34,6 +38,8 @@ export interface BlobStoreOperationOptions {
   onBackend?: (backend: BlobStoreBackend) => void;
   /** Diagnostic-only observer for OPFS failure metadata; never disrupts storage. */
   onOpfsFailure?: (failure: OpfsFailureDetails) => void;
+  /** Diagnostic-only observer after persisted proof of a recovered stream. */
+  onOpfsRecovery?: (evidence: OpfsRecoveryEvidence) => void;
   /** Requests bounded frames and disclosed OPFS failure details when true. */
   captureStack?: boolean;
   /** Optional diagnostic gate evaluated per worker job. */
@@ -192,6 +198,7 @@ function createOpfsWorkerError(
   stackFrames?: string[],
   stackAtFailureSite?: true,
   opfsRestore?: OpfsRestoreFailureDetails,
+  opfsRecovery?: OpfsRecoveryEvidence,
 ): Error {
   let effectiveKind = errorKind;
   if (effectiveKind === undefined && code === 'quota-exceeded') {
@@ -203,6 +210,7 @@ function createOpfsWorkerError(
     errorKind: effectiveKind,
     ...(stackFrames ? { stackFrames, stackAtFailureSite } : {}),
     ...(opfsRestore ? { opfsRestore } : {}),
+    ...(opfsRecovery ? { opfsRecovery } : {}),
   };
   if (code === 'quota-exceeded' || effectiveKind === 'quota-exceeded') {
     const error = new Error('OPFS worker quota exceeded') as Error & { code?: string };
@@ -247,10 +255,19 @@ function createOpfsWorkerResponseError(
   let opfsRestore = allowSensitiveFields
     ? sanitizeOpfsWorkerRestoreDetails(readTrustedField(data, 'opfsRestore'))
     : undefined;
+  const opfsRecovery =
+    allowSensitiveFields && expectedCorrelation.streamId !== undefined
+      ? sanitizeOpfsRecovery(readTrustedField(data, 'opfsRecovery'))
+      : undefined;
   if (opfsRestore?.correlation) {
     const correlation = opfsRestore.correlation;
+    const earlierProofTrigger =
+      site === 'get-file' &&
+      opfsRecovery?.stored !== undefined &&
+      opfsRecovery.stored !== 'pass' &&
+      correlation.requestId < expectedCorrelation.requestId;
     if (
-      correlation.requestId !== expectedCorrelation.requestId ||
+      (correlation.requestId !== expectedCorrelation.requestId && !earlierProofTrigger) ||
       correlation.streamId !== expectedCorrelation.streamId
     ) {
       delete opfsRestore.correlation;
@@ -264,7 +281,15 @@ function createOpfsWorkerResponseError(
       opfsRestore = undefined;
     }
   }
-  return createOpfsWorkerError(code, site, errorKind, stackFrames, stackAtFailureSite, opfsRestore);
+  return createOpfsWorkerError(
+    code,
+    site,
+    errorKind,
+    stackFrames,
+    stackAtFailureSite,
+    opfsRestore,
+    opfsRecovery,
+  );
 }
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
@@ -474,6 +499,7 @@ export async function isOpfsSupported(): Promise<boolean> {
 
 export class OpfsBlobStore implements BlobStore {
   private dirPromise: Promise<FileSystemDirectoryHandle> | null = null;
+  private directoryGeneration = 0;
   private useWorkerWriter = false;
   private worker: Worker | null = null;
   private nextRequestId = 1;
@@ -482,8 +508,9 @@ export class OpfsBlobStore implements BlobStore {
     number,
     {
       worker: Worker;
-      resolve: () => void;
+      resolve: (recovery?: OpfsRecoveryEvidence) => void;
       reject: (err: Error) => void;
+      isStreamClose: boolean;
       captureRequested: boolean;
       canCaptureStack: () => boolean;
       correlation: OpfsWorkerCorrelation;
@@ -496,12 +523,59 @@ export class OpfsBlobStore implements BlobStore {
       throw new Error('OPFS is not supported in this environment');
     }
     if (!this.dirPromise) {
+      this.directoryGeneration++;
       this.dirPromise = (async () => {
         const root = await navigator.storage.getDirectory();
         return await root.getDirectoryHandle('blobs', { create: true });
       })();
     }
     return this.dirPromise;
+  }
+
+  /** Retry only lookup and snapshot acquisition, never a consumer's read/cursor. */
+  private async lookupSnapshot(hash: string): Promise<File | null> {
+    const directory = this.dirPromise;
+    const observedGeneration = this.directoryGeneration;
+    try {
+      const dir = directory
+        ? await directory
+        : await (await navigator.storage.getDirectory()).getDirectoryHandle('blobs');
+      const handle = await dir.getFileHandle(hash);
+      const file = await handle.getFile();
+      if (!directory && this.directoryGeneration === observedGeneration) {
+        this.dirPromise = Promise.resolve(dir);
+        this.directoryGeneration++;
+      }
+      return file;
+    } catch (original) {
+      if (!isOpfsConnectionLost(original)) {
+        if (isNotFoundError(original)) return null;
+        throw original;
+      }
+      let generation: number | undefined;
+      if (this.directoryGeneration === observedGeneration) {
+        this.dirPromise = null;
+        generation = ++this.directoryGeneration;
+      }
+      return await new StorageRecoveryBudget().recover('snapshot-before-handoff', original, {
+        eligible: isOpfsConnectionLost,
+        reacquire: async (check) => {
+          const root = await navigator.storage.getDirectory();
+          check();
+          const dir = await root.getDirectoryHandle('blobs');
+          check();
+          const handle = await dir.getFileHandle(hash);
+          check();
+          const file = await handle.getFile();
+          check();
+          if (generation !== undefined && this.directoryGeneration === generation) {
+            this.dirPromise = Promise.resolve(dir);
+            this.directoryGeneration++;
+          }
+          return file;
+        },
+      });
+    }
   }
 
   private getWorker(): Worker {
@@ -537,12 +611,16 @@ export class OpfsBlobStore implements BlobStore {
           }
           const pending = this.pendingRequests.get(id);
           if (!pending || pending.worker !== worker) return;
+          const allowStackFrames = pending.captureRequested && pending.canCaptureStack();
           if (ok) {
             this.pendingRequests.delete(id);
-            pending.resolve();
+            const recovery =
+              allowStackFrames && pending.isStreamClose
+                ? sanitizeOpfsRecovery(readTrustedField(data, 'opfsRecovery'))
+                : undefined;
+            pending.resolve(recovery?.stored === 'pass' ? recovery : undefined);
             return;
           }
-          const allowStackFrames = pending.captureRequested && pending.canCaptureStack();
           const error = createOpfsWorkerResponseError(data, allowStackFrames, pending.correlation);
           this.pendingRequests.delete(id);
           pending.reject(error);
@@ -563,7 +641,7 @@ export class OpfsBlobStore implements BlobStore {
     request: OpfsWorkerRequest,
     options?: BlobStoreOperationOptions,
     transfer?: Transferable[],
-  ): Promise<void> {
+  ): Promise<OpfsRecoveryEvidence | undefined> {
     if (this.deadWorkers.has(worker)) {
       return Promise.reject(
         tagTransferError(new Error('OPFS worker is no longer available'), 'worker-failed'),
@@ -572,11 +650,12 @@ export class OpfsBlobStore implements BlobStore {
     const canCaptureStack = stackCaptureGate(options);
     const captureRequested = canCaptureStack();
     const outboundRequest = captureRequested ? { ...request, captureStack: true } : request;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       this.pendingRequests.set(request.id, {
         worker,
         resolve,
         reject,
+        isStreamClose: request.op === 'closeStream',
         captureRequested,
         canCaptureStack,
         correlation: {
@@ -673,6 +752,8 @@ export class OpfsBlobStore implements BlobStore {
             const end = Math.min(offset + OPFS_STREAM_BATCH_CAP_BYTES, chunk.byteLength);
             const copy = new Uint8Array(end - offset);
             copy.set(chunk.subarray(offset, end));
+            // The worker transfer detaches copy.buffer before the reply arrives.
+            const batchBytes = copy.byteLength;
             try {
               await this.postWorkerRequest(
                 worker,
@@ -686,12 +767,10 @@ export class OpfsBlobStore implements BlobStore {
                 options,
                 [copy.buffer],
               );
-              if (copy.byteLength > 0) {
-                try {
-                  options?.onOpfsWorkerBatch?.(copy.byteLength);
-                } catch {
-                  // Internal restore observers are diagnostic-only.
-                }
+              try {
+                options?.onOpfsWorkerBatch?.(batchBytes);
+              } catch {
+                // Internal restore observers are diagnostic-only.
               }
             } catch (err) {
               failed = true;
@@ -716,7 +795,7 @@ export class OpfsBlobStore implements BlobStore {
             throw failure;
           }
           try {
-            await this.postWorkerRequest(
+            const recovery = await this.postWorkerRequest(
               worker,
               {
                 id: this.nextRequestId++,
@@ -726,6 +805,13 @@ export class OpfsBlobStore implements BlobStore {
               },
               options,
             );
+            if (recovery && shouldCaptureStack(options)) {
+              try {
+                options?.onOpfsRecovery?.(recovery);
+              } catch {
+                // Diagnostic observers cannot change a proven storage result.
+              }
+            }
           } catch (err) {
             // The worker retires failed ownership after best-effort cleanup;
             // this idempotent abort is harmless if that cleanup already ran.
@@ -1036,8 +1122,11 @@ export class OpfsBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStoreReader | null> {
-    const file = await this.getBlob(hash, options);
-    if (!file) return null;
+    reportBackend(options, 'opfs');
+    // Unlike a missing file, a denied/unavailable lookup must not lead the
+    // bounded reader to silently switch backends.
+    const file = await this.lookupSnapshot(hash);
+    if (!file || file.size === 0) return null;
     return {
       size: file.size,
       read: async (offset, maxBytes) => {
