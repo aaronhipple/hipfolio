@@ -37,6 +37,7 @@ import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
+import { FooterlessZipStreamError, readBundleZipPreview } from './bundleZipPreview';
 import {
   previewSetlistExportPlan,
   sanitizeExportSlug,
@@ -1188,9 +1189,9 @@ export function classifyBundleKind(
 }
 
 /**
- * Streams ONLY `manifest.json` and ZIP entry headers from a `.gigbundle` or `.json` file
- * without loading PDF blobs into RAM, validates against `PortableBundleV1Schema`, and checks
- * local `blobStore` for already-present vs. missing referenced PDFs.
+ * Reads the central directory and `manifest.json` of a normal ZIP without reading embedded
+ * PDFs, then validates the manifest and checks local storage for referenced PDFs. A
+ * validated known-size footerless ZIP stream uses the legacy streaming fallback.
  */
 export async function inspectBundle(
   input: string | Uint8Array | Blob,
@@ -1201,7 +1202,7 @@ export async function inspectBundle(
   let embeddedBlobBytes = 0;
   let bundle: PortableBundleV1 | null = null;
 
-  const inspectZip = async (source: Blob | Uint8Array): Promise<void> => {
+  const inspectZipStreaming = async (source: Blob | Uint8Array): Promise<void> => {
     let manifestChunks: Uint8Array[] = [];
     let manifestFound = false;
     let streamError: Error | null = null;
@@ -1240,7 +1241,7 @@ export async function inspectBundle(
         embeddedBlobIds.add(blobMatch[1].toLowerCase());
         embeddedBlobBytes += file.originalSize ?? file.size ?? 0;
       }
-      // Intentionally do NOT call file.start() on binary blobs — zero RAM/CPU overhead!
+      // Legacy footerless path: do not inflate binary blobs. fflate may retain skipped input.
     };
 
     if (source instanceof Blob) {
@@ -1261,6 +1262,24 @@ export async function inspectBundle(
     if (streamError) throw streamError;
     if (!manifestFound || !bundle) {
       throw new Error('Invalid .gigbundle archive: missing or invalid manifest.json');
+    }
+  };
+
+  const inspectZip = async (source: Blob | Uint8Array): Promise<void> => {
+    try {
+      const preview = await readBundleZipPreview(source);
+      for (const id of preview.embeddedBlobIds) embeddedBlobIds.add(id);
+      embeddedBlobBytes = preview.embeddedBlobBytes;
+      if (!preview.manifestText) {
+        throw new Error('Invalid .gigbundle archive: missing or invalid manifest.json');
+      }
+      bundle = migrateBundle(preview.manifestText);
+    } catch (error) {
+      if (!(error instanceof FooterlessZipStreamError)) throw error;
+      console.warn(
+        'HipFolio preview: footerless ZIP has no central directory; using the full-streaming fallback (higher memory/CPU).',
+      );
+      await inspectZipStreaming(source);
     }
   };
 
