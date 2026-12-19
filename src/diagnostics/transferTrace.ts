@@ -1,5 +1,15 @@
 import Dexie from 'dexie';
-import { beginTransferDiagnostic, emitTransferDiagnostic } from './recorder';
+import {
+  OPFS_ERROR_KINDS,
+  OPFS_FAILURE_SITES,
+  type OpfsErrorKind,
+  type OpfsFailureSite,
+} from '../storage/opfsFailure';
+import {
+  beginTransferDiagnostic,
+  emitTransferDiagnostic,
+  isTransferDiagnosticActive,
+} from './recorder';
 import {
   DIAGNOSTIC_CODES,
   type DiagnosticCode,
@@ -14,6 +24,8 @@ import {
 } from './reportSchema';
 
 export type {
+  OpfsErrorKind,
+  OpfsFailureSite,
   TransferBackend,
   TransferDelivery,
   TransferDirection,
@@ -22,6 +34,7 @@ export type {
   TransferHandoff,
   TransferPhase,
 };
+export { OPFS_ERROR_KINDS, OPFS_FAILURE_SITES };
 
 export interface TransferTrace {
   event(
@@ -30,6 +43,8 @@ export interface TransferTrace {
     fields?: TransferFields,
     checkpoint?: boolean,
   ): void;
+  /** True only while the originating diagnostic report/generation is valid. */
+  canCaptureStack?: () => boolean;
 }
 
 const taggedErrors = new WeakMap<object, DiagnosticCode>();
@@ -41,7 +56,7 @@ const DEXIE_NAME_CODES = new Map<string, DiagnosticCode>([
   ['QuotaExceededError', 'quota-exceeded'],
 ]);
 
-const NOOP_TRACE: TransferTrace = { event: () => {} };
+const NOOP_TRACE: TransferTrace = { event: () => {}, canCaptureStack: () => false };
 const CHECKPOINT_START_PHASES = new Set<TransferPhase>([
   'preview',
   'file-access',
@@ -191,6 +206,15 @@ function copyFields(source: TransferFields | undefined, sample: TransferFields):
     if (delivery !== undefined) output.delivery = delivery as TransferDelivery;
     const handoff = readTrustedField(source, 'handoff');
     if (handoff !== undefined) output.handoff = handoff as TransferHandoff;
+    const site = readTrustedField(source, 'site');
+    if (site !== undefined) output.site = site as OpfsFailureSite;
+    const errorKind = readTrustedField(source, 'errorKind');
+    if (errorKind !== undefined) output.errorKind = errorKind as OpfsErrorKind;
+    const stackFrames = readTrustedField(source, 'stackFrames');
+    if (stackFrames !== undefined) {
+      output.stackFrames = stackFrames as string[];
+      if (readTrustedField(source, 'stackAtFailureSite') === true) output.stackAtFailureSite = true;
+    }
     const usageBytes = readTrustedField(source, 'usageBytes');
     if (usageBytes !== undefined) output.usageBytes = usageBytes as number;
     const quotaBytes = readTrustedField(source, 'quotaBytes');
@@ -244,6 +268,13 @@ export function startTransferTrace(
           );
         } catch {
           /* diagnostics never disrupt application behavior */
+        }
+      },
+      canCaptureStack: () => {
+        try {
+          return isTransferDiagnosticActive(capture);
+        } catch {
+          return false;
         }
       },
     };

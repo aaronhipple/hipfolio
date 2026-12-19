@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { isDiagnosticsRecordingAvailable } from './availability';
 import * as S from './reportSchema';
+import { captureStackFrames, validateStackFrames } from './stackFrames';
 
 export type * from './reportSchema';
 
@@ -45,6 +46,10 @@ const MISSING = slot('missing', 'missing'),
   INVALID = slot('invalid', 'invalid'),
   ERROR = slot('error', 'error');
 
+// Only the open report preview subscribes to content changes. Status controls
+// need not rerender for each event once a report exists.
+export const diagnosticReportRevision = signal(0);
+
 export const diagnosticStatus = signal<DiagnosticStatus>({
   enabled: false,
   persisted: false,
@@ -58,6 +63,10 @@ function blank() {
     mode: 'off' as Mode,
     clearFailed: false,
     report: null as Report | null,
+    // The last generation actually written to the durable slot, if any, and
+    // the slot observed when this report was explicitly enabled.
+    durableToken: null as string | null,
+    durableBaseToken: null as string | null,
     checkpointEvent: null as Event | null,
     confirmedOperations: new Map<string, ConfirmedCommitPresence>(),
     pending: false,
@@ -79,20 +88,55 @@ const state = {
   ...blank(),
 };
 let listenersAttached = false;
+// getDiagnosticReport is also used by the report textarea during render. State
+// reconciliation may happen there, but publishing a signal synchronously can
+// create a render/signal cycle. Defer only those status publications.
+let reportReadDepth = 0;
+let statusSyncPending = false;
+let statusSyncScheduled = false;
 const enabled = () =>
   isDiagnosticsRecordingAvailable() &&
   (state.mode === 'enabling' || state.mode === 'active' || state.mode === 'memory');
 const canPersist = () => state.mode === 'enabling' || state.mode === 'active';
 
-function sync() {
+function publishStatus(): void {
   const report = state.report;
-  diagnosticStatus.value = {
+  const next: DiagnosticStatus = {
     enabled: enabled(),
     persisted: state.mode === 'active' || state.mode === 'recovered',
     recovered: state.mode === 'recovered',
     hasReport: !!report && (state.mode === 'recovered' || report.events.length > 0),
     clearFailed: state.clearFailed,
   };
+  const current = diagnosticStatus.value;
+  if (
+    current.enabled === next.enabled &&
+    current.persisted === next.persisted &&
+    current.recovered === next.recovered &&
+    current.hasReport === next.hasReport &&
+    current.clearFailed === next.clearFailed
+  ) {
+    return;
+  }
+  diagnosticStatus.value = next;
+}
+function sync(): void {
+  if (reportReadDepth > 0) {
+    statusSyncPending = true;
+    return;
+  }
+  publishStatus();
+}
+function scheduleStatusSync(): void {
+  if (!statusSyncPending || statusSyncScheduled || reportReadDepth > 0) return;
+  statusSyncScheduled = true;
+  // Promise microtasks run after the current render without requiring a timer.
+  void Promise.resolve().then(() => {
+    statusSyncScheduled = false;
+    if (!statusSyncPending || reportReadDepth > 0) return;
+    statusSyncPending = false;
+    publishStatus();
+  });
 }
 function reset() {
   if (state.persistTimer !== null) clearTimeout(state.persistTimer);
@@ -216,7 +260,29 @@ function encodeRevocation(generation: string, expiresAt: number): string | null 
   return bytes(raw) <= S.MAX_DIAGNOSTIC_CHECKPOINT_BYTES ? raw : null;
 }
 
+// Stack frames are memory/report-only: strip them from every checkpoint write.
+function withoutStackFrames(event: Event): Event {
+  if (event.stackFrames === undefined && event.stackAtFailureSite === undefined) return event;
+  const copy: Event = { ...event };
+  delete copy.stackFrames;
+  delete copy.stackAtFailureSite;
+  return copy;
+}
+function isErrorEvent(event: Pick<Event, 'phase' | 'outcome'>): boolean {
+  return event.outcome === 'error' || event.phase === 'error' || event.phase === 'rejection';
+}
+function readField(source: unknown, key: string): unknown {
+  try {
+    return source !== null && typeof source === 'object'
+      ? (source as Record<string, unknown>)[key]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function encode(report: Report, pretty = false, checkpoint = false): string | null {
+  const events = checkpoint ? report.events.map(withoutStackFrames) : report.events;
   const candidate = {
     version: S.DIAGNOSTIC_REPORT_VERSION,
     reportId: report.reportId,
@@ -226,7 +292,7 @@ function encode(report: Report, pretty = false, checkpoint = false): string | nu
     environment: report.environment
       ? { browser: report.environment.browser, mode: report.environment.mode }
       : undefined,
-    events: report.events,
+    events,
     dropped: report.dropped,
     checkpoint: report.checkpoint,
   };
@@ -298,15 +364,28 @@ function removableIndex(events: readonly Event[]): number {
   return -1;
 }
 function exportReport(report: Report): string {
-  const events = report.events.slice();
+  let events = report.events.slice();
   let dropped = report.dropped;
-  for (;;) {
-    const raw = encode({ ...report, events, dropped }, true);
+  let raw = encode({ ...report, events, dropped }, true);
+  if (raw) return raw;
+
+  // Stack frames are optional report-only evidence. Remove them before evicting
+  // any event, especially terminal/commit evidence that removableIndex protects.
+  // This also uses the UTF-8 byte-aware encode limit for multibyte frames.
+  const withoutStacks = events.map(withoutStackFrames);
+  if (withoutStacks.some((event, index) => event !== events[index])) {
+    events = withoutStacks;
+    raw = encode({ ...report, events, dropped }, true);
     if (raw) return raw;
+  }
+
+  for (;;) {
     const index = removableIndex(events);
     if (index < 0) return JSON.stringify(emptyReport(), null, 2);
     events.splice(index, 1);
     dropped = clamp(dropped + 1);
+    raw = encode({ ...report, events, dropped }, true);
+    if (raw) return raw;
   }
 }
 
@@ -367,6 +446,7 @@ async function save(id: string, base: string, initial: boolean): Promise<SaveRes
     const raw = checkpointJson();
     if (raw && writeSlot(raw)) {
       state.pending = false;
+      state.durableToken = id;
       result = 'ok';
     }
   });
@@ -441,7 +521,31 @@ function reconcile(message?: Message): void {
   if (!report) return;
   const current = readSlot();
   if (current.kind === 'error') {
+    // An unreadable slot is not proof of a mismatch. Preserve memory-only
+    // evidence when storage is blocked; an applicable revoke message still wins.
     if (!canPersist() && enabled() && messageApplies(message, report)) reset();
+    return;
+  }
+  // A memory fallback with no readable durable slot must retain its report.
+  // If this generation had previously reached disk, however, a readable slot
+  // naming another generation (including a revocation or removal) is authoritative.
+  if (
+    state.mode === 'memory' &&
+    state.durableToken !== null &&
+    current.token !== state.durableToken
+  ) {
+    reset();
+    return;
+  }
+  const revocationIsBase = current.kind === 'revoked' && current.token === state.durableBaseToken;
+  if (
+    (state.mode === 'memory' || state.mode === 'enabling') &&
+    current.kind === 'revoked' &&
+    !revocationIsBase
+  ) {
+    // Do not use a timestamp tie to keep a report that a newer revocation
+    // cleared. The base token distinguishes an old tombstone at opt-in.
+    reset();
     return;
   }
   const own = current.report?.reportId === report.reportId;
@@ -457,6 +561,7 @@ function reconcile(message?: Message): void {
     if (state.mode === 'recovered' && current.report) {
       Object.assign(state, {
         report: current.report,
+        durableToken: current.token,
         expiryToken: current.token,
         expiryAt: current.expiresAt,
       });
@@ -468,7 +573,7 @@ function reconcile(message?: Message): void {
   const revokedAt = current.kind === 'revoked' ? current.expiresAt - TTL : 0;
   if (
     messageApplies(message, report) ||
-    revokedAt > report.createdAt ||
+    (!revocationIsBase && revokedAt > report.createdAt) ||
     (current.report &&
       current.report.reportId !== report.reportId &&
       current.report.createdAt > report.createdAt)
@@ -540,6 +645,7 @@ export function initializeDiagnostics(): void {
       Object.assign(state, {
         mode: 'recovered',
         report: current.report,
+        durableToken: current.token,
         expiryToken: current.token,
         expiryAt: current.expiresAt,
       });
@@ -575,6 +681,7 @@ export async function enableDiagnostics(): Promise<void> {
     Object.assign(state, {
       mode: manager && base.kind !== 'error' ? 'enabling' : 'memory',
       report,
+      durableBaseToken: base.token,
       expiryToken: report.reportId,
       expiryAt: expiryOf(report),
     });
@@ -607,7 +714,7 @@ export async function enableDiagnostics(): Promise<void> {
 export async function clearDiagnostics(): Promise<boolean> {
   const at = Date.now(),
     target = state.report?.reportId,
-    hadDurable = state.mode !== 'off' && state.mode !== 'memory';
+    hadDurable = state.durableToken !== null || (state.mode !== 'off' && state.mode !== 'memory');
   const manager = getLocks(),
     base = readSlot();
   reset();
@@ -655,11 +762,18 @@ export async function clearDiagnostics(): Promise<boolean> {
   return !failed && state.revision === revision;
 }
 export function getDiagnosticReport(): string {
+  reportReadDepth += 1;
   try {
     checkExpiry();
+    // Manual copy/save/read must not export a generation that another tab has
+    // replaced or cleared. Hot diagnostic events deliberately do not do this I/O.
+    reconcile();
     return state.report ? exportReport(state.report) : JSON.stringify(emptyReport(), null, 2);
   } catch {
     return JSON.stringify(emptyReport(), null, 2);
+  } finally {
+    reportReadDepth -= 1;
+    scheduleStatusSync();
   }
 }
 
@@ -680,6 +794,8 @@ function sanitizeEvent(event: Event, elapsed: number): Event | null {
     const delivery = S.TransferDeliverySchema.safeParse(input.delivery);
     const handoff = S.TransferHandoffSchema.safeParse(input.handoff);
     const direction = S.TransferDirectionSchema.safeParse(input.direction);
+    const site = S.OpfsFailureSiteSchema.safeParse(input.site);
+    const errorKind = S.OpfsErrorKindSchema.safeParse(input.errorKind);
     const parsed = S.DiagnosticEventSchema.safeParse({
       subsystem: input.subsystem,
       phase: input.phase,
@@ -693,6 +809,8 @@ function sanitizeEvent(event: Event, elapsed: number): Event | null {
       backend: backend.success ? backend.data : undefined,
       delivery: delivery.success ? delivery.data : undefined,
       handoff: handoff.success ? handoff.data : undefined,
+      site: site.success ? site.data : undefined,
+      errorKind: errorKind.success ? errorKind.data : undefined,
       at: Math.min(TTL, Math.max(0, Math.round(elapsed))),
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
@@ -757,6 +875,11 @@ function captureActive(capture: TransferDiagnosticCapture | null): boolean {
   }
 }
 
+/** True only while the transfer capture still belongs to the live report. */
+export function isTransferDiagnosticActive(capture: TransferDiagnosticCapture | null): boolean {
+  return captureActive(capture);
+}
+
 export function emitTransferDiagnostic(
   capture: TransferDiagnosticCapture | null,
   entry: S.TransferEntry,
@@ -769,6 +892,15 @@ export function emitTransferDiagnostic(
   try {
     const source = fields && typeof fields === 'object' ? fields : undefined;
     const sourceDirection = S.TransferDirectionSchema.safeParse(source?.direction);
+    const sourceSite = readField(source, 'site');
+    const sourceErrorKind = readField(source, 'errorKind');
+    const wantsStack =
+      outcome === 'error' || (phase as string) === 'error' || (phase as string) === 'rejection';
+    // Worker frames are accepted only through this still-active capture.
+    const stackFrames =
+      wantsStack && captureActive(capture)
+        ? validateStackFrames(readField(source, 'stackFrames'))
+        : undefined;
     const event = {
       subsystem: 'transfer',
       phase,
@@ -784,6 +916,8 @@ export function emitTransferDiagnostic(
       backend: source?.backend,
       delivery: source?.delivery,
       handoff: source?.handoff,
+      site: sourceSite,
+      errorKind: sourceErrorKind,
       usageBytes: source?.usageBytes,
       quotaBytes: source?.quotaBytes,
     } as Event;
@@ -793,6 +927,8 @@ export function emitTransferDiagnostic(
       undefined,
       capture,
       checkpoint === true ? 'force' : checkpoint === false ? 'suppress' : 'default',
+      stackFrames,
+      stackFrames && readField(source, 'stackAtFailureSite') === true ? true : undefined,
     );
   } catch {
     /* diagnostics never disrupt application behavior */
@@ -860,6 +996,8 @@ function appendDiagnostic(
   incident?: unknown,
   capture?: TransferDiagnosticCapture | null,
   checkpointMode?: CheckpointMode,
+  receivedStackFrames?: unknown,
+  stackAtFailureSite?: true,
 ): void {
   if (!enabled()) return;
   try {
@@ -904,18 +1042,35 @@ function appendDiagnostic(
       report.events.splice(index, 1);
       report.dropped = clamp(report.dropped + 1);
     }
-    report.events.push(sanitized);
+    let stored = sanitized;
+    // Authoritative stack reading: only for errors while recording is active.
+    // Ordinary event objects cannot supply stackFrames; transfer frames come
+    // from the active capture path and are validated as bounded frame-only data.
+    if (isErrorEvent(sanitized)) {
+      const frames = capture
+        ? validateStackFrames(receivedStackFrames)
+        : captureStackFrames(incident);
+      if (frames)
+        stored = {
+          ...sanitized,
+          stackFrames: frames,
+          ...(stackAtFailureSite ? { stackAtFailureSite } : {}),
+        };
+    }
+    report.events.push(stored);
     sync();
+    diagnosticReportRevision.value = diagnosticReportRevision.peek() + 1;
     const mode: CheckpointMode = checkpointMode ?? (checkpoint === true ? 'force' : 'default');
-    const operation = operationKey(sanitized);
-    if (shouldCheckpoint(sanitized, mode)) {
+    const operation = operationKey(stored);
+    if (shouldCheckpoint(stored, mode)) {
       const confirmed = state.confirmedOperations.get(operation);
+      const checkpointEvent = withoutStackFrames(stored);
       state.checkpointEvent = confirmed
-        ? preserveCommittedCheckpoint(confirmed, sanitized)
-        : sanitized;
+        ? preserveCommittedCheckpoint(confirmed, checkpointEvent)
+        : checkpointEvent;
       queuePersist();
     }
-    if (isConfirmedCommit(sanitized)) rememberConfirmedCommit(operation, sanitized);
+    if (isConfirmedCommit(stored)) rememberConfirmedCommit(operation, stored);
   } catch {
     /* diagnostics never disrupt application behavior */
   }

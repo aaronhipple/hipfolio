@@ -19,6 +19,7 @@ const EVENT_KEYS = new Set([
   'subsystem',
   'phase',
   'outcome',
+  'stackFrames',
   'code',
   'irreversible',
   'irreversibleStatus',
@@ -198,6 +199,15 @@ function storedRaw(): string {
   const raw = fakeStorage.data.get(STORAGE_KEY);
   if (raw === undefined) throw new Error('expected diagnostics storage');
   return raw;
+}
+
+function heavyMultibyteIncident(id: number): Error {
+  const error = new Error('');
+  error.stack = Array.from(
+    { length: 15 },
+    (_, index) => `at heavy${id}_${index} (/${'\u0800'.repeat(480)}.js:${index + 1}:2)`,
+  ).join('\n');
+  return error;
 }
 
 function makeCheckpointReport(now: number): Record<string, unknown> {
@@ -465,6 +475,63 @@ describe('diagnostic recorder', () => {
     expect(checkpoint.events[0]).toMatchObject({ irreversibleStatus: 'committed' });
   });
 
+  it('drops optional multibyte stacks before sacrificing protected event evidence', async () => {
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+
+    // Each category's last event is protected by removableIndex. The four
+    // error-bearing events have enough UTF-8-heavy frames to overflow 64 KiB.
+    recorder.recordDiagnostic({ subsystem: 'transfer', phase: 'commit', outcome: 'ok' });
+    recorder.recordDiagnostic(
+      {
+        subsystem: 'transfer',
+        phase: 'error',
+        outcome: 'ok',
+        irreversible: 'committed',
+      },
+      undefined,
+      heavyMultibyteIncident(1),
+    );
+    recorder.recordDiagnostic(
+      {
+        subsystem: 'transfer',
+        phase: 'load',
+        outcome: 'error',
+        irreversible: 'pending',
+      },
+      undefined,
+      heavyMultibyteIncident(2),
+    );
+    recorder.recordDiagnostic(
+      { subsystem: 'transfer', phase: 'post-commit', outcome: 'error' },
+      undefined,
+      heavyMultibyteIncident(3),
+    );
+    recorder.recordDiagnostic(
+      { subsystem: 'transfer', phase: 'load', outcome: 'error' },
+      undefined,
+      heavyMultibyteIncident(4),
+    );
+
+    const raw = recorder.getDiagnosticReport();
+    expect(new TextEncoder().encode(raw).byteLength).toBeLessThanOrEqual(
+      MAX_DIAGNOSTIC_REPORT_BYTES,
+    );
+    const parsed = JSON.parse(raw) as DiagnosticReport;
+    expect(DiagnosticReportSchema.safeParse(parsed).success).toBe(true);
+    expect(parsed.events).toHaveLength(5);
+    expect(parsed.dropped).toBe(0);
+    expect(parsed.events.every((event) => event.stackFrames === undefined)).toBe(true);
+    expect(parsed.events.map((event) => event.phase)).toEqual([
+      'commit',
+      'error',
+      'load',
+      'post-commit',
+      'load',
+    ]);
+    expect(raw).not.toContain('\u0800');
+  });
+
   it('rate-limits storms, counts dropped events, and keeps the recorded terminal outcome', async () => {
     const recorder = await loadRecorder();
     await recorder.enableDiagnostics();
@@ -495,6 +562,345 @@ describe('diagnostic recorder', () => {
     expect(
       parsed.events.slice(1).every((event) => event.phase === 'load' && event.outcome === 'ok'),
     ).toBe(true);
+  });
+
+  it('captures only frame lines from error stacks and never raw messages or forged event frames', async () => {
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+    const incident = new Error('SECRET_MESSAGE /Users/alice/private/song.pdf');
+    incident.stack = [
+      'Error: SECRET_MESSAGE /Users/alice/private/song.pdf',
+      '    at renderChart (/Users/alice/Library/Application Support/HipFolio/app.js:42:7)',
+      '    at https://cdn.example.test/assets/pdf.worker.mjs:88:13',
+      'chart@/Users/alice/charts/private-chart.pdf:3:9',
+    ].join('\n');
+
+    recorder.recordDiagnostic(
+      {
+        subsystem: 'app',
+        phase: 'error',
+        outcome: 'error',
+        stackFrames: ['at forged (/Users/alice/FORGED.js:1:2)'],
+      } as unknown as DiagnosticEvent,
+      true,
+      incident,
+    );
+
+    const raw = recorder.getDiagnosticReport();
+    expect(raw).toContain('/Users/alice/Library/Application Support/HipFolio/app.js:42:7');
+    expect(raw).toContain('https://cdn.example.test/assets/pdf.worker.mjs:88:13');
+    expect(raw).toContain('/Users/alice/charts/private-chart.pdf:3:9');
+    for (const secret of [
+      'SECRET_MESSAGE',
+      'SECRET_PROSE',
+      'some arbitrary prose line',
+      'user@example.com',
+      'Error: SECRET_MESSAGE',
+      'FORGED',
+    ]) {
+      expect(raw).not.toContain(secret);
+    }
+    const parsed = JSON.parse(raw) as DiagnosticReport;
+    expect(DiagnosticReportSchema.safeParse(parsed).success).toBe(true);
+    expect(parsed.events[0].stackFrames).toEqual([
+      'at renderChart (/Users/alice/Library/Application Support/HipFolio/app.js:42:7)',
+      'at https://cdn.example.test/assets/pdf.worker.mjs:88:13',
+      'chart@/Users/alice/charts/private-chart.pdf:3:9',
+    ]);
+
+    recorder.recordDiagnostic({
+      subsystem: 'app',
+      phase: 'render',
+      outcome: 'error',
+      stackFrames: ['at forged (/Users/alice/FORGED.js:1:2)'],
+    } as unknown as DiagnosticEvent);
+    const forged = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(forged.events[1]).not.toHaveProperty('stackFrames');
+  });
+
+  it('reads .stack only for error events while explicit recording is enabled', async () => {
+    const recorder = await loadRecorder();
+    let reads = 0;
+    const makeIncident = () => {
+      const error = new Error('SECRET_MESSAGE');
+      Object.defineProperty(error, 'stack', {
+        get(): string {
+          reads += 1;
+          return 'Error: SECRET_MESSAGE\n at guarded (/Users/alice/app.js:1:2)';
+        },
+      });
+      return error;
+    };
+
+    recorder.recordDiagnostic(
+      { subsystem: 'app', phase: 'error', outcome: 'error' },
+      true,
+      makeIncident(),
+    );
+    expect(reads).toBe(0);
+
+    await recorder.enableDiagnostics();
+    recorder.recordDiagnostic(
+      { subsystem: 'app', phase: 'load', outcome: 'ok' },
+      true,
+      makeIncident(),
+    );
+    expect(reads).toBe(0);
+    recorder.recordDiagnostic(
+      { subsystem: 'app', phase: 'error', outcome: 'error' },
+      true,
+      makeIncident(),
+    );
+    expect(reads).toBe(1);
+    const captured = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(captured.events.at(-1)?.stackFrames).toEqual(['at guarded (/Users/alice/app.js:1:2)']);
+
+    await recorder.clearDiagnostics();
+    recorder.recordDiagnostic(
+      { subsystem: 'app', phase: 'error', outcome: 'error' },
+      true,
+      makeIncident(),
+    );
+    expect(reads).toBe(1);
+
+    const now = Date.now();
+    fakeStorage.data.set(STORAGE_KEY, JSON.stringify(makeCheckpointReport(now)));
+    const recovered = await loadRecorder();
+    recovered.initializeDiagnostics();
+    expect(recovered.diagnosticStatus.value.recovered).toBe(true);
+    recovered.recordDiagnostic(
+      { subsystem: 'app', phase: 'error', outcome: 'error' },
+      true,
+      makeIncident(),
+    );
+    expect(reads).toBe(1);
+    expect((JSON.parse(recovered.getDiagnosticReport()) as DiagnosticReport).events).toHaveLength(
+      1,
+    );
+  });
+
+  it('survives a throwing stack getter without dropping the error event', async () => {
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+    const incident = new Error('SECRET_STACK_GETTER');
+    Object.defineProperty(incident, 'stack', {
+      get(): string {
+        throw new Error('SECRET_STACK_GETTER');
+      },
+    });
+
+    expect(() =>
+      recorder.recordDiagnostic(
+        { subsystem: 'app', phase: 'error', outcome: 'error' },
+        true,
+        incident,
+      ),
+    ).not.toThrow();
+    const raw = recorder.getDiagnosticReport();
+    expect(raw).not.toContain('SECRET_STACK_GETTER');
+    const report = JSON.parse(raw) as DiagnosticReport;
+    expect(report.events).toHaveLength(1);
+    expect(report.events[0]).not.toHaveProperty('stackFrames');
+  });
+
+  it('keeps stack frames in memory but strips them from written checkpoints and rejects framed checkpoints', async () => {
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+    const incident = new Error('SECRET_CHECKPOINT_MESSAGE');
+    incident.stack = [
+      'Error: SECRET_CHECKPOINT_MESSAGE',
+      '    at writeChunk (/Users/alice/Library/opfsWorker.js:7:9)',
+      'writeChunk@https://app.example.test/assets/worker.js:2:3',
+    ].join('\n');
+    recorder.recordDiagnostic(
+      { subsystem: 'transfer', phase: 'error', outcome: 'error', code: 'worker-failed' },
+      true,
+      incident,
+    );
+    const report = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(report.events[0].stackFrames).toEqual([
+      'at writeChunk (/Users/alice/Library/opfsWorker.js:7:9)',
+      'writeChunk@https://app.example.test/assets/worker.js:2:3',
+    ]);
+
+    await advance(250);
+    const stored = storedRaw();
+    for (const forbidden of [
+      'stackFrames',
+      'SECRET_CHECKPOINT_MESSAGE',
+      '/Users/alice/Library/opfsWorker.js:7:9',
+      'https://app.example.test/assets/worker.js:2:3',
+    ]) {
+      expect(stored).not.toContain(forbidden);
+    }
+    const checkpoint = JSON.parse(stored) as Record<string, unknown>;
+    expect(CheckpointReportSchema.safeParse(checkpoint).success).toBe(true);
+    expect((checkpoint.events as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+      'stackFrames',
+    );
+
+    const framed = {
+      ...checkpoint,
+      events: [
+        {
+          ...(checkpoint.events as Array<Record<string, unknown>>)[0],
+          stackFrames: ['at writeChunk (/Users/alice/Library/opfsWorker.js:7:9)'],
+        },
+      ],
+    };
+    expect(CheckpointReportSchema.safeParse(framed).success).toBe(false);
+  });
+
+  it('accepts validated worker stack frames only through an active transfer facade', async () => {
+    const recorder = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    expect(trace.canCaptureStack?.()).toBe(true);
+
+    const workerFrames = [
+      'at writeChunk (https://app.example.test/assets/worker.js:12:3)',
+      'writeChunk@/Users/alice/Library/Application Support/HipFolio/worker.js:4:5',
+    ];
+    trace.event(
+      'blob-write',
+      'error',
+      { code: 'worker-failed', stackFrames: workerFrames, checkpoint: true },
+      true,
+    );
+    const report = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(report.events).toHaveLength(1);
+    expect(report.events[0].stackFrames).toEqual(workerFrames);
+    expect(report.events[0].operation).toBe(1);
+
+    await advance(250);
+    const stored = storedRaw();
+    expect(stored).not.toContain('stackFrames');
+    expect(stored).not.toContain('/Users/alice');
+    expect(stored).not.toContain('https://app.example.test');
+    expect(CheckpointReportSchema.safeParse(JSON.parse(stored)).success).toBe(true);
+
+    trace.event('prepare', 'error', {
+      code: 'package-failed',
+      stackFrames: ['Error: SECRET_WORKER_MESSAGE', 'at malformed frame'],
+    });
+    trace.event('result', 'cancelled', {
+      stackFrames: ['at ignored (/Users/alice/ignored.js:1:1)'],
+    });
+
+    const updatedRaw = recorder.getDiagnosticReport();
+    expect(updatedRaw).not.toContain('SECRET_WORKER_MESSAGE');
+    expect(updatedRaw).not.toContain('ignored.js');
+    const updated = JSON.parse(updatedRaw) as DiagnosticReport;
+    expect(updated.events).toHaveLength(3);
+    expect(updated.events[1]).not.toHaveProperty('stackFrames');
+    expect(updated.events[2]).not.toHaveProperty('stackFrames');
+  });
+
+  it('does not accept stack frames from a revoked transfer capture', async () => {
+    const tabA = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await tabA.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    expect(trace.canCaptureStack?.()).toBe(true);
+    await advance(1);
+
+    const tabB = await loadRecorder();
+    await tabB.clearDiagnostics();
+
+    expect(tabA.diagnosticStatus.value).toEqual(OFF_STATUS);
+    expect(trace.canCaptureStack?.()).toBe(false);
+    trace.event('blob-write', 'error', {
+      code: 'worker-failed',
+      stackFrames: ['at revoked (/Users/alice/SECRET_REVOKED.js:1:2)'],
+    });
+    expect((JSON.parse(tabA.getDiagnosticReport()) as DiagnosticReport).events).toEqual([]);
+    expect(storedRaw()).not.toContain('SECRET_REVOKED');
+  });
+
+  it('does not accept stack frames from stale transfer captures across ownership or reset', async () => {
+    const tabA = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await tabA.enableDiagnostics();
+    const crossTabTrace = traceModule.startTransferTrace('export', 'service');
+
+    const tabB = await loadRecorder();
+    await tabB.enableDiagnostics();
+    expect(crossTabTrace.canCaptureStack?.()).toBe(false);
+    crossTabTrace.event('result', 'error', {
+      code: 'worker-failed',
+      stackFrames: ['at stale (/Users/alice/SECRET_STALE_CROSS.js:1:2)'],
+    });
+    expect((JSON.parse(tabA.getDiagnosticReport()) as DiagnosticReport).events).toEqual([]);
+    expect((JSON.parse(tabB.getDiagnosticReport()) as DiagnosticReport).events).toEqual([]);
+    expect(storedRaw()).not.toContain('SECRET_STALE_CROSS');
+
+    await tabA.enableDiagnostics();
+    const sameTabOldTrace = traceModule.startTransferTrace('import', 'service');
+    expect(sameTabOldTrace.canCaptureStack?.()).toBe(true);
+    await tabA.clearDiagnostics();
+    await tabA.enableDiagnostics();
+    expect(sameTabOldTrace.canCaptureStack?.()).toBe(false);
+    sameTabOldTrace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      stackFrames: ['at stale (/Users/alice/SECRET_STALE_RESET.js:1:2)'],
+    });
+    expect((JSON.parse(tabA.getDiagnosticReport()) as DiagnosticReport).events).toEqual([]);
+    expect(storedRaw()).not.toContain('SECRET_STALE_RESET');
+  });
+
+  it('reconciles a durable generation mismatch on manual report reads, not hot events', async () => {
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+    const oldReportId = (JSON.parse(storedRaw()) as DiagnosticReport).reportId;
+    fakeStorage.resetCalls();
+    lockManager.resetCalls();
+
+    recorder.recordDiagnostic(
+      {
+        subsystem: 'transfer',
+        phase: 'load',
+        outcome: 'error',
+        code: 'chunk-failed',
+      },
+      true,
+    );
+    expect(fakeStorage.getItem).not.toHaveBeenCalled();
+    expect(lockManager.request).not.toHaveBeenCalled();
+
+    const replacement = makeCheckpointReport(Date.now());
+    replacement.reportId = `report-${'b'.repeat(24)}`;
+    fakeStorage.data.set(STORAGE_KEY, JSON.stringify(replacement));
+    const parsed = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(parsed.events).toEqual([]);
+    expect(parsed.reportId).not.toBe(oldReportId);
+    expect(fakeStorage.getItem).toHaveBeenCalledTimes(1);
+    await settlePromises();
+    expect(recorder.diagnosticStatus.value).toEqual(OFF_STATUS);
+  });
+
+  it('does not export a memory-only report after a same-time durable revocation', async () => {
+    lockManager.fail = new Error('locks unavailable');
+    const recorder = await loadRecorder();
+    await recorder.enableDiagnostics();
+    recorder.recordDiagnostic({
+      subsystem: 'app',
+      phase: 'error',
+      outcome: 'error',
+      code: 'render-failed',
+    });
+    fakeStorage.data.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        generation: `revoke-${'c'.repeat(24)}`,
+        expiresAt: Date.now() + DIAGNOSTIC_TTL_MS,
+      }),
+    );
+
+    expect((JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport).events).toEqual([]);
+    await settlePromises();
+    expect(recorder.diagnosticStatus.value).toEqual(OFF_STATUS);
   });
 
   it('expires at TTL, resets state, and purges the persisted checkpoint', async () => {
@@ -617,6 +1023,15 @@ describe('diagnostic recorder', () => {
       JSON.stringify({ ...valid, expiresAt: now + DIAGNOSTIC_TTL_MS + 1 }),
       JSON.stringify({ ...valid, checkpoint: false }),
       JSON.stringify({ ...valid, events: [firstEvent, firstEvent] }),
+      JSON.stringify({
+        ...valid,
+        events: [
+          {
+            ...firstEvent,
+            stackFrames: ['at corrupt (/Users/me/CORRUPT_SECRET.js:1:2)'],
+          },
+        ],
+      }),
       ' '.repeat(MAX_DIAGNOSTIC_CHECKPOINT_BYTES + 1),
       JSON.stringify({
         version: 1,
@@ -711,7 +1126,10 @@ describe('diagnostic recorder', () => {
       outcome: 'error',
       code: 'render-failed',
     });
+    const statusBeforeRead = reloaded.diagnosticStatus.value;
     const reportRaw = reloaded.getDiagnosticReport();
+    await settlePromises();
+    expect(reloaded.diagnosticStatus.value).toBe(statusBeforeRead);
     const report = JSON.parse(reportRaw) as DiagnosticReport;
     expect(DiagnosticReportSchema.safeParse(report).success).toBe(true);
     expect(report.reportId).toBe(persisted.reportId);
@@ -724,7 +1142,8 @@ describe('diagnostic recorder', () => {
       irreversibleStatus: 'partial',
     });
     expect(report.checkpoint).toBe(true);
-    expect(fakeStorage.getItem).not.toHaveBeenCalled();
+    // Manual report reads reconcile the durable generation; hot events do not.
+    expect(fakeStorage.getItem).toHaveBeenCalledTimes(1);
     expect(fakeStorage.setItem).not.toHaveBeenCalled();
     expect(fakeStorage.removeItem).not.toHaveBeenCalled();
     expect(lockManager.request).not.toHaveBeenCalled();
@@ -833,7 +1252,7 @@ describe('diagnostic recorder', () => {
     expect(DiagnosticRevocationSchema.safeParse(stored).success).toBe(true);
   });
 
-  it('falls back to memory when storage reads throw and avoids further storage or lock I/O', async () => {
+  it('preserves a memory-only report when a manual read finds storage blocked', async () => {
     fakeStorage.getError = new Error('SecurityError: storage disabled');
     const recorder = await loadRecorder();
     await recorder.enableDiagnostics();
@@ -867,6 +1286,7 @@ describe('diagnostic recorder', () => {
     expect(lockManager.request).not.toHaveBeenCalled();
     const parsed = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
     expect(parsed.events).toHaveLength(1);
+    expect(fakeStorage.getItem).toHaveBeenCalledTimes(1);
     expect(recorder.diagnosticStatus.value).toMatchObject({
       enabled: true,
       persisted: false,

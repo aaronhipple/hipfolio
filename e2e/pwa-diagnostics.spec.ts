@@ -1,4 +1,8 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
 
 const entry = /\/assets\/index-[^/]+\.js$/;
 const library = /\/assets\/LibraryView-[^/]+\.js$/;
@@ -38,7 +42,19 @@ test('single app-wide diagnostics consent is shared from Settings to Transfer', 
   await page.getByRole('button', { name: 'Review report' }).click();
   const report = page.getByRole('textbox', { name: 'Diagnostic report' });
   await expect(report).toHaveValue(/"phase": "error"/);
-  await expect(report).not.toHaveValue(/synthetic shared consent failure|stack/);
+  await expect(report).toHaveValue(/"stackFrames"/);
+  await expect(report).not.toHaveValue(/synthetic shared consent failure/);
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), checkpoint))
+    .toContain('"phase":"error"');
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).not.toContain(
+    'stackFrames',
+  );
+  const reportDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save report' }).click();
+  expect((await reportDownload).suggestedFilename()).toMatch(
+    /^hipfolio-diagnostics-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{8}\.json$/,
+  );
 
   await page.getByRole('button', { name: 'Stop and clear diagnostics' }).click();
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
@@ -124,6 +140,102 @@ test('production export worker failure is reported without its raw error text', 
   await expect(report).toHaveValue(/"code": "worker-failed"/);
   await expect(report).not.toHaveValue(/synthetic private worker path/);
   await expect(page.getByTestId('transfer-export-ready')).toHaveCount(0);
+});
+
+test.describe('original OPFS worker errors', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  for (const nativeWithoutStack of [false, true]) {
+    const expected = nativeWithoutStack ? 'labeled catch-site stack' : 'original stack';
+    test(`records the worker write site and ${expected}, not its message`, async ({ page }) => {
+      await page.addInitScript(() => {
+        // Exercise the same worker-backed storage route as Safari's sync access handles.
+        Object.defineProperty(FileSystemFileHandle.prototype, 'createWritable', {
+          configurable: true,
+          value: async () => {
+            throw new DOMException('synthetic native writer unavailable', 'NotSupportedError');
+          },
+        });
+      });
+      await page.route(/\/assets\/opfsWorker-[^/]+\.js$/, async (route) => {
+        const asset = basename(new URL(route.request().url()).pathname);
+        const source = await readFile(`dist/assets/${asset}`, 'utf8');
+        const injection = `
+        FileSystemSyncAccessHandle.prototype.write = function injectedOpfsWrite() {
+          ${
+            nativeWithoutStack
+              ? `const error = new DOMException('synthetic private worker detail', 'NoModificationAllowedError');
+          Object.defineProperty(error, 'stack', { value: undefined });
+          throw error;`
+              : `throw new Error('synthetic private worker detail');`
+          }
+        };
+      `;
+        await route.fulfill({
+          contentType: 'application/javascript',
+          body: `${injection}\n${source}`,
+        });
+      });
+      await enableTransferRecording(page);
+      const pdfBytes = strToU8('%PDF-1.7\n synthetic test bytes');
+      const hash = createHash('sha256').update(pdfBytes).digest('hex');
+      const now = Date.now();
+      const manifest = {
+        schemaVersion: 1,
+        exportedAt: now,
+        scope: 'full',
+        includesPdfBlobs: true,
+        projects: [],
+        books: [],
+        songs: [],
+        charts: [],
+        setlists: [],
+        audioTracks: [],
+        annotations: [],
+        pdfFiles: [
+          {
+            id: hash,
+            filename: 'private-fixture.pdf',
+            aliases: [],
+            pageCount: 1,
+            byteSize: pdfBytes.length,
+            kind: 'standalone',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: now,
+          },
+        ],
+      };
+      await page.getByTestId('transfer-import-input').setInputFiles({
+        name: 'private-fixture.gigbundle',
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from(
+          zipSync({
+            'manifest.json': strToU8(JSON.stringify(manifest)),
+            [`blobs/${hash}.bin`]: pdfBytes,
+          }),
+        ),
+      });
+      await page.getByTestId('confirm-import-bundle-btn').click();
+      await page.getByRole('button', { name: 'Review report' }).click();
+      const report = page.getByRole('textbox', { name: 'Diagnostic report' });
+      await expect(report).toHaveValue(/"site": "stream-write"/);
+      await expect(report).toHaveValue(/"stackFrames"/);
+      if (nativeWithoutStack) {
+        await expect(report).toHaveValue(/"stackAtFailureSite": true/);
+        await expect(report).toHaveValue(/"errorKind": "no-modification-allowed"/);
+        await expect(report).not.toHaveValue(/injectedOpfsWrite/);
+      } else {
+        await expect(report).toHaveValue(/injectedOpfsWrite/);
+        await expect(report).not.toHaveValue(/stackAtFailureSite/);
+      }
+      await expect(report).not.toHaveValue(
+        /synthetic private worker detail|private-fixture|"irreversible": "committed"/,
+      );
+      expect(await report.inputValue()).not.toContain(hash);
+    });
+  }
 });
 
 test('production restore reports a quota rejection after an earlier batch, not a commit', async ({
@@ -237,7 +349,8 @@ test('a failed Library chunk leaves Settings and local report review reachable',
   await page.getByRole('button', { name: 'Review report' }).click();
   const report = page.getByRole('textbox', { name: 'Diagnostic report' });
   await expect(report).toHaveValue(/"phase": "rejection"/);
-  await expect(report).not.toHaveValue(/private-song|stack/);
+  await expect(report).toHaveValue(/"stackFrames"/);
+  await expect(report).not.toHaveValue(/private-song/);
   await expect
     .poll(async () => page.evaluate((key) => localStorage.getItem(key), checkpoint))
     .toContain('"phase":"rejection"');

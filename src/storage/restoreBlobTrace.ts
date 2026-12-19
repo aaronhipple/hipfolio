@@ -1,3 +1,4 @@
+import { captureStackFrames, validateStackFrames } from '../diagnostics/stackFrames';
 import {
   type TransferBackend,
   type TransferTrace,
@@ -10,14 +11,40 @@ import type {
   BlobStorePutOptions,
   BlobStreamWriter,
 } from './blobStore';
+import {
+  classifyOpfsErrorKind,
+  isOpfsErrorKind,
+  isOpfsFailureSite,
+  type OpfsErrorKind,
+  type OpfsFailureDetails,
+  type OpfsFailureSite,
+  takeOpfsFailure,
+} from './opfsFailure';
 
-type EventFields = Parameters<TransferTrace['event']>[2];
+type EventFields = NonNullable<Parameters<TransferTrace['event']>[2]>;
+type DiagnosticEventFields = EventFields & {
+  site?: OpfsFailureSite;
+  errorKind?: OpfsErrorKind;
+  stackFrames?: string[];
+  stackAtFailureSite?: true;
+};
+type StackAwareTrace = TransferTrace & { canCaptureStack?: () => boolean };
 type WriteState = 'started' | 'written';
 
 interface WriteOperation {
   started: boolean;
   done: boolean;
   backend: TransferBackend | null;
+  failure?: OpfsFailureDetails;
+}
+
+function canCaptureStack(trace: TransferTrace): boolean {
+  try {
+    const candidate = trace as StackAwareTrace;
+    return typeof candidate.canCaptureStack === 'function' && candidate.canCaptureStack() === true;
+  } catch {
+    return false;
+  }
 }
 
 function normalizeBackend(value: unknown): TransferBackend | null {
@@ -73,6 +100,7 @@ export function traceRestoreBlobs(
     op: WriteOperation,
   ): T => {
     const original = options?.onBackend;
+    const originalFailure = options?.onOpfsFailure;
     const next = (options ? { ...options } : {}) as T & BlobStoreOperationOptions;
     next.onBackend = (backend: BlobStoreBackend) => {
       updateBackend(op, backend);
@@ -84,6 +112,23 @@ export function traceRestoreBlobs(
         }
       }
     };
+    next.onOpfsFailure = (failure: OpfsFailureDetails) => {
+      if (!op.done) op.failure = failure;
+      if (typeof originalFailure === 'function') {
+        try {
+          originalFailure(failure);
+        } catch {
+          // Ignore observer failures.
+        }
+      }
+    };
+    if (canCaptureStack(trace)) {
+      next.captureStack = true;
+      next.shouldCaptureStack = () => canCaptureStack(trace);
+    } else {
+      delete next.captureStack;
+      delete next.shouldCaptureStack;
+    }
     return next;
   };
 
@@ -113,19 +158,47 @@ export function traceRestoreBlobs(
       reportTraceEvent(trace, 'ok', { backend, irreversible: 'partial' });
       reportedSuccess = true;
     }
+    op.failure = undefined;
     op.done = true;
   };
 
   const failWrite = (op: WriteOperation, error: unknown): void => {
     if (op.started) noteStarted(op);
+    const observedFailure = op.failure;
+    op.failure = undefined;
+    const taggedFailure = takeOpfsFailure(error);
+    const failure = observedFailure ?? taggedFailure;
     if (reportedTerminalError) return;
     const backend = op.backend ?? reportedBackend ?? 'unknown';
     const errorCode = transferErrorCode(error);
-    reportTraceEvent(trace, 'error', {
+    const site = isOpfsFailureSite(failure?.site) ? failure.site : undefined;
+    const errorKind = isOpfsErrorKind(failure?.errorKind)
+      ? failure.errorKind
+      : classifyOpfsErrorKind(error);
+    const fields: DiagnosticEventFields = {
       code: errorCode === 'unknown' ? 'blob-write-failed' : errorCode,
       backend,
       irreversible: 'uncertain',
-    });
+      errorKind,
+    };
+    if (site !== undefined) fields.site = site;
+    if (canCaptureStack(trace)) {
+      let frames: string[] | undefined;
+      try {
+        // Source-tagged OPFS/worker failures must never gain a replacement local
+        // stack when their original request did not capture one or its generation expired.
+        const candidate =
+          failure?.stackFrames ?? (failure === undefined ? captureStackFrames(error) : undefined);
+        frames = validateStackFrames(candidate);
+      } catch {
+        frames = undefined;
+      }
+      if (frames) {
+        fields.stackFrames = frames;
+        if (failure?.stackAtFailureSite === true) fields.stackAtFailureSite = true;
+      }
+    }
+    reportTraceEvent(trace, 'error', fields);
     reportedTerminalError = true;
     reportedBackend = backend;
     op.done = true;
@@ -161,7 +234,11 @@ export function traceRestoreBlobs(
       },
       abort: async () => {
         aborted = true;
-        await writer.abort();
+        try {
+          await writer.abort();
+        } finally {
+          op.failure = undefined;
+        }
       },
     };
   };

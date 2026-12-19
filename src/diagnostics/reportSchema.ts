@@ -1,4 +1,14 @@
 import * as z from 'zod/mini';
+import {
+  OPFS_ERROR_KINDS,
+  OPFS_FAILURE_SITES,
+  type OpfsErrorKind,
+  type OpfsFailureSite,
+} from '../storage/opfsFailure';
+import { MAX_STACK_FRAME_CHARS, MAX_STACK_FRAMES, validateStackFrames } from './stackFrames';
+
+export type { OpfsErrorKind, OpfsFailureSite };
+export { OPFS_ERROR_KINDS, OPFS_FAILURE_SITES };
 
 export const DIAGNOSTIC_REPORT_VERSION = 1 as const;
 export const REPORT_VERSION = DIAGNOSTIC_REPORT_VERSION;
@@ -140,6 +150,18 @@ export const TransferDeliverySchema = z.enum(TRANSFER_DELIVERIES),
 export const TransferHandoffSchema = z.enum(TRANSFER_HANDOFFS),
   HandoffSchema = TransferHandoffSchema;
 export const TransferPhaseSchema = z.enum(TRANSFER_PHASES);
+export const OpfsFailureSiteSchema = z.enum(
+  OPFS_FAILURE_SITES as unknown as readonly [OpfsFailureSite, ...OpfsFailureSite[]],
+);
+export const OpfsErrorKindSchema = z.enum(
+  OPFS_ERROR_KINDS as unknown as readonly [OpfsErrorKind, ...OpfsErrorKind[]],
+);
+export const StackFramesSchema = z
+  .array(z.string().check(z.maxLength(MAX_STACK_FRAME_CHARS)))
+  .check(
+    z.maxLength(MAX_STACK_FRAMES),
+    z.refine((frames) => validateStackFrames(frames) !== undefined, 'invalid-stack-frames'),
+  );
 
 export const MetricSchema = z.number().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER));
 export const OperationSchema = z.int().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER));
@@ -163,6 +185,10 @@ export const DiagnosticEventSchema = z.strictObject({
   backend: z.optional(TransferBackendSchema),
   delivery: z.optional(TransferDeliverySchema),
   handoff: z.optional(TransferHandoffSchema),
+  site: z.optional(OpfsFailureSiteSchema),
+  errorKind: z.optional(OpfsErrorKindSchema),
+  stackFrames: z.optional(StackFramesSchema),
+  stackAtFailureSite: z.optional(z.literal(true)),
   at: z.optional(RelativeTimeSchema),
   durationMs: z.optional(RelativeTimeSchema),
   bytes: z.optional(MetricSchema),
@@ -196,7 +222,13 @@ export const DiagnosticReportSchema = z
 export const ReportSchema = DiagnosticReportSchema;
 export const CheckpointReportSchema = DiagnosticReportSchema.check(
   z.refine(
-    (report) => report.checkpoint === true && report.events.length <= 1,
+    (report) =>
+      report.checkpoint === true &&
+      report.events.length <= 1 &&
+      // Stack frames are memory/report-only; reject them on checkpoint reads.
+      report.events.every(
+        (event) => event.stackFrames === undefined && event.stackAtFailureSite === undefined,
+      ),
     'invalid-checkpoint',
   ),
 );
@@ -229,6 +261,8 @@ export type TransferBackend = z.infer<typeof TransferBackendSchema>;
 export type TransferDelivery = z.infer<typeof TransferDeliverySchema>;
 export type TransferHandoff = z.infer<typeof TransferHandoffSchema>;
 export type TransferPhase = z.infer<typeof TransferPhaseSchema>;
+export type DiagnosticSite = OpfsFailureSite;
+export type DiagnosticErrorKind = OpfsErrorKind;
 export interface TransferFields {
   direction?: TransferDirection;
   checkpoint?: boolean;
@@ -240,6 +274,10 @@ export interface TransferFields {
   backend?: TransferBackend;
   delivery?: TransferDelivery;
   handoff?: TransferHandoff;
+  site?: OpfsFailureSite;
+  errorKind?: OpfsErrorKind;
+  stackFrames?: string[];
+  stackAtFailureSite?: true;
   usageBytes?: number;
   quotaBytes?: number;
 }

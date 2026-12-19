@@ -1,6 +1,17 @@
+import { captureStackFrames, validateStackFrames } from '../diagnostics/stackFrames';
 import { tagTransferError } from '../diagnostics/transferTrace';
 import { beginWriteActivity } from '../state/writeActivity';
 import { db as defaultDb, type HipFolioDb } from './db';
+import {
+  classifyOpfsErrorKind,
+  isOpfsErrorKind,
+  isOpfsFailureSite,
+  type OpfsErrorKind,
+  type OpfsFailureDetails,
+  type OpfsFailureSite,
+  peekOpfsFailure,
+  tagOpfsFailure,
+} from './opfsFailure';
 import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
 
 export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
@@ -8,6 +19,12 @@ export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
 export interface BlobStoreOperationOptions {
   /** Reports the actual backend selected for this operation without adding probes. */
   onBackend?: (backend: BlobStoreBackend) => void;
+  /** Diagnostic-only observer for OPFS failure metadata; never disrupts storage. */
+  onOpfsFailure?: (failure: OpfsFailureDetails) => void;
+  /** Requests bounded stack frames from worker failures when true. */
+  captureStack?: boolean;
+  /** Optional diagnostic gate evaluated per worker job. */
+  shouldCaptureStack?: () => boolean;
 }
 
 export interface BlobStorePutOptions extends BlobStoreOperationOptions {
@@ -46,6 +63,70 @@ function reportBackend(
   }
 }
 
+function stackCaptureGate(options: BlobStoreOperationOptions | undefined): () => boolean {
+  if (!options) return () => false;
+  try {
+    const callback = options.shouldCaptureStack;
+    if (typeof callback === 'function') {
+      return () => {
+        try {
+          return callback() === true;
+        } catch {
+          return false;
+        }
+      };
+    }
+    const requested = options.captureStack === true;
+    return () => requested;
+  } catch {
+    return () => false;
+  }
+}
+
+function shouldCaptureStack(options: BlobStoreOperationOptions | undefined): boolean {
+  return stackCaptureGate(options)();
+}
+
+function noteOpfsFailure(
+  error: unknown,
+  site: OpfsFailureSite,
+  options?: BlobStoreOperationOptions,
+): void {
+  try {
+    if (typeof error !== 'object' || error === null) return;
+    if (peekOpfsFailure(error)) return;
+    const errorKind = classifyOpfsErrorKind(error);
+    let stackFrames: string[] | undefined;
+    if (shouldCaptureStack(options)) {
+      try {
+        stackFrames = validateStackFrames(captureStackFrames(error));
+      } catch {
+        stackFrames = undefined;
+      }
+    }
+    tagOpfsFailure(error, {
+      site,
+      errorKind,
+      ...(stackFrames !== undefined ? { stackFrames } : {}),
+    });
+  } catch {
+    // Failure tagging is diagnostic-only.
+  }
+}
+
+function reportOpfsFailureForError(
+  error: unknown,
+  options: BlobStoreOperationOptions | undefined,
+): void {
+  const failure = peekOpfsFailure(error);
+  if (!failure) return;
+  try {
+    options?.onOpfsFailure?.(failure);
+  } catch {
+    // Failure observers are diagnostic-only and must never disrupt storage operations.
+  }
+}
+
 const OPFS_WORKER_ERROR_CODES: ReadonlySet<string> = new Set<OpfsWorkerErrorCode>([
   'quota-exceeded',
 ]);
@@ -56,14 +137,74 @@ function parseOpfsWorkerErrorCode(value: unknown): OpfsWorkerErrorCode | undefin
     : undefined;
 }
 
-function createOpfsWorkerError(rawCode: unknown): Error {
-  if (parseOpfsWorkerErrorCode(rawCode) === 'quota-exceeded') {
+function readTrustedField(value: object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function createOpfsWorkerProtocolError(): Error {
+  const error = tagTransferError(new Error('Malformed OPFS worker reply'), 'worker-message-failed');
+  tagOpfsFailure(error, { errorKind: 'unknown' });
+  return error;
+}
+
+function createOpfsWorkerError(
+  code: OpfsWorkerErrorCode | undefined,
+  site: OpfsFailureSite | undefined,
+  errorKind: OpfsErrorKind | undefined,
+  stackFrames?: string[],
+  stackAtFailureSite?: true,
+): Error {
+  let effectiveKind = errorKind;
+  if (effectiveKind === undefined && code === 'quota-exceeded') {
+    effectiveKind = 'quota-exceeded';
+  }
+  if (effectiveKind === undefined) effectiveKind = 'unknown';
+  const details: OpfsFailureDetails = {
+    ...(site !== undefined ? { site } : {}),
+    errorKind: effectiveKind,
+    ...(stackFrames ? { stackFrames, stackAtFailureSite } : {}),
+  };
+  if (code === 'quota-exceeded' || effectiveKind === 'quota-exceeded') {
     const error = new Error('OPFS worker quota exceeded') as Error & { code?: string };
     error.name = 'QuotaExceededError';
     error.code = 'quota-exceeded';
-    return tagTransferError(error, 'quota-exceeded');
+    tagTransferError(error, 'quota-exceeded');
+    tagOpfsFailure(error, details);
+    return error;
   }
-  return new Error('OPFS worker operation failed');
+  const error = new Error('OPFS worker operation failed');
+  tagOpfsFailure(error, details);
+  return error;
+}
+
+function createOpfsWorkerResponseError(data: object, allowStackFrames: boolean): Error {
+  const rawCode = readTrustedField(data, 'code');
+  const code = parseOpfsWorkerErrorCode(rawCode);
+  if (rawCode !== undefined && code === undefined) return createOpfsWorkerProtocolError();
+
+  const rawSite = readTrustedField(data, 'site');
+  const site = isOpfsFailureSite(rawSite) ? rawSite : undefined;
+  if (rawSite !== undefined && site === undefined) return createOpfsWorkerProtocolError();
+
+  const rawErrorKind = readTrustedField(data, 'errorKind');
+  const errorKind = isOpfsErrorKind(rawErrorKind) ? rawErrorKind : undefined;
+  if (rawErrorKind !== undefined && errorKind === undefined) {
+    return createOpfsWorkerProtocolError();
+  }
+  if (code === 'quota-exceeded' && errorKind !== undefined && errorKind !== 'quota-exceeded') {
+    return createOpfsWorkerProtocolError();
+  }
+
+  const stackFrames = allowStackFrames
+    ? validateStackFrames(readTrustedField(data, 'stackFrames'))
+    : undefined;
+  const stackAtFailureSite =
+    stackFrames && readTrustedField(data, 'stackAtFailureSite') === true ? true : undefined;
+  return createOpfsWorkerError(code, site, errorKind, stackFrames, stackAtFailureSite);
 }
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
@@ -158,8 +299,15 @@ export class OpfsBlobStore implements BlobStore {
   private nextStreamId = 1;
   private pendingRequests = new Map<
     number,
-    { resolve: () => void; reject: (err: Error) => void }
+    {
+      worker: Worker;
+      resolve: () => void;
+      reject: (err: Error) => void;
+      captureRequested: boolean;
+      canCaptureStack: () => boolean;
+    }
   >();
+  private deadWorkers = new WeakSet<Worker>();
 
   private async getBlobsDir(): Promise<FileSystemDirectoryHandle> {
     if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
@@ -183,55 +331,78 @@ export class OpfsBlobStore implements BlobStore {
         type: 'module',
       });
       const failWorker = (error: Error) => {
-        for (const pending of this.pendingRequests.values()) pending.reject(error);
-        this.pendingRequests.clear();
+        this.deadWorkers.add(worker);
+        for (const [id, pending] of this.pendingRequests) {
+          if (pending.worker !== worker) continue;
+          this.pendingRequests.delete(id);
+          pending.reject(error);
+        }
         worker.terminate();
         if (this.worker === worker) this.worker = null;
       };
-      const protocolError = () =>
-        tagTransferError(new Error('Malformed OPFS worker reply'), 'worker-message-failed');
       worker.onmessage = (event: MessageEvent<OpfsWorkerResponse>) => {
-        const data = event.data as OpfsWorkerResponse | null | undefined;
-        if (
-          !data ||
-          typeof data !== 'object' ||
-          !Number.isSafeInteger(data.id) ||
-          typeof data.ok !== 'boolean'
-        ) {
-          failWorker(protocolError());
-          return;
-        }
-        const pending = this.pendingRequests.get(data.id);
-        if (!pending) return;
-        this.pendingRequests.delete(data.id);
-        if (data.ok) {
-          pending.resolve();
-        } else {
-          const rawCode: unknown = data.code;
-          pending.reject(
-            rawCode !== undefined && !parseOpfsWorkerErrorCode(rawCode)
-              ? protocolError()
-              : createOpfsWorkerError(rawCode),
-          );
+        try {
+          const data: unknown = event.data;
+          if (data === null || typeof data !== 'object') {
+            failWorker(createOpfsWorkerProtocolError());
+            return;
+          }
+          const id = readTrustedField(data, 'id');
+          const ok = readTrustedField(data, 'ok');
+          if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof ok !== 'boolean') {
+            failWorker(createOpfsWorkerProtocolError());
+            return;
+          }
+          const pending = this.pendingRequests.get(id);
+          if (!pending || pending.worker !== worker) return;
+          if (ok) {
+            this.pendingRequests.delete(id);
+            pending.resolve();
+            return;
+          }
+          const allowStackFrames = pending.captureRequested && pending.canCaptureStack();
+          const error = createOpfsWorkerResponseError(data, allowStackFrames);
+          this.pendingRequests.delete(id);
+          pending.reject(error);
+        } catch {
+          failWorker(createOpfsWorkerProtocolError());
         }
       };
       worker.onerror = () =>
         failWorker(tagTransferError(new Error('OPFS worker error'), 'worker-failed'));
-      worker.onmessageerror = () => failWorker(protocolError());
+      worker.onmessageerror = () => failWorker(createOpfsWorkerProtocolError());
       this.worker = worker;
     }
     return this.worker;
   }
 
-  private postWorkerRequest(request: OpfsWorkerRequest, transfer?: Transferable[]): Promise<void> {
-    const worker = this.getWorker();
+  private postWorkerRequest(
+    worker: Worker,
+    request: OpfsWorkerRequest,
+    options?: BlobStoreOperationOptions,
+    transfer?: Transferable[],
+  ): Promise<void> {
+    if (this.deadWorkers.has(worker)) {
+      return Promise.reject(
+        tagTransferError(new Error('OPFS worker is no longer available'), 'worker-failed'),
+      );
+    }
+    const canCaptureStack = stackCaptureGate(options);
+    const captureRequested = canCaptureStack();
+    const outboundRequest = captureRequested ? { ...request, captureStack: true } : request;
     return new Promise<void>((resolve, reject) => {
-      this.pendingRequests.set(request.id, { resolve, reject });
+      this.pendingRequests.set(request.id, {
+        worker,
+        resolve,
+        reject,
+        captureRequested,
+        canCaptureStack,
+      });
       try {
         if (transfer && transfer.length > 0) {
-          worker.postMessage(request, transfer);
+          worker.postMessage(outboundRequest, transfer);
         } else {
-          worker.postMessage(request);
+          worker.postMessage(outboundRequest);
         }
       } catch (err) {
         this.pendingRequests.delete(request.id);
@@ -240,52 +411,90 @@ export class OpfsBlobStore implements BlobStore {
     });
   }
 
-  private writeViaWorker(hash: string, buffer: ArrayBuffer): Promise<void> {
+  private writeViaWorker(
+    hash: string,
+    buffer: ArrayBuffer,
+    options?: BlobStoreOperationOptions,
+  ): Promise<void> {
+    const worker = this.getWorker();
     const id = this.nextRequestId++;
-    return this.postWorkerRequest({ id, op: 'write', hash, buffer }, [buffer]);
+    return this.postWorkerRequest(worker, { id, op: 'write', hash, buffer }, options, [buffer]);
   }
 
-  private async openWorkerStream(hash: string): Promise<BlobStreamWriter> {
+  private async openWorkerStream(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStreamWriter> {
+    const worker = this.getWorker();
     const streamId = this.nextStreamId++;
-    await this.postWorkerRequest({
-      id: this.nextRequestId++,
-      op: 'openStream',
-      streamId,
-      hash,
-    });
+    await this.postWorkerRequest(
+      worker,
+      {
+        id: this.nextRequestId++,
+        op: 'openStream',
+        streamId,
+        hash,
+      },
+      options,
+    );
     let closed = false;
     return {
       write: async (chunk: Uint8Array) => {
         if (closed || chunk.byteLength === 0) return;
         const copy = new Uint8Array(chunk.byteLength);
         copy.set(chunk);
-        await this.postWorkerRequest(
-          {
-            id: this.nextRequestId++,
-            op: 'writeStream',
-            streamId,
-            buffer: copy.buffer,
-          },
-          [copy.buffer],
-        );
+        try {
+          await this.postWorkerRequest(
+            worker,
+            {
+              id: this.nextRequestId++,
+              op: 'writeStream',
+              streamId,
+              buffer: copy.buffer,
+            },
+            options,
+            [copy.buffer],
+          );
+        } catch (err) {
+          noteOpfsFailure(err, 'stream-write', options);
+          reportOpfsFailureForError(err, options);
+          throw err;
+        }
       },
       close: async () => {
         if (closed) return;
         closed = true;
-        await this.postWorkerRequest({
-          id: this.nextRequestId++,
-          op: 'closeStream',
-          streamId,
-        });
+        try {
+          await this.postWorkerRequest(
+            worker,
+            {
+              id: this.nextRequestId++,
+              op: 'closeStream',
+              streamId,
+            },
+            options,
+          );
+        } catch (err) {
+          noteOpfsFailure(err, 'stream-close', options);
+          reportOpfsFailureForError(err, options);
+          throw err;
+        }
       },
       abort: async () => {
         if (closed) return;
         closed = true;
-        await this.postWorkerRequest({
-          id: this.nextRequestId++,
-          op: 'abortStream',
-          streamId,
-        }).catch(() => {});
+        await this.postWorkerRequest(
+          worker,
+          {
+            id: this.nextRequestId++,
+            op: 'abortStream',
+            streamId,
+          },
+          options,
+        ).catch((err: unknown) => {
+          noteOpfsFailure(err, 'abort', options);
+          reportOpfsFailureForError(err, options);
+        });
       },
     };
   }
@@ -295,52 +504,83 @@ export class OpfsBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStreamWriter> {
-    if (this.useWorkerWriter) {
-      reportBackend(options, 'opfs-worker');
-      return this.openWorkerStream(hash);
-    }
-    const dir = await this.getBlobsDir();
-    const fileHandle = await dir.getFileHandle(hash, { create: true });
-    if (typeof fileHandle.createWritable !== 'function') {
-      this.useWorkerWriter = true;
-      reportBackend(options, 'opfs-worker');
-      return this.openWorkerStream(hash);
-    }
-    let writable: FileSystemWritableFileStream;
+    let site: OpfsFailureSite = 'directory';
     try {
-      writable = await fileHandle.createWritable();
-    } catch (err) {
-      if (typeof Worker === 'function') {
+      if (this.useWorkerWriter) {
+        reportBackend(options, 'opfs-worker');
+        site = 'open-sync-handle';
+        return await this.openWorkerStream(hash, options);
+      }
+      const dir = await this.getBlobsDir();
+      site = 'get-file';
+      const fileHandle = await dir.getFileHandle(hash, { create: true });
+      if (typeof fileHandle.createWritable !== 'function') {
         this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
-        return this.openWorkerStream(hash);
+        site = 'open-sync-handle';
+        return await this.openWorkerStream(hash, options);
       }
-      await dir.removeEntry(hash).catch(() => {});
+      let writable: FileSystemWritableFileStream;
+      site = 'create-writable';
+      try {
+        writable = await fileHandle.createWritable();
+      } catch (err) {
+        if (typeof Worker === 'function') {
+          this.useWorkerWriter = true;
+          reportBackend(options, 'opfs-worker');
+          site = 'open-sync-handle';
+          return await this.openWorkerStream(hash, options);
+        }
+        noteOpfsFailure(err, 'create-writable', options);
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
+      reportBackend(options, 'opfs');
+      let closed = false;
+      return {
+        write: async (chunk: Uint8Array) => {
+          if (closed || chunk.byteLength === 0) return;
+          try {
+            await writable.write(chunk as Uint8Array<ArrayBuffer>);
+          } catch (err) {
+            noteOpfsFailure(err, 'stream-write', options);
+            reportOpfsFailureForError(err, options);
+            throw err;
+          }
+        },
+        close: async () => {
+          if (closed) return;
+          closed = true;
+          try {
+            await writable.close();
+          } catch (err) {
+            noteOpfsFailure(err, 'stream-close', options);
+            reportOpfsFailureForError(err, options);
+            throw err;
+          }
+        },
+        abort: async () => {
+          if (closed) return;
+          closed = true;
+          try {
+            await writable.abort();
+          } catch (err) {
+            noteOpfsFailure(err, 'abort', options);
+            reportOpfsFailureForError(err, options);
+          }
+          await dir.removeEntry(hash).catch(() => {});
+        },
+      };
+    } catch (err) {
+      noteOpfsFailure(err, site, options);
+      reportOpfsFailureForError(err, options);
       throw err;
     }
-    reportBackend(options, 'opfs');
-    let closed = false;
-    return {
-      write: async (chunk: Uint8Array) => {
-        if (closed || chunk.byteLength === 0) return;
-        await writable.write(chunk as Uint8Array<ArrayBuffer>);
-      },
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        await writable.close();
-      },
-      abort: async () => {
-        if (closed) return;
-        closed = true;
-        await writable.abort().catch(() => {});
-        await dir.removeEntry(hash).catch(() => {});
-      },
-    };
   }
 
   async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
     const release = beginWriteActivity();
+    let site: OpfsFailureSite = 'directory';
     try {
       const toTransferableBuffer = (): ArrayBuffer => {
         if (
@@ -358,49 +598,64 @@ export class OpfsBlobStore implements BlobStore {
 
       if (this.useWorkerWriter) {
         reportBackend(options, 'opfs-worker');
-        await this.writeViaWorker(hash, toTransferableBuffer());
+        site = 'write';
+        await this.writeViaWorker(hash, toTransferableBuffer(), options);
         return;
       }
       const dir = await this.getBlobsDir();
+      site = 'get-file';
       const fileHandle = await dir.getFileHandle(hash, { create: true });
       if (typeof fileHandle.createWritable !== 'function') {
         this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
+        site = 'write';
         try {
-          await this.writeViaWorker(hash, toTransferableBuffer());
+          await this.writeViaWorker(hash, toTransferableBuffer(), options);
           return;
         } catch (err) {
+          noteOpfsFailure(err, 'write', options);
           await dir.removeEntry(hash).catch(() => {});
           throw err;
         }
       }
       let writable: FileSystemWritableFileStream;
+      site = 'create-writable';
       try {
         writable = await fileHandle.createWritable();
       } catch (err) {
         if (typeof Worker === 'function') {
           this.useWorkerWriter = true;
           reportBackend(options, 'opfs-worker');
+          site = 'write';
           try {
-            await this.writeViaWorker(hash, toTransferableBuffer());
+            await this.writeViaWorker(hash, toTransferableBuffer(), options);
             return;
           } catch (workerErr) {
+            noteOpfsFailure(workerErr, 'write', options);
             await dir.removeEntry(hash).catch(() => {});
             throw workerErr;
           }
         }
+        noteOpfsFailure(err, 'create-writable', options);
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
       reportBackend(options, 'opfs');
       try {
+        site = 'write';
         await writable.write(bytes as Uint8Array<ArrayBuffer>);
+        site = 'close';
         await writable.close();
       } catch (err) {
+        noteOpfsFailure(err, site, options);
         await writable.abort().catch(() => {});
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
+    } catch (err) {
+      noteOpfsFailure(err, site, options);
+      reportOpfsFailureForError(err, options);
+      throw err;
     } finally {
       release();
     }
@@ -408,54 +663,69 @@ export class OpfsBlobStore implements BlobStore {
 
   async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
     const release = beginWriteActivity();
+    let site: OpfsFailureSite = 'directory';
     try {
       if (this.useWorkerWriter) {
         reportBackend(options, 'opfs-worker');
+        site = 'write';
         const buffer = await blob.arrayBuffer();
-        await this.writeViaWorker(hash, buffer);
+        await this.writeViaWorker(hash, buffer, options);
         return;
       }
       const dir = await this.getBlobsDir();
+      site = 'get-file';
       const fileHandle = await dir.getFileHandle(hash, { create: true });
       if (typeof fileHandle.createWritable !== 'function') {
         this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
+        site = 'write';
         try {
           const buffer = await blob.arrayBuffer();
-          await this.writeViaWorker(hash, buffer);
+          await this.writeViaWorker(hash, buffer, options);
           return;
         } catch (err) {
+          noteOpfsFailure(err, 'write', options);
           await dir.removeEntry(hash).catch(() => {});
           throw err;
         }
       }
       let writable: FileSystemWritableFileStream;
+      site = 'create-writable';
       try {
         writable = await fileHandle.createWritable();
       } catch (err) {
         if (typeof Worker === 'function') {
           this.useWorkerWriter = true;
           reportBackend(options, 'opfs-worker');
+          site = 'write';
           try {
             const buffer = await blob.arrayBuffer();
-            await this.writeViaWorker(hash, buffer);
+            await this.writeViaWorker(hash, buffer, options);
             return;
           } catch (workerErr) {
+            noteOpfsFailure(workerErr, 'write', options);
             await dir.removeEntry(hash).catch(() => {});
             throw workerErr;
           }
         }
+        noteOpfsFailure(err, 'create-writable', options);
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
       reportBackend(options, 'opfs');
       try {
+        site = 'stream-write';
         await blob.stream().pipeTo(writable);
       } catch (err) {
+        noteOpfsFailure(err, 'stream-write', options);
         await writable.abort().catch(() => {});
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
+    } catch (err) {
+      noteOpfsFailure(err, site, options);
+      reportOpfsFailureForError(err, options);
+      throw err;
     } finally {
       release();
     }

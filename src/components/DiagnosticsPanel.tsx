@@ -3,10 +3,12 @@ import { useState } from 'preact/hooks';
 import { isDiagnosticsRecordingAvailable } from '../diagnostics/availability';
 import {
   clearDiagnostics,
+  diagnosticReportRevision,
   diagnosticStatus,
   enableDiagnostics,
   getDiagnosticReport,
 } from '../diagnostics/recorder';
+import { diagnosticReportFilename } from '../diagnostics/reportFilename';
 import styles from './DiagnosticsPanel.module.css';
 
 function DiagnosticsPanelContent(): JSX.Element {
@@ -14,6 +16,18 @@ function DiagnosticsPanelContent(): JSX.Element {
   const [showReport, setShowReport] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const reviewReport = () => {
+    // Subscribe to report content only while the preview is visible.
+    void diagnosticReportRevision.value;
+    return getDiagnosticReport();
+  };
+  const reviewedReport = showReport && status.hasReport ? reviewReport() : '';
+  const reportForSharing = () => {
+    if (!reviewedReport) return '';
+    if (reviewedReport === getDiagnosticReport()) return reviewedReport;
+    setNotice('The report changed. Review the latest report before copying or saving.');
+    return '';
+  };
   const changeRecording = async (enable: boolean) => {
     setBusy(true);
     setShowReport(false);
@@ -25,7 +39,7 @@ function DiagnosticsPanelContent(): JSX.Element {
     }
   };
   const copy = async () => {
-    const text = getDiagnosticReport();
+    const text = reportForSharing();
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -35,14 +49,14 @@ function DiagnosticsPanelContent(): JSX.Element {
     }
   };
   const save = () => {
-    const text = getDiagnosticReport();
+    const text = reportForSharing();
     if (!text) return;
     let url: string | undefined;
     try {
       url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'hipfolio-diagnostics.json';
+      link.download = diagnosticReportFilename(text, new Date());
       link.click();
       setNotice('Download requested. Check your browser or Files for the report.');
     } catch {
@@ -59,13 +73,14 @@ function DiagnosticsPanelContent(): JSX.Element {
       <summary>Local diagnostics</summary>
       <p>
         Diagnostic recording is a single opt-in, app-wide setting shared by Settings, Transfer, and
-        recovery views. It is off by default and applies to this tab only when you choose to enable
-        it. It keeps app error and transfer diagnostic phases and error codes, not library content
-        or raw errors. There are no automatic uploads; use Review report to copy or save a report
-        manually. The full report stays in this tab; when supported, a small checkpoint stays on
-        this device after closing or reloading so you can review the last recorded phase, but
-        recording never restarts automatically. Recording and retained reports expire within 24
-        hours of enabling. Share only after reviewing.
+        recovery views. It is off by default and applies to this tab only when you enable it.
+        Reports include app error and transfer phases, error codes, and stack frames. Stack frames
+        can contain URLs, file paths, or other identifying information; stack frames are kept in
+        memory only. Library content is not recorded. Reports are never uploaded—use Review report
+        to copy or save one manually, and review before sharing. When supported, a small checkpoint
+        stays on this device after closing or reloading so you can review the last recorded phase,
+        but recording never restarts automatically. Recording and retained reports expire within 24
+        hours of enabling.
       </p>
       <p role="status">
         {status.enabled
@@ -112,7 +127,7 @@ function DiagnosticsPanelContent(): JSX.Element {
             className={styles.report}
             readOnly
             rows={9}
-            value={getDiagnosticReport()}
+            value={reviewedReport}
           />
           <div className={styles.actions}>
             <button type="button" onClick={() => void copy()}>
