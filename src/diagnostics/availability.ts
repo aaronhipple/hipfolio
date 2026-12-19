@@ -1,8 +1,7 @@
 /**
- * Spec 13 release gate: diagnostic recording is not enabled in ordinary
- * production or development builds until the physical/privacy qualification
- * gate is approved. Opt in only with VITE_DIAGNOSTICS_RECORDING=1 or under
- * Vitest's test mode.
+ * Build-time availability, separate from user consent. GitHub Pages sets
+ * VITE_DIAGNOSTICS_RECORDING=1. Other builds must set it explicitly (Vitest
+ * also exposes the control). The user must still opt in before capture.
  */
 export function isDiagnosticsRecordingAvailable(): boolean {
   try {

@@ -47,6 +47,7 @@ jobs:
       - name: Build PWA for GitHub Pages
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_DIAGNOSTICS_RECORDING: "1"
         run: npm run build
 
       - name: Verify bundle & SW precache budgets
@@ -55,9 +56,10 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Verify public recovery and PWA offline smoke tests
+      - name: Verify diagnostics, recovery, and PWA offline behavior
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_DIAGNOSTICS_RECORDING: "1"
         run: npx playwright test --config=playwright.pwa.config.ts
 
       - name: Upload Pages artifact

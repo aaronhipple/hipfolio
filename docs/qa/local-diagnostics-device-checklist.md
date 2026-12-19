@@ -1,0 +1,31 @@
+# HipFolio local diagnostics — device checklist
+
+**Before you start:** You need a recording-enabled **HTTPS build** and a small synthetic `.gigbundle` backup. Prefer a separate QA site. The [public HipFolio build](https://aaronhipple.github.io/hipfolio/) also offers opt-in recording after deployment; if using it, use a fresh browser profile or a spare device with no personal library. **Do not import synthetic test data into a real library.** If **Settings → Local diagnostics** is missing, confirm you have the recording-enabled build before continuing.
+
+**Test URL:** ____________________  **Build/commit:** ____________________
+
+## Run once on each available surface
+
+- iPad: Safari, then the installed Home Screen app.
+- Android: Chrome, then the installed app.
+- Windows: Chrome and Edge; installed app if offered. Skip surfaces you don’t have and mark them **Not tested**.
+
+Copy the block below for each run. Mark each check **Pass**, **Fail**, or **Not tested**. If something fails, write down the exact step and what you saw; no developer tools required.
+
+**Device/model:** __________ **OS version:** __________ **Browser/version:** __________ **Browser or installed app:** __________
+
+1. [ ] **Off by default.** Open **Settings → Local diagnostics**. Confirm it says **Recording off**. In **Transfer**, import the synthetic backup. Return to diagnostics: there should be no new **Review report** button. If there was already a report from an earlier run, clear it before starting this check.
+2. [ ] **One setting across the app.** In Settings, choose **Enable diagnostic recording**. Open **Transfer → Local diagnostics**. It should already say recording is on; you shouldn’t need to enable it again.
+3. [ ] **Record an export and restore.** In Transfer, export a full `.gigbundle` backup with PDFs included. Save it through the normal device prompt. Find the saved backup in **Files** or **Downloads** and select that actual file from Transfer’s import picker. Confirm the restore. If Share is offered, also try cancelling it; HipFolio should not claim your cancelled share saved a file.
+4. [ ] **Get the report out of the app.** In **Transfer → Local diagnostics**, choose **Review report**. It should contain both `"direction": "import"` and `"direction": "export"`; it should not contain the backup filename or any song title. Try **Copy report**, then **Save report**. Open the saved `hipfolio-diagnostics.json` from Files or Downloads. If either action fails, try selecting and copying the visible report text, and note which path worked.
+5. [ ] **Clear and reopen.** Choose **Stop and clear diagnostics** in Transfer. Reopen the same browser tab or installed app. In Settings, confirm recording is off and there is no **Review report** button or recovered checkpoint from this run.
+
+## One extra check on each mobile device
+
+- [ ] In the **installed app**, enable recording again. Start a synthetic import or export. **While it still shows progress**, use the system app switcher to close HipFolio, then reopen it. If the transfer finishes before you can close the app, mark this **Not tested**; don’t fill your device to make it slower. Recording must be off on reopen. If a checkpoint is available, it should be labeled **last recorded phase** and must not claim a crash, a cause, or that the transfer saved successfully. **No checkpoint** is possible; note that outcome. Clear diagnostics when finished.
+
+**Notes / first failing step:** ______________________________________________________________________
+
+**Report filename (optional, only after reviewing it):** _______________________________________________
+
+This checklist verifies diagnostics on real devices. It does **not** require the 1.32 GB backup, a quota test, or a cross-device transfer.

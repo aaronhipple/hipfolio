@@ -1,6 +1,6 @@
 # Spec 13 foundation — design and QA notes
 
-This increment is not transfer qualification or approval to roll out recording. Recovery ships independently. Recording and report review are available only in a QA build compiled with `VITE_DIAGNOSTICS_RECORDING=1`; the public Pages build does not set it. See [Spec 13](./13-local-crash-and-error-diagnostics.md) and [Spec 12](./12-cross-platform-transfer-reliability.md).
+The Pages deployment from `main` builds with `VITE_DIAGNOSTICS_RECORDING=1`, making the app-wide recording control available. Recording stays off until the user explicitly enables it. This rollout is not physical-device sign-off or transfer qualification; the remaining checks in [Spec 13](./13-local-crash-and-error-diagnostics.md) and [Spec 12](./12-cross-platform-transfer-reliability.md) are still open. Recovery works independently of recording.
 
 To verify a production-mode QA build locally, use the same base and flag for build and tests:
 
@@ -9,7 +9,7 @@ VITE_BASE=/hipfolio/ VITE_DIAGNOSTICS_RECORDING=1 npm run build
 VITE_BASE=/hipfolio/ VITE_DIAGNOSTICS_RECORDING=1 npx playwright test --config=playwright.pwa.config.ts
 ```
 
-Leave the flag unset on both commands to verify the public build and confirm recovery still works without recording.
+Leave the flag unset on both commands to verify a build without recording controls and confirm recovery still works.
 
 ## Recovery map
 
@@ -19,7 +19,7 @@ Leave the flag unset on both commands to verify the public build and confirm rec
 
 ## How to collect and clear a report
 
-1. In the QA build, open **Settings → Local diagnostics**, or the same control in Transfer or a supported recovery view. Choose **Enable diagnostic recording** before reproducing the problem. One opt-in covers app errors and transfer phases in all views in that tab. Recording is off by default, ends on reload, and expires within 24 hours. There is no upload.
+1. In a recording-enabled build, open **Settings → Local diagnostics**, or the same control in Transfer or a supported recovery view. Choose **Enable diagnostic recording** before reproducing the problem. One opt-in covers app errors and transfer phases in all views in that tab. Recording is off by default, ends on reload, and expires within 24 hours. There is no upload.
 2. Before reloading, use **Review report**. **Copy report** and **Save report** are manual. If clipboard access or downloads fail, select and copy from the read-only report field. A requested download does not confirm a destination write.
 3. **Stop and clear diagnostics** removes the in-memory report and attempts to revoke and clear the origin checkpoint. **Clear diagnostics** can also remove a recovered checkpoint. Factory reset revokes recording; no recovery action invokes factory reset. If the app cannot verify clearing device storage, it tells you so.
 
