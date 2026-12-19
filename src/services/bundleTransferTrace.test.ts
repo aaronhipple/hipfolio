@@ -614,173 +614,168 @@ describe('bundle transfer trace', () => {
     }
   });
 
-  it('carries known partial into a specific blob-write failure and recovered checkpoint with worker evidence', async () => {
-    Object.defineProperty(navigator, 'locks', {
-      value: {
-        request: async (_name: string, _options: { mode: 'exclusive' }, callback: () => void) =>
-          callback(),
-      },
-      configurable: true,
-      writable: true,
-    });
-    await recorder.clearDiagnostics();
-    await recorder.enableDiagnostics();
-    expect(recorder.diagnosticStatus.value.enabled).toBe(true);
-    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
-
-    const now = Date.now();
-    const firstBytes = strToU8('%PDF-1.7\nFIRST_PDF');
-    const secondBytes = strToU8('%PDF-1.7\nSECOND_PDF_FAILS');
-    const firstHash = await sha256Hex(firstBytes);
-    const secondHash = await sha256Hex(secondBytes);
-    const manifest = makeManifest({
-      includesPdfBlobs: true,
-      pdfFiles: [
-        {
-          id: firstHash,
-          filename: 'first-private.pdf',
-          aliases: [],
-          pageCount: 1,
-          byteSize: firstBytes.byteLength,
-          kind: 'standalone',
-          writtenFor: 'C',
-          projectIds: [],
-          pageAnchors: [],
-          createdAt: now,
+  it.each(['write', 'get-file'] as const)(
+    'carries a partial worker %s failure and its evidence into the durable checkpoint',
+    async (site) => {
+      Object.defineProperty(navigator, 'locks', {
+        value: {
+          request: async (_name: string, _options: { mode: 'exclusive' }, callback: () => void) =>
+            callback(),
         },
-        {
-          id: secondHash,
-          filename: 'second-private.pdf',
-          aliases: [],
-          pageCount: 1,
-          byteSize: secondBytes.byteLength,
-          kind: 'standalone',
-          writtenFor: 'C',
-          projectIds: [],
-          pageAnchors: [],
-          createdAt: now,
-        },
-      ],
-    });
-    const zipBytes = zipSync({
-      'manifest.json': strToU8(JSON.stringify(manifest)),
-      [`blobs/${firstHash}.bin`]: firstBytes,
-      [`blobs/${secondHash}.bin`]: secondBytes,
-    });
-    const targetDb = makeDb();
-    await targetDb.open();
-    const baseStore = new IdbBlobStore(targetDb);
-    const nativeError = new Error('same public restore error');
-    tagOpfsFailure(nativeError, {
-      site: 'write',
-      errorKind: 'operation-error',
-      opfsRestore: {
-        message: 'synthetic native OPFS message',
-        correlation: { requestId: 4 },
-        write: {
-          offset: 0,
-          requestedBytes: secondBytes.byteLength,
-          writeNumber: 1,
-          handleAgeMs: 10,
-          recentWrites: [{ attemptedBytes: secondBytes.byteLength }],
-        },
-      },
-    });
-    let putCalls = 0;
-    const store: BlobStore = {
-      put: async (hash, bytes, options) => {
-        putCalls += 1;
-        if (putCalls === 2) {
-          options?.onBackend?.('opfs-worker');
-          throw nativeError;
-        }
-        options?.onBackend?.('idb');
-        return baseStore.put(hash, bytes, options);
-      },
-      putBlob: (hash, blob, options) => baseStore.putBlob(hash, blob, options),
-      openWriteStream: async () => null,
-      get: (hash, options) => baseStore.get(hash, options),
-      getBlob: (hash, options) => baseStore.getBlob(hash, options),
-      has: (hash, options) => baseStore.has(hash, options),
-      delete: (hash, options) => baseStore.delete(hash, options),
-      listHashes: async () => [],
-      clear: (options) => baseStore.clear(options),
-    };
-    const trace = startTransferTrace('import', 'transfer');
-    let caught: unknown;
-    try {
-      await importBundle(zipBytes, {
-        db: targetDb,
-        blobStore: store,
-        trace,
-        inputName: 'input-private.gigbundle',
+        configurable: true,
+        writable: true,
       });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(nativeError);
-    expect(putCalls).toBe(2);
-    expect(await baseStore.has(firstHash)).toBe(true);
+      await recorder.clearDiagnostics();
+      await recorder.enableDiagnostics();
+      expect(recorder.diagnosticStatus.value.enabled).toBe(true);
+      expect(recorder.diagnosticStatus.value.persisted).toBe(true);
 
-    const { report } = readReport();
-    const blobError = report.events.find(
-      (event) => event.phase === 'blob-write' && event.outcome === 'error',
-    );
-    expect(blobError).toMatchObject({
-      phase: 'blob-write',
-      outcome: 'error',
-      direction: 'import',
-      irreversible: 'partial',
-      site: 'write',
-      errorKind: 'operation-error',
-      opfsRestore: {
-        message: 'synthetic native OPFS message',
-        correlation: { requestId: 4 },
-        write: { offset: 0, requestedBytes: secondBytes.byteLength, writeNumber: 1 },
-        importContext: {
-          expectedInflatedBytes: secondBytes.byteLength,
-          pdfFilename: 'second-private.pdf',
-          backupFilename: 'input-private.gigbundle',
+      const now = Date.now();
+      const firstBytes = strToU8('%PDF-1.7\nFIRST_PDF');
+      const secondBytes = strToU8('%PDF-1.7\nSECOND_PDF_FAILS');
+      const firstHash = await sha256Hex(firstBytes);
+      const secondHash = await sha256Hex(secondBytes);
+      const manifest = makeManifest({
+        includesPdfBlobs: true,
+        pdfFiles: [
+          {
+            id: firstHash,
+            filename: 'first-private.pdf',
+            aliases: [],
+            pageCount: 1,
+            byteSize: firstBytes.byteLength,
+            kind: 'standalone',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: now,
+          },
+          {
+            id: secondHash,
+            filename: 'second-private.pdf',
+            aliases: [],
+            pageCount: 1,
+            byteSize: secondBytes.byteLength,
+            kind: 'standalone',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: now,
+          },
+        ],
+      });
+      const zipBytes = zipSync({
+        'manifest.json': strToU8(JSON.stringify(manifest)),
+        [`blobs/${firstHash}.bin`]: firstBytes,
+        [`blobs/${secondHash}.bin`]: secondBytes,
+      });
+      const targetDb = makeDb();
+      await targetDb.open();
+      const baseStore = new IdbBlobStore(targetDb);
+      const nativeError = new Error('same public restore error');
+      const errorKind = site === 'get-file' ? 'unknown' : 'operation-error';
+      const workerEvidence =
+        site === 'get-file'
+          ? ({
+              message: 'Connection is lost',
+              correlation: { requestId: 205, streamId: 3 },
+              connectionProbe: { stage: 'file-size', outcome: 'ok', size: 2, cleanup: 'failed' },
+            } as const)
+          : {
+              message: 'synthetic native OPFS message',
+              correlation: { requestId: 4 },
+              write: {
+                offset: 0,
+                requestedBytes: secondBytes.byteLength,
+                writeNumber: 1,
+                handleAgeMs: 10,
+                recentWrites: [{ attemptedBytes: secondBytes.byteLength }],
+              },
+            };
+      tagOpfsFailure(nativeError, { site, errorKind, opfsRestore: workerEvidence });
+      let putCalls = 0;
+      const store: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putCalls += 1;
+          if (putCalls === 2) {
+            options?.onBackend?.('opfs-worker');
+            throw nativeError;
+          }
+          options?.onBackend?.('idb');
+          return baseStore.put(hash, bytes, options);
         },
-      },
-    });
+        putBlob: (hash, blob, options) => baseStore.putBlob(hash, blob, options),
+        openWriteStream: async () => null,
+        get: (hash, options) => baseStore.get(hash, options),
+        getBlob: (hash, options) => baseStore.getBlob(hash, options),
+        has: (hash, options) => baseStore.has(hash, options),
+        delete: (hash, options) => baseStore.delete(hash, options),
+        listHashes: async () => [],
+        clear: (options) => baseStore.clear(options),
+      };
+      const trace = startTransferTrace('import', 'transfer');
+      let caught: unknown;
+      try {
+        await importBundle(zipBytes, {
+          db: targetDb,
+          blobStore: store,
+          trace,
+          inputName: 'input-private.gigbundle',
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBe(nativeError);
+      expect(putCalls).toBe(2);
+      expect(await baseStore.has(firstHash)).toBe(true);
 
-    await vi.waitFor(() => {
-      const raw = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY);
-      expect(raw).toContain('synthetic native OPFS message');
-    });
-
-    vi.resetModules();
-    const recoveredRecorder = await import('../diagnostics/recorder');
-    recoveredRecorder.initializeDiagnostics();
-    expect(recoveredRecorder.diagnosticStatus.value).toMatchObject({
-      recovered: true,
-      hasReport: true,
-    });
-    const recoveredRaw = recoveredRecorder.getDiagnosticReport();
-    const recovered = JSON.parse(recoveredRaw) as DiagnosticReport;
-    expect(DiagnosticReportSchema.safeParse(recovered).success).toBe(true);
-    expect(recovered.events).toHaveLength(1);
-    expect(recovered.events[0]).toMatchObject({
-      phase: 'blob-write',
-      outcome: 'error',
-      direction: 'import',
-      irreversible: 'partial',
-      site: 'write',
-      errorKind: 'operation-error',
-      opfsRestore: {
-        message: 'synthetic native OPFS message',
-        correlation: { requestId: 4 },
-        write: { offset: 0, requestedBytes: secondBytes.byteLength, writeNumber: 1 },
-        importContext: {
-          expectedInflatedBytes: secondBytes.byteLength,
-          pdfFilename: 'second-private.pdf',
-          backupFilename: 'input-private.gigbundle',
+      const { report } = readReport();
+      const blobError = report.events.find(
+        (event) => event.phase === 'blob-write' && event.outcome === 'error',
+      );
+      const expectedFailure = {
+        phase: 'blob-write',
+        outcome: 'error',
+        direction: 'import',
+        irreversible: 'partial',
+        backend: 'opfs-worker',
+        site,
+        errorKind,
+        opfsRestore: {
+          ...workerEvidence,
+          importContext: {
+            expectedInflatedBytes: secondBytes.byteLength,
+            pdfFilename: 'second-private.pdf',
+            backupFilename: 'input-private.gigbundle',
+          },
         },
-      },
-    });
-    await recoveredRecorder.clearDiagnostics();
-  });
+      };
+      expect(blobError).toMatchObject(expectedFailure);
+      expect(
+        report.events.some((event) => event.phase === 'commit' || event.phase === 'post-commit'),
+      ).toBe(false);
+      expect(await targetDb.pdfFiles.count()).toBe(0);
+
+      await vi.waitFor(() => {
+        const raw = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY);
+        expect(raw).toContain(workerEvidence.message);
+      });
+
+      vi.resetModules();
+      const recoveredRecorder = await import('../diagnostics/recorder');
+      recoveredRecorder.initializeDiagnostics();
+      expect(recoveredRecorder.diagnosticStatus.value).toMatchObject({
+        recovered: true,
+        hasReport: true,
+      });
+      const recoveredRaw = recoveredRecorder.getDiagnosticReport();
+      const recovered = JSON.parse(recoveredRaw) as DiagnosticReport;
+      expect(DiagnosticReportSchema.safeParse(recovered).success).toBe(true);
+      expect(recovered.events).toHaveLength(1);
+      expect(recovered.events[0]).toMatchObject(expectedFailure);
+      await recoveredRecorder.clearDiagnostics();
+    },
+  );
 
   it('keeps a prior write partial and never commits when a large stream close fails', async () => {
     Object.defineProperty(navigator, 'locks', {

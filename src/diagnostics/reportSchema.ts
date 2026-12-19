@@ -1,6 +1,10 @@
 import * as z from 'zod/mini';
 import {
   diagnosticStringByteLength,
+  isConsistentOpfsConnectionProbe,
+  OPFS_CONNECTION_CLEANUP_OUTCOMES,
+  OPFS_CONNECTION_PROBE_OUTCOMES,
+  OPFS_CONNECTION_PROBE_STAGES,
   OPFS_DIAGNOSTIC_LIMITS,
   OPFS_ERROR_KINDS,
   OPFS_FAILURE_SITES,
@@ -214,6 +218,14 @@ export const OpfsWriteFailureSchema = z.strictObject({
     .check(z.maxLength(OPFS_DIAGNOSTIC_LIMITS.recentWrites)),
   sizeProbe: z.optional(OpfsSizeProbeSchema),
 });
+const OpfsConnectionProbeSchema = z
+  .strictObject({
+    stage: z.enum(OPFS_CONNECTION_PROBE_STAGES),
+    outcome: z.enum(OPFS_CONNECTION_PROBE_OUTCOMES),
+    size: z.optional(OperationSchema),
+    cleanup: z.optional(z.enum(OPFS_CONNECTION_CLEANUP_OUTCOMES)),
+  })
+  .check(z.refine(isConsistentOpfsConnectionProbe, 'invalid-connection-probe'));
 export const OpfsWorkerCorrelationSchema = z.strictObject({
   requestId: PositiveMetricSchema,
   streamId: z.optional(PositiveMetricSchema),
@@ -233,6 +245,7 @@ export const OpfsRestoreFailureSchema = z
   .strictObject({
     message: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.messageBytes)),
     write: z.optional(OpfsWriteFailureSchema),
+    connectionProbe: z.optional(OpfsConnectionProbeSchema),
     correlation: z.optional(OpfsWorkerCorrelationSchema),
     importContext: z.optional(OpfsRestoreImportContextSchema),
     lifecycle: z.optional(OpfsLifecycleContextSchema),
@@ -247,6 +260,7 @@ export const OpfsRestoreFailureSchema = z
       (details) =>
         details.message !== undefined ||
         details.write !== undefined ||
+        details.connectionProbe !== undefined ||
         details.correlation !== undefined ||
         details.importContext !== undefined ||
         details.lifecycle !== undefined,

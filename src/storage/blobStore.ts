@@ -255,7 +255,12 @@ function createOpfsWorkerResponseError(
     ) {
       delete opfsRestore.correlation;
     }
-    if (opfsRestore.message === undefined && !opfsRestore.write && !opfsRestore.correlation) {
+    if (
+      opfsRestore.message === undefined &&
+      !opfsRestore.write &&
+      !opfsRestore.connectionProbe &&
+      !opfsRestore.correlation
+    ) {
       opfsRestore = undefined;
     }
   }

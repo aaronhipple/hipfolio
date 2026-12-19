@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OpfsRestoreFailureSchema } from '../diagnostics/reportSchema';
 import type { TransferFields, TransferTrace } from '../diagnostics/transferTrace';
 import { transferErrorCode } from '../diagnostics/transferTrace';
 import { importBundle, SMALL_PDF_BUFFER_CAP_BYTES } from '../services/bundleService';
@@ -15,6 +16,7 @@ import {
   OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsFailureDetails,
   peekOpfsFailure,
+  sanitizeOpfsWorkerRestoreDetails,
 } from './opfsFailure';
 import type { OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
 import { traceRestoreBlobs } from './restoreBlobTrace';
@@ -529,6 +531,273 @@ describe('OPFS diagnostics blockers', () => {
     expect(FakeWorker.instances).toHaveLength(1);
     expect(worker.requests).toHaveLength(1);
     await rejection;
+  });
+});
+
+describe('OPFS lost lookup connection discriminator', () => {
+  const hash = 'a'.repeat(64);
+  const connectionLost = () => new DOMException('Connection is lost', 'UnknownError');
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise;
+      reject = rejectPromise;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function installLookupFailure(error = connectionLost()) {
+    const locks = installFakeOpfsLocks();
+    const write = vi.fn((bytes: Uint8Array) => bytes.byteLength);
+    const syncHandle = { truncate: vi.fn(), write, flush: vi.fn(), close: vi.fn() };
+    const createSyncAccessHandle = vi.fn(async () => syncHandle);
+    const readBytes = vi.fn();
+    const getFile = vi.fn(async () => ({ size: 2, arrayBuffer: readBytes }));
+    const file = { createSyncAccessHandle, getFile };
+    const stale = {
+      getFileHandle: vi.fn(async () => file),
+      removeEntry: vi.fn(async () => {}),
+    };
+    stale.getFileHandle
+      .mockResolvedValueOnce(file)
+      .mockResolvedValueOnce(file)
+      .mockRejectedValueOnce(error);
+    const fresh = {
+      getFileHandle: vi.fn(async () => file),
+      removeEntry: vi.fn(async () => {}),
+    };
+    const cachedRoot = { getDirectoryHandle: vi.fn(async () => stale) };
+    const freshRoot = { getDirectoryHandle: vi.fn(async () => fresh) };
+    const getDirectory = vi.fn(async () => freshRoot).mockResolvedValueOnce(cachedRoot);
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory },
+    });
+    return {
+      locks,
+      syncHandle,
+      createSyncAccessHandle,
+      readBytes,
+      getFile,
+      stale,
+      fresh,
+      freshRoot,
+      getDirectory,
+    };
+  }
+
+  async function warmStream(captureStack = true) {
+    const { handler, responses } = await loadWorkerHandler();
+    await handler(workerMessage({ id: 203, op: 'openStream', streamId: 3, hash, captureStack }));
+    const write = (id: number) =>
+      handler(
+        workerMessage({
+          id,
+          op: 'writeStream',
+          streamId: 3,
+          hash,
+          buffer: new ArrayBuffer(2),
+          captureStack,
+        }),
+      );
+    await write(204);
+    expect(responses).toEqual([
+      { id: 203, ok: true },
+      { id: 204, ok: true },
+    ]);
+    return { handler, responses, failLookup: () => write(205) };
+  }
+
+  it('observes a fresh metadata size under the held lock and fails without replay or extra cleanup', async () => {
+    const fs = installLookupFailure();
+    const { handler, responses, failLookup } = await warmStream();
+    expect(fs.getDirectory).toHaveBeenCalledTimes(1);
+    expect(fs.getFile).not.toHaveBeenCalled();
+    const locksInProbe: number[] = [];
+    fs.getFile.mockImplementationOnce(async () => {
+      locksInProbe.push(fs.locks.active.size);
+      return { size: 2, arrayBuffer: fs.readBytes };
+    });
+
+    await failLookup();
+    expect(responses[2]).toMatchObject({
+      id: 205,
+      ok: false,
+      site: 'get-file',
+      errorKind: 'unknown',
+      opfsRestore: {
+        message: 'Connection is lost',
+        correlation: { requestId: 205, streamId: 3 },
+        connectionProbe: { stage: 'file-size', outcome: 'ok', size: 2, cleanup: 'removed' },
+      },
+    });
+    expect(responses[2]).not.toHaveProperty('opfsRestore.write');
+    expect(fs.getDirectory).toHaveBeenCalledTimes(2);
+    expect(fs.stale.getFileHandle).toHaveBeenLastCalledWith(hash, { create: false });
+    expect(fs.freshRoot.getDirectoryHandle.mock.calls).toEqual([['blobs']]);
+    expect(fs.fresh.getFileHandle.mock.calls).toEqual([[hash]]);
+    expect(fs.getFile).toHaveBeenCalledTimes(1);
+    expect(fs.readBytes).not.toHaveBeenCalled();
+    expect(fs.createSyncAccessHandle).toHaveBeenCalledTimes(2);
+    expect(fs.syncHandle.truncate).toHaveBeenCalledTimes(1);
+    expect(fs.syncHandle.write).toHaveBeenCalledTimes(1);
+    expect(locksInProbe).toEqual([1]);
+    expect(fs.locks.requests).toHaveLength(1);
+    expect(fs.locks.active.size).toBe(0);
+    await handler(workerMessage({ id: 206, op: 'abortStream', hash, streamId: 3 }));
+    expect(responses[3]).toEqual({ id: 206, ok: true });
+    expect(fs.stale.removeEntry.mock.calls).toEqual([[hash]]);
+    expect(fs.fresh.removeEntry).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['root', 'failed'],
+    ['blobs-directory', 'not-found'],
+    ['file-lookup', 'not-found'],
+    ['file-size', 'failed'],
+  ] as const)(
+    'reports %s / %s without exposing probe or cleanup errors',
+    async (stage, outcome) => {
+      const fs = installLookupFailure();
+      const privateMessage = '/private/do-not-report';
+      // happy-dom uses an own `name` field, not the browser's brand-checked getter.
+      class ProbeDOMException extends Error {
+        #nativeName = 'NotFoundError';
+        get name() {
+          return this.#nativeName;
+        }
+      }
+      vi.stubGlobal('DOMException', ProbeDOMException);
+      const nativeError =
+        outcome === 'not-found' ? new ProbeDOMException(privateMessage) : new Error(privateMessage);
+      const rejectAt = {
+        root: fs.getDirectory,
+        'blobs-directory': fs.freshRoot.getDirectoryHandle,
+        'file-lookup': fs.fresh.getFileHandle,
+        'file-size': fs.getFile,
+      };
+      rejectAt[stage].mockRejectedValueOnce(nativeError);
+      fs.stale.removeEntry.mockRejectedValueOnce(new Error(privateMessage));
+      const { responses, failLookup } = await warmStream();
+      await failLookup();
+      expect(responses[2]).toMatchObject({
+        ok: false,
+        site: 'get-file',
+        errorKind: 'unknown',
+        opfsRestore: {
+          message: 'Connection is lost',
+          connectionProbe: { stage, outcome, cleanup: 'failed' },
+        },
+      });
+      expect(responses[2]).not.toHaveProperty('opfsRestore.connectionProbe.size');
+      expect(JSON.stringify(responses[2])).not.toContain(privateMessage);
+    },
+  );
+
+  it('times out a hanging fresh root, letting normal cleanup finish without later probe steps', async () => {
+    const fs = installLookupFailure();
+    const root = deferred<Awaited<ReturnType<typeof fs.getDirectory>>>();
+    fs.getDirectory.mockReturnValueOnce(root.promise);
+    const { responses, failLookup } = await warmStream();
+    vi.useFakeTimers();
+    try {
+      const pending = failLookup();
+      await vi.advanceTimersByTimeAsync(249);
+      expect(responses).toHaveLength(2);
+      expect(fs.stale.removeEntry).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(responses[2]).toMatchObject({
+        ok: false,
+        site: 'get-file',
+        opfsRestore: {
+          message: 'Connection is lost',
+          connectionProbe: { stage: 'root', outcome: 'timeout', cleanup: 'removed' },
+        },
+      });
+      expect(fs.locks.active.size).toBe(0);
+      root.resolve(fs.freshRoot);
+      await settlePromises();
+      expect(fs.freshRoot.getDirectoryHandle).not.toHaveBeenCalled();
+      expect(responses).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])(
+    'skips the probe on an unrelated message or without consent (consent: %s)',
+    async (captureStack) => {
+      const fs = installLookupFailure(
+        captureStack
+          ? new DOMException('Connection is lost elsewhere', 'UnknownError')
+          : connectionLost(),
+      );
+      const { handler, responses, failLookup } = await warmStream(captureStack);
+      await failLookup();
+      expect(responses[2]).toMatchObject({ ok: false, site: 'get-file' });
+      expect(responses[2]).not.toHaveProperty(
+        captureStack ? 'opfsRestore.connectionProbe' : 'opfsRestore',
+      );
+      expect(fs.getDirectory).toHaveBeenCalledTimes(1);
+      expect(fs.getFile).not.toHaveBeenCalled();
+      // A later ordinary operation reacquires the directory only after the exact match.
+      await handler(workerMessage({ id: 206, hash, buffer: new ArrayBuffer(1) }));
+      expect(responses[3]).toEqual({ id: 206, ok: true });
+      expect(fs.getDirectory).toHaveBeenCalledTimes(captureStack ? 1 : 2);
+    },
+  );
+
+  it('does not invalidate a replacement cache entry when a late lookup on the old directory fails', async () => {
+    const fs = installLookupFailure();
+    const { handler, responses, failLookup } = await warmStream(false);
+    const oldLookup = deferred<Awaited<ReturnType<typeof fs.stale.getFileHandle>>>();
+    // First make a lookup on another hash hang; the stream failure hits the old cache too.
+    fs.stale.getFileHandle
+      .mockReset()
+      .mockReturnValueOnce(oldLookup.promise)
+      .mockRejectedValueOnce(connectionLost());
+    const pending = handler(
+      workerMessage({ id: 206, hash: 'b'.repeat(64), buffer: new ArrayBuffer(1) }),
+    );
+    await vi.waitFor(() => expect(fs.stale.getFileHandle).toHaveBeenCalledTimes(1));
+    await failLookup();
+    const write = (id: number) => handler(workerMessage({ id, hash, buffer: new ArrayBuffer(1) }));
+    await write(207);
+    oldLookup.reject(connectionLost());
+    await pending;
+    await write(208);
+    expect(fs.getDirectory).toHaveBeenCalledTimes(2);
+    expect(responses.slice(2)).toMatchObject([
+      { id: 205, ok: false },
+      { id: 207, ok: true },
+      { id: 206, ok: false },
+      { id: 208, ok: true },
+    ]);
+  });
+
+  it('strips raw probe fields and validates only the typed result', () => {
+    const connectionProbe = {
+      stage: 'file-lookup',
+      outcome: 'not-found',
+      error: '/private/file',
+      cleanup: 'arbitrary text',
+    };
+    const sanitized = sanitizeOpfsWorkerRestoreDetails({ connectionProbe });
+    expect(sanitized).toEqual({ connectionProbe: { stage: 'file-lookup', outcome: 'not-found' } });
+    expect(OpfsRestoreFailureSchema.safeParse(sanitized).success).toBe(true);
+    expect(OpfsRestoreFailureSchema.safeParse({ connectionProbe }).success).toBe(false);
+    for (const invalid of [
+      { stage: '/private/file', outcome: 'failed' },
+      { stage: 'root', outcome: 'arbitrary' },
+      { stage: 'file-lookup', outcome: 'ok', size: 2 },
+      { stage: 'file-size', outcome: 'ok', size: -1 },
+    ]) {
+      expect(sanitizeOpfsWorkerRestoreDetails({ connectionProbe: invalid })).toBeUndefined();
+      expect(OpfsRestoreFailureSchema.safeParse({ connectionProbe: invalid }).success).toBe(false);
+    }
   });
 });
 
@@ -1742,51 +2011,56 @@ describe('OPFS restore failure details', () => {
     expect(responses[0]).not.toHaveProperty('stackFrames');
   });
 
-  it('propagates valid stream fields but not worker-supplied import context', async () => {
-    const store = new OpfsBlobStore();
-    let observed: OpfsFailureDetails | undefined;
-    const opening = store.openWriteStream('hash', {
-      captureStack: true,
-      onOpfsFailure: (failure) => {
-        observed = failure;
-      },
-    });
-    const { worker, request: openRequest } = await waitForRequest();
-    if (openRequest.op !== 'openStream') throw new Error('Expected openStream');
-    worker.respond({ id: openRequest.id, ok: true });
-    const writer = await opening;
-    const operation = writer.write(new Uint8Array([1]));
-    await vi.waitFor(() => expect(worker.requests).toHaveLength(2));
-    const request = worker.requests[1];
-    if (request?.op !== 'writeStream') throw new Error('Expected writeStream');
-    const rejection = rejectionOf(operation);
-    worker.respond({
-      id: request.id,
-      ok: false,
-      site: 'stream-write',
-      errorKind: 'operation-error',
-      opfsRestore: {
-        message: 'valid native detail',
-        correlation: { requestId: request.id, streamId: request.streamId },
-        write: {
-          offset: 8,
-          requestedBytes: 4,
-          writeNumber: 2,
-          handleAgeMs: 20,
-          recentWrites: [{ attemptedBytes: 8, returnedBytes: 8 }, { attemptedBytes: 4 }],
+  it.each(['stream-write', 'get-file'] as const)(
+    'propagates valid %s fields but not worker-supplied import context',
+    async (site) => {
+      const store = new OpfsBlobStore();
+      let observed: OpfsFailureDetails | undefined;
+      const opening = store.openWriteStream('hash', {
+        captureStack: true,
+        onOpfsFailure: (failure) => {
+          observed = failure;
         },
-        importContext: { pdfFilename: 'untrusted-worker-name.pdf' },
-      },
-    });
-    await rejection;
+      });
+      const { worker, request: openRequest } = await waitForRequest();
+      if (openRequest.op !== 'openStream') throw new Error('Expected openStream');
+      worker.respond({ id: openRequest.id, ok: true });
+      const writer = await opening;
+      const operation = writer.write(new Uint8Array([1]));
+      await vi.waitFor(() => expect(worker.requests).toHaveLength(2));
+      const request = worker.requests[1];
+      if (request?.op !== 'writeStream') throw new Error('Expected writeStream');
+      const rejection = rejectionOf(operation);
+      const details = {
+        correlation: { requestId: request.id, streamId: request.streamId },
+        ...(site === 'get-file'
+          ? {
+              message: 'Connection is lost',
+              connectionProbe: { stage: 'root', outcome: 'failed', cleanup: 'removed' },
+            }
+          : {
+              message: 'valid native detail',
+              write: {
+                offset: 8,
+                requestedBytes: 4,
+                writeNumber: 2,
+                handleAgeMs: 20,
+                recentWrites: [{ attemptedBytes: 8, returnedBytes: 8 }, { attemptedBytes: 4 }],
+              },
+            }),
+      };
+      worker.respond({
+        id: request.id,
+        ok: false,
+        site,
+        errorKind: site === 'get-file' ? 'unknown' : 'operation-error',
+        opfsRestore: { ...details, importContext: { pdfFilename: 'untrusted-worker-name.pdf' } },
+      });
+      await rejection;
 
-    expect(observed?.opfsRestore).toMatchObject({
-      message: 'valid native detail',
-      correlation: { requestId: request.id, streamId: request.streamId },
-      write: { offset: 8, requestedBytes: 4, writeNumber: 2, handleAgeMs: 20 },
-    });
-    expect(observed?.opfsRestore?.importContext).toBeUndefined();
-  });
+      expect(observed?.opfsRestore).toEqual(details);
+    },
+  );
 
   it('drops worker correlation that does not match the pending request', async () => {
     const store = new OpfsBlobStore();

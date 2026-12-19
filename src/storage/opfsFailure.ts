@@ -67,6 +67,30 @@ export interface OpfsWriteFailureDetails {
   sizeProbe?: OpfsSizeProbe;
 }
 
+export const OPFS_CONNECTION_PROBE_STAGES = [
+  'root',
+  'blobs-directory',
+  'file-lookup',
+  'file-size',
+] as const;
+export const OPFS_CONNECTION_PROBE_OUTCOMES = [
+  'ok',
+  'failed',
+  'not-found',
+  'unavailable',
+  'timeout',
+] as const;
+export const OPFS_CONNECTION_CLEANUP_OUTCOMES = ['removed', 'not-found', 'failed'] as const;
+
+export interface OpfsConnectionProbe {
+  /** Terminal step; earlier steps completed. This is not a sync-handle probe. */
+  stage: (typeof OPFS_CONNECTION_PROBE_STAGES)[number];
+  outcome: (typeof OPFS_CONNECTION_PROBE_OUTCOMES)[number];
+  size?: number;
+  /** Result of ordinary failure cleanup, not an extra probe action. */
+  cleanup?: (typeof OPFS_CONNECTION_CLEANUP_OUTCOMES)[number];
+}
+
 export interface OpfsWorkerCorrelation {
   requestId: number;
   streamId?: number;
@@ -89,6 +113,7 @@ export interface OpfsRestoreFailureDetails {
   /** Exact UTF-8-bounded prefix of the original worker exception message. */
   message?: string;
   write?: OpfsWriteFailureDetails;
+  connectionProbe?: OpfsConnectionProbe;
   correlation?: OpfsWorkerCorrelation;
   importContext?: OpfsRestoreImportContext;
   lifecycle?: OpfsLifecycleContext;
@@ -362,6 +387,31 @@ function sanitizeWrite(
   };
 }
 
+export function isConsistentOpfsConnectionProbe(probe: OpfsConnectionProbe): boolean {
+  if (probe.outcome === 'ok') return probe.stage === 'file-size' && probe.size !== undefined;
+  return (
+    probe.size === undefined && (probe.outcome !== 'unavailable' || probe.stage === 'file-size')
+  );
+}
+
+function sanitizeConnectionProbe(input: unknown): OpfsConnectionProbe | undefined {
+  const rawStage = readField(input, 'stage');
+  const rawOutcome = readField(input, 'outcome');
+  const stage = OPFS_CONNECTION_PROBE_STAGES.find((value) => value === rawStage);
+  const outcome = OPFS_CONNECTION_PROBE_OUTCOMES.find((value) => value === rawOutcome);
+  if (!stage || !outcome) return undefined;
+  const rawCleanup = readField(input, 'cleanup');
+  const cleanup = OPFS_CONNECTION_CLEANUP_OUTCOMES.find((value) => value === rawCleanup);
+  const size = metric(readField(input, 'size'));
+  const probe = {
+    stage,
+    outcome,
+    ...(size !== undefined ? { size } : {}),
+    ...(cleanup ? { cleanup } : {}),
+  };
+  return isConsistentOpfsConnectionProbe(probe) ? probe : undefined;
+}
+
 /**
  * Deep-copies only known bounded fields. Unknown properties and invalid
  * optional sections are omitted rather than becoming a new storage error.
@@ -388,6 +438,7 @@ export function sanitizeOpfsRestoreDetails(input: unknown): OpfsRestoreFailureDe
       true,
     );
     const write = sanitizeWrite(readField(input, 'write'), truncated);
+    const connectionProbe = sanitizeConnectionProbe(readField(input, 'connectionProbe'));
 
     const rawCorrelation = readField(input, 'correlation');
     const requestId = metric(readField(rawCorrelation, 'requestId'), true);
@@ -452,12 +503,20 @@ export function sanitizeOpfsRestoreDetails(input: unknown): OpfsRestoreFailureDe
           }
         : undefined;
 
-    if (!message.present && !write && !correlation && !importContext && !lifecycle) {
+    if (
+      !message.present &&
+      !write &&
+      !connectionProbe &&
+      !correlation &&
+      !importContext &&
+      !lifecycle
+    ) {
       return undefined;
     }
     return {
       ...(message.present ? { message: message.value } : {}),
       ...(write ? { write } : {}),
+      ...(connectionProbe ? { connectionProbe } : {}),
       ...(correlation ? { correlation } : {}),
       ...(importContext ? { importContext } : {}),
       ...(lifecycle ? { lifecycle } : {}),
@@ -476,7 +535,13 @@ export function sanitizeOpfsWorkerRestoreDetails(
   if (!details) return undefined;
   delete details.importContext;
   delete details.lifecycle;
-  if (details.message === undefined && !details.write && !details.correlation) return undefined;
+  if (
+    details.message === undefined &&
+    !details.write &&
+    !details.connectionProbe &&
+    !details.correlation
+  )
+    return undefined;
   details.truncated = details.truncated?.filter(
     (field) => field === 'message' || field === 'sizeProbeError',
   );
