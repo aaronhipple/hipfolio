@@ -1,38 +1,57 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import styles from './App.module.css';
+import {
+  RecoveryBoundary,
+  type RecoveryDestination,
+  RecoveryFallback,
+  type RecoverySubsystem,
+} from './components/RecoveryBoundary';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
 import { consumeSharedInbox, extractIrealLink } from './services/shareTargetService';
 import {
   type AppView,
   activeView,
   cacheThemePreference,
+  hydrationFailedSignal,
   openLibrary,
   pendingLibraryModalSignal,
   pendingShareImportSignal,
   settingsSignal,
   startAppStateSync,
 } from './state/appState';
+import { writeActivityCountSignal } from './state/writeActivity';
 import { createLazyComponent, preloadAllLazyComponents } from './utils/lazyComponent';
-import { LibraryView } from './views/LibraryView';
 
-const LazySetlistView = createLazyComponent(() =>
-  import('./views/SetlistView').then((m) => m.SetlistView),
+function routeChunkFallback(destination: RecoveryDestination): JSX.Element {
+  return <RecoveryFallback subsystem="chunk" recoveryDestination={destination} />;
+}
+
+const LazyLibraryView = createLazyComponent(
+  () => import('./views/LibraryView').then((m) => m.LibraryView),
+  { errorFallback: routeChunkFallback('settings') },
 );
-const LazyStageReaderV2 = createLazyComponent(() =>
-  import('./views/stage/StageReaderV2').then((m) => m.StageReaderV2),
+const LazySetlistView = createLazyComponent(
+  () => import('./views/SetlistView').then((m) => m.SetlistView),
+  { errorFallback: routeChunkFallback('library') },
 );
-const LazyTransferView = createLazyComponent(() =>
-  import('./views/TransferView').then((m) => m.TransferView),
+const LazyStageReaderV2 = createLazyComponent(
+  () => import('./views/stage/StageReaderV2').then((m) => m.StageReaderV2),
+  { errorFallback: routeChunkFallback('library') },
 );
-const LazySettingsView = createLazyComponent(() =>
-  import('./views/SettingsView').then((m) => m.SettingsView),
+const LazyTransferView = createLazyComponent(
+  () => import('./views/TransferView').then((m) => m.TransferView),
+  { errorFallback: routeChunkFallback('library') },
+);
+const LazySettingsView = createLazyComponent(
+  () => import('./views/SettingsView').then((m) => m.SettingsView),
+  { errorFallback: routeChunkFallback('library') },
 );
 
 function renderActiveView(view: AppView): JSX.Element {
   switch (view) {
     case 'library':
-      return <LibraryView />;
+      return <LazyLibraryView />;
     case 'setlist':
       return <LazySetlistView />;
     case 'reader':
@@ -54,7 +73,24 @@ function renderActiveView(view: AppView): JSX.Element {
         />
       );
     default:
-      return <LibraryView />;
+      return <LazyLibraryView />;
+  }
+}
+
+function getViewSubsystem(view: AppView): RecoverySubsystem {
+  switch (view) {
+    case 'reader':
+      return 'stage';
+    case 'library':
+      return 'library';
+    case 'setlist':
+      return 'setlist';
+    case 'transfer':
+      return 'transfer';
+    case 'settings':
+      return 'settings';
+    default:
+      return 'app';
   }
 }
 
@@ -219,6 +255,9 @@ export function App(): JSX.Element {
   }, [currentView, resolvedTheme]);
 
   const showUpdateBanner = needRefresh && currentView !== 'reader';
+  const writeActive = showUpdateBanner && writeActivityCountSignal.value > 0;
+  const recoveryDestination: RecoveryDestination =
+    currentView === 'library' ? 'settings' : 'library';
   const showBuildShaOverlay = Boolean(settingsSignal.value.showBuildShaOverlay);
   const buildGitSha = typeof __APP_GIT_SHA__ !== 'undefined' ? __APP_GIT_SHA__ : 'dev';
 
@@ -232,14 +271,18 @@ export function App(): JSX.Element {
           aria-label="Update notification"
         >
           <span className={styles.updateText}>
-            {applyingUpdate ? 'Applying update…' : 'Update available'}
+            {applyingUpdate
+              ? 'Applying update…'
+              : writeActive
+                ? 'Update available. Wait for library writes to finish.'
+                : 'Update available'}
           </span>
           <div className={styles.updateActions}>
             <button
               type="button"
               className={styles.updateReloadBtn}
               onClick={applyUpdate}
-              disabled={applyingUpdate}
+              disabled={applyingUpdate || writeActive}
               aria-label="Reload to update"
             >
               {applyingUpdate ? 'Reloading…' : 'Reload'}
@@ -256,7 +299,19 @@ export function App(): JSX.Element {
           </div>
         </div>
       )}
-      <div className={styles.viewContainer}>{renderActiveView(currentView)}</div>
+      <div className={styles.viewContainer}>
+        <RecoveryBoundary
+          key={currentView}
+          subsystem={getViewSubsystem(currentView)}
+          recoveryDestination={recoveryDestination}
+        >
+          {hydrationFailedSignal.value && currentView !== 'settings' ? (
+            <RecoveryFallback subsystem="hydration" recoveryDestination="settings" />
+          ) : (
+            renderActiveView(currentView)
+          )}
+        </RecoveryBoundary>
+      </div>
       {showBuildShaOverlay && (
         <div className={styles.buildShaOverlay} data-testid="build-sha-overlay" aria-hidden="true">
           {buildGitSha}

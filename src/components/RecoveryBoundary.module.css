@@ -1,0 +1,120 @@
+.recovery {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: max(var(--space-6), env(safe-area-inset-top, 0px))
+    max(var(--space-6), env(safe-area-inset-right, 0px))
+    max(var(--space-6), env(safe-area-inset-bottom, 0px))
+    max(var(--space-6), env(safe-area-inset-left, 0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+
+/* Lazy modals can be mounted below an overflow-hidden view. Their recovery
+   action therefore uses a viewport overlay; routed boundaries stay in-shell. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  /* Keep the app update/reload guard above this overlay when one is present. */
+  z-index: var(--z-drawer);
+  height: 100dvh;
+  min-height: 100dvh;
+}
+
+.card {
+  width: min(100%, 36rem);
+  padding: var(--space-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.eyebrow {
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+}
+
+.title {
+  margin-bottom: var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--font-size-2xl);
+  line-height: 1.2;
+}
+
+.message {
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0 var(--space-5);
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-sm);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.action:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.action:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.diagnostics {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+}
+
+@media (max-width: 32rem) {
+  .recovery {
+    padding: max(var(--space-4), env(safe-area-inset-top, 0px))
+      max(var(--space-4), env(safe-area-inset-right, 0px))
+      max(var(--space-4), env(safe-area-inset-bottom, 0px))
+      max(var(--space-4), env(safe-area-inset-left, 0px));
+  }
+
+  .card {
+    padding: var(--space-5);
+  }
+
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .action {
+    width: 100%;
+  }
+}

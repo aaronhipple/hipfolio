@@ -73,14 +73,9 @@ describe('createLazyComponent', () => {
     }
   });
 
-  it('retries loader on next mount after a rejected loader call', async () => {
-    let attempt = 0;
+  it('shows a recovery action after a rejected chunk without replaying the loader', async () => {
     const loader = vi.fn(async () => {
-      attempt += 1;
-      if (attempt === 1) {
-        throw new Error('Chunk load failed');
-      }
-      return ({ title }: { title: string }) => <p data-testid="recovered">{title}</p>;
+      throw new Error('Chunk load failed');
     });
 
     const LazyFlaky = createLazyComponent(loader, {
@@ -88,19 +83,16 @@ describe('createLazyComponent', () => {
       registerForTestPreload: false,
     });
 
-    // First mount fails
-    render(<LazyFlaky title="Blue Monk" />, container);
+    render(<LazyFlaky />, container);
     await vi.waitFor(() => {
-      expect(loader).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain('This part of the app could not be loaded.');
     });
-    expect(container.querySelector('[data-testid="recovered"]')).toBeNull();
+    expect(container.querySelector('button')).not.toBeNull();
+    expect(container.querySelector('[data-testid="fallback"]')).toBeNull();
 
-    // Unmount and remount — should retry and succeed
     render(null, container);
-    render(<LazyFlaky title="Blue Monk" />, container);
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="recovered"]')?.textContent).toBe('Blue Monk');
-    });
-    expect(loader).toHaveBeenCalledTimes(2);
+    render(<LazyFlaky />, container);
+    expect(container.textContent).toContain('This part of the app could not be loaded.');
+    expect(loader).toHaveBeenCalledTimes(1);
   });
 });

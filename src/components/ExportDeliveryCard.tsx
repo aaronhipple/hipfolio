@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
+  type TransferFields,
+  type TransferTrace,
+  transferErrorCode,
+} from '../diagnostics/transferTrace';
+import {
   BLOB_URL_REVOKE_DELAY_MS,
   computeStagingDurationMs,
   formatExportByteSize,
@@ -18,6 +23,32 @@ export interface ExportDeliveryCardProps {
 }
 
 type DeliveryStatus = 'ready' | 'staging' | 'downloaded' | 'shared';
+
+function isAbortError(err: unknown): boolean {
+  try {
+    if (err instanceof Error) return err.name === 'AbortError';
+    if (typeof err === 'object' && err !== null) {
+      return (err as { name?: unknown }).name === 'AbortError';
+    }
+  } catch {
+    /* hostile values remain unknown */
+  }
+  return false;
+}
+
+function safeTraceEvent(
+  trace: TransferTrace | undefined,
+  phase: Parameters<TransferTrace['event']>[0],
+  outcome: Parameters<TransferTrace['event']>[1],
+  fields?: TransferFields,
+): void {
+  if (!trace) return;
+  try {
+    trace.event(phase, outcome, fields);
+  } catch {
+    /* diagnostics never disrupt export handoff */
+  }
+}
 
 export function ExportDeliveryCard({ item, className, downloadFn }: ExportDeliveryCardProps) {
   const [status, setStatus] = useState<DeliveryStatus>(() =>
@@ -172,6 +203,14 @@ export function ExportDeliveryCard({ item, className, downloadFn }: ExportDelive
     if (activeObjectUrl) {
       clickedUrlsRef.current.add(activeObjectUrl);
     }
+    safeTraceEvent(item.trace, 'handoff', 'started', {
+      delivery: 'download',
+      handoff: 'requested',
+    });
+    safeTraceEvent(item.trace, 'handoff', 'ok', {
+      delivery: 'download',
+      handoff: 'unconfirmed',
+    });
     if (item.isAppleStandalone || item.exceedsShareSizeLimit) {
       isStagingRef.current = true;
       setStatus('staging');
@@ -181,7 +220,30 @@ export function ExportDeliveryCard({ item, className, downloadFn }: ExportDelive
   };
 
   const handleAutoDownloadedAgain = () => {
-    (downloadFn ?? triggerBlobDownload)(item.blob, item.filename);
+    safeTraceEvent(item.trace, 'handoff', 'started', {
+      delivery: 'download',
+      handoff: 'requested',
+    });
+    try {
+      (downloadFn ?? triggerBlobDownload)(item.blob, item.filename);
+    } catch (err) {
+      if (isAbortError(err)) {
+        // Record interruption/cancellation without claiming the user dismissed a prompt.
+        safeTraceEvent(item.trace, 'handoff', 'cancelled', { delivery: 'download' });
+        return;
+      }
+      const code = transferErrorCode(err);
+      safeTraceEvent(item.trace, 'handoff', 'error', {
+        code,
+        delivery: 'download',
+        handoff: 'unavailable',
+      });
+      throw err;
+    }
+    safeTraceEvent(item.trace, 'handoff', 'ok', {
+      delivery: 'download',
+      handoff: 'unconfirmed',
+    });
     setStatus('downloaded');
   };
 
@@ -246,15 +308,15 @@ export function ExportDeliveryCard({ item, className, downloadFn }: ExportDelive
                 </>
               ) : status === 'shared' ? (
                 <>
-                  Saved <strong>{item.filename}</strong> ({sizeLabel})
+                  Handoff returned from share sheet: <strong>{item.filename}</strong> ({sizeLabel})
                 </>
               ) : item.isAppleStandalone ? (
                 <>
-                  Handed off <strong>{item.filename}</strong> ({sizeLabel})
+                  Handoff requested: <strong>{item.filename}</strong> ({sizeLabel})
                 </>
               ) : (
                 <>
-                  Downloaded <strong>{item.filename}</strong> ({sizeLabel})
+                  Download requested: <strong>{item.filename}</strong> ({sizeLabel})
                 </>
               )}
             </span>

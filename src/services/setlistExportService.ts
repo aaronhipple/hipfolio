@@ -1,3 +1,9 @@
+import {
+  startTransferTrace,
+  type TransferTrace,
+  tagTransferError,
+  transferErrorCode,
+} from '../diagnostics/transferTrace';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
 import type { Book, Chart, InstrumentTransposition, PdfFile, Setlist, Song } from '../model/types';
 import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state/appState';
@@ -31,6 +37,7 @@ export interface SetlistExportOptions {
   pdfFiles?: PdfFile[];
   blobStore?: BlobStore;
   onProgress?: (progress: SetlistExportProgress) => void;
+  trace?: TransferTrace;
 }
 
 export interface SetlistExportPreviewRow {
@@ -191,6 +198,38 @@ export function previewSetlistExportPlan(options: {
   return { rows, nativeCount, chordCount, fallbackCount, missingCount };
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+function tracePhaseFailure(
+  trace: TransferTrace,
+  phase: 'blob-read' | 'package',
+  err: unknown,
+): void {
+  if (isAbortError(err)) {
+    trace.event(phase, 'cancelled');
+    return;
+  }
+  let code = err instanceof Error ? (transferErrorCode(err) ?? 'unknown') : 'unknown';
+  if (code === 'unknown' && phase === 'package' && err instanceof Error) {
+    tagTransferError(err, 'package-failed');
+    code = 'package-failed';
+  }
+  trace.event(phase, 'error', { code });
+}
+
+function tracePhaseSuccess(
+  trace: TransferTrace,
+  phase: 'blob-read' | 'package',
+  fields: { bytes?: number; count?: number },
+): void {
+  const payload: { bytes?: number; count?: number } = {};
+  if (fields.bytes !== undefined) payload.bytes = fields.bytes;
+  if (fields.count !== undefined) payload.count = fields.count;
+  trace.event(phase, 'ok', payload);
+}
+
 /**
  * Exports a setlist to a merged PDF, Floor PDF, Individual PDFs ZIP, or iGigBook packet ZIP
  * off the main UI thread in `exportWorker.ts` (with in-process fallback in Vitest).
@@ -203,6 +242,8 @@ export async function exportSetlistPacket(
   const books = options.books ?? booksSignal.value;
   const pdfFiles = options.pdfFiles ?? pdfFilesSignal.value;
   const store = options.blobStore ?? defaultBlobStore;
+  const trace = options.trace ?? startTransferTrace('export', 'service');
+  trace.event('prepare', 'started', { count: options.setlist.items.length });
 
   const coreOptions = {
     setlist: options.setlist,
@@ -217,16 +258,49 @@ export async function exportSetlistPacket(
     books,
     pdfFiles,
   };
+  trace.event('prepare', 'ok');
 
   if (import.meta.env.MODE === 'test') {
     const { buildSetlistPacketCore } = await import('../workers/setlistPacketCore');
-    return buildSetlistPacketCore(
-      {
-        ...coreOptions,
-        getPdfBytes: (id) => store.get(id),
-      },
-      options.onProgress,
-    );
+    trace.event('blob-read', 'started');
+    let blobsRead = 0;
+    let bytesRead = 0;
+    let blobReadFailed = false;
+    trace.event('package', 'started');
+    try {
+      const result = await buildSetlistPacketCore(
+        {
+          ...coreOptions,
+          getPdfBytes: async (id) => {
+            try {
+              const bytes = await store.get(id);
+              if (bytes) {
+                blobsRead += 1;
+                bytesRead += bytes.byteLength;
+              }
+              return bytes;
+            } catch (err) {
+              blobReadFailed = true;
+              tracePhaseFailure(trace, 'blob-read', err);
+              throw err;
+            }
+          },
+        },
+        options.onProgress,
+      );
+      tracePhaseSuccess(trace, 'blob-read', { bytes: bytesRead, count: blobsRead });
+      tracePhaseSuccess(trace, 'package', {
+        bytes: result.blob.size,
+        count: result.exportedItemCount,
+      });
+      trace.event('result', 'ok', { bytes: result.blob.size });
+      return result;
+    } catch (err) {
+      if (!blobReadFailed) {
+        tracePhaseFailure(trace, 'package', err);
+      }
+      throw err;
+    }
   }
 
   let wakeLock: WakeLockSentinel | null = null;
@@ -240,58 +314,72 @@ export async function exportSetlistPacket(
 
   try {
     const sourceBlobs: Array<{ pdfId: string; blob: Blob }> = [];
+    trace.event('blob-read', 'started');
 
-    if (options.format !== 'floor-pdf') {
-      const chartsMap = new Map<string, Chart>(charts.map((c) => [c.id, c]));
-      const pdfFilesMap = new Map<string, PdfFile>(pdfFiles.map((p) => [p.id, p]));
-      const respectOverrides = options.respectSlotOverrides ?? true;
-      const neededPdfIds = new Set<string>();
+    try {
+      if (options.format !== 'floor-pdf') {
+        const chartsMap = new Map<string, Chart>(charts.map((c) => [c.id, c]));
+        const pdfFilesMap = new Map<string, PdfFile>(pdfFiles.map((p) => [p.id, p]));
+        const respectOverrides = options.respectSlotOverrides ?? true;
+        const neededPdfIds = new Set<string>();
 
-      for (const item of options.setlist.items) {
-        if (item.kind !== 'chart') continue;
-        const chart = chartsMap.get(item.chartId);
-        if (!chart) continue;
-        if (chart.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression) {
-          continue;
+        for (const item of options.setlist.items) {
+          if (item.kind !== 'chart') continue;
+          const chart = chartsMap.get(item.chartId);
+          if (!chart) continue;
+          if (chart.chordChart?.sourceFormat === 'ireal' && chart.chordChart.rawProgression) {
+            continue;
+          }
+
+          const effectiveInstrument =
+            respectOverrides && item.instrumentOverride
+              ? item.instrumentOverride
+              : options.instrument;
+          const effectiveChart = resolveStandaloneSiblingForExport(
+            chart,
+            effectiveInstrument,
+            options.setlist.projectId,
+            charts,
+            pdfFilesMap,
+          );
+          const pdfFile = effectiveChart.bookId
+            ? resolveActiveBookPdf(effectiveChart.bookId, pdfFiles, effectiveInstrument)
+            : effectiveChart.pdfId
+              ? pdfFilesMap.get(effectiveChart.pdfId)
+              : undefined;
+
+          if (pdfFile) {
+            neededPdfIds.add(pdfFile.id);
+          }
         }
 
-        const effectiveInstrument =
-          respectOverrides && item.instrumentOverride
-            ? item.instrumentOverride
-            : options.instrument;
-        const effectiveChart = resolveStandaloneSiblingForExport(
-          chart,
-          effectiveInstrument,
-          options.setlist.projectId,
-          charts,
-          pdfFilesMap,
-        );
-        const pdfFile = effectiveChart.bookId
-          ? resolveActiveBookPdf(effectiveChart.bookId, pdfFiles, effectiveInstrument)
-          : effectiveChart.pdfId
-            ? pdfFilesMap.get(effectiveChart.pdfId)
-            : undefined;
-
-        if (pdfFile) {
-          neededPdfIds.add(pdfFile.id);
+        for (const pdfId of neededPdfIds) {
+          const blob = await store.getBlob(pdfId);
+          if (blob) {
+            sourceBlobs.push({ pdfId, blob });
+          }
         }
       }
 
-      for (const pdfId of neededPdfIds) {
-        const blob = await store.getBlob(pdfId);
-        if (blob) {
-          sourceBlobs.push({ pdfId, blob });
-        }
-      }
+      tracePhaseSuccess(trace, 'blob-read', {
+        count: sourceBlobs.length,
+        bytes: sourceBlobs.reduce((sum, source) => sum + source.blob.size, 0),
+      });
+    } catch (err) {
+      tracePhaseFailure(trace, 'blob-read', err);
+      throw err;
     }
 
-    return await buildSetlistPacketOffThread(
+    const result = await buildSetlistPacketOffThread(
       {
         ...coreOptions,
         sourceBlobs,
       },
       options.onProgress,
+      trace,
     );
+    trace.event('result', 'ok', { bytes: result.blob.size });
+    return result;
   } finally {
     await wakeLock?.release().catch(() => {});
   }

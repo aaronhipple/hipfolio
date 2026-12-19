@@ -1,5 +1,18 @@
+import { tagTransferError } from '../diagnostics/transferTrace';
+import { beginWriteActivity } from '../state/writeActivity';
 import { db as defaultDb, type HipFolioDb } from './db';
-import type { OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
+import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
+
+export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
+
+export interface BlobStoreOperationOptions {
+  /** Reports the actual backend selected for this operation without adding probes. */
+  onBackend?: (backend: BlobStoreBackend) => void;
+}
+
+export interface BlobStorePutOptions extends BlobStoreOperationOptions {
+  transfer?: boolean;
+}
 
 export interface BlobStreamWriter {
   write(chunk: Uint8Array): Promise<void>;
@@ -8,15 +21,49 @@ export interface BlobStreamWriter {
 }
 
 export interface BlobStore {
-  put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void>;
-  putBlob(hash: string, blob: Blob): Promise<void>;
-  openWriteStream?(hash: string): Promise<BlobStreamWriter | null>;
-  get(hash: string): Promise<Uint8Array | null>;
-  getBlob(hash: string): Promise<Blob | null>;
-  has(hash: string): Promise<boolean>;
-  delete(hash: string): Promise<void>;
-  listHashes(): Promise<string[]>;
-  clear(): Promise<void>;
+  put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void>;
+  putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void>;
+  openWriteStream?(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStreamWriter | null>;
+  get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null>;
+  getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null>;
+  has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean>;
+  delete(hash: string, options?: BlobStoreOperationOptions): Promise<void>;
+  listHashes(options?: BlobStoreOperationOptions): Promise<string[]>;
+  clear(options?: BlobStoreOperationOptions): Promise<void>;
+}
+
+function reportBackend(
+  options: BlobStoreOperationOptions | undefined,
+  backend: BlobStoreBackend,
+): void {
+  try {
+    options?.onBackend?.(backend);
+  } catch {
+    // Backend observers are diagnostic-only and must never disrupt storage operations.
+  }
+}
+
+const OPFS_WORKER_ERROR_CODES: ReadonlySet<string> = new Set<OpfsWorkerErrorCode>([
+  'quota-exceeded',
+]);
+
+function parseOpfsWorkerErrorCode(value: unknown): OpfsWorkerErrorCode | undefined {
+  return typeof value === 'string' && OPFS_WORKER_ERROR_CODES.has(value)
+    ? (value as OpfsWorkerErrorCode)
+    : undefined;
+}
+
+function createOpfsWorkerError(rawCode: unknown): Error {
+  if (parseOpfsWorkerErrorCode(rawCode) === 'quota-exceeded') {
+    const error = new Error('OPFS worker quota exceeded') as Error & { code?: string };
+    error.name = 'QuotaExceededError';
+    error.code = 'quota-exceeded';
+    return tagTransferError(error, 'quota-exceeded');
+  }
+  return new Error('OPFS worker operation failed');
 }
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
@@ -135,30 +182,42 @@ export class OpfsBlobStore implements BlobStore {
       const worker = new Worker(new URL('./opfsWorker.ts', import.meta.url), {
         type: 'module',
       });
-      worker.onmessage = (event: MessageEvent<OpfsWorkerResponse>) => {
-        const { id } = event.data;
-        const pending = this.pendingRequests.get(id);
-        if (!pending) {
-          return;
-        }
-        this.pendingRequests.delete(id);
-        if (event.data.ok) {
-          pending.resolve();
-        } else {
-          pending.reject(new Error(event.data.error));
-        }
-      };
-      worker.onerror = (event: ErrorEvent) => {
-        const error = new Error(event.message || 'OPFS worker error');
-        for (const pending of this.pendingRequests.values()) {
-          pending.reject(error);
-        }
+      const failWorker = (error: Error) => {
+        for (const pending of this.pendingRequests.values()) pending.reject(error);
         this.pendingRequests.clear();
         worker.terminate();
-        if (this.worker === worker) {
-          this.worker = null;
+        if (this.worker === worker) this.worker = null;
+      };
+      const protocolError = () =>
+        tagTransferError(new Error('Malformed OPFS worker reply'), 'worker-message-failed');
+      worker.onmessage = (event: MessageEvent<OpfsWorkerResponse>) => {
+        const data = event.data as OpfsWorkerResponse | null | undefined;
+        if (
+          !data ||
+          typeof data !== 'object' ||
+          !Number.isSafeInteger(data.id) ||
+          typeof data.ok !== 'boolean'
+        ) {
+          failWorker(protocolError());
+          return;
+        }
+        const pending = this.pendingRequests.get(data.id);
+        if (!pending) return;
+        this.pendingRequests.delete(data.id);
+        if (data.ok) {
+          pending.resolve();
+        } else {
+          const rawCode: unknown = data.code;
+          pending.reject(
+            rawCode !== undefined && !parseOpfsWorkerErrorCode(rawCode)
+              ? protocolError()
+              : createOpfsWorkerError(rawCode),
+          );
         }
       };
+      worker.onerror = () =>
+        failWorker(tagTransferError(new Error('OPFS worker error'), 'worker-failed'));
+      worker.onmessageerror = () => failWorker(protocolError());
       this.worker = worker;
     }
     return this.worker;
@@ -231,14 +290,20 @@ export class OpfsBlobStore implements BlobStore {
     };
   }
 
-  async openWriteStream(hash: string): Promise<BlobStreamWriter> {
+  // The restore operation owns the write-activity scope for streaming writes.
+  async openWriteStream(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStreamWriter> {
     if (this.useWorkerWriter) {
+      reportBackend(options, 'opfs-worker');
       return this.openWorkerStream(hash);
     }
     const dir = await this.getBlobsDir();
     const fileHandle = await dir.getFileHandle(hash, { create: true });
     if (typeof fileHandle.createWritable !== 'function') {
       this.useWorkerWriter = true;
+      reportBackend(options, 'opfs-worker');
       return this.openWorkerStream(hash);
     }
     let writable: FileSystemWritableFileStream;
@@ -247,11 +312,13 @@ export class OpfsBlobStore implements BlobStore {
     } catch (err) {
       if (typeof Worker === 'function') {
         this.useWorkerWriter = true;
+        reportBackend(options, 'opfs-worker');
         return this.openWorkerStream(hash);
       }
       await dir.removeEntry(hash).catch(() => {});
       throw err;
     }
+    reportBackend(options, 'opfs');
     let closed = false;
     return {
       write: async (chunk: Uint8Array) => {
@@ -272,111 +339,130 @@ export class OpfsBlobStore implements BlobStore {
     };
   }
 
-  async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
-    const toTransferableBuffer = (): ArrayBuffer => {
-      if (
-        options?.transfer &&
-        bytes.buffer instanceof ArrayBuffer &&
-        bytes.byteOffset === 0 &&
-        bytes.byteLength === bytes.buffer.byteLength
-      ) {
-        return bytes.buffer;
-      }
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      return copy.buffer;
-    };
+  async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
+    const release = beginWriteActivity();
+    try {
+      const toTransferableBuffer = (): ArrayBuffer => {
+        if (
+          options?.transfer &&
+          bytes.buffer instanceof ArrayBuffer &&
+          bytes.byteOffset === 0 &&
+          bytes.byteLength === bytes.buffer.byteLength
+        ) {
+          return bytes.buffer;
+        }
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        return copy.buffer;
+      };
 
-    if (this.useWorkerWriter) {
-      await this.writeViaWorker(hash, toTransferableBuffer());
-      return;
-    }
-    const dir = await this.getBlobsDir();
-    const fileHandle = await dir.getFileHandle(hash, { create: true });
-    if (typeof fileHandle.createWritable !== 'function') {
-      this.useWorkerWriter = true;
-      try {
+      if (this.useWorkerWriter) {
+        reportBackend(options, 'opfs-worker');
         await this.writeViaWorker(hash, toTransferableBuffer());
         return;
-      } catch (err) {
-        await dir.removeEntry(hash).catch(() => {});
-        throw err;
       }
-    }
-    let writable: FileSystemWritableFileStream;
-    try {
-      writable = await fileHandle.createWritable();
-    } catch (err) {
-      if (typeof Worker === 'function') {
+      const dir = await this.getBlobsDir();
+      const fileHandle = await dir.getFileHandle(hash, { create: true });
+      if (typeof fileHandle.createWritable !== 'function') {
         this.useWorkerWriter = true;
+        reportBackend(options, 'opfs-worker');
         try {
           await this.writeViaWorker(hash, toTransferableBuffer());
           return;
-        } catch (workerErr) {
+        } catch (err) {
           await dir.removeEntry(hash).catch(() => {});
-          throw workerErr;
+          throw err;
         }
       }
-      await dir.removeEntry(hash).catch(() => {});
-      throw err;
-    }
-    try {
-      await writable.write(bytes as Uint8Array<ArrayBuffer>);
-      await writable.close();
-    } catch (err) {
-      await writable.abort().catch(() => {});
-      await dir.removeEntry(hash).catch(() => {});
-      throw err;
-    }
-  }
-
-  async putBlob(hash: string, blob: Blob): Promise<void> {
-    if (this.useWorkerWriter) {
-      const buffer = await blob.arrayBuffer();
-      await this.writeViaWorker(hash, buffer);
-      return;
-    }
-    const dir = await this.getBlobsDir();
-    const fileHandle = await dir.getFileHandle(hash, { create: true });
-    if (typeof fileHandle.createWritable !== 'function') {
-      this.useWorkerWriter = true;
+      let writable: FileSystemWritableFileStream;
       try {
-        const buffer = await blob.arrayBuffer();
-        await this.writeViaWorker(hash, buffer);
-        return;
+        writable = await fileHandle.createWritable();
       } catch (err) {
+        if (typeof Worker === 'function') {
+          this.useWorkerWriter = true;
+          reportBackend(options, 'opfs-worker');
+          try {
+            await this.writeViaWorker(hash, toTransferableBuffer());
+            return;
+          } catch (workerErr) {
+            await dir.removeEntry(hash).catch(() => {});
+            throw workerErr;
+          }
+        }
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
+      reportBackend(options, 'opfs');
+      try {
+        await writable.write(bytes as Uint8Array<ArrayBuffer>);
+        await writable.close();
+      } catch (err) {
+        await writable.abort().catch(() => {});
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
+    } finally {
+      release();
     }
-    let writable: FileSystemWritableFileStream;
+  }
+
+  async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
+    const release = beginWriteActivity();
     try {
-      writable = await fileHandle.createWritable();
-    } catch (err) {
-      if (typeof Worker === 'function') {
+      if (this.useWorkerWriter) {
+        reportBackend(options, 'opfs-worker');
+        const buffer = await blob.arrayBuffer();
+        await this.writeViaWorker(hash, buffer);
+        return;
+      }
+      const dir = await this.getBlobsDir();
+      const fileHandle = await dir.getFileHandle(hash, { create: true });
+      if (typeof fileHandle.createWritable !== 'function') {
         this.useWorkerWriter = true;
+        reportBackend(options, 'opfs-worker');
         try {
           const buffer = await blob.arrayBuffer();
           await this.writeViaWorker(hash, buffer);
           return;
-        } catch (workerErr) {
+        } catch (err) {
           await dir.removeEntry(hash).catch(() => {});
-          throw workerErr;
+          throw err;
         }
       }
-      await dir.removeEntry(hash).catch(() => {});
-      throw err;
-    }
-    try {
-      await blob.stream().pipeTo(writable);
-    } catch (err) {
-      await writable.abort().catch(() => {});
-      await dir.removeEntry(hash).catch(() => {});
-      throw err;
+      let writable: FileSystemWritableFileStream;
+      try {
+        writable = await fileHandle.createWritable();
+      } catch (err) {
+        if (typeof Worker === 'function') {
+          this.useWorkerWriter = true;
+          reportBackend(options, 'opfs-worker');
+          try {
+            const buffer = await blob.arrayBuffer();
+            await this.writeViaWorker(hash, buffer);
+            return;
+          } catch (workerErr) {
+            await dir.removeEntry(hash).catch(() => {});
+            throw workerErr;
+          }
+        }
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
+      reportBackend(options, 'opfs');
+      try {
+        await blob.stream().pipeTo(writable);
+      } catch (err) {
+        await writable.abort().catch(() => {});
+        await dir.removeEntry(hash).catch(() => {});
+        throw err;
+      }
+    } finally {
+      release();
     }
   }
 
-  async get(hash: string): Promise<Uint8Array | null> {
+  async get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null> {
+    reportBackend(options, 'opfs');
     try {
       const dir = await this.getBlobsDir();
       const fileHandle = await dir.getFileHandle(hash);
@@ -391,7 +477,8 @@ export class OpfsBlobStore implements BlobStore {
     }
   }
 
-  async getBlob(hash: string): Promise<Blob | null> {
+  async getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null> {
+    reportBackend(options, 'opfs');
     try {
       const dir = await this.getBlobsDir();
       const fileHandle = await dir.getFileHandle(hash);
@@ -405,7 +492,8 @@ export class OpfsBlobStore implements BlobStore {
     }
   }
 
-  async has(hash: string): Promise<boolean> {
+  async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
+    reportBackend(options, 'opfs');
     try {
       const dir = await this.getBlobsDir();
       const fileHandle = await dir.getFileHandle(hash);
@@ -416,31 +504,44 @@ export class OpfsBlobStore implements BlobStore {
     }
   }
 
-  async delete(hash: string): Promise<void> {
+  async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
+    const release = beginWriteActivity();
     try {
-      const dir = await this.getBlobsDir();
-      await dir.removeEntry(hash);
-    } catch {
-      // Idempotent: ignore if not found
+      reportBackend(options, 'opfs');
+      try {
+        const dir = await this.getBlobsDir();
+        await dir.removeEntry(hash);
+      } catch {
+        // Idempotent: ignore if not found
+      }
+    } finally {
+      release();
     }
   }
 
-  async listHashes(): Promise<string[]> {
+  async listHashes(options?: BlobStoreOperationOptions): Promise<string[]> {
+    reportBackend(options, 'opfs');
     const dir = await this.getBlobsDir();
     return await listNonEmptyOpfsFiles(dir);
   }
 
-  async clear(): Promise<void> {
-    const dir = await this.getBlobsDir();
-    const dirWithEntries = dir as unknown as {
-      entries(): AsyncIterable<[string, FileSystemHandle]>;
-    };
-    const names: string[] = [];
-    for await (const [name] of dirWithEntries.entries()) {
-      names.push(name);
-    }
-    for (const name of names) {
-      await dir.removeEntry(name).catch(() => {});
+  async clear(options?: BlobStoreOperationOptions): Promise<void> {
+    const release = beginWriteActivity();
+    try {
+      reportBackend(options, 'opfs');
+      const dir = await this.getBlobsDir();
+      const dirWithEntries = dir as unknown as {
+        entries(): AsyncIterable<[string, FileSystemHandle]>;
+      };
+      const names: string[] = [];
+      for await (const [name] of dirWithEntries.entries()) {
+        names.push(name);
+      }
+      for (const name of names) {
+        await dir.removeEntry(name).catch(() => {});
+      }
+    } finally {
+      release();
     }
   }
 }
@@ -452,16 +553,19 @@ export class IdbBlobStore implements BlobStore {
     this.db = dbInstance ?? defaultDb;
   }
 
-  async put(hash: string, bytes: Uint8Array, _options?: { transfer?: boolean }): Promise<void> {
+  async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
+    reportBackend(options, 'idb');
     await this.db.blobs.put({ hash, bytes });
   }
 
-  async putBlob(hash: string, blob: Blob): Promise<void> {
+  async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
+    reportBackend(options, 'idb');
     const buffer = await blob.arrayBuffer();
     await this.put(hash, new Uint8Array(buffer));
   }
 
-  async get(hash: string): Promise<Uint8Array | null> {
+  async get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null> {
+    reportBackend(options, 'idb');
     const record = await this.db.blobs.get(hash);
     if (!record) {
       return null;
@@ -472,28 +576,32 @@ export class IdbBlobStore implements BlobStore {
     return new Uint8Array(record.bytes);
   }
 
-  async getBlob(hash: string): Promise<Blob | null> {
-    const bytes = await this.get(hash);
+  async getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null> {
+    const bytes = await this.get(hash, options);
     if (!bytes) {
       return null;
     }
     return new Blob([bytes as BlobPart]);
   }
 
-  async has(hash: string): Promise<boolean> {
+  async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
+    reportBackend(options, 'idb');
     return (await this.db.blobs.where('hash').equals(hash).count()) > 0;
   }
 
-  async delete(hash: string): Promise<void> {
+  async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
+    reportBackend(options, 'idb');
     await this.db.blobs.delete(hash);
   }
 
-  async listHashes(): Promise<string[]> {
+  async listHashes(options?: BlobStoreOperationOptions): Promise<string[]> {
+    reportBackend(options, 'idb');
     const keys = await this.db.blobs.toCollection().primaryKeys();
     return keys as string[];
   }
 
-  async clear(): Promise<void> {
+  async clear(options?: BlobStoreOperationOptions): Promise<void> {
+    reportBackend(options, 'idb');
     await this.db.blobs.clear();
   }
 }
@@ -551,82 +659,85 @@ export class AutoBlobStore implements BlobStore {
     return this.getOpfs().put(hash, bytes);
   }
 
-  async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
+  async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
     if (await this.isOpfs()) {
       return this.getOpfs().put(hash, bytes, options);
     }
     return this.idbStore.put(hash, bytes, options);
   }
 
-  async putBlob(hash: string, blob: Blob): Promise<void> {
+  async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
     if (await this.isOpfs()) {
-      return this.getOpfs().putBlob(hash, blob);
+      return this.getOpfs().putBlob(hash, blob, options);
     }
-    return this.idbStore.putBlob(hash, blob);
+    return this.idbStore.putBlob(hash, blob, options);
   }
 
-  async openWriteStream(hash: string): Promise<BlobStreamWriter | null> {
+  async openWriteStream(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStreamWriter | null> {
     if (await this.isOpfs()) {
-      return this.getOpfs().openWriteStream(hash);
+      return this.getOpfs().openWriteStream(hash, options);
     }
     return null;
   }
 
-  async get(hash: string): Promise<Uint8Array | null> {
+  async get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null> {
     if (await this.isOpfs()) {
-      const result = await this.getOpfs().get(hash);
+      const result = await this.getOpfs().get(hash, options);
       if (result !== null) {
         return result;
       }
-      return this.idbStore.get(hash);
+      return this.idbStore.get(hash, options);
     }
-    return this.idbStore.get(hash);
+    return this.idbStore.get(hash, options);
   }
 
-  async getBlob(hash: string): Promise<Blob | null> {
+  async getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null> {
     if (await this.isOpfs()) {
-      const result = await this.getOpfs().getBlob(hash);
+      const result = await this.getOpfs().getBlob(hash, options);
       if (result !== null) {
         return result;
       }
-      return this.idbStore.getBlob(hash);
+      return this.idbStore.getBlob(hash, options);
     }
-    return this.idbStore.getBlob(hash);
+    return this.idbStore.getBlob(hash, options);
   }
 
-  async has(hash: string): Promise<boolean> {
+  async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
     if (await this.isOpfs()) {
-      const exists = await this.getOpfs().has(hash);
+      const exists = await this.getOpfs().has(hash, options);
       if (exists) {
         return true;
       }
     }
-    return this.idbStore.has(hash);
+    return this.idbStore.has(hash, options);
   }
 
-  async delete(hash: string): Promise<void> {
+  async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
     if (await this.isOpfs()) {
-      await this.getOpfs().delete(hash);
-      await this.idbStore.delete(hash);
+      await this.getOpfs().delete(hash, options);
+      await this.idbStore.delete(hash, options);
       return;
     }
-    return this.idbStore.delete(hash);
+    return this.idbStore.delete(hash, options);
   }
 
-  async listHashes(): Promise<string[]> {
+  async listHashes(options?: BlobStoreOperationOptions): Promise<string[]> {
     if (await this.isOpfs()) {
-      const opfsHashes = await this.getOpfs().listHashes();
-      const idbHashes = await this.idbStore.listHashes();
+      const opfsHashes = await this.getOpfs().listHashes(options);
+      const idbHashes = await this.idbStore.listHashes(options);
       return Array.from(new Set([...opfsHashes, ...idbHashes]));
     }
-    return this.idbStore.listHashes();
+    return this.idbStore.listHashes(options);
   }
 
-  async clear(): Promise<void> {
+  async clear(options?: BlobStoreOperationOptions): Promise<void> {
     if (await this.isOpfs()) {
-      await this.getOpfs().clear();
+      await this.getOpfs().clear(options);
     }
-    await this.idbStore.clear();
+    await this.idbStore.clear(options);
   }
 }
 
@@ -635,3 +746,5 @@ export function createBlobStore(dbInstance?: HipFolioDb): BlobStore {
 }
 
 export const blobStore: BlobStore = createBlobStore();
+
+export { traceRestoreBlobs } from './restoreBlobTrace';

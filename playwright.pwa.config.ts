@@ -6,10 +6,13 @@ const rawBase = process.env.VITE_BASE || '/hipfolio/';
 const trimmedBase = rawBase.replace(/^\/+|\/+$/g, '');
 const normalizedBase = trimmedBase ? `/${trimmedBase}/` : '/';
 const baseURL = `http://localhost:4174${normalizedBase}`;
+const diagnosticsQa = process.env.VITE_DIAGNOSTICS_RECORDING === '1';
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /pwa-offline\.spec\.ts$/,
+  testMatch: diagnosticsQa
+    ? /pwa-(offline|diagnostics)\.spec\.ts$/
+    : /pwa-(offline|public-recovery)\.spec\.ts$/,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   workers: 1,
@@ -31,7 +34,7 @@ export default defineConfig({
   webServer: {
     command: 'npx vite preview --port 4174 --strictPort',
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     env: {
       VITE_BASE: normalizedBase,
     },

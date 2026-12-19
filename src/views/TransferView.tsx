@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { BundleImportPreview, getBundleKindMeta } from '../components/BundleImportPreview';
+import { DiagnosticsPanel } from '../components/DiagnosticsPanel';
 import { ExportDeliveryCard } from '../components/ExportDeliveryCard';
 import { IconChevronLeft, IconPackage } from '../components/Icons';
+import { startTransferTrace, type TransferTrace } from '../diagnostics/transferTrace';
 import type { BundleScope } from '../model/types';
 import {
   type BundleInspection,
+  BundlePostCommitError,
   exportBundle,
   type ImportBundleResult,
   importBundle,
@@ -21,6 +24,7 @@ import {
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
+import { isWriteActive, runWithWriteActivity } from '../state/writeActivity';
 import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
 import styles from './TransferView.module.css';
 
@@ -70,6 +74,7 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingImportTrace = useRef<{ file: File; trace: TransferTrace } | null>(null);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [pendingInspection, setPendingInspection] = useState<BundleInspection | null>(null);
   const [isInspecting, setIsInspecting] = useState(false);
@@ -210,7 +215,9 @@ export function TransferView({ onBack }: TransferViewProps) {
         throw new Error('Please select at least one book to export.');
       }
 
+      const trace = startTransferTrace('export', 'transfer');
       const result = await exportBundle({
+        trace,
         scope: exportScope,
         targetId,
         targetIds,
@@ -224,6 +231,7 @@ export function TransferView({ onBack }: TransferViewProps) {
           blob,
           filename: result.filename,
           testId: 'transfer-export-ready',
+          trace,
         }),
       );
     } catch (err) {
@@ -240,8 +248,12 @@ export function TransferView({ onBack }: TransferViewProps) {
     setPendingImportFile(null);
     setPendingInspection(null);
     setIsInspecting(true);
+    pendingImportTrace.current?.trace.event('preview', 'cancelled');
+    pendingImportTrace.current = null;
+    const trace = startTransferTrace('import', 'transfer');
     try {
-      const inspection = await inspectBundle(file);
+      const inspection = await inspectBundle(file, { trace });
+      pendingImportTrace.current = { file, trace };
       setPendingImportFile(file);
       setPendingInspection(inspection);
     } catch (err) {
@@ -255,6 +267,9 @@ export function TransferView({ onBack }: TransferViewProps) {
   const confirmImportPendingFile = async () => {
     if (!pendingImportFile) return;
     const file = pendingImportFile;
+    const staged = pendingImportTrace.current;
+    const trace = staged?.file === file ? staged.trace : startTransferTrace('import', 'transfer');
+    pendingImportTrace.current = null;
     setIsImporting(true);
     setImportProgress('Reading backup file...');
     setImportError(null);
@@ -262,14 +277,23 @@ export function TransferView({ onBack }: TransferViewProps) {
 
     try {
       const summary = await importBundle(file, {
+        trace,
         onProgress: (message) => setImportProgress(message),
       });
       setPendingImportFile(null);
       setPendingInspection(null);
       setImportSummary(summary);
-      await refreshStorageInfo();
+      void refreshStorageInfo();
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : String(err));
+      if (err instanceof BundlePostCommitError) {
+        setPendingImportFile(null);
+        setPendingInspection(null);
+        setImportError(
+          'The restore committed, but HipFolio could not finish checking the restored library. Review the library before attempting another restore.',
+        );
+      } else {
+        setImportError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setIsImporting(false);
       setImportProgress(null);
@@ -280,10 +304,27 @@ export function TransferView({ onBack }: TransferViewProps) {
   };
 
   const handleConfirmReset = async () => {
+    if (isWriteActive()) {
+      setResetError('Wait for the current library write to finish before resetting.');
+      return;
+    }
     setIsResetting(true);
     setResetError(null);
     try {
-      await resetLocalAppData();
+      const { diagnosticsCleared } = await runWithWriteActivity(() => resetLocalAppData());
+      if (!diagnosticsCleared) {
+        setResetError(
+          'Library reset finished. Could not verify diagnostics were cleared; the app was not reloaded. Use Clear diagnostics in Settings to check again.',
+        );
+        setIsResetting(false);
+        setShowResetConfirm(false);
+        return;
+      }
+      if (isWriteActive()) {
+        setResetError('Reset finished. Wait for active writes to finish before reloading.');
+        setIsResetting(false);
+        return;
+      }
       window.location.reload();
     } catch (err) {
       setResetError(err instanceof Error ? err.message : String(err));
@@ -339,6 +380,7 @@ export function TransferView({ onBack }: TransferViewProps) {
 
       <div className={styles.content}>
         <div className={styles.contentInner}>
+          <DiagnosticsPanel />
           {/* Section 1 — Export */}
           <section className={styles.section} aria-labelledby="section-export">
             <div className={styles.sectionHeader}>
@@ -646,6 +688,8 @@ export function TransferView({ onBack }: TransferViewProps) {
                   progressMessage={importProgress ?? undefined}
                   confirmTestId="confirm-import-bundle-btn"
                   onCancel={() => {
+                    pendingImportTrace.current?.trace.event('preview', 'cancelled');
+                    pendingImportTrace.current = null;
                     setPendingImportFile(null);
                     setPendingInspection(null);
                     if (fileInputRef.current) fileInputRef.current.value = '';

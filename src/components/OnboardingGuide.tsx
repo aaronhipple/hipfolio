@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { startTransferTrace } from '../diagnostics/transferTrace';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { AppSettings } from '../model/types';
 import {
@@ -8,6 +9,7 @@ import {
   updateSettings,
 } from '../state/appState';
 import { detectPwaEnvironment } from '../utils/pwaEnvironment';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
 import styles from './OnboardingGuide.module.css';
 
@@ -152,12 +154,18 @@ export function OnboardingGuide({
     if (!file) return;
 
     setRestoreState({ status: 'importing', message: `Reading ${file.name}...` });
+    const trace = startTransferTrace('import', 'onboarding');
+    let postCommitErrorClass:
+      | typeof import('../services/bundleService').BundlePostCommitError
+      | null = null;
     try {
-      const { importBundle } = await import('../services/bundleService');
+      const { importBundle, BundlePostCommitError } = await import('../services/bundleService');
+      postCommitErrorClass = BundlePostCommitError;
       const result = await importBundle(file, {
         onProgress: (msg) => {
           setRestoreState({ status: 'importing', message: msg });
         },
+        trace,
       });
       const parts: string[] = [];
       if (result.mergedEntities > 0) {
@@ -170,7 +178,12 @@ export function OnboardingGuide({
         parts.length > 0 ? `Restored ${parts.join(', ')}` : 'Backup already up to date';
       setRestoreState({ status: 'done', summary });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to restore backup';
+      const msg =
+        postCommitErrorClass && err instanceof postCommitErrorClass
+          ? 'Backup restore committed, but post-commit checks failed. The restore was saved; do not retry.'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to restore backup';
       setRestoreState({ status: 'error', message: msg });
     }
   };
@@ -299,6 +312,8 @@ export function OnboardingGuide({
               )}
             </span>
           </button>
+
+          {restoreState.status === 'error' && <DiagnosticsPanel />}
 
           <button
             type="button"

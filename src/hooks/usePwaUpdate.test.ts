@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeView } from '../state/appState';
+import { beginWriteActivity, resetWriteActivityForTests } from '../state/writeActivity';
 
 vi.mock('virtual:pwa-register', () => ({
   registerSW: vi.fn(() => vi.fn().mockResolvedValue(undefined)),
@@ -12,7 +13,6 @@ import {
   checkForPwaUpdates,
   FOREGROUND_CHECK_INTERVAL_MS,
   initPwaUpdateListener,
-  PRELOAD_RELOAD_COOLDOWN_MS,
   pwaApplyingUpdateSignal,
   pwaCachingOfflineSignal,
   pwaCheckingUpdateSignal,
@@ -31,6 +31,7 @@ describe('usePwaUpdate', () => {
 
   beforeEach(() => {
     resetPwaUpdateStateForTests();
+    resetWriteActivityForTests();
     vi.mocked(registerSW).mockClear();
     activeView.value = 'library';
     originalServiceWorker = navigator.serviceWorker;
@@ -40,6 +41,7 @@ describe('usePwaUpdate', () => {
 
   afterEach(() => {
     resetPwaUpdateStateForTests();
+    resetWriteActivityForTests();
     if (originalServiceWorker !== undefined) {
       Object.defineProperty(navigator, 'serviceWorker', {
         value: originalServiceWorker,
@@ -271,46 +273,241 @@ describe('usePwaUpdate', () => {
     await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
   });
 
-  it('recovers from vite:preloadError with a 30s cooldown outside Stage Reader and never auto-reloads in Stage Reader', () => {
+  it('signals an explicit update on stale vite:preloadError without preventing default or auto-reloading in any view', () => {
     window.sessionStorage.clear();
     const reloadSpy = vi.fn();
     setReloadOverrideForTests(reloadSpy);
 
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        controller: null,
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
     initPwaUpdateListener();
 
-    // 1. In Stage Reader -> never auto-reloads mid-song; flags needRefresh instead
-    activeView.value = 'reader';
-    const readerEvent = new Event('vite:preloadError', { cancelable: true });
-    window.dispatchEvent(readerEvent);
-    expect(reloadSpy).not.toHaveBeenCalled();
-    expect(readerEvent.defaultPrevented).toBe(false);
-    expect(pwaNeedRefreshSignal.value).toBe(true);
+    for (const view of ['reader', 'library', 'transfer', 'settings', 'setlist'] as const) {
+      activeView.value = view;
+      pwaNeedRefreshSignal.value = false;
+      const event = new Event('vite:preloadError', { cancelable: true });
+      window.dispatchEvent(event);
+      expect(pwaNeedRefreshSignal.value).toBe(true);
+      expect(event.defaultPrevented).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+    }
 
-    // 2. Outside Stage Reader -> prevents default and triggers single reload
-    activeView.value = 'library';
-    const libraryEvent = new Event('vite:preloadError', { cancelable: true });
-    window.dispatchEvent(libraryEvent);
-    expect(reloadSpy).toHaveBeenCalledTimes(1);
-    expect(libraryEvent.defaultPrevented).toBe(true);
-
-    // 3. Immediate repeat error within 30s cooldown (simulating fresh load via reset) -> suppressed
-    resetPwaUpdateStateForTests();
-    const secondReloadSpy = vi.fn();
-    setReloadOverrideForTests(secondReloadSpy);
-    initPwaUpdateListener();
+    // Repeated stale errors must not accumulate a cooldown or trigger reloads.
     const repeatEvent = new Event('vite:preloadError', { cancelable: true });
     window.dispatchEvent(repeatEvent);
-    expect(secondReloadSpy).not.toHaveBeenCalled();
-
-    // 4. After cooldown expires -> permitted again
-    window.sessionStorage.setItem(
-      'hipfolio.preload_reload_at',
-      String(Date.now() - PRELOAD_RELOAD_COOLDOWN_MS - 1000),
-    );
-    const expiredEvent = new Event('vite:preloadError', { cancelable: true });
-    window.dispatchEvent(expiredEvent);
-    expect(secondReloadSpy).toHaveBeenCalledTimes(1);
+    expect(repeatEvent.defaultPrevented).toBe(false);
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('hipfolio.preload_reload_at')).toBeNull();
     window.sessionStorage.clear();
+  });
+
+  it('refuses the initial explicit update click while a write is active or Stage Reader is open, then accepts a fresh action once safe', () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const postMessageSpy = vi.fn();
+    const swContainer = {
+      controller: {} as ServiceWorker | null,
+      getRegistration: vi.fn().mockResolvedValue(undefined),
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: swContainer,
+      configurable: true,
+    });
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+    initPwaUpdateListener();
+    setSwRegistrationForTests({
+      waiting: { postMessage: postMessageSpy } as unknown as ServiceWorker,
+    } as unknown as ServiceWorkerRegistration);
+    pwaNeedRefreshSignal.value = true;
+
+    const releaseWrite = beginWriteActivity();
+    applyPwaUpdate();
+    expect(postMessageSpy).not.toHaveBeenCalled();
+    expect(pwaApplyingUpdateSignal.value).toBe(false);
+
+    releaseWrite();
+    activeView.value = 'reader';
+    applyPwaUpdate();
+    expect(postMessageSpy).not.toHaveBeenCalled();
+    expect(pwaApplyingUpdateSignal.value).toBe(false);
+
+    activeView.value = 'library';
+    applyPwaUpdate();
+    expect(pwaApplyingUpdateSignal.value).toBe(true);
+    expect(postMessageSpy).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+
+    for (const listener of listeners.get('controllerchange') ?? []) {
+      listener(new Event('controllerchange'));
+    }
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a deferred controllerchange reload when a write starts after activating the SW and requires a fresh action', () => {
+    vi.useFakeTimers();
+    try {
+      const listeners = new Map<string, Set<EventListener>>();
+      const postMessageSpy = vi.fn();
+      const swContainer = {
+        controller: {} as ServiceWorker | null,
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        addEventListener: (type: string, listener: EventListener) => {
+          const set = listeners.get(type) ?? new Set<EventListener>();
+          set.add(listener);
+          listeners.set(type, set);
+        },
+        removeEventListener: (type: string, listener: EventListener) => {
+          listeners.get(type)?.delete(listener);
+        },
+      };
+
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: swContainer,
+        configurable: true,
+      });
+      const reloadSpy = vi.fn();
+      setReloadOverrideForTests(reloadSpy);
+      initPwaUpdateListener();
+      const waitingWorker = { postMessage: postMessageSpy } as unknown as ServiceWorker;
+      setSwRegistrationForTests({
+        waiting: waitingWorker,
+      } as unknown as ServiceWorkerRegistration);
+      pwaNeedRefreshSignal.value = true;
+
+      applyPwaUpdate();
+      expect(pwaApplyingUpdateSignal.value).toBe(true);
+      expect(postMessageSpy).toHaveBeenCalledTimes(1);
+
+      const releaseWrite = beginWriteActivity();
+      swContainer.controller = {} as ServiceWorker;
+      for (const listener of listeners.get('controllerchange') ?? []) {
+        listener(new Event('controllerchange'));
+      }
+      expect(reloadSpy).not.toHaveBeenCalled();
+      expect(pwaApplyingUpdateSignal.value).toBe(false);
+      expect(pwaNeedRefreshSignal.value).toBe(true);
+
+      // The cancelled fallback timer must not reload later.
+      vi.advanceTimersByTime(APPLY_UPDATE_RELOAD_FALLBACK_MS + 100);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      // A fresh click while the write is still active is refused.
+      applyPwaUpdate();
+      expect(postMessageSpy).toHaveBeenCalledTimes(1);
+      expect(pwaApplyingUpdateSignal.value).toBe(false);
+
+      // Once safe, a fresh explicit action can complete.
+      releaseWrite();
+      applyPwaUpdate();
+      expect(pwaApplyingUpdateSignal.value).toBe(true);
+      expect(postMessageSpy).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(APPLY_UPDATE_RELOAD_FALLBACK_MS);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the fallback reload timer if a write starts after activating the SW, without auto-resuming when the write finishes', () => {
+    vi.useFakeTimers();
+    try {
+      const postMessageSpy = vi.fn();
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          controller: {} as ServiceWorker,
+          getRegistration: vi.fn().mockResolvedValue(undefined),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        },
+        configurable: true,
+      });
+
+      const reloadSpy = vi.fn();
+      setReloadOverrideForTests(reloadSpy);
+      setSwRegistrationForTests({
+        waiting: { postMessage: postMessageSpy } as unknown as ServiceWorker,
+      } as unknown as ServiceWorkerRegistration);
+
+      applyPwaUpdate();
+      expect(postMessageSpy).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+      expect(pwaApplyingUpdateSignal.value).toBe(true);
+
+      const releaseWrite = beginWriteActivity();
+      vi.advanceTimersByTime(APPLY_UPDATE_RELOAD_FALLBACK_MS);
+      expect(reloadSpy).not.toHaveBeenCalled();
+      expect(pwaApplyingUpdateSignal.value).toBe(false);
+
+      releaseWrite();
+      activeView.value = 'reader';
+      applyPwaUpdate();
+      expect(postMessageSpy).toHaveBeenCalledTimes(1);
+      expect(pwaApplyingUpdateSignal.value).toBe(false);
+
+      activeView.value = 'library';
+      applyPwaUpdate();
+      expect(postMessageSpy).toHaveBeenCalledTimes(2);
+      expect(pwaApplyingUpdateSignal.value).toBe(true);
+      vi.advanceTimersByTime(APPLY_UPDATE_RELOAD_FALLBACK_MS);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes onNeedReload to virtual:pwa-register and never relies on its returned update function to reload', async () => {
+    const updateServiceWorkerSpy = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(registerSW).mockReturnValueOnce(updateServiceWorkerSpy);
+    const listeners = new Map<string, Set<EventListener>>();
+    const swContainer = {
+      controller: null as ServiceWorker | null,
+      getRegistration: vi.fn().mockResolvedValue(undefined),
+      addEventListener: (type: string, listener: EventListener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, listener: EventListener) => {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: swContainer,
+      configurable: true,
+    });
+    Object.defineProperty(document, 'readyState', {
+      value: 'complete',
+      configurable: true,
+    });
+
+    const reloadSpy = vi.fn();
+    setReloadOverrideForTests(reloadSpy);
+    initPwaUpdateListener();
+    await vi.waitFor(() => expect(registerSW).toHaveBeenCalledTimes(1));
+
+    const options = vi.mocked(registerSW).mock.calls[0]?.[0];
+    expect(typeof options?.onNeedReload).toBe('function');
+    options?.onNeedReload?.();
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    applyPwaUpdate();
+    await vi.waitFor(() => expect(reloadSpy).toHaveBeenCalledTimes(1));
+    expect(updateServiceWorkerSpy).not.toHaveBeenCalled();
   });
 
   it('guarantees a single reload on controllerchange after applyPwaUpdate even when initial controller was null', () => {

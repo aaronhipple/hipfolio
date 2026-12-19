@@ -1,0 +1,416 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CheckpointReportSchema,
+  type DiagnosticReport,
+  DiagnosticReportSchema,
+} from './reportSchema';
+import type { TransferFields } from './transferTrace';
+
+type RecorderModule = typeof import('./recorder');
+type TraceModule = typeof import('./transferTrace');
+type DexieModule = typeof import('dexie').default;
+
+const STORAGE_KEY = 'hipfolio.diagnostics';
+
+class FakeStorage {
+  readonly data = new Map<string, string>();
+
+  readonly getItem = vi.fn((key: string): string | null => this.data.get(key) ?? null);
+
+  readonly setItem = vi.fn((key: string, value: string): void => {
+    this.data.set(key, value);
+  });
+
+  readonly removeItem = vi.fn((key: string): void => {
+    this.data.delete(key);
+  });
+}
+
+class FakeLockManager {
+  readonly request = vi.fn(
+    async (
+      _name: string,
+      _options: { mode: 'exclusive' },
+      callback: () => void,
+    ): Promise<unknown> => callback(),
+  );
+}
+
+interface SavedDescriptor {
+  target: object;
+  key: string;
+  descriptor: PropertyDescriptor | undefined;
+}
+
+const savedDescriptors: SavedDescriptor[] = [];
+let fakeStorage: FakeStorage;
+let lockManager: FakeLockManager;
+
+function defineValue(target: object, key: string, value: unknown): void {
+  savedDescriptors.push({
+    target,
+    key,
+    descriptor: Object.getOwnPropertyDescriptor(target, key),
+  });
+  Object.defineProperty(target, key, { value, configurable: true, writable: true });
+}
+
+function defineWindowGlobal(name: string, value: unknown): void {
+  const targets = new Set<object>([globalThis]);
+  if (typeof window !== 'undefined') targets.add(window);
+  for (const target of targets) defineValue(target, name, value);
+}
+
+function restoreDescriptors(): void {
+  while (savedDescriptors.length > 0) {
+    const saved = savedDescriptors.pop();
+    if (!saved) continue;
+    if (saved.descriptor) {
+      Object.defineProperty(saved.target, saved.key, saved.descriptor);
+    } else {
+      Reflect.deleteProperty(saved.target, saved.key);
+    }
+  }
+}
+
+async function loadModules(): Promise<{
+  Dexie: DexieModule;
+  recorder: RecorderModule;
+  trace: TraceModule;
+}> {
+  vi.resetModules();
+  const Dexie = (await import('dexie')).default;
+  const recorder = await import('./recorder');
+  const trace = await import('./transferTrace');
+  return { Dexie, recorder, trace };
+}
+
+async function settlePromises(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+async function advance(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  await settlePromises();
+}
+
+function storedRaw(): string {
+  const raw = fakeStorage.data.get(STORAGE_KEY);
+  if (raw === undefined) throw new Error('expected diagnostics storage');
+  return raw;
+}
+
+function parseReport(raw: string): DiagnosticReport {
+  const parsed: unknown = JSON.parse(raw);
+  expect(DiagnosticReportSchema.safeParse(parsed).success).toBe(true);
+  return parsed as DiagnosticReport;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-03-01T12:00:00.000Z'));
+  fakeStorage = new FakeStorage();
+  lockManager = new FakeLockManager();
+  defineWindowGlobal('localStorage', fakeStorage);
+  defineWindowGlobal('BroadcastChannel', undefined);
+  defineValue(navigator, 'locks', lockManager);
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  restoreDescriptors();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('transfer trace diagnostics', () => {
+  it('does not touch storage or sample storage estimates while recording is disabled', async () => {
+    const estimate = vi.fn(async () => ({ usage: 1024, quota: 2048 }));
+    defineValue(navigator, 'storage', { estimate });
+    const { recorder, trace: traceModule } = await loadModules();
+
+    const trace = traceModule.startTransferTrace('import', 'transfer');
+    trace.event('preview', 'started');
+    trace.event('preview', 'ok', { count: 1 });
+    trace.event('commit', 'error', {
+      code: 'unknown',
+      message: 'SECRET_DISABLED_MESSAGE',
+    } as unknown as TransferFields);
+
+    expect(estimate).not.toHaveBeenCalled();
+    expect(fakeStorage.getItem).not.toHaveBeenCalled();
+    expect(fakeStorage.setItem).not.toHaveBeenCalled();
+    expect(fakeStorage.removeItem).not.toHaveBeenCalled();
+    expect(lockManager.request).not.toHaveBeenCalled();
+    expect(recorder.diagnosticStatus.value.enabled).toBe(false);
+
+    const report = parseReport(recorder.getDiagnosticReport());
+    expect(report.events).toEqual([]);
+  });
+
+  it('records direction and operation across preview/restore and prepare/package/handoff', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+
+    const preview = traceModule.startTransferTrace('import', 'transfer');
+    preview.event('preview', 'started');
+    preview.event('preview', 'ok', { count: 1 });
+
+    const restore = traceModule.startTransferTrace('import', 'service');
+    restore.event('commit', 'started', { irreversible: 'pending' });
+    restore.event('commit', 'ok', { irreversible: 'committed', count: 2 });
+    restore.event('post-commit', 'ok', { irreversible: 'committed', count: 0 });
+
+    const exportTrace = traceModule.startTransferTrace('export', 'transfer');
+    exportTrace.event('prepare', 'started');
+    exportTrace.event('prepare', 'ok');
+    exportTrace.event('package', 'started');
+    exportTrace.event('package', 'ok', { bytes: 128 });
+    exportTrace.event('handoff', 'started', { delivery: 'download', handoff: 'requested' });
+    exportTrace.event('handoff', 'ok', { delivery: 'download', handoff: 'unconfirmed' });
+
+    const report = parseReport(recorder.getDiagnosticReport());
+    const events = report.events;
+    expect(events).toHaveLength(11);
+
+    const previewEvents = events.slice(0, 2);
+    expect(previewEvents.every((event) => event.direction === 'import')).toBe(true);
+    expect(previewEvents.every((event) => event.entry === 'transfer')).toBe(true);
+    expect(previewEvents.every((event) => event.operation === 1)).toBe(true);
+
+    const restoreEvents = events.slice(2, 5);
+    expect(restoreEvents.every((event) => event.direction === 'import')).toBe(true);
+    expect(restoreEvents.every((event) => event.entry === 'service')).toBe(true);
+    expect(restoreEvents.every((event) => event.operation === 2)).toBe(true);
+
+    const exportEvents = events.slice(5);
+    expect(exportEvents.every((event) => event.direction === 'export')).toBe(true);
+    expect(exportEvents.every((event) => event.entry === 'transfer')).toBe(true);
+    expect(exportEvents.every((event) => event.operation === 3)).toBe(true);
+    expect(new Set(exportEvents.map((event) => event.phase))).toEqual(
+      new Set(['prepare', 'package', 'handoff']),
+    );
+  });
+
+  it('ignores stale in-flight traces after clear and re-enable', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+
+    const oldTrace = traceModule.startTransferTrace('import', 'transfer');
+    oldTrace.event('preview', 'started');
+
+    await recorder.clearDiagnostics();
+    oldTrace.event('preview', 'error', { code: 'preview-failed' });
+    expect(parseReport(recorder.getDiagnosticReport()).events).toEqual([]);
+
+    await recorder.enableDiagnostics();
+    const freshTrace = traceModule.startTransferTrace('import', 'transfer');
+    oldTrace.event('commit', 'ok', { irreversible: 'committed', count: 9 });
+    freshTrace.event('preview', 'error', { code: 'preview-failed' });
+
+    const report = parseReport(recorder.getDiagnosticReport());
+    expect(report.events).toHaveLength(1);
+    expect(report.events[0]).toMatchObject({
+      phase: 'preview',
+      outcome: 'error',
+      code: 'preview-failed',
+      operation: 1,
+      direction: 'import',
+      entry: 'transfer',
+    });
+
+    await advance(250);
+    const checkpointRaw = storedRaw();
+    const checkpoint = JSON.parse(checkpointRaw) as DiagnosticReport;
+    expect(CheckpointReportSchema.safeParse(checkpoint).success).toBe(true);
+    expect(checkpoint.events).toHaveLength(1);
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'preview',
+      outcome: 'error',
+      code: 'preview-failed',
+      operation: 1,
+      direction: 'import',
+    });
+  });
+
+  it('drops raw messages, filenames, keys, hashes, and arbitrary fields from serialized reports', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+
+    const trace = traceModule.startTransferTrace('import', 'transfer');
+    const secrets = [
+      'SECRET_MESSAGE',
+      'SECRET_FILENAME.pdf',
+      'SECRET_STACK',
+      'SECRET_KEY',
+      'SECRET_TITLE',
+      'SECRET_PATH',
+      'SECRET_NESTED',
+      'f'.repeat(64),
+      'e'.repeat(64),
+    ];
+    const hostileFields = {
+      direction: 'import',
+      code: 'preview-failed',
+      bytes: 12,
+      count: 3,
+      usageBytes: 100,
+      quotaBytes: 200,
+      message: 'SECRET_MESSAGE /private/SECRET_PATH',
+      filename: 'SECRET_FILENAME.pdf',
+      stack: 'SECRET_STACK',
+      key: 'SECRET_KEY',
+      keys: ['SECRET_KEY'],
+      title: 'SECRET_TITLE',
+      hash: 'f'.repeat(64),
+      blobHash: 'e'.repeat(64),
+      path: '/private/SECRET_PATH',
+      nested: { secret: 'SECRET_NESTED' },
+    } as unknown as TransferFields;
+
+    trace.event('preview', 'error', hostileFields);
+
+    const raw = recorder.getDiagnosticReport();
+    for (const secret of secrets) {
+      expect(raw).not.toContain(secret);
+    }
+    const report = parseReport(raw);
+    expect(report.events).toHaveLength(1);
+    expect(report.events[0]).toMatchObject({
+      phase: 'preview',
+      outcome: 'error',
+      code: 'preview-failed',
+      direction: 'import',
+      bytes: 12,
+      count: 3,
+      usageBytes: 100,
+      quotaBytes: 200,
+    });
+    expect(Object.keys(report.events[0]).sort()).toEqual(
+      [
+        'at',
+        'bytes',
+        'code',
+        'count',
+        'direction',
+        'entry',
+        'operation',
+        'outcome',
+        'phase',
+        'quotaBytes',
+        'subsystem',
+        'usageBytes',
+      ].sort(),
+    );
+
+    await advance(250);
+    const checkpointRaw = storedRaw();
+    for (const secret of secrets) {
+      expect(checkpointRaw).not.toContain(secret);
+    }
+    const checkpointParsed: unknown = JSON.parse(checkpointRaw);
+    expect(CheckpointReportSchema.safeParse(checkpointParsed).success).toBe(true);
+  });
+
+  it('does not pin a new operation checkpoint to a previous confirmed commit', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+
+    const first = traceModule.startTransferTrace('import', 'service');
+    first.event('commit', 'ok', { irreversible: 'committed', count: 1 });
+    first.event('post-commit', 'error', {
+      code: 'post-commit-failed',
+      irreversible: 'committed',
+    });
+    await advance(250);
+
+    const firstCheckpoint = JSON.parse(storedRaw()) as DiagnosticReport;
+    expect(firstCheckpoint.events).toHaveLength(1);
+    expect(firstCheckpoint.events[0]).toMatchObject({
+      phase: 'post-commit',
+      outcome: 'error',
+      code: 'post-commit-failed',
+      irreversible: 'committed',
+      operation: 1,
+    });
+
+    const second = traceModule.startTransferTrace('export', 'transfer');
+    second.event('preview', 'error', { code: 'preview-failed' });
+    await advance(250);
+
+    const secondCheckpoint = JSON.parse(storedRaw()) as DiagnosticReport;
+    expect(CheckpointReportSchema.safeParse(secondCheckpoint).success).toBe(true);
+    expect(secondCheckpoint.events).toHaveLength(1);
+    expect(secondCheckpoint.events[0]).toMatchObject({
+      phase: 'preview',
+      outcome: 'error',
+      code: 'preview-failed',
+      operation: 2,
+      direction: 'export',
+    });
+    expect(secondCheckpoint.events[0]).not.toHaveProperty('irreversible');
+    expect(secondCheckpoint.events[0]).not.toHaveProperty('irreversibleStatus');
+
+    const report = parseReport(recorder.getDiagnosticReport());
+    const firstOperationPostCommit = report.events.find(
+      (event) => event.operation === 1 && event.phase === 'post-commit',
+    );
+    expect(firstOperationPostCommit).toMatchObject({ irreversible: 'committed' });
+    const secondOperationPreview = report.events.find(
+      (event) => event.operation === 2 && event.phase === 'preview',
+    );
+    expect(secondOperationPreview).toMatchObject({ code: 'preview-failed' });
+    expect(secondOperationPreview).not.toHaveProperty('irreversible');
+  });
+
+  it('classifies quota only from trusted DOMException and official Dexie errors', async () => {
+    const { Dexie, trace: traceModule } = await loadModules();
+
+    expect(
+      traceModule.transferErrorCode(new DOMException('SECRET_QUOTA', 'QuotaExceededError')),
+    ).toBe('quota-exceeded');
+
+    const spoofed = new Error('QuotaExceededError SECRET_SPOOFED');
+    spoofed.name = 'QuotaExceededError';
+    expect(traceModule.transferErrorCode(spoofed)).toBe('unknown');
+    expect(
+      traceModule.transferErrorCode({ name: 'QuotaExceededError', message: 'SECRET_OBJECT' }),
+    ).toBe('unknown');
+
+    const dexieQuota = Object.create(Dexie.DexieError.prototype) as Error;
+    Object.defineProperty(dexieQuota, 'name', { value: 'QuotaExceededError', configurable: true });
+    dexieQuota.message = 'SECRET_DEXIE_QUOTA';
+    expect(traceModule.transferErrorCode(dexieQuota)).toBe('quota-exceeded');
+
+    const dexieClosed = Object.create(Dexie.DexieError.prototype) as Error;
+    Object.defineProperty(dexieClosed, 'name', {
+      value: 'DatabaseClosedError',
+      configurable: true,
+    });
+    dexieClosed.message = 'SECRET_DEXIE_CLOSED';
+    expect(traceModule.transferErrorCode(dexieClosed)).toBe('idb-reconnect');
+
+    const dexieOther = Object.create(Dexie.DexieError.prototype) as Error;
+    Object.defineProperty(dexieOther, 'name', { value: 'DataError', configurable: true });
+    expect(traceModule.transferErrorCode(dexieOther)).toBe('unknown');
+
+    expect(traceModule.transferErrorCode(new DOMException('SECRET_ABORT', 'AbortError'))).toBe(
+      'unknown',
+    );
+    const hostile = Object.defineProperty({}, 'name', {
+      get() {
+        throw new Error('SECRET_GETTER');
+      },
+    });
+    expect(traceModule.transferErrorCode(hostile)).toBe('unknown');
+
+    const tagged = new Error('SECRET_TAGGED');
+    expect(traceModule.tagTransferError(tagged, 'blob-write-failed')).toBe(tagged);
+    expect(traceModule.transferErrorCode(tagged)).toBe('blob-write-failed');
+    const invalidTag = new Error('SECRET_INVALID_TAG');
+    traceModule.tagTransferError(invalidTag, 'not-a-code' as never);
+    expect(traceModule.transferErrorCode(invalidTag)).toBe('unknown');
+  });
+});

@@ -4,7 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: /pwa-offline\.spec\.ts$/,
+  testIgnore: /pwa-(offline|diagnostics|public-recovery)\.spec\.ts$/,
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),

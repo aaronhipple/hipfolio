@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TransferTrace } from '../diagnostics/transferTrace';
+import * as transferTrace from '../diagnostics/transferTrace';
 import type { Setlist } from '../model/types';
 import * as bundleService from '../services/bundleService';
 import * as setlistExportService from '../services/setlistExportService';
@@ -47,6 +49,8 @@ describe('SetlistExportModal', () => {
   };
 
   it('switches cleanly between Compact Gig Packet (keeps instrument) and Setlist Sync (hides instrument) and invokes the right exporter', async () => {
+    const trace: TransferTrace = { event: vi.fn() };
+    const traceSpy = vi.spyOn(transferTrace, 'startTransferTrace').mockReturnValue(trace);
     const dlSpy = vi
       .spyOn(setlistExportService, 'triggerBlobDownload')
       .mockImplementation(() => {});
@@ -109,7 +113,9 @@ describe('SetlistExportModal', () => {
         targetId: 'set-modal-1',
         includeBlobs: false,
         asGigbundleZip: true,
+        trace,
       });
+      expect(traceSpy).toHaveBeenCalledWith('export', 'setlist-export');
       expect(dlSpy).toHaveBeenCalledWith(expect.any(Blob), 'friday-gig-sync.gigbundle');
     });
   });
@@ -173,12 +179,12 @@ describe('SetlistExportModal', () => {
 
     await vi.waitFor(() => {
       const card = container.querySelector('[data-testid="export-bundle-success"]');
-      expect(card?.textContent).toContain('Downloaded');
+      expect(card?.textContent).toContain('Download requested');
       expect(downloadLink.textContent?.trim()).toBe('Download Again');
     });
   });
 
-  it('on iPadOS Standalone (<= 50 MB): shows Save to Files…, hides <a download>, ignores double-taps, and transitions to Saved', async () => {
+  it('on iPadOS Standalone (<= 50 MB): shows Save to Files…, hides <a download>, ignores double-taps, and reports share handoff return', async () => {
     setNavigatorProp(
       'userAgent',
       'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
@@ -244,7 +250,7 @@ describe('SetlistExportModal', () => {
 
     await vi.waitFor(() => {
       const card = container.querySelector('[data-testid="export-bundle-success"]');
-      expect(card?.textContent).toContain('Saved');
+      expect(card?.textContent).toContain('Handoff returned from share sheet');
       expect(shareBtn.disabled).toBe(false);
       expect(shareBtn.textContent?.trim()).toBe('Save to Files…');
     });

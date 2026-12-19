@@ -1,5 +1,6 @@
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { startTransferTrace, type TransferTrace } from '../diagnostics/transferTrace';
 import { parseIgbset } from '../engine/igbsetParser';
 import { normalizeFilenameKey, normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
 import { useEscapeKey } from '../hooks/useEscapeKey';
@@ -14,6 +15,7 @@ import {
 } from '../services/bookIndexService';
 import {
   type BundleInspection,
+  BundlePostCommitError,
   type ImportBundleResult,
   importBundle,
   inspectBundle,
@@ -35,6 +37,7 @@ import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../sta
 import { db, putProject } from '../storage/db';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
 import {
@@ -73,6 +76,7 @@ export function ImportModal({
   const [pendingBundle, setPendingBundle] = useState<{
     file: File;
     inspection: BundleInspection;
+    trace?: TransferTrace;
   } | null>(null);
   const [bundleResult, setBundleResult] = useState<
     (ImportBundleResult & { filename: string }) | null
@@ -379,9 +383,10 @@ export function ImportModal({
           return lower.endsWith('.gigbundle') || lower.endsWith('.json');
         });
         if (bundleFile) {
+          const trace = startTransferTrace('import', 'library-import');
           setImportProgress('Inspecting HipFolio bundle...');
-          const inspection = await inspectBundle(bundleFile);
-          setPendingBundle({ file: bundleFile, inspection });
+          const inspection = await inspectBundle(bundleFile, { trace });
+          setPendingBundle({ file: bundleFile, inspection, trace });
           setMode('bundle-preview');
           setImportProgress(null);
           setIsLoading(false);
@@ -812,7 +817,12 @@ export function ImportModal({
         </header>
 
         <div className={styles.body}>
-          {error && <div className={styles.errorBanner}>{error}</div>}
+          {error && (
+            <div className={styles.errorBanner}>
+              {error}
+              <DiagnosticsPanel />
+            </div>
+          )}
 
           {mode === 'idle' && (
             <div
@@ -963,6 +973,7 @@ export function ImportModal({
               isImporting={isLoading}
               progressMessage={importProgress ?? undefined}
               onCancel={() => {
+                pendingBundle.trace?.event('preview', 'cancelled');
                 setPendingBundle(null);
                 setMode('idle');
                 setError(null);
@@ -974,12 +985,24 @@ export function ImportModal({
                 try {
                   const res = await importBundle(pendingBundle.file, {
                     onProgress: (message) => setImportProgress(message),
+                    trace: pendingBundle.trace ?? startTransferTrace('import', 'library-import'),
                   });
                   setBundleResult({ ...res, filename: pendingBundle.file.name });
                   setPendingBundle(null);
                   setMode('bundle');
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : String(err));
+                  if (err instanceof BundlePostCommitError) setPendingBundle(null);
+                  else
+                    setPendingBundle((current) =>
+                      current === pendingBundle ? { ...current, trace: undefined } : current,
+                    );
+                  setError(
+                    err instanceof BundlePostCommitError
+                      ? 'The restore committed, but HipFolio could not finish checking the restored library. Review the library before attempting another restore.'
+                      : err instanceof Error
+                        ? err.message
+                        : String(err),
+                  );
                 } finally {
                   setIsLoading(false);
                   setImportProgress(null);

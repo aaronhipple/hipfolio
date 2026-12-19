@@ -55,7 +55,7 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Verify production PWA offline & captive-portal smoke tests
+      - name: Verify public recovery and PWA offline smoke tests
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
         run: npx playwright test --config=playwright.pwa.config.ts

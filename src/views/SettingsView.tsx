@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { DiagnosticsPanel } from '../components/DiagnosticsPanel';
 import { IconChevronLeft } from '../components/Icons';
 import { OnboardingGuide } from '../components/OnboardingGuide';
 import { type PwaUpdateCheckResult, usePwaUpdate } from '../hooks/usePwaUpdate';
@@ -422,6 +423,7 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             onOpenOnboarding={() => setIsOnboardingOpen(true)}
             onUpdateSettings={handleUpdateSettings}
           />
+          <DiagnosticsPanel />
         </div>
       </div>
 

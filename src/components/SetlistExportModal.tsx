@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import {
+  startTransferTrace,
+  type TransferTrace,
+  transferErrorCode,
+} from '../diagnostics/transferTrace';
 import type { InstrumentTransposition, Setlist } from '../model/types';
 import { exportBundle, exportCompactSetlistPacket } from '../services/bundleService';
 import {
@@ -15,6 +20,7 @@ import {
   songsSignal,
 } from '../state/appState';
 import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { ExportDeliveryCard } from './ExportDeliveryCard';
 import { IconDownload, IconX } from './Icons';
 import styles from './SetlistExportModal.module.css';
@@ -32,6 +38,19 @@ const INSTRUMENTS: readonly { value: InstrumentTransposition; label: string }[] 
 ];
 
 type ModalExportFormat = SetlistExportFormat | 'hipfolio-packet' | 'hipfolio-sync';
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+function recordGenerationFailure(trace: TransferTrace, err: unknown): void {
+  if (isAbortError(err)) {
+    trace.event('result', 'cancelled');
+    return;
+  }
+  const code = err instanceof Error ? (transferErrorCode(err) ?? 'unknown') : 'unknown';
+  trace.event('result', 'error', { code });
+}
 
 export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps) {
   const [format, setFormat] = useState<ModalExportFormat>('pdf');
@@ -215,7 +234,20 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
     setError(null);
   };
 
+  const finishPreparedExport = (
+    trace: TransferTrace,
+    input: {
+      blob: Blob;
+      filename: string;
+      detail?: string;
+      testId?: string;
+    },
+  ) => {
+    setPreparedExport(deliverPreparedExport({ ...input, trace }, triggerBlobDownload));
+  };
+
   const handleExport = async () => {
+    const trace = startTransferTrace('export', 'setlist-export');
     clearExportOutput();
     setIsExporting(true);
     setProgress({ current: 0, total: Math.max(1, setlist.items.length), label: 'Preparing...' });
@@ -226,19 +258,15 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           setlistId: setlist.id,
           instrument,
           onProgress: (label) => setProgress({ current: 1, total: 2, label }),
+          trace,
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
-        setPreparedExport(
-          deliverPreparedExport(
-            {
-              blob: dlBlob,
-              filename: res.filename,
-              detail: 'Drop onto any HipFolio device to preview and import.',
-              testId: 'export-bundle-success',
-            },
-            triggerBlobDownload,
-          ),
-        );
+        finishPreparedExport(trace, {
+          blob: dlBlob,
+          filename: res.filename,
+          detail: 'Drop onto any HipFolio device to preview and import.',
+          testId: 'export-bundle-success',
+        });
         return;
       }
 
@@ -249,19 +277,15 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           targetId: setlist.id,
           includeBlobs: false,
           asGigbundleZip: true,
+          trace,
         });
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
-        setPreparedExport(
-          deliverPreparedExport(
-            {
-              blob: dlBlob,
-              filename: res.filename,
-              detail: 'Drop onto any HipFolio device to preview and import.',
-              testId: 'export-bundle-success',
-            },
-            triggerBlobDownload,
-          ),
-        );
+        finishPreparedExport(trace, {
+          blob: dlBlob,
+          filename: res.filename,
+          detail: 'Drop onto any HipFolio device to preview and import.',
+          testId: 'export-bundle-success',
+        });
         return;
       }
 
@@ -274,21 +298,18 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
         includePlaceholders,
         includeSectionDividers,
         onProgress: (p) => setProgress(p),
+        trace,
       });
 
       setWarnings(exportResult.warnings);
-      setPreparedExport(
-        deliverPreparedExport(
-          {
-            blob: exportResult.blob,
-            filename: exportResult.filename,
-            detail: `${exportResult.totalPages} ${exportResult.totalPages === 1 ? 'page' : 'pages'}`,
-            testId: 'export-success',
-          },
-          triggerBlobDownload,
-        ),
-      );
+      finishPreparedExport(trace, {
+        blob: exportResult.blob,
+        filename: exportResult.filename,
+        detail: `${exportResult.totalPages} ${exportResult.totalPages === 1 ? 'page' : 'pages'}`,
+        testId: 'export-success',
+      });
     } catch (err) {
+      recordGenerationFailure(trace, err);
       setError(err instanceof Error ? err.message : 'Failed to export setlist.');
     } finally {
       setIsExporting(false);
@@ -658,9 +679,12 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
 
           {/* Error Banner */}
           {error && (
-            <div className={styles.errorBanner} role="alert" data-testid="export-error">
-              {error}
-            </div>
+            <>
+              <div className={styles.errorBanner} role="alert" data-testid="export-error">
+                {error}
+              </div>
+              <DiagnosticsPanel />
+            </>
           )}
 
           {/* Completion State */}

@@ -34,23 +34,222 @@
         } catch {}
       })();
     </script>
+    <script>
+      (() => {
+        // Vite replaces the source entry tag and drops its attributes in production.
+        const findEntry = () => document.querySelector('script[type="module"][src]');
+        let runtimeStarted = false;
+        let failureVisible = false;
+
+        const showFailure = (allowRetry) => {
+          if (failureVisible || (runtimeStarted && allowRetry)) return;
+          const app = document.getElementById('app');
+          const fallback = document.getElementById('boot-error');
+          const description = document.getElementById('boot-error-description');
+          const action = document.getElementById('boot-error-action');
+          if (!fallback || !description || !action) {
+            document.addEventListener('DOMContentLoaded', () => showFailure(allowRetry), { once: true });
+            return;
+          }
+
+          failureVisible = true;
+          if (app) app.hidden = true;
+          fallback.hidden = false;
+          const canRetry = allowRetry && !runtimeStarted;
+          description.textContent = canRetry
+            ? 'The app entry or one of its dependencies could not be loaded or evaluated. This fallback does not clear library data or cached app files.'
+            : 'The app could not finish starting. No automatic retry or reload was started.';
+          action.hidden = !canRetry;
+          action.disabled = false;
+          action.onclick = () => {
+            if (!canRetry || runtimeStarted) return;
+            action.disabled = true;
+            // The only boot retry requires an explicit action before startup.
+            window.location.reload();
+          };
+        };
+
+        const onError = (event) => {
+          if (runtimeStarted || failureVisible) return;
+          const entry = findEntry();
+          if (!entry) return;
+          // Ignore generic image/link/resource errors. The entry also reports
+          // failure to download one of its static dependencies.
+          if (event.target === entry) {
+            showFailure(true);
+            return;
+          }
+          // Module evaluation errors target window. The property check also
+          // covers ErrorEvents from another browser realm.
+          const isEvaluationError =
+            (typeof ErrorEvent !== 'undefined' && event instanceof ErrorEvent) ||
+            (event && typeof event === 'object' && 'error' in event && 'message' in event);
+          if (isEvaluationError) showFailure(true);
+        };
+
+        const onUnhandledRejection = () => {
+          if (!runtimeStarted && !failureVisible && findEntry()) {
+            // Only an actual rejection is handled, never a hydration timer.
+            showFailure(true);
+          }
+        };
+
+        window.addEventListener('error', onError, true);
+        window.addEventListener('unhandledrejection', onUnhandledRejection);
+        window.__hipfolioBootFailure = (allowRetry = true) => showFailure(allowRetry);
+        window.__hipfolioRuntimeStarted = () => {
+          runtimeStarted = true;
+          failureVisible = false;
+          const app = document.getElementById('app');
+          const fallback = document.getElementById('boot-error');
+          if (app) app.hidden = false;
+          if (fallback) fallback.hidden = true;
+          window.removeEventListener('error', onError, true);
+          window.removeEventListener('unhandledrejection', onUnhandledRejection);
+        };
+      })();
+    </script>
     <style>
-      html,body{margin:0;height:100%;background:#0c0d0f;color:#f1f3f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-      html[data-theme="light"],html[data-theme="light"] body{background:#f5f2eb;color:#18181b}
-      .boot-shell{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
-      .boot-bar{display:flex;align-items:center;gap:6px;min-height:52px;padding:env(safe-area-inset-top,0) 16px 0;background:#14161a;border-bottom:1px solid rgba(255,255,255,0.08);font-weight:600;font-size:15px;letter-spacing:.08em}
-      html[data-theme="light"] .boot-bar{background:#ebe6dc;border-bottom-color:rgba(24,24,27,0.12)}
-      .boot-sq{width:6px;height:6px;border-radius:1px;background:#4c8dff}
-      html[data-theme="light"] .boot-sq{background:#1a56db}
-      .boot-body{flex:1;display:flex;align-items:center;justify-content:center;color:#8b929e;font-size:14px}
-      html[data-theme="light"] .boot-body{color:#52525b}
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0c0d0f;
+        color: #f1f3f5;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: #f5f2eb;
+        color: #18181b;
+      }
+      #app[hidden],
+      .boot-error[hidden] {
+        display: none;
+      }
+      .boot-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      .boot-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 52px;
+        padding: env(safe-area-inset-top, 0) 16px 0;
+        background: #14161a;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: 0.08em;
+      }
+      html[data-theme='light'] .boot-bar {
+        background: #ebe6dc;
+        border-bottom-color: rgba(24, 24, 27, 0.12);
+      }
+      .boot-sq {
+        width: 6px;
+        height: 6px;
+        border-radius: 1px;
+        background: #4c8dff;
+      }
+      html[data-theme='light'] .boot-sq {
+        background: #1a56db;
+      }
+      .boot-body {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #8b929e;
+        font-size: 14px;
+      }
+      html[data-theme='light'] .boot-body {
+        color: #52525b;
+      }
+      .boot-error {
+        overflow: auto;
+      }
+      .boot-error-body {
+        flex-direction: column;
+        gap: 16px;
+        padding: 32px max(20px, env(safe-area-inset-right, 0px))
+          max(32px, env(safe-area-inset-bottom, 0px))
+          max(20px, env(safe-area-inset-left, 0px));
+        text-align: center;
+      }
+      .boot-error-body h1 {
+        margin: 0;
+        color: #f1f3f5;
+        font-size: 24px;
+        line-height: 1.2;
+      }
+      html[data-theme='light'] .boot-error-body h1 {
+        color: #18181b;
+      }
+      .boot-error-body p {
+        max-width: 36rem;
+        margin: 0;
+        line-height: 1.5;
+      }
+      .boot-retry {
+        min-width: 52px;
+        min-height: 52px;
+        padding: 0 20px;
+        border: 1px solid #4c8dff;
+        border-radius: 8px;
+        background: #4c8dff;
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .boot-retry:hover {
+        border-color: #3576eb;
+        background: #3576eb;
+      }
+      .boot-retry:focus-visible {
+        outline: 3px solid rgba(76, 141, 255, 0.55);
+        outline-offset: 3px;
+      }
+      .boot-retry:disabled {
+        cursor: wait;
+        opacity: 0.7;
+      }
+      html[data-theme='light'] .boot-retry {
+        border-color: #1a56db;
+        background: #1a56db;
+      }
     </style>
   </head>
   <body>
     <div id="app">
       <div class="boot-shell" aria-busy="true">
-        <div class="boot-bar"><span>HIPFOLIO</span><span class="boot-sq" aria-hidden="true"></span></div>
+        <div class="boot-bar">
+          <span>HIPFOLIO</span><span class="boot-sq" aria-hidden="true"></span>
+        </div>
         <div class="boot-body">Loading library…</div>
+      </div>
+    </div>
+    <div
+      id="boot-error"
+      class="boot-shell boot-error"
+      role="alert"
+      aria-labelledby="boot-error-title"
+      aria-describedby="boot-error-description"
+      hidden
+    >
+      <div class="boot-bar">
+        <span>HIPFOLIO</span><span class="boot-sq" aria-hidden="true"></span>
+      </div>
+      <div class="boot-body boot-error-body">
+        <h1 id="boot-error-title">HipFolio couldn’t start.</h1>
+        <p id="boot-error-description">
+          The app entry or one of its dependencies could not be loaded or evaluated.
+        </p>
+        <button id="boot-error-action" class="boot-retry" type="button">Retry</button>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

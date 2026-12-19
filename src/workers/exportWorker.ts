@@ -10,6 +10,8 @@ import {
   type SetlistExportProgress,
 } from './setlistPacketCore';
 
+export type ExportWorkerErrorCode = 'package-failed' | 'quota-exceeded' | 'unknown';
+
 export type ExportWorkerRequest =
   | {
       id: number;
@@ -50,7 +52,16 @@ export type ExportWorkerResponse =
       id: number;
       kind: 'error';
       error: string;
+      code?: ExportWorkerErrorCode;
     };
+
+function classifyWorkerFailure(err: unknown): ExportWorkerErrorCode {
+  if (err instanceof Error) {
+    if (err.name === 'QuotaExceededError') return 'quota-exceeded';
+    if (err.name === 'AbortError') return 'unknown';
+  }
+  return 'package-failed';
+}
 
 const ctx = self as unknown as {
   onmessage: ((event: MessageEvent<ExportWorkerRequest>) => void) | null;
@@ -90,12 +101,18 @@ ctx.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
       return;
     }
 
-    ctx.postMessage({ id: (req as { id: number }).id, kind: 'error', error: 'Unknown worker op' });
+    ctx.postMessage({
+      id: (req as { id: number }).id,
+      kind: 'error',
+      error: 'Unknown worker op',
+      code: 'unknown',
+    });
   } catch (err) {
     ctx.postMessage({
       id: req.id,
       kind: 'error',
       error: err instanceof Error ? err.message : String(err),
+      code: classifyWorkerFailure(err),
     });
   }
 };

@@ -44,9 +44,10 @@ jobs:
           npm run typecheck
           npm test -- --maxWorkers=2
 
-      - name: Build production PWA
+      - name: Build production-mode QA PWA
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_DIAGNOSTICS_RECORDING: "1"
         run: npm run build
 
       - name: Verify bundle & SW precache budgets
@@ -58,7 +59,8 @@ jobs:
       - name: Run main Playwright suite (desktop Chromium & iPad WebKit)
         run: npx playwright test
 
-      - name: Verify production PWA offline & captive-portal smoke tests
+      - name: Verify QA diagnostics and production PWA offline behavior
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_DIAGNOSTICS_RECORDING: "1"
         run: npx playwright test --config=playwright.pwa.config.ts

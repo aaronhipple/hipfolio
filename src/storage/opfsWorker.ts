@@ -18,8 +18,22 @@ export type OpfsWorkerRequest =
 
 export type OpfsWorkerWriteRequest = Extract<OpfsWorkerRequest, { op?: 'write' }>;
 
+export type OpfsWorkerErrorCode = 'quota-exceeded';
+
 export type OpfsWorkerResponse =
-  { id: number; ok: true } | { id: number; ok: false; error: string };
+  { id: number; ok: true } | { id: number; ok: false; code?: OpfsWorkerErrorCode };
+
+function classifyWorkerError(err: unknown): OpfsWorkerErrorCode | undefined {
+  if (
+    typeof DOMException === 'function' &&
+    err instanceof DOMException &&
+    err.constructor === DOMException &&
+    err.name === 'QuotaExceededError'
+  ) {
+    return 'quota-exceeded';
+  }
+  return undefined;
+}
 
 interface ActiveStream {
   hash: string;
@@ -136,7 +150,9 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
 
     self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    self.postMessage({ id, ok: false, error: message } satisfies OpfsWorkerResponse);
+    const code = classifyWorkerError(err);
+    self.postMessage(
+      (code ? { id, ok: false, code } : { id, ok: false }) satisfies OpfsWorkerResponse,
+    );
   }
 };

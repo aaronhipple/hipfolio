@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TransferFields, TransferTrace } from '../diagnostics/transferTrace';
 import {
   BLOB_URL_REVOKE_DELAY_MS,
   computeStagingDurationMs,
@@ -56,6 +57,123 @@ describe('exportDelivery', () => {
     expect(computeStagingDurationMs(0)).toBe(6_000);
     expect(computeStagingDurationMs(60 * 1024 * 1024)).toBe(7_600);
     expect(computeStagingDurationMs(500 * 1024 * 1024)).toBe(16_000);
+  });
+
+  const createTraceSpy = () => {
+    const event = vi.fn(
+      (
+        phase: Parameters<TransferTrace['event']>[0],
+        outcome: Parameters<TransferTrace['event']>[1],
+        fields?: TransferFields,
+      ) => {
+        void phase;
+        void outcome;
+        void fields;
+      },
+    );
+    const trace: TransferTrace = { event };
+    return { trace, event };
+  };
+
+  it('traces deferred delivery as no handoff yet, not unavailable/unsupported', () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    const { trace, event } = createTraceSpy();
+    const blob = new Blob(['hello'], { type: 'application/octet-stream' });
+
+    deliverPreparedExport({ blob, filename: 'packet.gigbundle', trace });
+
+    expect(event).toHaveBeenCalledTimes(1);
+    expect(event).toHaveBeenCalledWith('handoff', 'ok', { delivery: 'deferred' });
+  });
+
+  it('traces download success as unconfirmed and keeps unknown/aborted causes honest', () => {
+    setNavigatorProp('userAgent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0');
+    setNavigatorProp('platform', 'Win32');
+    setNavigatorProp('maxTouchPoints', 0);
+    const blob = new Blob(['hello'], { type: 'application/octet-stream' });
+
+    const success = createTraceSpy();
+    deliverPreparedExport({ blob, filename: 'backup.zip', trace: success.trace }, vi.fn());
+    expect(success.event).toHaveBeenNthCalledWith(1, 'handoff', 'started', {
+      delivery: 'download',
+      handoff: 'requested',
+    });
+    expect(success.event).toHaveBeenNthCalledWith(2, 'handoff', 'ok', {
+      delivery: 'download',
+      handoff: 'unconfirmed',
+    });
+
+    const aborted = createTraceSpy();
+    const abortErr = new Error('interrupted');
+    abortErr.name = 'AbortError';
+    expect(() =>
+      deliverPreparedExport({ blob, filename: 'backup.zip', trace: aborted.trace }, () => {
+        throw abortErr;
+      }),
+    ).toThrow(abortErr);
+    expect(aborted.event).toHaveBeenLastCalledWith('handoff', 'cancelled', {
+      delivery: 'download',
+    });
+
+    const failed = createTraceSpy();
+    const flatErr = new Error('flattened failure');
+    expect(() =>
+      deliverPreparedExport({ blob, filename: 'backup.zip', trace: failed.trace }, () => {
+        throw flatErr;
+      }),
+    ).toThrow(flatErr);
+    expect(failed.event).toHaveBeenLastCalledWith('handoff', 'error', {
+      code: 'unknown',
+      delivery: 'download',
+      handoff: 'unavailable',
+    });
+  });
+
+  it('traces share success as unconfirmed and AbortError as interruption without dismissal proof', async () => {
+    setNavigatorProp(
+      'userAgent',
+      'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+    );
+    setNavigatorProp('canShare', vi.fn().mockReturnValue(true));
+    const blob = new Blob(['packet'], { type: 'application/octet-stream' });
+
+    const success = createTraceSpy();
+    setNavigatorProp('share', vi.fn().mockResolvedValue(undefined));
+    await expect(
+      sharePreparedExport({
+        blob,
+        filename: 'gig.gigbundle',
+        shareMimeType: 'application/octet-stream',
+        trace: success.trace,
+      }),
+    ).resolves.toBe('shared');
+    expect(success.event).toHaveBeenNthCalledWith(1, 'handoff', 'started', {
+      delivery: 'share',
+      handoff: 'requested',
+    });
+    expect(success.event).toHaveBeenNthCalledWith(2, 'handoff', 'ok', {
+      delivery: 'share',
+      handoff: 'unconfirmed',
+    });
+
+    const aborted = createTraceSpy();
+    const abortErr = new Error('No share targets');
+    abortErr.name = 'AbortError';
+    setNavigatorProp('share', vi.fn().mockRejectedValue(abortErr));
+    await expect(
+      sharePreparedExport({
+        blob,
+        filename: 'gig.gigbundle',
+        shareMimeType: 'application/octet-stream',
+        trace: aborted.trace,
+      }),
+    ).resolves.toBe('cancelled');
+    expect(aborted.event).toHaveBeenLastCalledWith('handoff', 'cancelled', {
+      delivery: 'share',
+    });
   });
 
   it('auto-downloads immediately on Desktop/Android with canShare=false even if navigator.share exists', () => {
@@ -116,7 +234,7 @@ describe('exportDelivery', () => {
     expect(shareArg.files?.[0].type).toBe('application/pdf');
   });
 
-  it('handles AbortError and InvalidStateError in sharePreparedExport and rethrows other errors', async () => {
+  it('records AbortError/interruption without claiming user dismissal in sharePreparedExport', async () => {
     setNavigatorProp(
       'userAgent',
       'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15',

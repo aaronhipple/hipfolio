@@ -1,5 +1,6 @@
 import { batch, computed, signal } from '@preact/signals';
 import { liveQuery } from 'dexie';
+import { recordDiagnostic } from '../diagnostics/recorder';
 import { buildLibrarySearchIndex, type LibrarySearchIndex } from '../engine/searchIndex';
 import { AppSettingsSchema, DEFAULT_APP_SETTINGS } from '../model/schemas';
 import type {
@@ -60,6 +61,7 @@ export const settingsSignal = signal<AppSettings>({
 export const dbReadySignal = signal<boolean>(false);
 /** True once the initial IndexedDB snapshot has populated signals (prevents empty/onboarding flashes). */
 export const isHydratedSignal = signal<boolean>(false);
+export const hydrationFailedSignal = signal(false);
 
 const CANONICAL_TRANSPOSITION_ORDER: readonly InstrumentTransposition[] = ['C', 'Bb', 'Eb', 'Bass'];
 
@@ -562,6 +564,8 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   };
 
   const hydrateWithReconnect = async () => {
+    hydrationFailedSignal.value = false;
+    recordDiagnostic({ subsystem: 'hydration', phase: 'hydrate', outcome: 'started' }, true);
     const maxRetries = 3;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (disposed) return;
@@ -605,6 +609,7 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
           isHydratedSignal.value = true;
         });
         attachSubscriptions();
+        recordDiagnostic({ subsystem: 'hydration', phase: 'hydrate', outcome: 'ok' }, true);
         return;
       } catch (err) {
         console.error(`Initial Dexie hydration error (attempt ${attempt + 1}):`, err);
@@ -624,8 +629,18 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
           continue;
         }
         if (!disposed) {
-          isHydratedSignal.value = true;
-          attachSubscriptions();
+          isHydratedSignal.value = false;
+          hydrationFailedSignal.value = true;
+          recordDiagnostic(
+            {
+              subsystem: 'hydration',
+              phase: 'hydrate',
+              outcome: 'error',
+              code: 'hydration-failed',
+            },
+            true,
+            err,
+          );
         }
       }
     }
@@ -643,5 +658,6 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
     subscriptions = [];
     dbReadySignal.value = false;
     isHydratedSignal.value = false;
+    hydrationFailedSignal.value = false;
   };
 }

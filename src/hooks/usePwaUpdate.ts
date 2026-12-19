@@ -1,6 +1,8 @@
 import { signal } from '@preact/signals';
 import { useCallback } from 'preact/hooks';
+import { recordDiagnostic } from '../diagnostics/recorder';
 import { activeView } from '../state/appState';
+import { isWriteActive } from '../state/writeActivity';
 
 export type PwaUpdateCheckResult =
   'up-to-date' | 'downloading' | 'update-found' | 'unsupported' | 'error';
@@ -18,9 +20,7 @@ export interface PwaUpdateState {
 }
 
 export const FOREGROUND_CHECK_INTERVAL_MS = 15 * 60 * 1000;
-export const PRELOAD_RELOAD_COOLDOWN_MS = 30 * 1000;
 export const APPLY_UPDATE_RELOAD_FALLBACK_MS = 1200;
-const PRELOAD_RELOAD_STORAGE_KEY = 'hipfolio.preload_reload_at';
 const INSTALLING_WAIT_TIMEOUT_MS = 1500;
 
 export const pwaNeedRefreshSignal = signal<boolean>(false);
@@ -30,17 +30,17 @@ export const pwaCachingOfflineSignal = signal<boolean>(false);
 export const pwaCheckingUpdateSignal = signal<boolean>(false);
 export const pwaLastCheckStatusSignal = signal<PwaUpdateCheckResult | null>(null);
 
-let updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
 let swRegistration: ServiceWorkerRegistration | null = null;
 let isListenerInitialized = false;
 let lastUpdateCheckAt = 0;
 let visibilityHandler: (() => void) | null = null;
 let controllerChangeHandler: (() => void) | null = null;
 let loadHandler: (() => void) | null = null;
-let preloadErrorHandler: ((event: Event) => void) | null = null;
+let preloadErrorHandler: (() => void) | null = null;
 let applyUpdateFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingManualUpdateReload = false;
 let hasTriggeredReload = false;
+let applyAttemptId = 0;
 let reloadOverrideForTests: (() => void) | null = null;
 let trackedUpdateWorkers = new WeakSet<ServiceWorker>();
 
@@ -85,10 +85,39 @@ function clearApplyUpdateFallbackTimer(): void {
   }
 }
 
+function canReloadForUpdate(): boolean {
+  return !isWriteActive() && activeView.value !== 'reader';
+}
+
+function cancelPendingUpdateApply(): void {
+  applyAttemptId += 1;
+  pendingManualUpdateReload = false;
+  clearApplyUpdateFallbackTimer();
+  pwaApplyingUpdateSignal.value = false;
+}
+
+function attemptIsCurrent(attemptId: number): boolean {
+  return attemptId === applyAttemptId && !hasTriggeredReload;
+}
+
+function ensureAttemptCanProceed(attemptId: number): boolean {
+  if (!attemptIsCurrent(attemptId)) return false;
+  if (!canReloadForUpdate()) {
+    cancelPendingUpdateApply();
+    return false;
+  }
+  return true;
+}
+
 function triggerSingleReload(): void {
   if (hasTriggeredReload) return;
+  if (!canReloadForUpdate()) {
+    cancelPendingUpdateApply();
+    return;
+  }
   hasTriggeredReload = true;
   clearApplyUpdateFallbackTimer();
+  recordDiagnostic({ subsystem: 'update', phase: 'reload', outcome: 'started' });
   if (reloadOverrideForTests) {
     reloadOverrideForTests();
     return;
@@ -98,22 +127,33 @@ function triggerSingleReload(): void {
   }
 }
 
-function scheduleReloadFallback(): void {
+function scheduleReloadFallback(attemptId: number): void {
   clearApplyUpdateFallbackTimer();
   applyUpdateFallbackTimer = setTimeout(() => {
     applyUpdateFallbackTimer = null;
+    if (!attemptIsCurrent(attemptId)) return;
+    if (!canReloadForUpdate()) {
+      cancelPendingUpdateApply();
+      return;
+    }
     pendingManualUpdateReload = false;
     triggerSingleReload();
   }, APPLY_UPDATE_RELOAD_FALLBACK_MS);
 }
 
-function activateWaitingWorker(waitingWorker: ServiceWorker): void {
+function activateWaitingWorker(waitingWorker: ServiceWorker, attemptId: number): void {
+  if (!ensureAttemptCanProceed(attemptId)) return;
   pendingManualUpdateReload = true;
-  scheduleReloadFallback();
+  scheduleReloadFallback(attemptId);
   try {
     waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-  } catch {
-    // Fallback timer guarantees reload even if postMessage throws on a redundant worker
+  } catch (incident) {
+    recordDiagnostic(
+      { subsystem: 'update', phase: 'reload', outcome: 'error', code: 'update-failed' },
+      true,
+      incident,
+    );
+    // The guarded fallback can reload even if postMessage throws on a redundant worker
   }
 }
 
@@ -159,29 +199,10 @@ export function initPwaUpdateListener(): void {
   }
   isListenerInitialized = true;
 
-  // Recover from stale-deploy lazy chunk 404s (e.g. a second open tab after another tab updated)
-  // with a 30s sessionStorage cooldown guard, and never auto-reload mid-tune in Stage Reader.
-  preloadErrorHandler = (event: Event) => {
-    if (activeView.value === 'reader') {
-      pwaNeedRefreshSignal.value = true;
-      return;
-    }
-    const now = Date.now();
-    try {
-      const lastReloadAt = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY) || '0');
-      if (
-        Number.isFinite(lastReloadAt) &&
-        lastReloadAt > 0 &&
-        now - lastReloadAt < PRELOAD_RELOAD_COOLDOWN_MS
-      ) {
-        return;
-      }
-      window.sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, String(now));
-    } catch {
-      // sessionStorage may throw in restricted/private mode; proceed with single-shot in-memory guard
-    }
-    event.preventDefault();
-    triggerSingleReload();
+  // Stale-deploy lazy chunks should make an explicit update/reload available,
+  // but must never prevent default or reload on their own (including Stage).
+  preloadErrorHandler = () => {
+    markNeedRefreshReady();
   };
   window.addEventListener('vite:preloadError', preloadErrorHandler);
 
@@ -201,6 +222,10 @@ export function initPwaUpdateListener(): void {
       pwaCachingOfflineSignal.value = false;
     }
     if (pendingManualUpdateReload) {
+      if (!canReloadForUpdate()) {
+        cancelPendingUpdateApply();
+        return;
+      }
       pendingManualUpdateReload = false;
       triggerSingleReload();
     }
@@ -257,8 +282,10 @@ export function initPwaUpdateListener(): void {
   async function initSW(): Promise<void> {
     try {
       const { registerSW } = await import('virtual:pwa-register');
-      updateSWFn = registerSW({
+      registerSW({
         immediate: true,
+        // Reloads are owned by this hook so they can respect active writes and Stage Reader.
+        onNeedReload() {},
         onRegisteredSW(_swUrl: string, registration: ServiceWorkerRegistration | undefined) {
           if (registration) {
             swRegistration = registration;
@@ -387,19 +414,27 @@ export function applyPwaUpdate(): void {
   if (pwaApplyingUpdateSignal.value || hasTriggeredReload) {
     return;
   }
+  if (!canReloadForUpdate()) {
+    return;
+  }
   pwaApplyingUpdateSignal.value = true;
+  const attemptId = ++applyAttemptId;
 
   // Fast synchronous path inside the user gesture when a waiting worker is already known
   if (swRegistration?.waiting) {
-    activateWaitingWorker(swRegistration.waiting);
+    activateWaitingWorker(swRegistration.waiting, attemptId);
     return;
   }
 
-  void resolveRegistrationAndApplyUpdate();
+  void resolveRegistrationAndApplyUpdate(attemptId);
 }
 
-async function resolveRegistrationAndApplyUpdate(): Promise<void> {
+async function resolveRegistrationAndApplyUpdate(attemptId: number): Promise<void> {
+  if (!ensureAttemptCanProceed(attemptId)) {
+    return;
+  }
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    pendingManualUpdateReload = false;
     triggerSingleReload();
     return;
   }
@@ -416,41 +451,31 @@ async function resolveRegistrationAndApplyUpdate(): Promise<void> {
     }
   }
 
-  if (hasTriggeredReload) {
+  if (!ensureAttemptCanProceed(attemptId)) {
     return;
   }
 
   if (registration?.waiting) {
-    activateWaitingWorker(registration.waiting);
+    activateWaitingWorker(registration.waiting, attemptId);
     return;
   }
 
   if (registration?.installing) {
     pendingManualUpdateReload = true;
     await waitForInstallingWorker(registration.installing);
-    if (hasTriggeredReload) {
+    if (!ensureAttemptCanProceed(attemptId)) {
       return;
     }
     if (registration.waiting) {
-      activateWaitingWorker(registration.waiting);
+      activateWaitingWorker(registration.waiting, attemptId);
       return;
     }
   }
 
-  if (!registration && updateSWFn) {
-    pendingManualUpdateReload = true;
-    scheduleReloadFallback();
-    try {
-      await updateSWFn(true);
-    } catch {
-      // Fallback timer guarantees reload
-    }
+  pendingManualUpdateReload = false;
+  if (!ensureAttemptCanProceed(attemptId)) {
     return;
   }
-
-  // No waiting or installing worker remains (e.g. another tab already activated the new SW via
-  // clientsClaim(), or StageReader caught a vite:preloadError) -> reload immediately!
-  pendingManualUpdateReload = false;
   triggerSingleReload();
 }
 
@@ -496,8 +521,8 @@ export function resetPwaUpdateStateForTests(): void {
   clearApplyUpdateFallbackTimer();
   pendingManualUpdateReload = false;
   hasTriggeredReload = false;
+  applyAttemptId += 1;
   reloadOverrideForTests = null;
-  updateSWFn = null;
   swRegistration = null;
   isListenerInitialized = false;
   lastUpdateCheckAt = 0;

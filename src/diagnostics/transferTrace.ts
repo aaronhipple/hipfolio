@@ -1,0 +1,253 @@
+import Dexie from 'dexie';
+import { beginTransferDiagnostic, emitTransferDiagnostic } from './recorder';
+import {
+  DIAGNOSTIC_CODES,
+  type DiagnosticCode,
+  type DiagnosticOutcome,
+  type TransferBackend,
+  type TransferDelivery,
+  type TransferDirection,
+  type TransferEntry,
+  type TransferFields,
+  type TransferHandoff,
+  type TransferPhase,
+} from './reportSchema';
+
+export type {
+  TransferBackend,
+  TransferDelivery,
+  TransferDirection,
+  TransferEntry,
+  TransferFields,
+  TransferHandoff,
+  TransferPhase,
+};
+
+export interface TransferTrace {
+  event(
+    phase: TransferPhase,
+    outcome: DiagnosticOutcome,
+    fields?: TransferFields,
+    checkpoint?: boolean,
+  ): void;
+}
+
+const taggedErrors = new WeakMap<object, DiagnosticCode>();
+const VALID_CODES: ReadonlySet<string> = new Set<string>(DIAGNOSTIC_CODES);
+const DEXIE_NAME_CODES = new Map<string, DiagnosticCode>([
+  ['DatabaseClosedError', 'idb-reconnect'],
+  ['TransactionInactiveError', 'idb-reconnect'],
+  ['InvalidStateError', 'idb-reconnect'],
+  ['QuotaExceededError', 'quota-exceeded'],
+]);
+
+const NOOP_TRACE: TransferTrace = { event: () => {} };
+const CHECKPOINT_START_PHASES = new Set<TransferPhase>([
+  'preview',
+  'file-access',
+  'extract-verify',
+  'blob-write',
+  'prepare',
+  'package',
+  'handoff',
+]);
+
+/** Avoid adding per-chunk observers to transfers that started with recording off. */
+export function isNoopTransferTrace(trace: TransferTrace): boolean {
+  return trace === NOOP_TRACE;
+}
+
+function isObject(value: unknown): value is object {
+  return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+function readTrustedField(value: object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function isDomException(value: object): value is DOMException {
+  try {
+    return typeof DOMException !== 'undefined' && value instanceof DOMException;
+  } catch {
+    return false;
+  }
+}
+
+function isOfficialDexieError(value: object): boolean {
+  try {
+    return value instanceof Error && value instanceof Dexie.DexieError;
+  } catch {
+    return false;
+  }
+}
+
+function dexieErrorCode(error: object): DiagnosticCode | null {
+  try {
+    if (!isOfficialDexieError(error)) return null;
+    const name = readTrustedField(error, 'name');
+    if (typeof name !== 'string') return null;
+    const officialNames: readonly string[] = Object.values(Dexie.errnames);
+    if (!officialNames.includes(name)) return null;
+    return DEXIE_NAME_CODES.get(name) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function transferErrorCode(error: unknown): DiagnosticCode {
+  try {
+    if (!isObject(error)) return 'unknown';
+    const tagged = taggedErrors.get(error);
+    if (tagged && VALID_CODES.has(tagged)) return tagged;
+
+    if (isDomException(error) && error.name === 'QuotaExceededError') {
+      return 'quota-exceeded';
+    }
+
+    const dexieCode = dexieErrorCode(error);
+    if (dexieCode) return dexieCode;
+  } catch {
+    /* unknown causes stay unknown */
+  }
+  return 'unknown';
+}
+
+export function tagTransferError(error: Error, code: DiagnosticCode): Error {
+  try {
+    if (isObject(error) && VALID_CODES.has(code)) {
+      taggedErrors.set(error, code);
+    }
+  } catch {
+    /* tagging is best effort and never retains the exception */
+  }
+  return error;
+}
+
+function sampleUsage(): TransferFields {
+  const sample: TransferFields = {};
+  try {
+    if (typeof navigator === 'undefined') return sample;
+    const storage = navigator.storage as StorageManager | undefined;
+    if (!storage || typeof storage.estimate !== 'function') return sample;
+    const estimate = storage.estimate();
+    if (!estimate || typeof estimate.then !== 'function') return sample;
+    void estimate
+      .then((result) => {
+        try {
+          if (!result || typeof result !== 'object') return;
+          const usage = result.usage;
+          const quota = result.quota;
+          if (
+            typeof usage === 'number' &&
+            Number.isFinite(usage) &&
+            usage >= 0 &&
+            usage <= Number.MAX_SAFE_INTEGER
+          ) {
+            sample.usageBytes = usage;
+          }
+          if (
+            typeof quota === 'number' &&
+            Number.isFinite(quota) &&
+            quota >= 0 &&
+            quota <= Number.MAX_SAFE_INTEGER
+          ) {
+            sample.quotaBytes = quota;
+          }
+        } catch {
+          /* partial estimates are optional */
+        }
+      })
+      .catch(() => {});
+  } catch {
+    /* usage sampling is best effort */
+  }
+  return sample;
+}
+
+function copyFields(source: TransferFields | undefined, sample: TransferFields): TransferFields {
+  const output: TransferFields = {};
+  if (source !== undefined && isObject(source)) {
+    const direction = readTrustedField(source, 'direction');
+    if (direction !== undefined) output.direction = direction as TransferDirection;
+    const code = readTrustedField(source, 'code');
+    if (code !== undefined) output.code = code as DiagnosticCode;
+    const irreversible = readTrustedField(source, 'irreversible');
+    if (irreversible !== undefined)
+      output.irreversible = irreversible as TransferFields['irreversible'];
+    const irreversibleStatus = readTrustedField(source, 'irreversibleStatus');
+    if (irreversibleStatus !== undefined)
+      output.irreversibleStatus = irreversibleStatus as TransferFields['irreversibleStatus'];
+    const bytes = readTrustedField(source, 'bytes');
+    if (bytes !== undefined) output.bytes = bytes as number;
+    const count = readTrustedField(source, 'count');
+    if (count !== undefined) output.count = count as number;
+    const backend = readTrustedField(source, 'backend');
+    if (backend !== undefined) output.backend = backend as TransferBackend;
+    const delivery = readTrustedField(source, 'delivery');
+    if (delivery !== undefined) output.delivery = delivery as TransferDelivery;
+    const handoff = readTrustedField(source, 'handoff');
+    if (handoff !== undefined) output.handoff = handoff as TransferHandoff;
+    const usageBytes = readTrustedField(source, 'usageBytes');
+    if (usageBytes !== undefined) output.usageBytes = usageBytes as number;
+    const quotaBytes = readTrustedField(source, 'quotaBytes');
+    if (quotaBytes !== undefined) output.quotaBytes = quotaBytes as number;
+  }
+  if (output.usageBytes === undefined && sample.usageBytes !== undefined)
+    output.usageBytes = sample.usageBytes;
+  if (output.quotaBytes === undefined && sample.quotaBytes !== undefined)
+    output.quotaBytes = sample.quotaBytes;
+  return output;
+}
+
+function explicitCheckpoint(
+  fields: TransferFields | undefined,
+  checkpoint: boolean | undefined,
+): boolean | undefined {
+  if (typeof checkpoint === 'boolean') return checkpoint;
+  if (fields !== undefined && isObject(fields)) {
+    const flag = readTrustedField(fields, 'checkpoint');
+    if (typeof flag === 'boolean') return flag;
+  }
+  return undefined;
+}
+
+export function startTransferTrace(
+  direction: TransferDirection,
+  entry: TransferEntry = 'service',
+): TransferTrace {
+  try {
+    const capture = beginTransferDiagnostic(entry, direction);
+    if (!capture) return NOOP_TRACE;
+    const usage = sampleUsage();
+    return {
+      event(phase, outcome, fields, checkpoint) {
+        try {
+          const explicit = explicitCheckpoint(fields, checkpoint);
+          const decision =
+            explicit ??
+            (outcome === 'started' && CHECKPOINT_START_PHASES.has(phase)
+              ? true
+              : phase === 'metadata-batch' && outcome === 'ok'
+                ? false
+                : undefined);
+          emitTransferDiagnostic(
+            capture,
+            entry,
+            phase,
+            outcome,
+            copyFields(fields, usage),
+            decision,
+          );
+        } catch {
+          /* diagnostics never disrupt application behavior */
+        }
+      },
+    };
+  } catch {
+    return NOOP_TRACE;
+  }
+}

@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie';
+import Dexie, { type DBCore, type Middleware, type Table } from 'dexie';
 import type * as z from 'zod/mini';
 import {
   AppSettingsSchema,
@@ -23,10 +23,63 @@ import type {
   Setlist,
   Song,
 } from '../model/types';
+import { beginWriteActivity } from '../state/writeActivity';
 
 export interface IdbBlobRecord {
   hash: string;
   bytes: Uint8Array;
+}
+
+function createDbWriteActivityMiddleware(): Middleware<DBCore> {
+  return {
+    stack: 'dbcore',
+    name: 'HipFolioWriteActivity',
+    create(down) {
+      const activeTransactions = new WeakMap<object, () => void>();
+      return {
+        ...down,
+        table(tableName: string) {
+          const downTable = down.table(tableName);
+          return {
+            ...downTable,
+            mutate(req) {
+              const transKey = req.trans as object;
+              let release = activeTransactions.get(transKey);
+              if (!release) {
+                release = beginWriteActivity();
+                const trans = req.trans as unknown as {
+                  addEventListener?: (type: string, listener: () => void) => void;
+                  removeEventListener?: (type: string, listener: () => void) => void;
+                };
+                const onDone = () => {
+                  trans.removeEventListener?.('complete', onDone);
+                  trans.removeEventListener?.('abort', onDone);
+                  const current = activeTransactions.get(transKey);
+                  if (current) {
+                    activeTransactions.delete(transKey);
+                    current();
+                  }
+                };
+                activeTransactions.set(transKey, release);
+                trans.addEventListener?.('complete', onDone);
+                trans.addEventListener?.('abort', onDone);
+              }
+              try {
+                return downTable.mutate(req);
+              } catch (error) {
+                const current = activeTransactions.get(transKey);
+                if (current) {
+                  activeTransactions.delete(transKey);
+                  current();
+                }
+                throw error;
+              }
+            },
+          };
+        },
+      };
+    },
+  };
 }
 
 export class HipFolioDb extends Dexie {
@@ -43,6 +96,7 @@ export class HipFolioDb extends Dexie {
 
   constructor(dbName = 'HipFolioDb') {
     super(dbName);
+    this.use(createDbWriteActivityMiddleware());
     this.version(1).stores({
       books: 'id, title, *projectIds, updatedAt',
       pdfFiles: 'id, filename, bookId, writtenFor, *projectIds, createdAt',

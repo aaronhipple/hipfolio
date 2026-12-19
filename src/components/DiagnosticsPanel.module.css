@@ -1,0 +1,35 @@
+.panel {
+  max-inline-size: 40rem;
+  color: inherit;
+  text-align: start;
+
+  & summary {
+    display: list-item;
+    min-block-size: 52px;
+    align-content: center;
+    cursor: pointer;
+  }
+
+  & p {
+    margin-block: 0 0.75rem;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-end: 0.75rem;
+
+  & button {
+    min-block-size: 52px;
+    padding-inline: 0.75rem;
+  }
+}
+
+.report {
+  box-sizing: border-box;
+  width: 100%;
+  margin-block-end: 0.75rem;
+  font-family: monospace;
+}

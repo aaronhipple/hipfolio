@@ -1,0 +1,596 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as recorder from '../diagnostics/recorder';
+import { type DiagnosticReport, DiagnosticReportSchema } from '../diagnostics/reportSchema';
+import { startTransferTrace } from '../diagnostics/transferTrace';
+import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
+import { createDb, type HipFolioDb } from '../storage/db';
+import { sha256Hex } from '../storage/hash';
+import { deliverPreparedExport } from '../utils/exportDelivery';
+import { buildZipOffThread } from '../workers/exportWorkerClient';
+import { buildZipFromBlobs } from '../workers/pdfPackerCore';
+import { BundlePostCommitError, exportBundle, importBundle, inspectBundle } from './bundleService';
+
+const openDbs: HipFolioDb[] = [];
+const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+
+function makeDb(): HipFolioDb {
+  const db = createDb(`BundleTraceDb_${Math.random().toString(36).slice(2)}`);
+  openDbs.push(db);
+  return db;
+}
+
+function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    exportedAt: Date.now(),
+    scope: 'full',
+    bundleKind: 'full-backup',
+    bundleLabel: 'SECRET_BUNDLE_LABEL',
+    books: [],
+    pdfFiles: [],
+    songs: [],
+    charts: [],
+    projects: [],
+    setlists: [],
+    audioTracks: [],
+    annotations: [],
+    ...overrides,
+  };
+}
+
+function readReport(): { raw: string; report: DiagnosticReport } {
+  const raw = recorder.getDiagnosticReport();
+  const parsed: unknown = JSON.parse(raw);
+  expect(DiagnosticReportSchema.safeParse(parsed).success).toBe(true);
+  return { raw, report: parsed as DiagnosticReport };
+}
+
+function expectNoSecrets(raw: string, secrets: readonly string[]): void {
+  for (const secret of secrets) {
+    expect(raw).not.toContain(secret);
+  }
+}
+
+async function runImportWithFailingSongs(error: unknown) {
+  const db = makeDb();
+  await db.open();
+  const store = new IdbBlobStore(db);
+  const now = Date.now();
+  const manifest = makeManifest({
+    projects: [
+      {
+        id: 'SECRET_PROJECT_ID',
+        name: 'SECRET_PROJECT_NAME',
+        color: '#111111',
+        updatedAt: now,
+      },
+    ],
+    songs: [
+      {
+        id: 'SECRET_SONG_ID',
+        title: 'SECRET_TITLE',
+        normalizedTitle: 'secret title',
+        aliases: [],
+        tags: [],
+        updatedAt: now,
+      },
+    ],
+  });
+  const failBulkPut = vi.fn(async () => {
+    throw error;
+  });
+  db.songs.bulkPut = failBulkPut as unknown as typeof db.songs.bulkPut;
+  const trace = startTransferTrace('import', 'transfer');
+
+  let caught: unknown;
+  try {
+    await importBundle(JSON.stringify(manifest), {
+      db,
+      blobStore: store,
+      trace,
+    });
+  } catch (err) {
+    caught = err;
+  }
+  return { db, store, failBulkPut, caught };
+}
+
+beforeEach(async () => {
+  vi.stubGlobal('Worker', undefined);
+  Object.defineProperty(navigator, 'locks', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    window.localStorage.clear();
+  } catch {
+    /* optional */
+  }
+  await recorder.clearDiagnostics();
+  await recorder.enableDiagnostics();
+  expect(recorder.diagnosticStatus.value.enabled).toBe(true);
+});
+
+afterEach(async () => {
+  await recorder.clearDiagnostics();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  if (originalLocksDescriptor) {
+    Object.defineProperty(navigator, 'locks', originalLocksDescriptor);
+  } else {
+    Reflect.deleteProperty(navigator, 'locks');
+  }
+  while (openDbs.length > 0) {
+    const db = openDbs.pop();
+    if (db) {
+      db.close();
+      await db.delete();
+    }
+  }
+});
+
+describe('bundle transfer trace', () => {
+  it('keeps direction and operation across export prepare/package/handoff with a real ZIP artifact', async () => {
+    const sourceDb = makeDb();
+    await sourceDb.open();
+    const sourceStore = new IdbBlobStore(sourceDb);
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55, 10, 1, 2, 3]);
+    const pdfHash = await sha256Hex(pdfBytes);
+
+    await sourceStore.put(pdfHash, pdfBytes);
+    await sourceDb.projects.put({
+      id: 'SECRET_PROJECT_ID',
+      name: 'SECRET_PROJECT_NAME',
+      color: '#123456',
+      updatedAt: now,
+    });
+    await sourceDb.pdfFiles.put({
+      id: pdfHash,
+      filename: 'SECRET_FILENAME.pdf',
+      aliases: [],
+      pageCount: 1,
+      byteSize: pdfBytes.byteLength,
+      kind: 'standalone',
+      writtenFor: 'C',
+      projectIds: ['SECRET_PROJECT_ID'],
+      pageAnchors: [],
+      createdAt: now,
+    });
+    await sourceDb.songs.put({
+      id: 'SECRET_SONG_ID',
+      title: 'SECRET_TITLE',
+      normalizedTitle: 'secret title',
+      aliases: [],
+      tags: [],
+      updatedAt: now,
+    });
+    await sourceDb.charts.put({
+      id: 'SECRET_CHART_ID',
+      songId: 'SECRET_SONG_ID',
+      pdfId: pdfHash,
+      pageCount: 1,
+      projectIds: ['SECRET_PROJECT_ID'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: now,
+    });
+
+    const trace = startTransferTrace('export', 'transfer');
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: sourceDb,
+      blobStore: sourceStore,
+      trace,
+    });
+
+    expect(exported.blob).toBeInstanceOf(Blob);
+    expect(exported.data).toBeInstanceOf(Uint8Array);
+    const zipBytes = exported.data as Uint8Array;
+    const unzipped = unzipSync(zipBytes);
+    const manifest = JSON.parse(strFromU8(unzipped['manifest.json'])) as {
+      projects: Array<{ name: string }>;
+    };
+    expect(manifest.projects[0]?.name).toBe('SECRET_PROJECT_NAME');
+    expect(unzipped[`blobs/${pdfHash}.bin`]).toEqual(pdfBytes);
+
+    deliverPreparedExport(
+      {
+        blob: exported.blob as Blob,
+        filename: exported.filename,
+        trace,
+      },
+      vi.fn(),
+    );
+
+    const { raw, report } = readReport();
+    const events = report.events;
+    expect(events.length).toBeGreaterThan(0);
+    expect(new Set(events.map((event) => event.phase))).toEqual(
+      new Set(['prepare', 'blob-read', 'package', 'result', 'handoff']),
+    );
+    expect(events.every((event) => event.operation === 1)).toBe(true);
+    expect(events.every((event) => event.direction === 'export')).toBe(true);
+    expect(events.every((event) => event.entry === 'transfer')).toBe(true);
+    expect(
+      events.find((event) => event.phase === 'package' && event.outcome === 'ok'),
+    ).toMatchObject({
+      bytes: exported.blob?.size,
+      count: 1,
+      direction: 'export',
+      operation: 1,
+    });
+    expect(events.some((event) => event.phase === 'handoff')).toBe(true);
+
+    expectNoSecrets(raw, [
+      'SECRET_PROJECT_NAME',
+      'SECRET_PROJECT_ID',
+      'SECRET_FILENAME.pdf',
+      'SECRET_TITLE',
+      'SECRET_SONG_ID',
+      'SECRET_CHART_ID',
+      pdfHash,
+    ]);
+  });
+
+  it('keeps one preview/restore operation and direction through a real ZIP import', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = makeManifest({
+      includesPdfBlobs: true,
+      projects: [
+        {
+          id: 'SECRET_PROJECT_ID',
+          name: 'SECRET_PROJECT_NAME',
+          color: '#222222',
+          updatedAt: now,
+        },
+      ],
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'SECRET_FILENAME.pdf',
+          aliases: ['SECRET_ALIAS.pdf'],
+          pageCount: 1,
+          byteSize: pdfBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          projectIds: ['SECRET_PROJECT_ID'],
+          pageAnchors: [],
+          createdAt: now,
+        },
+      ],
+      songs: [
+        {
+          id: 'SECRET_SONG_ID',
+          title: 'SECRET_TITLE',
+          normalizedTitle: 'secret title',
+          aliases: [],
+          tags: [],
+          updatedAt: now,
+        },
+      ],
+      charts: [
+        {
+          id: 'SECRET_CHART_ID',
+          songId: 'SECRET_SONG_ID',
+          pdfId: pdfHash,
+          pageCount: 1,
+          projectIds: ['SECRET_PROJECT_ID'],
+          tags: [],
+          supersededPdfHashes: [],
+          updatedAt: now,
+        },
+      ],
+    });
+    const zipBytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${pdfHash}.bin`]: pdfBytes,
+    });
+
+    const targetDb = makeDb();
+    await targetDb.open();
+    const targetStore = new IdbBlobStore(targetDb);
+    const trace = startTransferTrace('import', 'transfer');
+
+    const inspection = await inspectBundle(zipBytes, {
+      blobStore: targetStore,
+      trace,
+    });
+    expect(inspection.counts.pdfFiles).toBe(1);
+    expect(inspection.embeddedBlobCount).toBe(1);
+
+    const result = await importBundle(zipBytes, {
+      db: targetDb,
+      blobStore: targetStore,
+      trace,
+    });
+    expect(result.importedBlobs).toBe(1);
+    expect(result.mergedEntities).toBeGreaterThan(0);
+    expect(await targetDb.pdfFiles.get(pdfHash)).toBeDefined();
+    expect(await targetStore.get(pdfHash)).toEqual(pdfBytes);
+
+    const { raw, report } = readReport();
+    const events = report.events;
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((event) => event.operation === 1)).toBe(true);
+    expect(events.every((event) => event.direction === 'import')).toBe(true);
+    expect(events.every((event) => event.entry === 'transfer')).toBe(true);
+    const phases = new Set(events.map((event) => event.phase));
+    for (const phase of [
+      'preview',
+      'file-access',
+      'extract-verify',
+      'blob-write',
+      'metadata-batch',
+      'commit',
+      'post-commit',
+    ] as const) {
+      expect(phases.has(phase)).toBe(true);
+    }
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          phase: 'blob-write',
+          outcome: 'started',
+          backend: 'idb',
+          irreversible: 'pending',
+        }),
+        expect.objectContaining({
+          phase: 'blob-write',
+          outcome: 'ok',
+          backend: 'idb',
+          irreversible: 'partial',
+        }),
+        expect.objectContaining({
+          phase: 'commit',
+          outcome: 'ok',
+          irreversible: 'committed',
+          direction: 'import',
+          operation: 1,
+        }),
+      ]),
+    );
+
+    expectNoSecrets(raw, [
+      'SECRET_BUNDLE_LABEL',
+      'SECRET_PROJECT_ID',
+      'SECRET_PROJECT_NAME',
+      'SECRET_FILENAME.pdf',
+      'SECRET_ALIAS.pdf',
+      pdfHash,
+      'SECRET_TITLE',
+      'SECRET_SONG_ID',
+      'SECRET_CHART_ID',
+    ]);
+  });
+
+  it('reports a trusted quota metadata failure after some batches as partial, not post-commit', async () => {
+    const quota = new DOMException(
+      'SECRET_QUOTA_MESSAGE /private/SECRET_FILENAME.pdf',
+      'QuotaExceededError',
+    );
+    const { db, failBulkPut, caught } = await runImportWithFailingSongs(quota);
+
+    expect(failBulkPut).toHaveBeenCalledTimes(1);
+    expect(caught).toBe(quota);
+    expect(caught).not.toBeInstanceOf(BundlePostCommitError);
+    expect(await db.projects.get('SECRET_PROJECT_ID')).toBeDefined();
+    expect(await db.songs.get('SECRET_SONG_ID')).toBeUndefined();
+
+    const { raw, report } = readReport();
+    const events = report.events;
+    const batchOk = events.filter(
+      (event) => event.phase === 'metadata-batch' && event.outcome === 'ok',
+    );
+    expect(batchOk).toHaveLength(1);
+    expect(batchOk[0]).toMatchObject({ count: 1, irreversible: 'partial' });
+    const batchError = events.find(
+      (event) => event.phase === 'metadata-batch' && event.outcome === 'error',
+    );
+    expect(batchError).toMatchObject({
+      code: 'quota-exceeded',
+      count: 1,
+      irreversible: 'partial',
+      direction: 'import',
+      operation: 1,
+    });
+    const commitError = events.find(
+      (event) => event.phase === 'commit' && event.outcome === 'error',
+    );
+    expect(commitError).toMatchObject({
+      code: 'quota-exceeded',
+      irreversible: 'partial',
+      direction: 'import',
+      operation: 1,
+    });
+    expect(events.some((event) => event.phase === 'commit' && event.outcome === 'ok')).toBe(false);
+    expect(events.some((event) => event.phase === 'post-commit')).toBe(false);
+
+    expectNoSecrets(raw, [
+      'SECRET_QUOTA_MESSAGE',
+      'SECRET_FILENAME.pdf',
+      'SECRET_PROJECT_ID',
+      'SECRET_PROJECT_NAME',
+      'SECRET_TITLE',
+      'SECRET_SONG_ID',
+    ]);
+  });
+
+  it('does not trust a self-named quota error during metadata writes', async () => {
+    const spoofed = new Error('QuotaExceededError SECRET_FAKE_QUOTA /private/SECRET_FILENAME.pdf');
+    spoofed.name = 'QuotaExceededError';
+    const { caught } = await runImportWithFailingSongs(spoofed);
+
+    expect(caught).toBe(spoofed);
+    expect(caught).not.toBeInstanceOf(BundlePostCommitError);
+
+    const { raw, report } = readReport();
+    const events = report.events;
+    const batchError = events.find(
+      (event) => event.phase === 'metadata-batch' && event.outcome === 'error',
+    );
+    expect(batchError).toMatchObject({
+      code: 'metadata-failed',
+      irreversible: 'partial',
+    });
+    const commitError = events.find(
+      (event) => event.phase === 'commit' && event.outcome === 'error',
+    );
+    expect(commitError).toMatchObject({
+      code: 'metadata-failed',
+      irreversible: 'partial',
+    });
+    expect(events.some((event) => event.code === 'quota-exceeded')).toBe(false);
+
+    expectNoSecrets(raw, [
+      'SECRET_FAKE_QUOTA',
+      'SECRET_FILENAME.pdf',
+      'SECRET_PROJECT_ID',
+      'SECRET_PROJECT_NAME',
+      'SECRET_TITLE',
+      'SECRET_SONG_ID',
+    ]);
+  });
+
+  it('retains the confirmed commit and throws BundlePostCommitError when post-commit checks fail', async () => {
+    const now = Date.now();
+    const pdfHash = 'a'.repeat(64);
+    const manifest = makeManifest({
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'SECRET_FILENAME.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: 10,
+          kind: 'standalone',
+          writtenFor: 'C',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: now,
+        },
+      ],
+    });
+    const targetDb = makeDb();
+    await targetDb.open();
+    const baseStore = new IdbBlobStore(targetDb);
+    const postCommitError = new Error(
+      `SECRET_POST_COMMIT_MESSAGE /private/SECRET_FILENAME.pdf ${pdfHash}`,
+    );
+    const failingStore: BlobStore = {
+      put: async (hash, bytes, options) => baseStore.put(hash, bytes, options),
+      putBlob: async (hash, blob, options) => baseStore.putBlob(hash, blob, options),
+      get: async (hash, options) => baseStore.get(hash, options),
+      getBlob: async (hash, options) => baseStore.getBlob(hash, options),
+      has: async () => {
+        throw postCommitError;
+      },
+      delete: async (hash, options) => baseStore.delete(hash, options),
+      listHashes: async () => {
+        throw postCommitError;
+      },
+      clear: async (options) => baseStore.clear(options),
+    };
+    const trace = startTransferTrace('import', 'service');
+
+    let caught: unknown;
+    try {
+      await importBundle(JSON.stringify(manifest), {
+        db: targetDb,
+        blobStore: failingStore,
+        trace,
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(BundlePostCommitError);
+    const postCommit = caught as BundlePostCommitError;
+    expect(postCommit.committed).toBe(true);
+    expect(postCommit.code).toBe('post-commit-failed');
+    expect(postCommit.cause).toBe(postCommitError);
+    expect(await targetDb.pdfFiles.get(pdfHash)).toBeDefined();
+
+    const { raw, report } = readReport();
+    const events = report.events;
+    expect(events.every((event) => event.operation === 1)).toBe(true);
+    expect(events.every((event) => event.direction === 'import')).toBe(true);
+    expect(events.every((event) => event.entry === 'service')).toBe(true);
+    const commitOk = events.find((event) => event.phase === 'commit' && event.outcome === 'ok');
+    expect(commitOk).toMatchObject({
+      irreversible: 'committed',
+      count: 1,
+    });
+    const blobError = events.find(
+      (event) => event.phase === 'blob-read' && event.outcome === 'error',
+    );
+    expect(blobError).toMatchObject({
+      code: 'blob-read-failed',
+      irreversible: 'committed',
+    });
+    const postCommitErrorEvent = events.find(
+      (event) => event.phase === 'post-commit' && event.outcome === 'error',
+    );
+    expect(postCommitErrorEvent).toMatchObject({
+      code: 'post-commit-failed',
+      irreversible: 'committed',
+    });
+
+    expectNoSecrets(raw, ['SECRET_POST_COMMIT_MESSAGE', 'SECRET_FILENAME.pdf', pdfHash]);
+  });
+
+  it('keeps worker fallback ZIP artifacts unchanged and traces package success', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-01T12:00:00.000Z'));
+    try {
+      class BrokenWorker {
+        constructor() {
+          throw new Error('SECRET_WORKER_MESSAGE');
+        }
+      }
+      vi.stubGlobal('Worker', BrokenWorker);
+
+      const manifest = JSON.stringify({
+        schemaVersion: 1,
+        scope: 'setlist',
+        bundleLabel: 'worker-fallback',
+      });
+      const payload = new Uint8Array([10, 20, 30, 40, 50]);
+      const entries = [{ path: 'blobs/abc.bin', blob: new Blob([payload]) }];
+      const baseline = await buildZipFromBlobs(manifest, entries);
+      const trace = startTransferTrace('export', 'transfer');
+      const fallback = await buildZipOffThread(manifest, entries, undefined, trace);
+
+      const fallbackBytes = new Uint8Array(await fallback.arrayBuffer());
+      const baselineBytes = new Uint8Array(await baseline.arrayBuffer());
+      expect(Buffer.compare(fallbackBytes, baselineBytes)).toBe(0);
+      const unzipped = unzipSync(fallbackBytes);
+      expect(strFromU8(unzipped['manifest.json'])).toBe(manifest);
+      expect(Array.from(unzipped['blobs/abc.bin'] ?? [])).toEqual([10, 20, 30, 40, 50]);
+
+      const { raw, report } = readReport();
+      expect(
+        report.events.map((event) => ({ phase: event.phase, outcome: event.outcome })),
+      ).toEqual([
+        { phase: 'package', outcome: 'started' },
+        { phase: 'package', outcome: 'ok' },
+      ]);
+      expect(report.events[1]).toMatchObject({
+        bytes: fallback.size,
+        count: 1,
+        direction: 'export',
+        operation: 1,
+        entry: 'transfer',
+      });
+      expectNoSecrets(raw, ['SECRET_WORKER_MESSAGE']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
