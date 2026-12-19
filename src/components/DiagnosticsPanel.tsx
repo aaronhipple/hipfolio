@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useId, useRef, useState } from 'preact/hooks';
 import { isDiagnosticsRecordingAvailable } from '../diagnostics/availability';
 import {
   clearDiagnostics,
@@ -9,10 +9,24 @@ import {
   getDiagnosticReport,
 } from '../diagnostics/recorder';
 import { diagnosticReportFilename } from '../diagnostics/reportFilename';
+import { DiagnosticsConsentDialog } from './DiagnosticsConsentDialog';
 import styles from './DiagnosticsPanel.module.css';
 
-function DiagnosticsPanelContent(): JSX.Element {
+export interface DiagnosticsPanelProps {
+  /** The original collapsible panel remains the default for recovery and Transfer. */
+  variant?: 'panel' | 'inline';
+}
+
+interface DiagnosticsPanelContentProps {
+  variant: 'panel' | 'inline';
+}
+
+function DiagnosticsPanelContent({ variant }: DiagnosticsPanelContentProps): JSX.Element {
   const status = diagnosticStatus.value;
+  const reportId = useId();
+  const statusId = useId();
+  const consentOpenerRef = useRef<HTMLElement | null>(null);
+  const [consentOpen, setConsentOpen] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,12 +42,35 @@ function DiagnosticsPanelContent(): JSX.Element {
     setNotice('The report changed. Review the latest report before copying or saving.');
     return '';
   };
-  const changeRecording = async (enable: boolean) => {
+  const openConsent = (opener: HTMLElement) => {
+    if (busy) return;
+    consentOpenerRef.current = opener;
+    setNotice('');
+    setConsentOpen(true);
+  };
+  const confirmEnable = async () => {
+    if (busy) return;
     setBusy(true);
     setShowReport(false);
     setNotice('');
     try {
-      await (enable ? enableDiagnostics() : clearDiagnostics());
+      await enableDiagnostics();
+    } catch {
+      setNotice('Recording could not be enabled. Try again.');
+    } finally {
+      setBusy(false);
+      setConsentOpen(false);
+    }
+  };
+  const clearRecording = async () => {
+    if (busy) return;
+    setBusy(true);
+    setShowReport(false);
+    setNotice('');
+    try {
+      await clearDiagnostics();
+    } catch {
+      setNotice('Diagnostics could not be cleared. Try again.');
     } finally {
       setBusy(false);
     }
@@ -68,83 +105,160 @@ function DiagnosticsPanelContent(): JSX.Element {
       }
     }
   };
+
+  const statusText = status.enabled
+    ? status.persisted
+      ? 'Recording on with local checkpoints.'
+      : 'Recording on in this tab only.'
+    : 'Recording off.';
+  const recoveredNotice = status.recovered ? (
+    <p className={styles.notice}>
+      Last recorded phase from a local checkpoint. It does not establish a crash, its cause, or what
+      was saved.
+    </p>
+  ) : null;
+  const clearFailureNotice = status.clearFailed ? (
+    <p role="alert" className={styles.notice}>
+      Recording stopped here. Could not verify that diagnostics were cleared from device storage.
+    </p>
+  ) : null;
+  const canClearWhileOff =
+    !status.enabled && (variant === 'panel' || status.hasReport || status.clearFailed);
+  const actions = (variant === 'panel' || canClearWhileOff || status.hasReport) && (
+    <div className={variant === 'inline' ? styles.inlineActions : styles.actions}>
+      {variant === 'panel' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={(event) => {
+            if (status.enabled) void clearRecording();
+            else openConsent(event.currentTarget);
+          }}
+        >
+          {status.enabled ? 'Stop and clear diagnostics' : 'Enable diagnostic recording'}
+        </button>
+      )}
+      {canClearWhileOff && (
+        <button type="button" disabled={busy} onClick={() => void clearRecording()}>
+          Clear diagnostics
+        </button>
+      )}
+      {status.hasReport && (
+        <button
+          type="button"
+          aria-expanded={showReport}
+          aria-controls={showReport ? reportId : undefined}
+          onClick={() => setShowReport(!showReport)}
+        >
+          {showReport ? 'Hide report' : 'Review report'}
+        </button>
+      )}
+    </div>
+  );
+  const reportPreview = showReport && status.hasReport && (
+    <>
+      <textarea
+        id={reportId}
+        aria-label="Diagnostic report"
+        className={styles.report}
+        readOnly
+        rows={9}
+        value={reviewedReport}
+      />
+      <div className={variant === 'inline' ? styles.inlineActions : styles.actions}>
+        <button type="button" onClick={() => void copy()}>
+          Copy report
+        </button>
+        <button type="button" onClick={save}>
+          Save report
+        </button>
+      </div>
+    </>
+  );
+  const consentDialog = consentOpen ? (
+    <DiagnosticsConsentDialog
+      opener={consentOpenerRef.current}
+      busy={busy}
+      onConfirm={() => void confirmEnable()}
+      onCancel={() => setConsentOpen(false)}
+    />
+  ) : null;
+  const inlineRow = (
+    <div className={styles.inlineRow}>
+      <div className={styles.inlineMeta}>
+        <span className={styles.inlineLabel}>Local diagnostics</span>
+        <span id={statusId} role="status" className={styles.inlineStatus}>
+          <span>{statusText}</span>
+          {status.enabled && ' Turning off clears the report.'}
+        </span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-label="Local diagnostics"
+        aria-describedby={statusId}
+        aria-checked={status.enabled}
+        className={styles.toggle}
+        disabled={busy}
+        onClick={(event) => {
+          if (status.enabled) void clearRecording();
+          else openConsent(event.currentTarget);
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className={`${styles.toggleTrack} ${status.enabled ? styles.toggleTrackChecked : ''}`}
+        >
+          <span
+            className={`${styles.toggleThumb} ${status.enabled ? styles.toggleThumbChecked : ''}`}
+          />
+        </span>
+      </button>
+    </div>
+  );
+
+  if (variant === 'inline') {
+    return (
+      <div className={styles.inlinePanel}>
+        {inlineRow}
+        {recoveredNotice}
+        {clearFailureNotice}
+        {actions}
+        {reportPreview}
+        {notice && <p role="status">{notice}</p>}
+        {consentDialog}
+      </div>
+    );
+  }
+
   return (
     <details className={styles.panel}>
       <summary>Local diagnostics</summary>
       <p>
         Diagnostic recording is a single opt-in, app-wide setting shared by Settings, Transfer, and
-        recovery views. It is off by default and applies to this tab only when you enable it.
-        Reports include app error and transfer phases, error codes, and stack frames. Stack frames
-        can contain URLs, file paths, or other identifying information; stack frames are kept in
-        memory only. Library content is not recorded. Reports are never uploaded—use Review report
-        to copy or save one manually, and review before sharing. When supported, a small checkpoint
-        stays on this device after closing or reloading so you can review the last recorded phase,
-        but recording never restarts automatically. Recording and retained reports expire within 24
-        hours of enabling.
+        onboarding, and recovery views. It is off by default and applies to this tab only when you
+        enable it. Reports include app error and transfer phases, error codes, and stack frames.
+        Reports may contain personally identifiable information (URLs, file paths) in stack frames.
+        Stack frames are memory-only and are never included in a persisted or recovered checkpoint.
+        Library content is not recorded. Nothing is uploaded—use Review report to copy or save one
+        manually, and review before sharing. When supported, a small checkpoint stays on this device
+        after closing or reloading so you can review the last recorded phase, but recording never
+        restarts automatically. Recording and retained reports expire within 24 hours of enabling.
       </p>
-      <p role="status">
-        {status.enabled
-          ? status.persisted
-            ? 'Recording on with local checkpoints.'
-            : 'Recording on in this tab only.'
-          : 'Recording off.'}
-      </p>
-      {status.recovered && (
-        <p>
-          Last recorded phase from a local checkpoint. It does not establish a crash, its cause, or
-          what was saved.
-        </p>
-      )}
-      {status.clearFailed && (
-        <p role="alert">
-          Recording stopped here. Could not verify that diagnostics were cleared from device
-          storage.
-        </p>
-      )}
-      <div className={styles.actions}>
-        {!status.enabled && (
-          <button type="button" disabled={busy} onClick={() => void changeRecording(true)}>
-            Enable diagnostic recording
-          </button>
-        )}
-        <button type="button" disabled={busy} onClick={() => void changeRecording(false)}>
-          {status.enabled ? 'Stop and clear diagnostics' : 'Clear diagnostics'}
-        </button>
-        {status.hasReport && (
-          <button
-            type="button"
-            aria-expanded={showReport}
-            onClick={() => setShowReport(!showReport)}
-          >
-            {showReport ? 'Hide report' : 'Review report'}
-          </button>
-        )}
-      </div>
-      {showReport && status.hasReport && (
-        <>
-          <textarea
-            aria-label="Diagnostic report"
-            className={styles.report}
-            readOnly
-            rows={9}
-            value={reviewedReport}
-          />
-          <div className={styles.actions}>
-            <button type="button" onClick={() => void copy()}>
-              Copy report
-            </button>
-            <button type="button" onClick={save}>
-              Save report
-            </button>
-          </div>
-          <p role="status">{notice}</p>
-        </>
-      )}
+      <p role="status">{statusText}</p>
+      {recoveredNotice}
+      {clearFailureNotice}
+      {actions}
+      {reportPreview}
+      {notice && <p role="status">{notice}</p>}
+      {consentDialog}
     </details>
   );
 }
 
-export function DiagnosticsPanel(): JSX.Element | null {
+export function DiagnosticsPanel({
+  variant = 'panel',
+}: DiagnosticsPanelProps = {}): JSX.Element | null {
   if (!isDiagnosticsRecordingAvailable()) return null;
-  return <DiagnosticsPanelContent />;
+  return <DiagnosticsPanelContent variant={variant} />;
 }

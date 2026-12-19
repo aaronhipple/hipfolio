@@ -13,7 +13,18 @@ async function enableTransferRecording(page: Page): Promise<void> {
   await page.getByTestId('nav-transfer-btn').click();
   await page.getByText('Local diagnostics', { exact: true }).click();
   await page.getByRole('button', { name: 'Enable diagnostic recording' }).click();
+  await confirmEnableRecording(page);
   await expect(page.getByText('Recording on with local checkpoints.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop and clear diagnostics' })).toBeFocused();
+}
+
+async function confirmEnableRecording(page: Page): Promise<void> {
+  const consent = page.getByRole('dialog', { name: 'Enable diagnostic recording' });
+  await expect(consent).toBeVisible();
+  await expect(consent.getByRole('button', { name: 'Enable recording' })).toBeVisible();
+  await expect(consent.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await consent.getByRole('button', { name: 'Enable recording' }).click();
+  await expect(consent).toHaveCount(0);
 }
 
 test('single app-wide diagnostics consent is shared from Settings to Transfer', async ({
@@ -22,8 +33,15 @@ test('single app-wide diagnostics consent is shared from Settings to Transfer', 
   await page.goto('./');
   await page.getByTestId('nav-settings-btn').click();
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await page.getByText('Local diagnostics', { exact: true }).click();
-  await page.getByRole('button', { name: 'Enable diagnostic recording' }).click();
+  const settingsSwitch = page.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(settingsSwitch).toBeVisible();
+  await expect(settingsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
+  await settingsSwitch.click();
+  await confirmEnableRecording(page);
+  await expect(settingsSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(settingsSwitch).toBeFocused();
+  await expect(settingsSwitch).toHaveAccessibleDescription(/Turning off clears the report/);
   await expect(page.getByText('Recording on with local checkpoints.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Back to Library' }).click();
@@ -59,15 +77,168 @@ test('single app-wide diagnostics consent is shared from Settings to Transfer', 
   await page.getByRole('button', { name: 'Stop and clear diagnostics' }).click();
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enable diagnostic recording' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back to Library' }).click();
   await page.getByTestId('nav-settings-btn').click();
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await page.getByText('Local diagnostics', { exact: true }).click();
+  const clearedSwitch = page.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(clearedSwitch).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Enable diagnostic recording' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable diagnostic recording' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
   await expect(page.getByText(/Last recorded phase from a local checkpoint/)).toHaveCount(0);
+});
+
+test('onboarding diagnostics switch requires explicit confirmation, shares Settings status, and clears', async ({
+  page,
+}) => {
+  await page.goto('./');
+  const onboarding = page.getByTestId('onboarding-guide');
+  await expect(onboarding).toBeVisible();
+  const row = page.getByTestId('onboarding-diagnostics-row');
+  await expect(row).toBeVisible();
+  const diagnosticsSwitch = row.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(diagnosticsSwitch).toBeVisible();
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(row.getByText('Recording off.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
+
+  await diagnosticsSwitch.click();
+  const consent = page.getByRole('dialog', { name: 'Enable diagnostic recording' });
+  await expect(consent).toBeVisible();
+  await expect(consent.getByRole('heading', { name: 'Enable diagnostic recording' })).toBeVisible();
+  await expect(consent.getByRole('button', { name: 'Enable recording' })).toBeVisible();
+  await expect(consent.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(row.getByText('Recording off.', { exact: true })).toBeVisible();
+
+  // No diagnostics are captured until the shared confirmation is accepted.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new ErrorEvent('error', { error: new Error('synthetic pre-consent failure') }),
+    );
+  });
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
+  await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
+
+  await consent.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(consent).toHaveCount(0);
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(row.getByText('Recording off.', { exact: true })).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
+
+  await diagnosticsSwitch.click();
+  const escapeConsent = page.getByRole('dialog', { name: 'Enable diagnostic recording' });
+  await expect(escapeConsent).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(escapeConsent).toHaveCount(0);
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(row.getByText('Recording off.', { exact: true })).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
+
+  await diagnosticsSwitch.click();
+  await confirmEnableRecording(page);
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(row.getByText('Recording on with local checkpoints.')).toBeVisible();
+
+  // A small local synthetic restore proves onboarding transfer provenance without
+  // depending on optional copyrighted files or a separate committed fixture.
+  const now = Date.now();
+  const bundle = zipSync({
+    'manifest.json': strToU8(
+      JSON.stringify({
+        schemaVersion: 1,
+        exportedAt: now,
+        scope: 'full',
+        includesPdfBlobs: false,
+        projects: [
+          {
+            id: 'synthetic-onboarding-project',
+            name: 'Synthetic Onboarding Backup',
+            color: '#112233',
+            updatedAt: now,
+          },
+        ],
+        books: [],
+        pdfFiles: [],
+        songs: [],
+        charts: [],
+        setlists: [],
+        audioTracks: [],
+        annotations: [],
+      }),
+    ),
+  });
+  await page.getByTestId('onboarding-restore-input').setInputFiles({
+    name: 'synthetic-onboarding.gigbundle',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(bundle),
+  });
+  await expect(page.getByTestId('onboarding-restore-done')).toContainText('Restored 1 records');
+
+  await page.getByTestId('nav-settings-btn').click();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  const settingsSwitch = page.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(settingsSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText('Recording on with local checkpoints.')).toBeVisible();
+  await page.getByRole('button', { name: 'Review report' }).click();
+  const reportText = await page.getByRole('textbox', { name: 'Diagnostic report' }).inputValue();
+  const { events } = JSON.parse(reportText) as {
+    events: Array<{
+      entry?: string;
+      direction?: string;
+      phase: string;
+      outcome: string;
+      subsystem?: string;
+    }>;
+  };
+  expect(events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        entry: 'onboarding',
+        direction: 'import',
+        phase: 'commit',
+        outcome: 'ok',
+      }),
+    ]),
+  );
+  expect(events.filter((event) => event.subsystem === 'window')).toEqual([]);
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), checkpoint))
+    .toContain('"entry":"onboarding"');
+
+  await settingsSwitch.click();
+  await expect(settingsSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Diagnostic report' })).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate((key) => localStorage.getItem(key)?.includes('"events"') ?? false, checkpoint),
+    )
+    .toBe(false);
+});
+
+test('Escape dismisses only the consent prompt inside modal onboarding', async ({ page }) => {
+  await page.goto('./');
+  await page.getByTestId('nav-settings-btn').click();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await page.getByTestId('open-onboarding-btn').click();
+  const setupGuide = page.getByRole('dialog', { name: 'Setup Guide' });
+  await expect(setupGuide).toBeVisible();
+  const modalSwitch = setupGuide.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(modalSwitch).toHaveAttribute('aria-checked', 'false');
+  await modalSwitch.click();
+  const consent = page.getByRole('dialog', { name: 'Enable diagnostic recording' });
+  await expect(consent).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(consent).toHaveCount(0);
+  await expect(setupGuide).toBeVisible();
+  await expect(modalSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(setupGuide.getByText('Recording off.', { exact: true })).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
 });
 
 test('production bundle export and restore have correlated, redacted report phases', async ({
@@ -338,10 +509,13 @@ test('a failed Library chunk leaves Settings and local report review reachable',
   ).toBeVisible();
   await page.getByRole('button', { name: 'Open Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await page.getByText('Local diagnostics', { exact: true }).click();
+  const diagnosticsSwitch = page.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
   expect(await page.evaluate((key) => localStorage.getItem(key), checkpoint)).toBeNull();
-  await page.getByRole('button', { name: 'Enable diagnostic recording' }).click();
+  await diagnosticsSwitch.click();
+  await confirmEnableRecording(page);
+  await expect(diagnosticsSwitch).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByText('Recording on with local checkpoints.')).toBeVisible();
   await page.evaluate(() => {
     void Promise.reject(new Error('/local/private-song.pdf'));
@@ -363,8 +537,12 @@ test('a failed Library chunk leaves Settings and local report review reachable',
   await expect(openSettings.or(settingsNav)).toBeVisible();
   if (await openSettings.isVisible()) await openSettings.click();
   else await settingsNav.click();
-  await page.getByText('Local diagnostics', { exact: true }).click();
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Local diagnostics' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  await expect(page.getByRole('textbox', { name: 'Diagnostic report' })).toHaveCount(0);
   await expect(page.getByText(/Last recorded phase from a local checkpoint/)).toBeVisible();
   await page.getByRole('button', { name: 'Clear diagnostics' }).click();
   await expect(page.getByText(/Last recorded phase from a local checkpoint/)).toHaveCount(0);
@@ -375,10 +553,12 @@ test('clearing from a second tab revokes the former owner', async ({ page, conte
   const openPanel = async (tab: typeof page) => {
     await tab.goto('./');
     await tab.getByTestId('nav-settings-btn').click();
-    await tab.getByText('Local diagnostics', { exact: true }).click();
+    await expect(tab.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(tab.getByRole('switch', { name: 'Local diagnostics' })).toBeVisible();
   };
   await openPanel(page);
-  await page.getByRole('button', { name: 'Enable diagnostic recording' }).click();
+  await page.getByRole('switch', { name: 'Local diagnostics' }).click();
+  await confirmEnableRecording(page);
   await expect(page.getByText('Recording on with local checkpoints.')).toBeVisible();
   await page.evaluate(() => {
     void Promise.reject(new Error('synthetic first-tab failure'));
@@ -394,7 +574,11 @@ test('clearing from a second tab revokes the former owner', async ({ page, conte
   await expect(page.getByText('Recording off.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review report' })).toHaveCount(0);
 
-  await second.getByRole('button', { name: 'Enable diagnostic recording' }).click();
+  const secondSwitch = second.getByRole('switch', { name: 'Local diagnostics' });
+  await expect(secondSwitch).toHaveAttribute('aria-checked', 'false');
+  await secondSwitch.click();
+  await confirmEnableRecording(second);
+  await expect(secondSwitch).toHaveAttribute('aria-checked', 'true');
   await expect(second.getByText('Recording on with local checkpoints.')).toBeVisible();
   const staleError = page.waitForEvent('pageerror');
   await page.evaluate(() => {

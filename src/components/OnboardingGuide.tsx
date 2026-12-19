@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { isDiagnosticsRecordingAvailable } from '../diagnostics/availability';
 import { startTransferTrace } from '../diagnostics/transferTrace';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { AppSettings } from '../model/types';
@@ -265,6 +266,12 @@ export function OnboardingGuide({
             aria-label="Restore .gigbundle backup file"
           />
 
+          {isDiagnosticsRecordingAvailable() && (
+            <div className={styles.statusRow} data-testid="onboarding-diagnostics-row">
+              <DiagnosticsPanel variant="inline" />
+            </div>
+          )}
+
           <button
             type="button"
             className={styles.actionRow}
@@ -312,8 +319,6 @@ export function OnboardingGuide({
               )}
             </span>
           </button>
-
-          {restoreState.status === 'error' && <DiagnosticsPanel />}
 
           <button
             type="button"

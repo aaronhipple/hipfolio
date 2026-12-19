@@ -19,7 +19,7 @@ Leave the flag unset on both commands to verify a build without recording contro
 
 ## How to collect and clear a report
 
-1. In a recording-enabled build, open **Settings → Local diagnostics**, or the same control in Transfer or a supported recovery view. Choose **Enable diagnostic recording** before reproducing the problem. One opt-in covers app errors and transfer phases in all views in that tab. Recording is off by default, ends on reload, and expires within 24 hours. There is no upload.
+1. In a recording-enabled build, turn on **Local diagnostics** in Settings or directly on the setup screen before choosing a backup. In the consent dialog, choose **Enable recording**. Transfer and supported recovery views open the same dialog via **Enable diagnostic recording**. One opt-in covers app errors and transfer phases in all views in that tab. Recording is off by default, ends on reload, and expires within 24 hours. There is no upload.
 2. Before reloading, use **Review report**. The report can include stack frames with URLs, file paths, or other identifying information; review before sharing. **Copy report** and **Save report** are manual; saved filenames use a UTC timestamp. If clipboard access or downloads fail, select and copy from the read-only report field. A requested download does not confirm a destination write.
 3. **Stop and clear diagnostics** removes the in-memory report and attempts to revoke and clear the origin checkpoint. **Clear diagnostics** can also remove a recovered checkpoint. Factory reset revokes recording; no recovery action invokes factory reset. If the app cannot verify clearing device storage, it tells you so.
 

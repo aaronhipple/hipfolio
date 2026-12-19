@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { DiagnosticsPanel } from '../components/DiagnosticsPanel';
 import { IconChevronLeft } from '../components/Icons';
 import { OnboardingGuide } from '../components/OnboardingGuide';
+import { isDiagnosticsRecordingAvailable } from '../diagnostics/availability';
 import { type PwaUpdateCheckResult, usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { AppSettings, InstrumentTransposition } from '../model/types';
 import { type IntegrityRepairReport, repairDatabaseIntegrity } from '../services/integrityService';
@@ -423,7 +424,11 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             onOpenOnboarding={() => setIsOnboardingOpen(true)}
             onUpdateSettings={handleUpdateSettings}
           />
-          <DiagnosticsPanel />
+          {isDiagnosticsRecordingAvailable() && (
+            <section className={styles.section} aria-label="Local diagnostics">
+              <DiagnosticsPanel variant="inline" />
+            </section>
+          )}
         </div>
       </div>
 

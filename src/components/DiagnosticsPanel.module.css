@@ -10,7 +10,7 @@
     cursor: pointer;
   }
 
-  & p {
+  & > p {
     margin-block: 0 0.75rem;
   }
 }
@@ -32,4 +32,137 @@
   width: 100%;
   margin-block-end: 0.75rem;
   font-family: monospace;
+}
+
+/* Inline settings/onboarding row: no disclosure element is required to reach the switch. */
+.inlinePanel {
+  width: 100%;
+  min-width: 0;
+  max-inline-size: none;
+  color: inherit;
+  text-align: start;
+
+  & > p {
+    margin-block: 0 var(--space-2);
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+  }
+}
+
+.inlineRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-block-size: var(--row-height);
+}
+
+.inlineMeta {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inlineLabel {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.3;
+}
+
+.inlineStatus {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+}
+
+.toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  background: transparent;
+  touch-action: manipulation;
+}
+
+.toggleTrack {
+  position: relative;
+  display: block;
+  width: 50px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--border-strong);
+  transition: background-color var(--transition-fast);
+
+  @media (pointer: fine) and (hover: hover) {
+    width: 44px;
+    height: 24px;
+  }
+}
+
+.toggleTrackChecked {
+  background-color: var(--accent-primary);
+}
+
+.toggleThumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform var(--transition-fast);
+
+  @media (pointer: fine) and (hover: hover) {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.toggleThumbChecked {
+  transform: translateX(20px);
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+
+  & button {
+    min-block-size: 44px;
+    padding-inline: var(--space-3);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-elevated);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    touch-action: manipulation;
+
+    &:hover:not(:disabled) {
+      background: var(--bg-surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+  }
+}
+
+.notice {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
 }
