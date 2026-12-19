@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PdfFileSchema, ProjectSchema } from '../model/schemas';
+import { installFakeOpfsLocks } from '../test/fakeOpfsLocks';
 import { AutoBlobStore, IdbBlobStore, OpfsBlobStore } from './blobStore';
 import {
   createDb,
@@ -430,6 +431,8 @@ describe('storage & database', () => {
 
       const originalStorage = navigator.storage;
       const originalWorker = globalThis.Worker;
+      const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      installFakeOpfsLocks();
       Object.defineProperty(navigator, 'storage', {
         value: {
           getDirectory: async () => mockDir,
@@ -461,6 +464,11 @@ describe('storage & database', () => {
           value: originalWorker,
           configurable: true,
         });
+        if (originalLocksDescriptor) {
+          Object.defineProperty(navigator, 'locks', originalLocksDescriptor);
+        } else {
+          Reflect.deleteProperty(navigator, 'locks');
+        }
       }
     });
   });

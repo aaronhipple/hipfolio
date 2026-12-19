@@ -40,6 +40,7 @@ interface WriteOperation {
   started: boolean;
   done: boolean;
   backend: TransferBackend | null;
+  workerBatches: number;
   failure?: OpfsFailureDetails;
   importContext?: OpfsRestoreImportContext;
 }
@@ -121,15 +122,26 @@ export function traceRestoreBlobs(
   ): T => {
     const original = options?.onBackend;
     const originalFailure = options?.onOpfsFailure;
+    const originalBatch = options?.onOpfsWorkerBatch;
     const captureRequested = canCaptureStack(trace);
     op.importContext = readImportContext(options, captureRequested);
     // Do not spread options: that would read a sensitive context getter even
-    // when capture is off. Preserve the only additional put option explicitly.
+    // when capture is off. Preserve transfer and the non-sensitive batch hook.
     const next = {} as T & BlobStoreOperationOptions;
     if (options && 'transfer' in options) {
       (next as BlobStorePutOptions).transfer = (options as BlobStorePutOptions).transfer;
     }
     delete next.opfsRestoreContext;
+    next.onOpfsWorkerBatch = (byteLength: number) => {
+      if (byteLength > 0 && !op.done) noteWorkerBatch(op, byteLength);
+      if (typeof originalBatch === 'function') {
+        try {
+          originalBatch(byteLength);
+        } catch {
+          // Internal observers are diagnostic-only.
+        }
+      }
+    };
     next.onBackend = (backend: BlobStoreBackend) => {
       updateBackend(op, backend);
       if (typeof original === 'function') {
@@ -187,6 +199,15 @@ export function traceRestoreBlobs(
   const beginWrite = (op: WriteOperation): void => {
     op.started = true;
     reportWriteState(onWrite, 'started');
+  };
+
+  const noteWorkerBatch = (op: WriteOperation, byteLength: number): void => {
+    if (byteLength <= 0 || op.done || op.backend !== 'opfs-worker') return;
+    op.workerBatches++;
+    // Confirm each worker response before the next subbatch is dispatched.
+    noteStarted(op);
+    anyWriteSucceeded = true;
+    reportWriteState(onWrite, 'written');
   };
 
   const completeWrite = (op: WriteOperation): void => {
@@ -264,8 +285,20 @@ export function traceRestoreBlobs(
 
     return {
       write: async (chunk: Uint8Array) => {
+        const activeAtStart = !finished && !aborted && !failed && !op.done;
+        const batchesAtStart = op.workerBatches;
         try {
           await writer.write(chunk);
+          if (
+            activeAtStart &&
+            !failed &&
+            !op.done &&
+            op.backend === 'opfs-worker' &&
+            op.workerBatches === batchesAtStart
+          ) {
+            // Compatibility for worker-like stores without the internal callback.
+            noteWorkerBatch(op, chunk.byteLength);
+          }
         } catch (error) {
           failed = true;
           failWrite(op, error);
@@ -302,7 +335,12 @@ export function traceRestoreBlobs(
     bytes: Uint8Array,
     options?: BlobStorePutOptions,
   ): Promise<void> => {
-    const op: WriteOperation = { started: false, done: false, backend: null };
+    const op: WriteOperation = {
+      started: false,
+      done: false,
+      backend: null,
+      workerBatches: 0,
+    };
     beginWrite(op);
     try {
       await store.put(hash, bytes, withBackendObserver(options, op));
@@ -318,7 +356,12 @@ export function traceRestoreBlobs(
     blob: Blob,
     options?: BlobStoreOperationOptions,
   ): Promise<void> => {
-    const op: WriteOperation = { started: false, done: false, backend: null };
+    const op: WriteOperation = {
+      started: false,
+      done: false,
+      backend: null,
+      workerBatches: 0,
+    };
     beginWrite(op);
     try {
       await store.putBlob(hash, blob, withBackendObserver(options, op));
@@ -336,7 +379,12 @@ export function traceRestoreBlobs(
     if (typeof store.openWriteStream !== 'function') {
       return null;
     }
-    const op: WriteOperation = { started: false, done: false, backend: null };
+    const op: WriteOperation = {
+      started: false,
+      done: false,
+      backend: null,
+      workerBatches: 0,
+    };
     let writer: BlobStreamWriter | null;
     try {
       writer = await store.openWriteStream(hash, withBackendObserver(options, op));
@@ -364,6 +412,9 @@ export function traceRestoreBlobs(
   };
   if (typeof store.openWriteStream === 'function') {
     traced.openWriteStream = openWriteStream;
+  }
+  if (typeof store.readBlob === 'function') {
+    traced.readBlob = (hash, options) => store.readBlob?.(hash, options) ?? Promise.resolve(null);
   }
   return traced;
 }

@@ -18,6 +18,14 @@ export const OPFS_FAILURE_SITES = [
 ] as const;
 export type OpfsFailureSite = (typeof OPFS_FAILURE_SITES)[number];
 
+/**
+ * Maximum inflated bytes written while one short-lived sync access handle is
+ * open. Larger chunks are split into subarrays; batches are never coalesced.
+ * This matches the 512 KiB inflated chunks seen in the standalone iPad report
+ * while bounding both handle lifetime and transferable copies.
+ */
+export const OPFS_STREAM_BATCH_CAP_BYTES = 512 * 1024;
+
 /** Bounds for the single, explicitly consented OPFS restore-failure payload. */
 export const OPFS_DIAGNOSTIC_LIMITS = {
   messageBytes: 1024,
@@ -146,7 +154,10 @@ const DOM_EXCEPTION_KIND_BY_NAME: ReadonlyMap<string, OpfsErrorKind> = new Map([
   ['TimeoutError', 'timeout'],
 ]);
 
-export type OpfsStructuredErrorKind = Extract<OpfsErrorKind, 'unsupported' | 'missing-stream'>;
+export type OpfsStructuredErrorKind = Extract<
+  OpfsErrorKind,
+  'unsupported' | 'missing-stream' | 'invalid-state'
+>;
 
 const structuredKindsByError = new WeakMap<object, OpfsStructuredErrorKind>();
 

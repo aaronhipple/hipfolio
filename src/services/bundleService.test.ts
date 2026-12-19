@@ -1,4 +1,4 @@
-import { strToU8 } from 'fflate';
+import { strToU8, Unzip, zipSync } from 'fflate';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
@@ -1404,6 +1404,138 @@ describe('bundleService', () => {
     },
   );
 
+  it.each([false, true])(
+    'repairs a partial large blob after denied cleanup on direct/reload retry (reload: %s)',
+    async (reload) => {
+      const { zipSync } = await import('fflate');
+      const now = Date.now();
+      const validBytes = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]);
+      const largeBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES * 2 + 8192);
+      for (let index = 0; index < largeBytes.byteLength; index++) {
+        largeBytes[index] = (index * 17 + 11) & 0xff;
+      }
+      const validHash = await sha256Hex(validBytes);
+      const largeHash = await sha256Hex(largeBytes);
+      const validManifest = singlePdfManifest(
+        validHash,
+        validBytes.byteLength,
+        now,
+        'valid-dedup.pdf',
+      );
+      const largeManifest = singlePdfManifest(
+        largeHash,
+        largeBytes.byteLength,
+        now,
+        'partial-large.pdf',
+      );
+      const manifest = {
+        ...largeManifest,
+        pdfFiles: [validManifest.pdfFiles[0], largeManifest.pdfFiles[0]],
+      };
+      const zip = zipSync({
+        'manifest.json': strToU8(JSON.stringify(manifest)),
+        [`blobs/${validHash}.bin`]: validBytes,
+        [`blobs/${largeHash}.bin`]: largeBytes,
+      });
+      const files = new Map<string, Uint8Array>([[validHash, validBytes.slice()]]);
+      const partialSize = SMALL_PDF_BUFFER_CAP_BYTES + 4096;
+      let failLarge = true;
+      const denyCleanup = true;
+      let streamOpens = 0;
+      const writeAt = (hash: string, chunk: Uint8Array, offset: number): void => {
+        const previous = files.get(hash) ?? new Uint8Array(0);
+        const next = new Uint8Array(Math.max(previous.byteLength, offset + chunk.byteLength));
+        next.set(previous);
+        next.set(chunk, offset);
+        files.set(hash, next);
+      };
+      const makeStore = (): BlobStore => ({
+        put: async (hash, bytes) => {
+          files.set(hash, bytes.slice());
+        },
+        putBlob: async (hash, blob) => {
+          files.set(hash, new Uint8Array(await blob.arrayBuffer()));
+        },
+        openWriteStream: async (hash) => {
+          streamOpens++;
+          if (hash === largeHash) files.set(hash, new Uint8Array(0));
+          let offset = 0;
+          return {
+            write: async (chunk) => {
+              if (hash === largeHash && failLarge) {
+                const remaining = partialSize - offset;
+                if (remaining <= 0) throw new Error('simulated later large batch failure');
+                const part = chunk.subarray(0, Math.min(remaining, chunk.byteLength));
+                writeAt(hash, part, offset);
+                offset += part.byteLength;
+                return;
+              }
+              writeAt(hash, chunk, offset);
+              offset += chunk.byteLength;
+            },
+            close: async () => {
+              if (hash === largeHash && failLarge) {
+                throw new Error('simulated large close failure');
+              }
+            },
+            abort: async () => {
+              if (!denyCleanup) files.delete(hash);
+            },
+          };
+        },
+        get: async (hash) => files.get(hash)?.slice() ?? null,
+        getBlob: async (hash) => {
+          const bytes = files.get(hash);
+          return bytes ? new Blob([bytes as BlobPart]) : null;
+        },
+        has: async (hash) => (files.get(hash)?.byteLength ?? 0) > 0,
+        delete: async (hash) => {
+          if (!denyCleanup) files.delete(hash);
+        },
+        listHashes: async () =>
+          Array.from(files.entries())
+            .filter(([, bytes]) => bytes.byteLength > 0)
+            .map(([hash]) => hash),
+        clear: async () => {
+          files.clear();
+        },
+      });
+
+      const targetDb = createDb(`test-large-partial-retry-${reload}-${crypto.randomUUID()}`);
+      await targetDb.open();
+      let store = makeStore();
+      try {
+        await expect(importBundle(zip, { db: targetDb, blobStore: store })).rejects.toThrow(
+          /simulated large/,
+        );
+        expect(files.get(largeHash)?.byteLength).toBeGreaterThanOrEqual(SMALL_PDF_BUFFER_CAP_BYTES);
+        expect(files.get(largeHash)?.byteLength).toBeLessThan(largeBytes.byteLength);
+        expect(await targetDb.pdfFiles.count()).toBe(0);
+        expect(await targetDb.songs.count()).toBe(0);
+
+        failLarge = false;
+        if (reload) {
+          targetDb.close();
+          await targetDb.open();
+          store = makeStore();
+        }
+        const result = await importBundle(zip, { db: targetDb, blobStore: store });
+
+        expect(result.importedBlobs).toBe(1);
+        expect(result.skippedBlobs).toBe(1);
+        expect(result.writtenPdfCount).toBe(1);
+        expect(result.skippedPdfCount).toBe(1);
+        expect(result.missingPdfCount).toBe(0);
+        expect(streamOpens).toBe(2);
+        expect(files.get(largeHash)).toEqual(largeBytes);
+        expect(files.get(validHash)).toEqual(validBytes);
+        expect(await targetDb.pdfFiles.count()).toBe(2);
+      } finally {
+        await targetDb.delete();
+      }
+    },
+  );
+
   it.each(['nested', 'footerless'] as const)(
     'uses the provisional small-blob cap before a %s manifest',
     async (manifestKind) => {
@@ -1564,7 +1696,7 @@ describe('bundleService', () => {
     }
   });
 
-  it('retains presence-based skip without reading an existing blob over the cap', async () => {
+  it('hash-verifies a valid existing blob over the cap before deduplicating it', async () => {
     const now = Date.now();
     const pdfBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 1);
     pdfBytes.fill(0x5a);
@@ -1575,11 +1707,12 @@ describe('bundleService', () => {
       { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
     ]);
     const existingBlob = new Blob([pdfBytes as BlobPart]);
+    const nativeStream = existingBlob.stream.bind(existingBlob);
     let bodyReads = 0;
     Object.defineProperty(existingBlob, 'stream', {
       value: () => {
         bodyReads++;
-        throw new Error('large existing blob must not be hashed');
+        return nativeStream();
       },
     });
     let putCalls = 0;
@@ -1602,7 +1735,7 @@ describe('bundleService', () => {
     try {
       const result = await importBundle(zip, { db: targetDb, blobStore: existingStore });
 
-      expect(bodyReads).toBe(0);
+      expect(bodyReads).toBeGreaterThan(0);
       expect(putCalls).toBe(0);
       expect(result.importedBlobs).toBe(0);
       expect(result.skippedBlobs).toBe(1);
@@ -1612,6 +1745,257 @@ describe('bundleService', () => {
       await targetDb.delete();
     }
   });
+
+  it.each(['source-read', 'synchronous-push'] as const)(
+    'settles and aborts outstanding ZIP writers after %s, then retries the same store',
+    async (failureKind) => {
+      const now = Date.now();
+      const pdfBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 32 * 1024);
+      for (let index = 0; index < pdfBytes.byteLength; index++) {
+        pdfBytes[index] = (index * 31 + 7) & 0xff;
+      }
+      const pdfHash = await sha256Hex(pdfBytes);
+      const manifest = singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'cleanup-retry.pdf');
+      const zip = await buildStreamingTestZip([
+        { name: 'manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+        { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+      ]);
+      const files = new Map<string, Uint8Array>();
+      let abortCalls = 0;
+      const store: BlobStore = {
+        put: async (hash, bytes) => {
+          files.set(hash, bytes.slice());
+        },
+        putBlob: async (hash, blob) => {
+          files.set(hash, new Uint8Array(await blob.arrayBuffer()));
+        },
+        openWriteStream: async (hash) => {
+          const chunks: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              chunks.push(chunk.slice());
+            },
+            close: async () => {
+              const bytes = new Uint8Array(
+                chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0),
+              );
+              let offset = 0;
+              for (const chunk of chunks) {
+                bytes.set(chunk, offset);
+                offset += chunk.byteLength;
+              }
+              files.set(hash, bytes);
+            },
+            abort: async () => {
+              abortCalls++;
+              chunks.length = 0;
+            },
+          };
+        },
+        get: async (hash) => files.get(hash)?.slice() ?? null,
+        getBlob: async (hash) => {
+          const bytes = files.get(hash);
+          return bytes ? new Blob([bytes as BlobPart]) : null;
+        },
+        has: async (hash) => files.has(hash),
+        delete: async (hash) => {
+          files.delete(hash);
+        },
+        listHashes: async () => Array.from(files.keys()),
+        clear: async () => files.clear(),
+      };
+      const targetDb = createDb(`test-zip-cleanup-${failureKind}-${crypto.randomUUID()}`);
+      await targetDb.open();
+      const originalError = new Error(`${failureKind} original failure`);
+      try {
+        if (failureKind === 'source-read') {
+          const source = new Blob([zip as BlobPart]);
+          Object.defineProperty(source, 'stream', {
+            configurable: true,
+            value: () => {
+              let sent = false;
+              return new ReadableStream<Uint8Array>({
+                pull(controller) {
+                  if (!sent) {
+                    sent = true;
+                    controller.enqueue(zip.slice(0, 64 * 1024));
+                  } else {
+                    controller.error(originalError);
+                  }
+                },
+              });
+            },
+          });
+          await expect(importBundle(source, { db: targetDb, blobStore: store })).rejects.toBe(
+            originalError,
+          );
+        } else {
+          const originalPush = Unzip.prototype.push;
+          let pushes = 0;
+          const pushSpy = vi.spyOn(Unzip.prototype, 'push').mockImplementation(function (
+            this: Unzip,
+            chunk,
+            final,
+          ) {
+            pushes++;
+            if (pushes === 2) throw originalError;
+            return originalPush.call(this, chunk, final);
+          });
+          try {
+            await expect(importBundle(zip, { db: targetDb, blobStore: store })).rejects.toBe(
+              originalError,
+            );
+          } finally {
+            pushSpy.mockRestore();
+          }
+        }
+        expect(abortCalls).toBe(1);
+        expect(files.size).toBe(0);
+
+        const result = await importBundle(zip, { db: targetDb, blobStore: store });
+        expect(result.importedBlobs).toBe(1);
+        expect(result.missingPdfCount).toBe(0);
+        expect(files.get(pdfHash)).toEqual(pdfBytes);
+      } finally {
+        await targetDb.delete();
+      }
+    },
+  );
+
+  it('keeps metadata-only Setlist Sync ZIP post-commit checks presence-only', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([1, 3, 3, 7]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = {
+      ...singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'sync-only.pdf'),
+      scope: 'setlist',
+      bundleKind: 'setlist-sync',
+      includesPdfBlobs: false,
+    };
+    const zip = zipSync({ 'manifest.json': strToU8(JSON.stringify(manifest)) });
+    const targetDb = createDb(`test-metadata-only-presence-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const store = new IdbBlobStore(targetDb);
+      await store.put(pdfHash, pdfBytes);
+      const readBlobSpy = vi.spyOn(store, 'readBlob');
+      const getBlobSpy = vi.spyOn(store, 'getBlob');
+      const result = await importBundle(zip, { db: targetDb, blobStore: store });
+      expect(result.bundleKind).toBe('setlist-sync');
+      expect(result.missingPdfCount).toBe(0);
+      expect(readBlobSpy).not.toHaveBeenCalled();
+      expect(getBlobSpy).not.toHaveBeenCalled();
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it.each([
+    { pattern: 'whole-manifest-first', chunkSize: 0, manifestFirst: true },
+    { pattern: 'chunked-duplicates-first', chunkSize: 37, manifestFirst: false },
+  ])(
+    'proves a valid local duplicate before decoding malformed duplicate DEFLATE data ($pattern)',
+    async ({ chunkSize, manifestFirst }) => {
+      const now = Date.now();
+      const validBytes = new Uint8Array(4096);
+      validBytes.fill(0x41);
+      const otherBytes = new Uint8Array(4096);
+      otherBytes.fill(0x42);
+      const validHash = await sha256Hex(validBytes);
+      const otherHash = '0'.repeat(64);
+      const manifest = singlePdfManifest(
+        validHash,
+        validBytes.byteLength,
+        now,
+        'malformed-duplicate.pdf',
+      );
+      const manifestEntry = ['manifest.json', strToU8(JSON.stringify(manifest))] as const;
+      const validEntry = [`blobs/${validHash}.bin`, validBytes] as const;
+      const otherEntry = [`blobs/${otherHash}.bin`, otherBytes] as const;
+      const entries: Record<string, Uint8Array> = {};
+      for (const entry of manifestFirst
+        ? [manifestEntry, validEntry, otherEntry]
+        : [validEntry, otherEntry, manifestEntry]) {
+        entries[entry[0]] = entry[1];
+      }
+      const zip = zipSync(entries, { level: 6 });
+      const otherName = strToU8(`blobs/${otherHash}.bin`);
+      const validName = strToU8(`blobs/${validHash}.bin`);
+      for (let offset = 0; offset <= zip.byteLength - otherName.byteLength; offset++) {
+        if (otherName.every((byte, index) => zip[offset + index] === byte)) {
+          zip.set(validName, offset);
+        }
+      }
+
+      // zipSync writes known local sizes. Rename the second local entry to the
+      // same hash, then make its raw DEFLATE block invalid (BTYPE=3).
+      const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+      let offset = 0;
+      let duplicateNumber = 0;
+      let corrupted = false;
+      while (offset + 30 <= zip.byteLength && view.getUint32(offset, true) === 0x04034b50) {
+        const flags = view.getUint16(offset + 6, true);
+        const method = view.getUint16(offset + 8, true);
+        const compressedSize = view.getUint32(offset + 18, true);
+        const nameLength = view.getUint16(offset + 26, true);
+        const extraLength = view.getUint16(offset + 28, true);
+        const nameStart = offset + 30;
+        const dataStart = nameStart + nameLength + extraLength;
+        const name = zip.subarray(nameStart, nameStart + nameLength);
+        if (
+          name.length === validName.length &&
+          name.every((byte, index) => byte === validName[index])
+        ) {
+          duplicateNumber++;
+          if (duplicateNumber === 2) {
+            expect(method).toBe(8);
+            expect(compressedSize).toBeGreaterThan(0);
+            zip[dataStart] = 0xff;
+            corrupted = true;
+            break;
+          }
+        }
+        offset = dataStart + compressedSize + (flags & 8 ? 12 : 0);
+      }
+      expect(corrupted).toBe(true);
+
+      const targetDb = createDb(`test-malformed-duplicate-${crypto.randomUUID()}`);
+      await targetDb.open();
+      try {
+        const targetStore = new IdbBlobStore(targetDb);
+        await targetStore.put(validHash, validBytes);
+        const getBlobSpy = vi.spyOn(targetStore, 'getBlob');
+        const readBlobSpy = vi.spyOn(targetStore, 'readBlob');
+        let input: Uint8Array | Blob = zip;
+        if (chunkSize > 0) {
+          const blob = new Blob([zip as BlobPart]);
+          Object.defineProperty(blob, 'stream', {
+            configurable: true,
+            value: () =>
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  for (let index = 0; index < zip.byteLength; index += chunkSize) {
+                    controller.enqueue(zip.slice(index, index + chunkSize));
+                  }
+                  controller.close();
+                },
+              }),
+          });
+          input = blob;
+        }
+        const result = await importBundle(input, { db: targetDb, blobStore: targetStore });
+        expect(result.importedBlobs).toBe(0);
+        expect(result.skippedBlobs).toBe(2);
+        expect(result.skippedPdfCount).toBe(1);
+        expect(result.missingPdfCount).toBe(0);
+        expect(await targetStore.get(validHash)).toEqual(validBytes);
+        expect(readBlobSpy).toHaveBeenCalled();
+        expect(getBlobSpy).not.toHaveBeenCalled();
+      } finally {
+        await targetDb.delete();
+      }
+    },
+  );
 
   it('counts distinct disjoint PDF hashes when repeat ZIP entries target empty or prepopulated stores', async () => {
     const { strToU8 } = await import('fflate');

@@ -6,6 +6,7 @@ import {
   classifyOpfsErrorKind,
   isOpfsErrorKind,
   isOpfsFailureSite,
+  OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsErrorKind,
   type OpfsFailureDetails,
   type OpfsFailureSite,
@@ -16,11 +17,19 @@ import {
   sanitizeOpfsWorkerRestoreDetails,
   tagOpfsFailure,
 } from './opfsFailure';
+import {
+  acquireOpfsBlobLock,
+  assertOpfsWorkerLocksAvailable,
+  type HeldOpfsBlobLock,
+  withOpfsBlobLock,
+} from './opfsLocks';
 import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
 
 export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
 
 export interface BlobStoreOperationOptions {
+  /** @internal Confirmed nonempty worker batch; safe independently of stack opt-in. */
+  onOpfsWorkerBatch?: (byteLength: number) => void;
   /** Reports the actual backend selected for this operation without adding probes. */
   onBackend?: (backend: BlobStoreBackend) => void;
   /** Diagnostic-only observer for OPFS failure metadata; never disrupts storage. */
@@ -43,6 +52,12 @@ export interface BlobStreamWriter {
   abort(): Promise<void>;
 }
 
+/** Bounded random-access reads used by content-hash proof. */
+export interface BlobStoreReader {
+  readonly size: number;
+  read(offset: number, maxBytes: number): Promise<Uint8Array | null>;
+}
+
 export interface BlobStore {
   put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void>;
   putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void>;
@@ -52,6 +67,12 @@ export interface BlobStore {
   ): Promise<BlobStreamWriter | null>;
   get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null>;
   getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null>;
+  /**
+   * Optional bounded reader for proof without a Blob copy. IndexedDB must
+   * materialize the one requested legacy row through Dexie; it can then expose
+   * direct Uint8Array views without loading any other rows.
+   */
+  readBlob?(hash: string, options?: BlobStoreOperationOptions): Promise<BlobStoreReader | null>;
   has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean>;
   delete(hash: string, options?: BlobStoreOperationOptions): Promise<void>;
   listHashes(options?: BlobStoreOperationOptions): Promise<string[]>;
@@ -576,6 +597,9 @@ export class OpfsBlobStore implements BlobStore {
     buffer: ArrayBuffer,
     options?: BlobStoreOperationOptions,
   ): Promise<void> {
+    // Sync handles are not held across worker messages. Never use the worker
+    // route without an origin-wide lock that also covers delete/retry writers.
+    assertOpfsWorkerLocksAvailable();
     const worker = this.getWorker();
     const id = this.nextRequestId++;
     // The worker solely owns one-shot cleanup. A main-thread cleanup can race a
@@ -588,6 +612,9 @@ export class OpfsBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStreamWriter> {
+    // Chunked workers intentionally release native handles between batches;
+    // Web Locks, not worker-local maps, protect the complete hash lifetime.
+    assertOpfsWorkerLocksAvailable();
     const worker = this.getWorker();
     const streamId = this.nextStreamId++;
     await this.postWorkerRequest(
@@ -601,64 +628,126 @@ export class OpfsBlobStore implements BlobStore {
       options,
     );
     let closed = false;
+    let aborted = false;
+    let failed = false;
+    let failure: unknown;
+    let tail: Promise<void> = Promise.resolve();
+
+    // A writer has one ordered dispatch chain. The worker independently
+    // serializes by hash, so concurrent writers cannot exchange offsets or
+    // cleanup ownership even if a caller misuses this interface.
+    const enqueue = (operation: () => Promise<void>): Promise<void> => {
+      const result = tail.then(operation);
+      tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    };
+    const postAbort = async (): Promise<void> => {
+      await this.postWorkerRequest(
+        worker,
+        {
+          id: this.nextRequestId++,
+          op: 'abortStream',
+          streamId,
+          hash,
+        },
+        options,
+      );
+    };
+
     return {
-      write: async (chunk: Uint8Array) => {
-        if (closed || chunk.byteLength === 0) return;
-        const copy = new Uint8Array(chunk.byteLength);
-        copy.set(chunk);
-        try {
-          await this.postWorkerRequest(
-            worker,
-            {
-              id: this.nextRequestId++,
-              op: 'writeStream',
-              streamId,
-              buffer: copy.buffer,
-            },
-            options,
-            [copy.buffer],
-          );
-        } catch (err) {
-          noteOpfsFailure(err, 'stream-write', options);
-          reportOpfsFailureForError(err, options);
-          throw err;
-        }
-      },
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        try {
-          await this.postWorkerRequest(
-            worker,
-            {
-              id: this.nextRequestId++,
-              op: 'closeStream',
-              streamId,
-            },
-            options,
-          );
-        } catch (err) {
-          noteOpfsFailure(err, 'stream-close', options);
-          reportOpfsFailureForError(err, options);
-          throw err;
-        }
-      },
-      abort: async () => {
-        if (closed) return;
-        closed = true;
-        await this.postWorkerRequest(
-          worker,
-          {
-            id: this.nextRequestId++,
-            op: 'abortStream',
-            streamId,
-          },
-          options,
-        ).catch((err: unknown) => {
-          noteOpfsFailure(err, 'abort', options);
-          reportOpfsFailureForError(err, options);
-        });
-      },
+      write: (chunk: Uint8Array) =>
+        enqueue(async () => {
+          if (closed || aborted || chunk.byteLength === 0) return;
+          if (failed) throw failure;
+          // Copy only one bounded subarray at a time for transfer. Never copy
+          // or coalesce the complete inflated PDF in the main thread.
+          for (let offset = 0; offset < chunk.byteLength; offset += OPFS_STREAM_BATCH_CAP_BYTES) {
+            const end = Math.min(offset + OPFS_STREAM_BATCH_CAP_BYTES, chunk.byteLength);
+            const copy = new Uint8Array(end - offset);
+            copy.set(chunk.subarray(offset, end));
+            try {
+              await this.postWorkerRequest(
+                worker,
+                {
+                  id: this.nextRequestId++,
+                  op: 'writeStream',
+                  streamId,
+                  hash,
+                  buffer: copy.buffer,
+                },
+                options,
+                [copy.buffer],
+              );
+              if (copy.byteLength > 0) {
+                try {
+                  options?.onOpfsWorkerBatch?.(copy.byteLength);
+                } catch {
+                  // Internal restore observers are diagnostic-only.
+                }
+              }
+            } catch (err) {
+              failed = true;
+              failure = err;
+              noteOpfsFailure(err, 'stream-write', options);
+              reportOpfsFailureForError(err, options);
+              throw err;
+            }
+          }
+        }),
+      close: () =>
+        enqueue(async () => {
+          if (closed || aborted) return;
+          closed = true;
+          if (failed) {
+            // Never flush a known-failed partial stream as a successful close.
+            try {
+              await postAbort();
+            } catch {
+              // Preserve the original write failure and its bounded details.
+            }
+            throw failure;
+          }
+          try {
+            await this.postWorkerRequest(
+              worker,
+              {
+                id: this.nextRequestId++,
+                op: 'closeStream',
+                streamId,
+                hash,
+              },
+              options,
+            );
+          } catch (err) {
+            // The worker retires failed ownership after best-effort cleanup;
+            // this idempotent abort is harmless if that cleanup already ran.
+            try {
+              await postAbort();
+            } catch {
+              // Cleanup is best-effort; retry verification handles any leftover.
+            }
+            noteOpfsFailure(err, 'stream-close', options);
+            reportOpfsFailureForError(err, options);
+            throw err;
+          }
+        }),
+      abort: () =>
+        enqueue(async () => {
+          if (closed || aborted) return;
+          aborted = true;
+          closed = true;
+          try {
+            await postAbort();
+          } catch (err) {
+            if (!failed) {
+              noteOpfsFailure(err, 'abort', options);
+              reportOpfsFailureForError(err, options);
+            }
+          }
+        }),
     };
   }
 
@@ -668,20 +757,36 @@ export class OpfsBlobStore implements BlobStore {
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStreamWriter> {
     let site: OpfsFailureSite = 'directory';
+    let lock: HeldOpfsBlobLock | null = null;
+    let lockHeld = false;
+    const releaseLock = async (): Promise<void> => {
+      if (!lockHeld) return;
+      lockHeld = false;
+      await lock?.release();
+    };
     try {
       if (this.useWorkerWriter) {
         reportBackend(options, 'opfs-worker');
         site = 'open-sync-handle';
         return await this.openWorkerStream(hash, options);
       }
+
+      lock = await acquireOpfsBlobLock(hash, false);
+      lockHeld = true;
       const dir = await this.getBlobsDir();
       site = 'get-file';
       const fileHandle = await dir.getFileHandle(hash, { create: true });
-      if (typeof fileHandle.createWritable !== 'function') {
+      const fallbackToWorker = async (): Promise<BlobStreamWriter> => {
+        // Release before posting openStream: the worker acquires the same
+        // origin-wide lock itself, so holding this one would self-deadlock.
+        await releaseLock();
         this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
         site = 'open-sync-handle';
-        return await this.openWorkerStream(hash, options);
+        return this.openWorkerStream(hash, options);
+      };
+      if (typeof fileHandle.createWritable !== 'function') {
+        return await fallbackToWorker();
       }
       let writable: FileSystemWritableFileStream;
       site = 'create-writable';
@@ -689,25 +794,31 @@ export class OpfsBlobStore implements BlobStore {
         writable = await fileHandle.createWritable();
       } catch (err) {
         if (typeof Worker === 'function') {
-          this.useWorkerWriter = true;
-          reportBackend(options, 'opfs-worker');
-          site = 'open-sync-handle';
-          return await this.openWorkerStream(hash, options);
+          return await fallbackToWorker();
         }
-        noteOpfsFailure(err, 'create-writable', options);
         await dir.removeEntry(hash).catch(() => {});
         throw err;
       }
       reportBackend(options, 'opfs');
       let closed = false;
+      const cleanupNative = async (): Promise<void> => {
+        await writable.abort().catch(() => {});
+        await dir.removeEntry(hash).catch(() => {});
+      };
       return {
         write: async (chunk: Uint8Array) => {
           if (closed || chunk.byteLength === 0) return;
           try {
             await writable.write(chunk as Uint8Array<ArrayBuffer>);
           } catch (err) {
+            closed = true;
             noteOpfsFailure(err, 'stream-write', options);
             reportOpfsFailureForError(err, options);
+            try {
+              await cleanupNative();
+            } finally {
+              await releaseLock();
+            }
             throw err;
           }
         },
@@ -719,7 +830,10 @@ export class OpfsBlobStore implements BlobStore {
           } catch (err) {
             noteOpfsFailure(err, 'stream-close', options);
             reportOpfsFailureForError(err, options);
+            await cleanupNative();
             throw err;
+          } finally {
+            await releaseLock();
           }
         },
         abort: async () => {
@@ -730,11 +844,14 @@ export class OpfsBlobStore implements BlobStore {
           } catch (err) {
             noteOpfsFailure(err, 'abort', options);
             reportOpfsFailureForError(err, options);
+          } finally {
+            await dir.removeEntry(hash).catch(() => {});
+            await releaseLock();
           }
-          await dir.removeEntry(hash).catch(() => {});
         },
       };
     } catch (err) {
+      await releaseLock();
       noteOpfsFailure(err, site, options);
       reportOpfsFailureForError(err, options);
       throw err;
@@ -758,61 +875,57 @@ export class OpfsBlobStore implements BlobStore {
         copy.set(bytes);
         return copy.buffer;
       };
-
-      if (this.useWorkerWriter) {
-        reportBackend(options, 'opfs-worker');
-        site = 'write';
-        await this.writeViaWorker(hash, toTransferableBuffer(), options);
-        return;
-      }
-      const dir = await this.getBlobsDir();
-      site = 'get-file';
-      const fileHandle = await dir.getFileHandle(hash, { create: true });
-      if (typeof fileHandle.createWritable !== 'function') {
+      const writeWithWorker = async (): Promise<void> => {
         this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
         site = 'write';
-        try {
-          await this.writeViaWorker(hash, toTransferableBuffer(), options);
-          return;
-        } catch (err) {
-          noteOpfsFailure(err, 'write', options);
-          throw err;
-        }
+        await this.writeViaWorker(hash, toTransferableBuffer(), options);
+      };
+
+      if (this.useWorkerWriter) {
+        await writeWithWorker();
+        return;
       }
-      let writable: FileSystemWritableFileStream;
-      site = 'create-writable';
-      try {
-        writable = await fileHandle.createWritable();
-      } catch (err) {
-        if (typeof Worker === 'function') {
-          this.useWorkerWriter = true;
-          reportBackend(options, 'opfs-worker');
-          site = 'write';
-          try {
-            await this.writeViaWorker(hash, toTransferableBuffer(), options);
+      let fallbackToWorker = false;
+      await withOpfsBlobLock(
+        hash,
+        async () => {
+          const dir = await this.getBlobsDir();
+          site = 'get-file';
+          const fileHandle = await dir.getFileHandle(hash, { create: true });
+          if (typeof fileHandle.createWritable !== 'function') {
+            fallbackToWorker = true;
             return;
-          } catch (workerErr) {
-            noteOpfsFailure(workerErr, 'write', options);
-            throw workerErr;
           }
-        }
-        noteOpfsFailure(err, 'create-writable', options);
-        await dir.removeEntry(hash).catch(() => {});
-        throw err;
-      }
-      reportBackend(options, 'opfs');
-      try {
-        site = 'write';
-        await writable.write(bytes as Uint8Array<ArrayBuffer>);
-        site = 'close';
-        await writable.close();
-      } catch (err) {
-        noteOpfsFailure(err, site, options);
-        await writable.abort().catch(() => {});
-        await dir.removeEntry(hash).catch(() => {});
-        throw err;
-      }
+          let writable: FileSystemWritableFileStream;
+          site = 'create-writable';
+          try {
+            writable = await fileHandle.createWritable();
+          } catch (err) {
+            if (typeof Worker === 'function') {
+              fallbackToWorker = true;
+              return;
+            }
+            await dir.removeEntry(hash).catch(() => {});
+            throw err;
+          }
+          reportBackend(options, 'opfs');
+          try {
+            site = 'write';
+            await writable.write(bytes as Uint8Array<ArrayBuffer>);
+            site = 'close';
+            await writable.close();
+          } catch (err) {
+            noteOpfsFailure(err, site, options);
+            await writable.abort().catch(() => {});
+            await dir.removeEntry(hash).catch(() => {});
+            throw err;
+          }
+        },
+        false,
+      );
+      // The native lock has been released before the worker acquires it.
+      if (fallbackToWorker) await writeWithWorker();
     } catch (err) {
       noteOpfsFailure(err, site, options);
       reportOpfsFailureForError(err, options);
@@ -826,61 +939,54 @@ export class OpfsBlobStore implements BlobStore {
     const release = beginWriteActivity();
     let site: OpfsFailureSite = 'directory';
     try {
-      if (this.useWorkerWriter) {
+      const writeWithWorker = async (): Promise<void> => {
+        this.useWorkerWriter = true;
         reportBackend(options, 'opfs-worker');
         site = 'write';
         const buffer = await blob.arrayBuffer();
         await this.writeViaWorker(hash, buffer, options);
+      };
+      if (this.useWorkerWriter) {
+        await writeWithWorker();
         return;
       }
-      const dir = await this.getBlobsDir();
-      site = 'get-file';
-      const fileHandle = await dir.getFileHandle(hash, { create: true });
-      if (typeof fileHandle.createWritable !== 'function') {
-        this.useWorkerWriter = true;
-        reportBackend(options, 'opfs-worker');
-        site = 'write';
-        try {
-          const buffer = await blob.arrayBuffer();
-          await this.writeViaWorker(hash, buffer, options);
-          return;
-        } catch (err) {
-          noteOpfsFailure(err, 'write', options);
-          throw err;
-        }
-      }
-      let writable: FileSystemWritableFileStream;
-      site = 'create-writable';
-      try {
-        writable = await fileHandle.createWritable();
-      } catch (err) {
-        if (typeof Worker === 'function') {
-          this.useWorkerWriter = true;
-          reportBackend(options, 'opfs-worker');
-          site = 'write';
-          try {
-            const buffer = await blob.arrayBuffer();
-            await this.writeViaWorker(hash, buffer, options);
+      let fallbackToWorker = false;
+      await withOpfsBlobLock(
+        hash,
+        async () => {
+          const dir = await this.getBlobsDir();
+          site = 'get-file';
+          const fileHandle = await dir.getFileHandle(hash, { create: true });
+          if (typeof fileHandle.createWritable !== 'function') {
+            fallbackToWorker = true;
             return;
-          } catch (workerErr) {
-            noteOpfsFailure(workerErr, 'write', options);
-            throw workerErr;
           }
-        }
-        noteOpfsFailure(err, 'create-writable', options);
-        await dir.removeEntry(hash).catch(() => {});
-        throw err;
-      }
-      reportBackend(options, 'opfs');
-      try {
-        site = 'stream-write';
-        await blob.stream().pipeTo(writable);
-      } catch (err) {
-        noteOpfsFailure(err, 'stream-write', options);
-        await writable.abort().catch(() => {});
-        await dir.removeEntry(hash).catch(() => {});
-        throw err;
-      }
+          let writable: FileSystemWritableFileStream;
+          site = 'create-writable';
+          try {
+            writable = await fileHandle.createWritable();
+          } catch (err) {
+            if (typeof Worker === 'function') {
+              fallbackToWorker = true;
+              return;
+            }
+            await dir.removeEntry(hash).catch(() => {});
+            throw err;
+          }
+          reportBackend(options, 'opfs');
+          try {
+            site = 'stream-write';
+            await blob.stream().pipeTo(writable);
+          } catch (err) {
+            noteOpfsFailure(err, 'stream-write', options);
+            await writable.abort().catch(() => {});
+            await dir.removeEntry(hash).catch(() => {});
+            throw err;
+          }
+        },
+        false,
+      );
+      if (fallbackToWorker) await writeWithWorker();
     } catch (err) {
       noteOpfsFailure(err, site, options);
       reportOpfsFailureForError(err, options);
@@ -921,6 +1027,30 @@ export class OpfsBlobStore implements BlobStore {
     }
   }
 
+  async readBlob(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStoreReader | null> {
+    const file = await this.getBlob(hash, options);
+    if (!file) return null;
+    return {
+      size: file.size,
+      read: async (offset, maxBytes) => {
+        if (
+          !Number.isSafeInteger(offset) ||
+          !Number.isSafeInteger(maxBytes) ||
+          offset < 0 ||
+          maxBytes <= 0 ||
+          offset >= file.size
+        ) {
+          return null;
+        }
+        const end = Math.min(file.size, offset + maxBytes);
+        return new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      },
+    };
+  }
+
   async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
     reportBackend(options, 'opfs');
     try {
@@ -937,12 +1067,18 @@ export class OpfsBlobStore implements BlobStore {
     const release = beginWriteActivity();
     try {
       reportBackend(options, 'opfs');
-      try {
-        const dir = await this.getBlobsDir();
-        await dir.removeEntry(hash).catch(() => {});
-      } catch {
-        // Idempotent: ignore if not found
-      }
+      await withOpfsBlobLock(
+        hash,
+        async () => {
+          try {
+            const dir = await this.getBlobsDir();
+            await dir.removeEntry(hash).catch(() => {});
+          } catch {
+            // Idempotent: ignore if not found
+          }
+        },
+        false,
+      );
     } finally {
       release();
     }
@@ -1001,6 +1137,32 @@ export class IdbBlobStore implements BlobStore {
       return null;
     }
     return new Blob([bytes as BlobPart]);
+  }
+
+  async readBlob(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStoreReader | null> {
+    // Dexie/IndexedDB has no bounded byte-range read for a legacy Uint8Array
+    // row: this get() materializes that one row. Keep the returned views direct
+    // rather than cloning the complete array into a Blob; never load the library.
+    const bytes = await this.get(hash, options);
+    if (!bytes || bytes.byteLength === 0) return null;
+    return {
+      size: bytes.byteLength,
+      read: async (offset, maxBytes) => {
+        if (
+          !Number.isSafeInteger(offset) ||
+          !Number.isSafeInteger(maxBytes) ||
+          offset < 0 ||
+          maxBytes <= 0 ||
+          offset >= bytes.byteLength
+        ) {
+          return null;
+        }
+        return bytes.subarray(offset, Math.min(bytes.byteLength, offset + maxBytes));
+      },
+    };
   }
 
   async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
@@ -1135,6 +1297,17 @@ export class AutoBlobStore implements BlobStore {
       return this.idbStore.getBlob(hash, options);
     }
     return this.idbStore.getBlob(hash, options);
+  }
+
+  async readBlob(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStoreReader | null> {
+    if (await this.isOpfs()) {
+      const result = await this.getOpfs().readBlob(hash, options);
+      if (result !== null) return result;
+    }
+    return this.idbStore.readBlob(hash, options);
   }
 
   async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {

@@ -3,12 +3,14 @@ import {
   classifyOpfsErrorKind,
   createOpfsStructuredError,
   OPFS_DIAGNOSTIC_LIMITS,
+  OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsErrorKind,
   type OpfsFailureSite,
   type OpfsRestoreFailureDetails,
   type OpfsWriteAttempt,
   sanitizeOpfsRestoreDetails,
 } from './opfsFailure';
+import { acquireOpfsBlobLock, type HeldOpfsBlobLock, withOpfsBlobLock } from './opfsLocks';
 
 interface SyncAccessHandle {
   truncate(newSize: number): void;
@@ -35,11 +37,27 @@ export type OpfsWorkerRequest =
       id: number;
       op: 'writeStream';
       streamId: number;
+      /** Optional ownership proof; older callers can rely on the registered stream. */
+      hash?: string;
       buffer: ArrayBuffer;
       captureStack?: boolean;
     }
-  | { id: number; op: 'closeStream'; streamId: number; captureStack?: boolean }
-  | { id: number; op: 'abortStream'; streamId: number; captureStack?: boolean };
+  | {
+      id: number;
+      op: 'closeStream';
+      streamId: number;
+      /** Optional ownership proof; older callers can rely on the registered stream. */
+      hash?: string;
+      captureStack?: boolean;
+    }
+  | {
+      id: number;
+      op: 'abortStream';
+      streamId: number;
+      /** Optional ownership proof; older callers can rely on the registered stream. */
+      hash?: string;
+      captureStack?: boolean;
+    };
 
 export type OpfsWorkerWriteRequest = Extract<OpfsWorkerRequest, { op?: 'write' }>;
 
@@ -60,14 +78,19 @@ export type OpfsWorkerResponse =
 
 interface WriteProgress {
   offset: number;
+  /** Opening time of the current short-lived handle, not the whole stream. */
   openedAt: number;
   writeCount: number;
   recentWrites: OpfsWriteAttempt[];
 }
 
+/** Only durable stream metadata survives between worker messages. */
 interface ActiveStream extends WriteProgress {
   hash: string;
-  accessHandle: SyncAccessHandle;
+  /** Held from open through close/abort, including failed-batch cleanup. */
+  lock: HeldOpfsBlobLock;
+  /** Set while terminal error cleanup retires the stream; never close as committed. */
+  failed: boolean;
 }
 
 interface WorkerFailure {
@@ -135,6 +158,7 @@ function probeSizeAtFailedWrite(
 
 let blobsDirPromise: Promise<FileSystemDirectoryHandle> | null = null;
 const activeStreams = new Map<number, ActiveStream>();
+const activeHashes = new Map<string, number>();
 
 async function getBlobsDir(): Promise<FileSystemDirectoryHandle> {
   if (!blobsDirPromise) {
@@ -146,6 +170,82 @@ async function getBlobsDir(): Promise<FileSystemDirectoryHandle> {
   return blobsDirPromise;
 }
 
+type RecordWorkerFailure = (error: unknown, site: OpfsFailureSite) => void;
+
+/**
+ * Acquires a handle only after all directory/file awaits are complete. Callers
+ * keep it in a local variable and perform only synchronous operations until
+ * close; no handle is stored in activeStreams or carried into another message.
+ */
+async function acquireSyncHandle(
+  hash: string,
+  create: boolean,
+  recordFailure: RecordWorkerFailure,
+  onOpening?: () => void,
+): Promise<{ dir: FileSystemDirectoryHandle; handle: SyncAccessHandle }> {
+  let dir: FileSystemDirectoryHandle;
+  try {
+    dir = await getBlobsDir();
+  } catch (err) {
+    recordFailure(err, 'directory');
+    throw err;
+  }
+  let fileHandle: FileHandleWithSync;
+  try {
+    fileHandle = (await dir.getFileHandle(hash, { create })) as FileHandleWithSync;
+  } catch (err) {
+    recordFailure(err, 'get-file');
+    throw err;
+  }
+  if (typeof fileHandle.createSyncAccessHandle !== 'function') {
+    const err = createOpfsStructuredError(
+      'unsupported',
+      'FileSystemFileHandle.createSyncAccessHandle is not supported',
+    );
+    recordFailure(err, 'open-sync-handle');
+    throw err;
+  }
+  onOpening?.();
+  try {
+    const handle = await fileHandle.createSyncAccessHandle();
+    return { dir, handle };
+  } catch (err) {
+    recordFailure(err, 'open-sync-handle');
+    throw err;
+  }
+}
+
+function closeAfterFailure(
+  handle: SyncAccessHandle | null,
+  closeAttempted: boolean,
+  site: OpfsFailureSite,
+  recordFailure: RecordWorkerFailure,
+): void {
+  if (!handle || closeAttempted) return;
+  try {
+    handle.close();
+  } catch (closeError) {
+    // The original operation failure and its diagnostics take precedence.
+    recordFailure(closeError, site);
+  }
+}
+
+async function removeFailedTarget(hash: string): Promise<void> {
+  // Cleanup is best-effort and must never replace the original failure. Retry
+  // proves existing bytes by SHA-256, so a denied removal is not authoritative.
+  try {
+    const dir = await getBlobsDir();
+    await dir.removeEntry(hash);
+  } catch {
+    // Ignore missing entries and cleanup denial.
+  }
+}
+
+function deleteActiveStream(streamId: number, stream: ActiveStream): void {
+  activeStreams.delete(streamId);
+  if (activeHashes.get(stream.hash) === streamId) activeHashes.delete(stream.hash);
+}
+
 function fallbackSiteForRequest(msg: OpfsWorkerRequest): OpfsFailureSite {
   if (msg.op === 'openStream') return 'open-sync-handle';
   if (msg.op === 'writeStream') return 'stream-write';
@@ -154,8 +254,10 @@ function fallbackSiteForRequest(msg: OpfsWorkerRequest): OpfsFailureSite {
   return 'write';
 }
 
-self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
-  const msg = event.data;
+async function dispatchWorkerMessageUnlocked(
+  msg: OpfsWorkerRequest,
+  initialFailure?: { error: unknown },
+): Promise<void> {
   const { id } = msg;
   // The existing request/generation gate covers frames and the disclosed OPFS
   // restore payload; there is no second opt-in flag.
@@ -201,96 +303,200 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
     };
   };
 
+  const getOwnedStream = (site: OpfsFailureSite): ActiveStream => {
+    if (!('streamId' in msg)) {
+      const err = createOpfsStructuredError('missing-stream', 'OPFS stream id is missing');
+      recordFailure(err, site);
+      throw err;
+    }
+    const stream = activeStreams.get(msg.streamId);
+    if (!stream || (msg.hash !== undefined && stream.hash !== msg.hash)) {
+      const err = createOpfsStructuredError(
+        'missing-stream',
+        `OPFS stream ${msg.streamId} is not open for this hash`,
+      );
+      recordFailure(err, site);
+      throw err;
+    }
+    if (stream.failed) {
+      const err = createOpfsStructuredError(
+        'invalid-state',
+        'OPFS stream has a failed batch and must be aborted',
+      );
+      recordFailure(err, site);
+      throw err;
+    }
+    return stream;
+  };
+
   try {
+    if (initialFailure) throw initialFailure.error;
     if (msg.op === 'openStream') {
-      let dir: FileSystemDirectoryHandle;
-      try {
-        dir = await getBlobsDir();
-      } catch (err) {
-        recordFailure(err, 'directory');
-        throw err;
-      }
-      let fileHandle: FileHandleWithSync;
-      try {
-        fileHandle = (await dir.getFileHandle(msg.hash, { create: true })) as FileHandleWithSync;
-      } catch (err) {
-        recordFailure(err, 'get-file');
-        throw err;
-      }
-      if (typeof fileHandle.createSyncAccessHandle !== 'function') {
+      // A second writer for the same content hash must explicitly abort the
+      // old stream first. This prevents a late old close/abort from deleting a
+      // newer generation's bytes.
+      if (activeStreams.has(msg.streamId) || activeHashes.has(msg.hash)) {
         const err = createOpfsStructuredError(
-          'unsupported',
-          'FileSystemFileHandle.createSyncAccessHandle is not supported',
+          'invalid-state',
+          'OPFS stream hash is already owned by another writer',
         );
         recordFailure(err, 'open-sync-handle');
-        await dir.removeEntry(msg.hash).catch(() => {});
         throw err;
       }
-      let accessHandle: SyncAccessHandle;
+
+      let handle: SyncAccessHandle | null = null;
+      let closeAttempted = false;
+      let streamLock: HeldOpfsBlobLock | null = null;
+      let lockAcquired = false;
       try {
-        accessHandle = await fileHandle.createSyncAccessHandle();
-      } catch (err) {
-        recordFailure(err, 'open-sync-handle');
-        throw err;
-      }
-      const openedAt = Date.now();
-      try {
-        accessHandle.truncate(0);
-      } catch (err) {
-        recordFailure(err, 'truncate');
+        const ownedLock = await acquireOpfsBlobLock(msg.hash, true);
+        streamLock = ownedLock;
+        lockAcquired = true;
+        handle = (await acquireSyncHandle(msg.hash, true, recordFailure)).handle;
         try {
-          accessHandle.close();
-        } catch (closeErr) {
-          recordFailure(closeErr, 'close');
-          throw closeErr;
+          // Truncation happens exactly once, during stream initialization.
+          handle.truncate(0);
+        } catch (err) {
+          recordFailure(err, 'truncate');
+          throw err;
         }
-        await dir.removeEntry(msg.hash).catch(() => {});
+        try {
+          handle.flush();
+        } catch (err) {
+          recordFailure(err, 'stream-flush');
+          throw err;
+        }
+        closeAttempted = true;
+        try {
+          handle.close();
+        } catch (err) {
+          recordFailure(err, 'stream-close');
+          throw err;
+        }
+        const stream: ActiveStream = {
+          hash: msg.hash,
+          offset: 0,
+          openedAt: Date.now(),
+          writeCount: 0,
+          recentWrites: [],
+          lock: ownedLock,
+          failed: false,
+        };
+        activeStreams.set(msg.streamId, stream);
+        activeHashes.set(msg.hash, msg.streamId);
+        self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
+        return;
+      } catch (err) {
+        closeAfterFailure(handle, closeAttempted, 'stream-close', recordFailure);
+        handle = null;
+        // A lock acquisition failure must not remove a pre-existing valid blob.
+        if (lockAcquired) await removeFailedTarget(msg.hash);
+        await streamLock?.release();
         throw err;
       }
-      activeStreams.set(msg.streamId, {
-        hash: msg.hash,
-        accessHandle,
-        offset: 0,
-        openedAt,
-        writeCount: 0,
-        recentWrites: [],
-      });
-      self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
-      return;
     }
 
     if (msg.op === 'writeStream') {
-      const stream = activeStreams.get(msg.streamId);
-      if (!stream) {
-        const err = createOpfsStructuredError(
-          'missing-stream',
-          `OPFS stream ${msg.streamId} is not open`,
-        );
-        recordFailure(err, 'stream-write');
-        throw err;
-      }
+      const stream = getOwnedStream('stream-write');
       const view = new Uint8Array(msg.buffer);
-      if (view.byteLength > 0) {
-        if (!captureStack && stream.recentWrites.length > 0) stream.recentWrites.length = 0;
-        const offset = stream.offset;
-        const requestedBytes = view.byteLength;
-        const writeNumber = stream.writeCount + 1;
-        stream.writeCount = writeNumber;
+      if (view.byteLength === 0) {
+        self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
+        return;
+      }
+      if (!captureStack && stream.recentWrites.length > 0) stream.recentWrites.length = 0;
+
+      // The main thread normally sends cap-sized requests. Splitting here as
+      // well makes the worker safe for older/direct callers and proves that no
+      // single handle ever covers an oversize input buffer.
+      for (
+        let batchStart = 0;
+        batchStart < view.byteLength;
+        batchStart += OPFS_STREAM_BATCH_CAP_BYTES
+      ) {
+        const batch = view.subarray(
+          batchStart,
+          Math.min(batchStart + OPFS_STREAM_BATCH_CAP_BYTES, view.byteLength),
+        );
+        let handle: SyncAccessHandle | null = null;
+        let closeAttempted = false;
         try {
-          const written = stream.accessHandle.write(view, { at: offset });
-          stream.offset += written;
-          if (captureStack)
-            rememberWrite(stream, { attemptedBytes: requestedBytes, returnedBytes: written });
+          handle = (
+            await acquireSyncHandle(stream.hash, false, recordFailure, () => {
+              stream.openedAt = Date.now();
+            })
+          ).handle;
+          let batchOffset = 0;
+          let nextOffset = stream.offset;
+          while (batchOffset < batch.byteLength) {
+            const remaining = batch.subarray(batchOffset);
+            const requestedBytes = remaining.byteLength;
+            const offset = nextOffset;
+            stream.writeCount++;
+            const writeNumber = stream.writeCount;
+            let written: number;
+            try {
+              written = handle.write(remaining, { at: offset });
+            } catch (err) {
+              if (captureStack) rememberWrite(stream, { attemptedBytes: requestedBytes });
+              recordFailure(
+                err,
+                'stream-write',
+                captureStack
+                  ? writeFailureDetails(stream, offset, requestedBytes, writeNumber)
+                  : undefined,
+              );
+              if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+              throw err;
+            }
+            if (!Number.isSafeInteger(written) || written < 0 || written > requestedBytes) {
+              if (captureStack) rememberWrite(stream, { attemptedBytes: requestedBytes });
+              const invalid = new Error('OPFS write returned an invalid byte count');
+              recordFailure(
+                invalid,
+                'stream-write',
+                captureStack
+                  ? writeFailureDetails(stream, offset, requestedBytes, writeNumber)
+                  : undefined,
+              );
+              if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+              throw invalid;
+            }
+            if (captureStack) {
+              rememberWrite(stream, { attemptedBytes: requestedBytes, returnedBytes: written });
+            }
+            if (written === 0) {
+              const stalled = new Error('OPFS write made no progress');
+              recordFailure(
+                stalled,
+                'stream-write',
+                captureStack
+                  ? writeFailureDetails(stream, offset, requestedBytes, writeNumber)
+                  : undefined,
+              );
+              if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+              throw stalled;
+            }
+            batchOffset += written;
+            nextOffset += written;
+          }
+          try {
+            handle.flush();
+          } catch (err) {
+            recordFailure(err, 'stream-flush');
+            throw err;
+          }
+          closeAttempted = true;
+          try {
+            handle.close();
+          } catch (err) {
+            recordFailure(err, 'stream-close');
+            throw err;
+          }
+          // Publish the offset only after the complete batch flushed and closed.
+          stream.offset = nextOffset;
         } catch (err) {
-          if (captureStack) rememberWrite(stream, { attemptedBytes: requestedBytes });
-          recordFailure(
-            err,
-            'stream-write',
-            captureStack
-              ? writeFailureDetails(stream, offset, requestedBytes, writeNumber)
-              : undefined,
-          );
-          if (captureStack) probeSizeAtFailedWrite(stream.accessHandle, failure?.opfsRestore);
+          stream.failed = true;
+          closeAfterFailure(handle, closeAttempted, 'stream-close', recordFailure);
           throw err;
         }
       }
@@ -299,101 +505,98 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
     }
 
     if (msg.op === 'closeStream') {
-      const stream = activeStreams.get(msg.streamId);
-      if (!stream) {
-        const err = createOpfsStructuredError(
-          'missing-stream',
-          `OPFS stream ${msg.streamId} is not open`,
-        );
-        recordFailure(err, 'stream-close');
+      const stream = getOwnedStream('stream-close');
+      let handle: SyncAccessHandle | null = null;
+      let closeAttempted = false;
+      try {
+        handle = (await acquireSyncHandle(stream.hash, false, recordFailure)).handle;
+        try {
+          handle.flush();
+        } catch (err) {
+          recordFailure(err, 'stream-flush');
+          throw err;
+        }
+        closeAttempted = true;
+        try {
+          handle.close();
+        } catch (err) {
+          recordFailure(err, 'stream-close');
+          throw err;
+        }
+        // Keep the metadata on every failure so the caller's abort can still
+        // remove the partial target. No native handle is retained for abort.
+        deleteActiveStream(msg.streamId, stream);
+        await stream.lock.release();
+        self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
+        return;
+      } catch (err) {
+        stream.failed = true;
+        closeAfterFailure(handle, closeAttempted, 'stream-close', recordFailure);
         throw err;
       }
-      activeStreams.delete(msg.streamId);
-      let flushFailed = false;
-      let flushError: unknown;
-      try {
-        stream.accessHandle.flush();
-      } catch (err) {
-        flushFailed = true;
-        flushError = err;
-        recordFailure(err, 'stream-flush');
-      }
-      try {
-        stream.accessHandle.close();
-      } catch (err) {
-        recordFailure(err, 'stream-close');
-        throw err;
-      }
-      if (flushFailed) throw flushError;
-      self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
-      return;
     }
 
     if (msg.op === 'abortStream') {
       const stream = activeStreams.get(msg.streamId);
+      if (stream && msg.hash !== undefined && stream.hash !== msg.hash) {
+        const err = createOpfsStructuredError(
+          'missing-stream',
+          `OPFS stream ${msg.streamId} does not own this hash`,
+        );
+        recordFailure(err, 'abort');
+        throw err;
+      }
       if (stream) {
-        activeStreams.delete(msg.streamId);
+        // Delete ownership before awaiting removal so a denied cleanup cannot
+        // block a later clean retry. A stale abort for an unknown id is a no-op
+        // and can never remove a newer stream's hash. The lock remains held
+        // throughout removal, then is released exactly once by this owner.
+        deleteActiveStream(msg.streamId, stream);
         try {
-          stream.accessHandle.close();
-        } catch {
-          // ignore close error on abort
+          let dir: FileSystemDirectoryHandle;
+          try {
+            dir = await getBlobsDir();
+          } catch (err) {
+            recordFailure(err, 'abort');
+            throw err;
+          }
+          await dir.removeEntry(stream.hash).catch(() => {});
+        } finally {
+          await stream.lock.release();
         }
-        let dir: FileSystemDirectoryHandle;
-        try {
-          dir = await getBlobsDir();
-        } catch (err) {
-          recordFailure(err, 'abort');
-          throw err;
-        }
-        await dir.removeEntry(stream.hash).catch(() => {});
       }
       self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
       return;
     }
 
-    // Default single-shot 'write'
+    // Default single-shot 'write'. This remains the bounded small-PDF path;
+    // large restore entries use openStream/writeStream above.
     const { hash, buffer } = msg;
-    let dir: FileSystemDirectoryHandle;
-    try {
-      dir = await getBlobsDir();
-    } catch (err) {
-      recordFailure(err, 'directory');
-      throw err;
-    }
+    let handle: SyncAccessHandle | null = null;
     let closeAttempted = false;
-    let accessHandle: SyncAccessHandle | null = null;
+    let mayCleanup = false;
+    const progress: WriteProgress = {
+      offset: 0,
+      openedAt: Date.now(),
+      writeCount: 0,
+      recentWrites: [],
+    };
     try {
-      let fileHandle: FileHandleWithSync;
-      try {
-        fileHandle = (await dir.getFileHandle(hash, { create: true })) as FileHandleWithSync;
-      } catch (err) {
-        recordFailure(err, 'get-file');
-        throw err;
-      }
-
-      if (typeof fileHandle.createSyncAccessHandle !== 'function') {
+      if (activeHashes.has(hash)) {
         const err = createOpfsStructuredError(
-          'unsupported',
-          'FileSystemFileHandle.createSyncAccessHandle is not supported',
+          'invalid-state',
+          'OPFS one-shot write conflicts with an active stream for this hash',
         );
-        recordFailure(err, 'open-sync-handle');
+        recordFailure(err, 'write');
         throw err;
       }
-
-      try {
-        accessHandle = await fileHandle.createSyncAccessHandle();
-      } catch (err) {
-        recordFailure(err, 'open-sync-handle');
-        throw err;
-      }
-      const handle = accessHandle;
-      const progress: WriteProgress = {
-        offset: 0,
-        openedAt: Date.now(),
-        writeCount: 0,
-        recentWrites: [],
-      };
+      mayCleanup = true;
       const view = new Uint8Array(buffer);
+      handle = (
+        await acquireSyncHandle(hash, true, recordFailure, () => {
+          progress.openedAt = Date.now();
+        })
+      ).handle;
       const failWrite = (err: unknown, requestedBytes: number): never => {
         if (captureStack) rememberWrite(progress, { attemptedBytes: requestedBytes });
         recordFailure(
@@ -403,7 +606,7 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
             ? writeFailureDetails(progress, progress.offset, requestedBytes, progress.writeCount)
             : undefined,
         );
-        if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+        if (captureStack && handle) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
         throw err;
       };
       try {
@@ -422,21 +625,11 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
         try {
           written = handle.write(remaining, { at: offset });
         } catch (err) {
-          failWrite(err, requestedBytes);
-          return;
+          return failWrite(err, requestedBytes);
         }
         if (!Number.isSafeInteger(written) || written < 0 || written > requestedBytes) {
-          if (captureStack) rememberWrite(progress, { attemptedBytes: requestedBytes });
           const invalid = new Error('OPFS write returned an invalid byte count');
-          recordFailure(
-            invalid,
-            'write',
-            captureStack
-              ? writeFailureDetails(progress, offset, requestedBytes, writeNumber)
-              : undefined,
-          );
-          if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
-          throw invalid;
+          return failWrite(invalid, requestedBytes);
         }
         if (captureStack) {
           rememberWrite(progress, { attemptedBytes: requestedBytes, returnedBytes: written });
@@ -473,22 +666,25 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
     } catch (err) {
       // Attempt close/removal even if close fails, but never replace the
       // original operation failure or its diagnostics with cleanup errors.
-      if (accessHandle && !closeAttempted) {
-        closeAttempted = true;
-        try {
-          accessHandle.close();
-        } catch (closeErr) {
-          recordFailure(closeErr, 'close');
-        }
-      }
-      // This worker is the sole one-shot cleanup owner. Always attempt target
-      // removal once the directory opened, including after close failures. A
-      // leftover is harmless to retry because restore hash-verifies small
-      // candidates instead of trusting presence alone.
-      await dir.removeEntry(hash).catch(() => {});
+      closeAfterFailure(handle, closeAttempted, 'close', recordFailure);
+      handle = null;
+      if (mayCleanup) await removeFailedTarget(hash);
       throw err;
     }
   } catch (err) {
+    // A failed chunked stream is terminal. Retire it while its origin lock is
+    // still owned, so a later abort is a no-op and cannot delete a newer
+    // generation. Cleanup remains best-effort; denied removal can leave the
+    // same partial namesake that retry hash proof already handles.
+    if (msg.op === 'writeStream' || msg.op === 'closeStream') {
+      const stream = activeStreams.get(msg.streamId);
+      if (stream && (msg.hash === undefined || stream.hash === msg.hash)) {
+        stream.failed = true;
+        deleteActiveStream(msg.streamId, stream);
+        await removeFailedTarget(stream.hash);
+        await stream.lock.release();
+      }
+    }
     if (!failure) {
       const site = fallbackSiteForRequest(msg);
       recordFailure(err, site);
@@ -509,4 +705,74 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       ...(opfsRestore ? { opfsRestore } : {}),
     } satisfies OpfsWorkerResponse);
   }
+}
+
+/**
+ * One-shot operations hold the origin lock for their complete truncate/write/
+ * cleanup lifetime. Stream messages are different: openStream acquires a held
+ * lock and write/close/abort use that existing ownership rather than reacquiring
+ * it (which would deadlock an internal abort after a failed close).
+ */
+async function dispatchWorkerMessage(msg: OpfsWorkerRequest): Promise<void> {
+  if (
+    msg.op === 'openStream' ||
+    msg.op === 'writeStream' ||
+    msg.op === 'closeStream' ||
+    msg.op === 'abortStream'
+  ) {
+    return dispatchWorkerMessageUnlocked(msg);
+  }
+  // This worker already owns the stream lock. Let the normal ownership check
+  // reject the conflict instead of waiting forever on our own held lock.
+  if (activeHashes.has(msg.hash)) return dispatchWorkerMessageUnlocked(msg);
+  try {
+    await withOpfsBlobLock(msg.hash, () => dispatchWorkerMessageUnlocked(msg), true);
+  } catch (error) {
+    // Lock acquisition failures still need a correlated worker response. The
+    // unlocked dispatcher's initialFailure path formats them without touching
+    // the target file or running cleanup for an unowned hash.
+    await dispatchWorkerMessageUnlocked(msg, { error });
+  }
+}
+
+// Serialize only operations targeting the same hash. Different PDFs can make
+// progress concurrently, while start/write/close/abort and one-shot retries
+// cannot interleave their offsets or cleanup for one content-addressed file.
+const hashTails = new Map<string, Promise<void>>();
+// Bridges the await between an old-style openStream dispatch and registration
+// of its metadata. New callers also send hash on every subsequent request.
+const pendingStreamHashes = new Map<number, string>();
+
+function requestHash(msg: OpfsWorkerRequest): string | undefined {
+  if ('hash' in msg && typeof msg.hash === 'string') return msg.hash;
+  if ('streamId' in msg) {
+    return activeStreams.get(msg.streamId)?.hash ?? pendingStreamHashes.get(msg.streamId);
+  }
+  return undefined;
+}
+
+self.onmessage = (event: MessageEvent<OpfsWorkerRequest>): Promise<void> => {
+  const msg = event.data;
+  if (msg.op === 'openStream') pendingStreamHashes.set(msg.streamId, msg.hash);
+  const hash = requestHash(msg);
+  if (!hash) return dispatchWorkerMessage(msg);
+  const previous = hashTails.get(hash) ?? Promise.resolve();
+  const run = previous.then(() => dispatchWorkerMessage(msg));
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  hashTails.set(hash, tail);
+  void tail.then(() => {
+    if (hashTails.get(hash) === tail) hashTails.delete(hash);
+  });
+  if (msg.op === 'openStream') {
+    const clearPending = () => {
+      if (pendingStreamHashes.get(msg.streamId) === msg.hash) {
+        pendingStreamHashes.delete(msg.streamId);
+      }
+    };
+    void run.then(clearPending, clearPending);
+  }
+  return run;
 };

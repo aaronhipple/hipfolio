@@ -10,7 +10,13 @@ import { tagOpfsFailure } from '../storage/opfsFailure';
 import { deliverPreparedExport } from '../utils/exportDelivery';
 import { buildZipOffThread } from '../workers/exportWorkerClient';
 import { buildZipFromBlobs } from '../workers/pdfPackerCore';
-import { BundlePostCommitError, exportBundle, importBundle, inspectBundle } from './bundleService';
+import {
+  BundlePostCommitError,
+  exportBundle,
+  importBundle,
+  inspectBundle,
+  SMALL_PDF_BUFFER_CAP_BYTES,
+} from './bundleService';
 
 const openDbs: HipFolioDb[] = [];
 const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
@@ -774,6 +780,151 @@ describe('bundle transfer trace', () => {
       },
     });
     await recoveredRecorder.clearDiagnostics();
+  });
+
+  it('keeps a prior write partial and never commits when a large stream close fails', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      value: {
+        request: async (_name: string, _options: { mode: 'exclusive' }, callback: () => void) =>
+          callback(),
+      },
+      configurable: true,
+      writable: true,
+    });
+    await recorder.clearDiagnostics();
+    await recorder.enableDiagnostics();
+    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
+    const now = Date.now();
+    const smallBytes = strToU8('%PDF-1.7\nsmall-before-large');
+    const largeBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 4096);
+    largeBytes.fill(0x5a);
+    const smallHash = await sha256Hex(smallBytes);
+    const largeHash = await sha256Hex(largeBytes);
+    const manifest = makeManifest({
+      includesPdfBlobs: true,
+      pdfFiles: [
+        {
+          id: smallHash,
+          filename: 'small-before-large.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: smallBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: now,
+        },
+        {
+          id: largeHash,
+          filename: 'realbook-5th-bb.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: largeBytes.byteLength,
+          kind: 'fakebook',
+          writtenFor: 'Bb',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: now,
+        },
+      ],
+    });
+    const zipBytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${smallHash}.bin`]: smallBytes,
+      [`blobs/${largeHash}.bin`]: largeBytes,
+    });
+    const targetDb = makeDb();
+    await targetDb.open();
+    const baseStore = new IdbBlobStore(targetDb);
+    const nativeError = new Error('same public streaming close error');
+    tagOpfsFailure(nativeError, {
+      site: 'stream-close',
+      errorKind: 'invalid-state',
+      opfsRestore: {
+        message: 'synthetic standalone AccessHandle is closed',
+        correlation: { requestId: 80, streamId: 7 },
+      },
+    });
+    const partialSizes: number[] = [];
+    const store: BlobStore = {
+      put: async (hash, bytes, options) => {
+        options?.onBackend?.('opfs-worker');
+        await baseStore.put(hash, bytes, options);
+      },
+      putBlob: async (hash, blob, options) => {
+        options?.onBackend?.('opfs-worker');
+        await baseStore.putBlob(hash, blob, options);
+      },
+      openWriteStream: async (hash, options) => {
+        expect(hash).toBe(largeHash);
+        options?.onBackend?.('opfs-worker');
+        let offset = 0;
+        return {
+          write: async (chunk) => {
+            offset += chunk.byteLength;
+            partialSizes.push(offset);
+          },
+          close: async () => {
+            throw nativeError;
+          },
+          abort: async () => {
+            // Simulate denied cleanup; the failed import must not commit it.
+          },
+        };
+      },
+      get: (hash, options) => baseStore.get(hash, options),
+      getBlob: (hash, options) => baseStore.getBlob(hash, options),
+      has: (hash, options) => baseStore.has(hash, options),
+      delete: (hash, options) => baseStore.delete(hash, options),
+      listHashes: (options) => baseStore.listHashes(options),
+      clear: (options) => baseStore.clear(options),
+    };
+    const trace = startTransferTrace('import', 'transfer');
+    let caught: unknown;
+    try {
+      await importBundle(zipBytes, {
+        db: targetDb,
+        blobStore: store,
+        trace,
+        inputName: 'standalone-private.gigbundle',
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBe(nativeError);
+    expect(partialSizes.length).toBeGreaterThan(0);
+    expect(partialSizes[partialSizes.length - 1]).toBeGreaterThan(0);
+    expect(await baseStore.has(smallHash)).toBe(true);
+    expect(await baseStore.has(largeHash)).toBe(false);
+    expect(await targetDb.pdfFiles.count()).toBe(0);
+    const { raw, report } = readReport();
+    const blobError = report.events.find(
+      (event) => event.phase === 'blob-write' && event.outcome === 'error',
+    );
+    expect(blobError).toMatchObject({
+      irreversible: 'partial',
+      site: 'stream-close',
+      errorKind: 'invalid-state',
+      opfsRestore: {
+        message: 'synthetic standalone AccessHandle is closed',
+        importContext: {
+          pdfFilename: 'realbook-5th-bb.pdf',
+          backupFilename: 'standalone-private.gigbundle',
+        },
+      },
+    });
+    expect(report.events.some((event) => event.phase === 'commit')).toBe(false);
+    expect(report.events.some((event) => event.phase === 'post-commit')).toBe(false);
+    expect(raw).toContain('synthetic standalone AccessHandle is closed');
+    expect(raw).not.toContain('"irreversible":"committed"');
+    expect(raw).not.toContain(largeHash);
+    await vi.waitFor(() => {
+      expect(window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY)).toContain(
+        'synthetic standalone AccessHandle is closed',
+      );
+    });
   });
 
   it('adds trusted import context to an OPFS failure without changing the error or committing', async () => {

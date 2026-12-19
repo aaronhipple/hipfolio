@@ -1,4 +1,4 @@
-import { strFromU8, Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
+import { strFromU8, Unzip, type UnzipFile, UnzipInflate, UnzipPassThrough } from 'fflate';
 import {
   isNoopTransferTrace,
   startTransferTrace,
@@ -47,7 +47,7 @@ import {
 } from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
-import type { OpfsRestoreImportContext } from '../storage/opfsFailure';
+import { OPFS_STREAM_BATCH_CAP_BYTES, type OpfsRestoreImportContext } from '../storage/opfsFailure';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import { FooterlessZipStreamError, readBundleZipPreview } from './bundleZipPreview';
@@ -58,6 +58,12 @@ import {
 } from './setlistExportService';
 
 const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
+/**
+ * Maximum compressed bytes handed to fflate in one push. This is an input-feed
+ * bound only: DEFLATE can expand a small compressed feed into a much larger
+ * inflated output chunk, so it is not a cap on fflate's output or memory use.
+ */
+export const ZIP_COMPRESSED_FEED_CAP_BYTES = 1024 * 1024; // 1 MiB compressed input
 
 /**
  * Small PDFs are buffered in memory, hash-verified, and written with one
@@ -91,6 +97,7 @@ function concatChunks(chunks: Uint8Array[]): Uint8Array {
 async function forEachBlobChunk(
   blob: Blob,
   onChunk: (chunk: Uint8Array) => Promise<void> | void,
+  chunkSize = STREAM_CHUNK_SIZE,
 ): Promise<void> {
   if (typeof blob.stream === 'function') {
     const reader = blob.stream().getReader();
@@ -111,8 +118,8 @@ async function forEachBlobChunk(
   }
 
   // Fallback for environments where Blob.prototype.stream is unavailable
-  for (let offset = 0; offset < blob.size; offset += STREAM_CHUNK_SIZE) {
-    const slice = blob.slice(offset, Math.min(offset + STREAM_CHUNK_SIZE, blob.size));
+  for (let offset = 0; offset < blob.size; offset += chunkSize) {
+    const slice = blob.slice(offset, Math.min(offset + chunkSize, blob.size));
     const buffer = await slice.arrayBuffer();
     if (buffer.byteLength > 0) {
       await onChunk(new Uint8Array(buffer));
@@ -121,31 +128,70 @@ async function forEachBlobChunk(
 }
 
 /**
- * Returns whether an existing entry is safe to dedupe without writing. Small
- * candidates must match their content hash; the read is capped even if a custom
- * Blob reports a smaller size than its stream delivers. Larger entries retain
- * the legacy presence-based skip and are never read here.
+ * Proves an existing candidate by incremental SHA-256 and returns its size.
+ * Only a hash encountered in the incoming archive is checked; there is no
+ * eager whole-library hash pass. OPFS reads use bounded slices and custom
+ * readers use bounded views. IndexedDB cannot byte-range a legacy row: Dexie
+ * must materialize that one requested row, which is then hashed by direct
+ * views without a second whole-array Blob copy or any whole-library load.
  */
-async function canReuseExistingBlob(store: BlobStore, hash: string): Promise<boolean> {
+async function proveExistingBlob(
+  store: BlobStore,
+  hash: string,
+  expectedBytes?: number,
+): Promise<number | null> {
   try {
+    const reader = typeof store.readBlob === 'function' ? await store.readBlob(hash) : null;
+    if (reader) {
+      const size = reader.size;
+      if (!Number.isSafeInteger(size) || size <= 0) return null;
+      if (expectedBytes !== undefined && size !== expectedBytes) return null;
+      const hasher = new StreamingSha256();
+      let offset = 0;
+      while (offset < size) {
+        const chunk = await reader.read(offset, OPFS_STREAM_BATCH_CAP_BYTES);
+        if (!chunk || chunk.byteLength === 0 || chunk.byteLength > OPFS_STREAM_BATCH_CAP_BYTES) {
+          return null;
+        }
+        hasher.update(chunk);
+        offset += chunk.byteLength;
+        if (offset > size) return null;
+      }
+      return hasher.digestHex() === hash ? size : null;
+    }
+
+    // Compatibility fallback for custom stores without a bounded reader.
     const blob = await store.getBlob(hash);
-    if (!blob) return false;
+    if (!blob) return null;
     const size = blob.size;
-    if (!Number.isSafeInteger(size) || size <= 0) return false;
-    if (size > SMALL_PDF_BUFFER_CAP_BYTES) return true;
+    if (!Number.isSafeInteger(size) || size <= 0) return null;
+    if (expectedBytes !== undefined && size !== expectedBytes) return null;
 
     const hasher = new StreamingSha256();
     let totalBytes = 0;
-    await forEachBlobChunk(blob, (chunk) => {
-      totalBytes += chunk.byteLength;
-      if (totalBytes > SMALL_PDF_BUFFER_CAP_BYTES) {
-        throw new Error('Existing blob exceeded the bounded verification cap');
-      }
-      hasher.update(chunk);
-    });
-    return totalBytes === size && hasher.digestHex() === hash;
+    await forEachBlobChunk(
+      blob,
+      (chunk) => {
+        // A custom Blob stream may return an oversize chunk. Hash bounded
+        // subarrays rather than retaining or copying that complete chunk.
+        for (let offset = 0; offset < chunk.byteLength; offset += OPFS_STREAM_BATCH_CAP_BYTES) {
+          const part = chunk.subarray(
+            offset,
+            Math.min(offset + OPFS_STREAM_BATCH_CAP_BYTES, chunk.byteLength),
+          );
+          totalBytes += part.byteLength;
+          if (!Number.isSafeInteger(totalBytes) || totalBytes > size) {
+            throw new Error('Existing blob exceeded its declared size');
+          }
+          hasher.update(part);
+        }
+      },
+      OPFS_STREAM_BATCH_CAP_BYTES,
+    );
+    if (totalBytes !== size || hasher.digestHex() !== hash) return null;
+    return size;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -295,6 +341,12 @@ interface StreamUnzipResult {
   skippedBlobs: number;
   writtenPdfCount: number;
   skippedPdfCount: number;
+  /** Hashes whose bytes were written or proven during this streaming restore. */
+  verifiedBlobSizes: Map<string, number>;
+  /** Every blob hash encountered, including an entry that later fails. */
+  attemptedBlobHashes: Set<string>;
+  /** Whether this ZIP actually carried binary entries, unlike metadata-only Sync ZIPs. */
+  hasBinaryEntries: boolean;
 }
 
 async function streamUnzipBundle(
@@ -317,12 +369,95 @@ async function streamUnzipBundle(
   const manifestPdfDeclaredBytes = new Map<string, number>();
   const importedBlobHashes: string[] = [];
   const skippedBlobHashes: string[] = [];
+  const verifiedBlobSizes = new Map<string, number>();
+  const attemptedBlobHashes = new Set<string>();
+  let hasBinaryEntries = false;
+  const verificationCache = new Map<string, Promise<number | null>>();
   let totalBlobs = 0;
   let processedBlobs = 0;
   let importedBlobs = 0;
   let skippedBlobs = 0;
-  let streamError: Error | null = null;
+  let failed = false;
+  let failure: unknown;
   let writeChain: Promise<void> = Promise.resolve();
+  const startTasks: Array<() => Promise<void>> = [];
+  const activeWriters = new Set<BlobStreamWriter>();
+  let settlePromise: Promise<void> | null = null;
+
+  const rememberError = (error: unknown): void => {
+    if (!failed) {
+      failed = true;
+      failure = error;
+    }
+  };
+  const throwIfFailed = (): void => {
+    if (failed) throw failure;
+  };
+  const enqueueWrite = (task: () => Promise<void>): void => {
+    // Keep the chain settled even after a failure so cleanup can await every
+    // already-queued writer. Later tasks become no-ops after the first error.
+    writeChain = writeChain.then(async () => {
+      if (failed) return;
+      try {
+        await task();
+      } catch (error) {
+        rememberError(error);
+      }
+    });
+  };
+  const settleTasks = (): Promise<void> => {
+    if (settlePromise) return settlePromise;
+    settlePromise = (async () => {
+      // A start task never awaits writeChain. The scheduler awaits the writes
+      // after each individual start, avoiding both decoder concurrency and a
+      // start -> write -> start cyclic wait.
+      while (true) {
+        while (!failed && startTasks.length > 0) {
+          const start = startTasks.shift();
+          if (!start) continue;
+          try {
+            await start();
+          } catch (error) {
+            rememberError(error);
+          }
+          await writeChain;
+        }
+        // Also drain writes queued by the final start or by an error callback.
+        const drainedWrites = writeChain;
+        await drainedWrites;
+        if (failed) startTasks.length = 0;
+        if (drainedWrites === writeChain && (failed || startTasks.length === 0)) break;
+      }
+    })().finally(() => {
+      settlePromise = null;
+    });
+    return settlePromise;
+  };
+  const abortOutstandingWriters = async (): Promise<void> => {
+    const writers = Array.from(activeWriters);
+    activeWriters.clear();
+    await Promise.all(
+      writers.map(async (writer) => {
+        try {
+          await writer.abort();
+        } catch {
+          // Cleanup is best-effort and must not replace the original error.
+        }
+      }),
+    );
+  };
+  const cleanupAfterError = async (error: unknown): Promise<never> => {
+    // Record the source/push error before draining so a later cleanup/write
+    // failure cannot replace it.
+    rememberError(error);
+    try {
+      await settleTasks();
+    } catch (settleError) {
+      rememberError(settleError);
+    }
+    await abortOutstandingWriters();
+    throw failure;
+  };
 
   const indexBufferingManifest = (parsed: PortableBundleV1): void => {
     manifestPdfHashes.clear();
@@ -359,50 +494,93 @@ async function streamUnzipBundle(
     indexBufferingManifest(bufferingHint);
   }
 
-  // Verify reusable entries before Unzip starts so valid dedupe can still skip
-  // file.start(). Invalid/empty small leftovers are omitted and overwritten on
-  // retry; larger existing entries keep their presence-based skip behavior.
-  let existingHashes: Set<string>;
+  // List names only. Proof is deferred until the matching archive entry is
+  // encountered, avoiding an eager hash of every blob in a large library.
+  let candidateHashes = new Set<string>();
   let hasPreindexedHashes = false;
   try {
     const listedHashes = await targetBlobStore.listHashes();
-    existingHashes = new Set();
+    candidateHashes = new Set(listedHashes.map((hash) => hash.toLowerCase()));
     hasPreindexedHashes = true;
-    for (const listedHash of listedHashes) {
-      const hash = listedHash.toLowerCase();
-      if (await canReuseExistingBlob(targetBlobStore, hash)) existingHashes.add(hash);
-    }
   } catch {
-    existingHashes = new Set();
+    candidateHashes = new Set();
     hasPreindexedHashes = false;
   }
 
+  const proveCandidate = (hash: string, expectedBytes?: number): Promise<number | null> => {
+    const key = `${hash}:${expectedBytes === undefined ? 'any' : expectedBytes}`;
+    const cached = verificationCache.get(key);
+    if (cached) return cached;
+    const proof = proveExistingBlob(targetBlobStore, hash, expectedBytes);
+    verificationCache.set(key, proof);
+    return proof;
+  };
+
   const unzipper = new Unzip();
-  unzipper.register(UnzipInflate);
+  let discardNextInflate = false;
+  class RestoreInflate extends UnzipInflate {
+    static compression = 8;
+    private readonly discard = discardNextInflate;
+
+    push(chunk: Uint8Array, final: boolean): void {
+      if (this.discard) {
+        // Drain a proven duplicate/irrelevant entry without inflating it. In
+        // particular, malformed duplicate DEFLATE data cannot poison a valid
+        // local content-addressed candidate.
+        this.ondata(null, new Uint8Array(0), final);
+        return;
+      }
+      super.push(chunk, final);
+    }
+  }
+  unzipper.register(RestoreInflate);
   unzipper.register(UnzipPassThrough);
+
+  const startDecoder = (file: UnzipFile, discard: boolean): void => {
+    discardNextInflate = discard;
+    try {
+      file.start();
+    } catch (error) {
+      // A discarded unknown/malformed entry is intentionally irrelevant once
+      // its local hash proof (or irrelevant name) makes its bytes unnecessary.
+      if (!discard) throw error;
+    } finally {
+      discardNextInflate = false;
+    }
+  };
+
+  const pushCompressed = async (chunk: Uint8Array, final: boolean): Promise<void> => {
+    if (chunk.byteLength === 0) {
+      unzipper.push(chunk, final);
+      await settleTasks();
+      throwIfFailed();
+      return;
+    }
+    for (let offset = 0; offset < chunk.byteLength; offset += ZIP_COMPRESSED_FEED_CAP_BYTES) {
+      const end = Math.min(offset + ZIP_COMPRESSED_FEED_CAP_BYTES, chunk.byteLength);
+      unzipper.push(chunk.subarray(offset, end), final && end === chunk.byteLength);
+      await settleTasks();
+      throwIfFailed();
+    }
+  };
 
   unzipper.onfile = (file) => {
     const isManifest = file.name === 'manifest.json' || file.name.endsWith('/manifest.json');
     const blobMatch = file.name.match(/(?:^|\/)blobs\/([a-f0-9]{64})(?:\.bin)?$/i);
 
     if (!isManifest && !blobMatch) {
+      // Drain irrelevant entries too; otherwise fflate can retain an arbitrarily
+      // large skipped compressed entry while looking for the next header.
+      file.ondata = () => {};
+      startTasks.push(async () => {
+        startDecoder(file, true);
+      });
       return;
     }
 
     if (blobMatch) {
-      const hash = blobMatch[1].toLowerCase();
-      if (existingHashes.has(hash)) {
-        // Skip buffering this blob into RAM altogether!
-        processedBlobs++;
-        skippedBlobs++;
-        skippedBlobHashes.push(hash);
-        const progressMsg =
-          totalBlobs >= processedBlobs
-            ? `Skipping existing file ${processedBlobs} of ${totalBlobs}...`
-            : `Skipping existing file ${processedBlobs}...`;
-        onProgress?.(progressMsg);
-        return;
-      }
+      hasBinaryEntries = true;
+      attemptedBlobHashes.add(blobMatch[1].toLowerCase());
     }
 
     const entryName = file.name;
@@ -411,7 +589,7 @@ async function streamUnzipBundle(
       let manifestChunks: Uint8Array[] = [];
       file.ondata = (err, chunk, final) => {
         if (err) {
-          streamError = streamError ?? err;
+          rememberError(err);
           return;
         }
         if (chunk && chunk.byteLength > 0) {
@@ -431,7 +609,9 @@ async function streamUnzipBundle(
           }
         }
       };
-      file.start();
+      startTasks.push(async () => {
+        startDecoder(file, false);
+      });
       return;
     }
 
@@ -495,6 +675,7 @@ async function streamUnzipBundle(
       let bufferedChunks: Uint8Array[] | null = canBufferSmallPdf ? [] : null;
       let bufferedHasher: StreamingSha256 | null = canBufferSmallPdf ? new StreamingSha256() : null;
       let bufferedBytes = 0;
+      let streamedBytes = 0;
 
       const openStreamingTransport = async (): Promise<void> => {
         if (typeof targetBlobStore.openWriteStream === 'function') {
@@ -504,6 +685,7 @@ async function streamUnzipBundle(
             : await targetBlobStore.openWriteStream(hash);
         }
         if (streamWriter) {
+          activeWriters.add(streamWriter);
           hasher = new StreamingSha256();
           mode = 'stream';
         } else {
@@ -512,75 +694,78 @@ async function streamUnzipBundle(
         }
       };
 
+      const prepareEntry = async (): Promise<void> => {
+        if (streamInitialized || failed) return;
+        streamInitialized = true;
+        processedBlobs++;
+        const progressMsg =
+          totalBlobs >= processedBlobs
+            ? `Importing file ${processedBlobs} of ${totalBlobs}...`
+            : `Importing file ${processedBlobs}...`;
+        onProgress?.(progressMsg);
+
+        // Prove a local/duplicate candidate before constructing its decoder.
+        const expectedExistingBytes =
+          declaredZipBytes !== undefined && declaredZipBytes > 0 ? declaredZipBytes : undefined;
+        const completedSize = verifiedBlobSizes.get(hash);
+        const completedMatches =
+          completedSize !== undefined &&
+          (expectedExistingBytes === undefined || completedSize === expectedExistingBytes);
+        const preindexed = candidateHashes.has(hash);
+        const targetPresent =
+          completedMatches ||
+          preindexed ||
+          (!hasPreindexedHashes && (await targetBlobStore.has(hash)));
+        throwIfFailed();
+        if (targetPresent) {
+          const provenSize = completedMatches
+            ? completedSize
+            : await proveCandidate(hash, expectedExistingBytes);
+          throwIfFailed();
+          if (provenSize !== null && provenSize !== undefined) {
+            streamSkipped = true;
+            verifiedBlobSizes.set(hash, provenSize);
+            skippedBlobs++;
+            skippedBlobHashes.push(hash);
+            bufferedChunks = null;
+            bufferedHasher = null;
+            fallbackChunks = null;
+            const progressMsg = `Skipping existing file ${processedBlobs}${
+              totalBlobs >= processedBlobs ? ` of ${totalBlobs}` : ''
+            }...`;
+            onProgress?.(progressMsg);
+            return;
+          }
+        }
+      };
+
       const writeStreamChunk = async (chunk: Uint8Array): Promise<void> => {
         if (!streamWriter || !hasher) return;
-        try {
-          hasher.update(chunk);
-          await streamWriter.write(chunk);
-        } catch (writeErr) {
-          const w = streamWriter;
-          streamWriter = null;
-          hasher = null;
-          await w.abort();
-          throw writeErr;
-        }
+        hasher.update(chunk);
+        await streamWriter.write(chunk);
+        streamedBytes += chunk.byteLength;
       };
 
       file.ondata = (err, chunk, final) => {
         if (err) {
-          streamError = streamError ?? err;
-          writeChain = writeChain.then(async () => {
-            if (streamWriter) {
-              const w = streamWriter;
-              streamWriter = null;
-              await w.abort();
-            }
-            bufferedChunks = null;
-            bufferedHasher = null;
-            fallbackChunks = null;
-            hasher = null;
-          });
+          rememberError(err);
+          bufferedChunks = null;
+          bufferedHasher = null;
+          fallbackChunks = null;
+          hasher = null;
           return;
         }
 
-        // Snapshot only this single small slice (<= 2 MB) so fflate can reuse its internal buffer
+        // Snapshot this inflated chunk before fflate reuses its buffer. The
+        // compressed-feed cap deliberately does not promise an output cap.
         const chunkCopy = chunk && chunk.byteLength > 0 ? chunk.slice() : null;
 
-        writeChain = writeChain.then(async () => {
-          if (!streamInitialized) {
-            streamInitialized = true;
-            processedBlobs++;
-            const progressMsg =
-              totalBlobs >= processedBlobs
-                ? `Importing file ${processedBlobs} of ${totalBlobs}...`
-                : `Importing file ${processedBlobs}...`;
-            onProgress?.(progressMsg);
-
-            const preindexed = existingHashes.has(hash);
-            const targetPresent =
-              preindexed || (!hasPreindexedHashes && (await targetBlobStore.has(hash)));
-            if (targetPresent) {
-              // A preindexed entry was verified above. Without a usable list,
-              // target presence alone is insufficient for a small candidate.
-              const reusable = preindexed || (await canReuseExistingBlob(targetBlobStore, hash));
-              if (reusable) {
-                streamSkipped = true;
-                existingHashes.add(hash);
-                skippedBlobs++;
-                skippedBlobHashes.push(hash);
-                bufferedChunks = null;
-                bufferedHasher = null;
-                return;
-              }
-            }
-
-            if (mode === 'defer-stream') {
-              await openStreamingTransport();
-            }
-          }
-
+        enqueueWrite(async () => {
           if (streamSkipped) {
             return;
+          }
+          if (mode === 'defer-stream') {
+            await openStreamingTransport();
           }
 
           if (chunkCopy) {
@@ -634,22 +819,22 @@ async function streamUnzipBundle(
                 bytes,
                 options ? { transfer: true, ...options } : { transfer: true },
               );
-              existingHashes.add(hash);
+              verifiedBlobSizes.set(hash, bufferedBytes);
               importedBlobs++;
               importedBlobHashes.push(hash);
             } else if (mode === 'stream' && streamWriter && hasher) {
               const w = streamWriter;
-              streamWriter = null;
               const actualHash = hasher.digestHex();
               hasher = null;
               if (actualHash !== hash) {
-                await w.abort();
                 throw new Error(
                   `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
                 );
               }
               await w.close();
-              existingHashes.add(hash);
+              activeWriters.delete(w);
+              streamWriter = null;
+              verifiedBlobSizes.set(hash, streamedBytes);
               importedBlobs++;
               importedBlobHashes.push(hash);
             } else if (fallbackChunks) {
@@ -664,13 +849,14 @@ async function streamUnzipBundle(
                   `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
                 );
               }
+              const completedSize = bytes.byteLength;
               const options = restoreOptions();
               await targetBlobStore.put(
                 hash,
                 bytes,
                 options ? { transfer: true, ...options } : { transfer: true },
               );
-              existingHashes.add(hash);
+              verifiedBlobSizes.set(hash, completedSize);
               importedBlobs++;
               importedBlobHashes.push(hash);
               bytes = null;
@@ -679,55 +865,57 @@ async function streamUnzipBundle(
         });
       };
 
-      file.start();
+      startTasks.push(async () => {
+        await prepareEntry();
+        if (failed) return;
+        if (streamSkipped) {
+          file.ondata = () => {};
+          startDecoder(file, true);
+          return;
+        }
+        startDecoder(file, false);
+      });
     }
   };
 
-  if (source instanceof Blob) {
-    await forEachBlobChunk(source, async (chunk) => {
-      if (streamError) {
-        throw streamError;
-      }
-      unzipper.push(chunk, false);
-      await writeChain;
-    });
-    unzipper.push(new Uint8Array(0), true);
-    await writeChain;
-  } else {
-    if (source.byteLength === 0) {
-      unzipper.push(new Uint8Array(0), true);
-      await writeChain;
+  try {
+    if (source instanceof Blob) {
+      await forEachBlobChunk(source, async (chunk) => {
+        await pushCompressed(chunk, false);
+      });
+      await pushCompressed(new Uint8Array(0), true);
     } else {
-      for (let offset = 0; offset < source.byteLength; offset += STREAM_CHUNK_SIZE) {
-        if (streamError) {
-          throw streamError;
-        }
-        const end = Math.min(offset + STREAM_CHUNK_SIZE, source.byteLength);
-        unzipper.push(source.subarray(offset, end), end === source.byteLength);
-        await writeChain;
-      }
+      await pushCompressed(source, true);
     }
-  }
+    throwIfFailed();
 
-  if (streamError) {
-    throw streamError;
-  }
+    if (!manifestSeen) {
+      throw new Error('Invalid .gigbundle: missing manifest.json');
+    }
 
-  if (!manifestSeen) {
-    throw new Error('Invalid .gigbundle: missing manifest.json');
+    const bundle = parsedBundle ?? migrateBundle(strFromU8(manifestBytes ?? new Uint8Array(0)));
+    const pdfHashes = new Set(bundle.pdfFiles.map((pdf) => pdf.id.toLowerCase()));
+    const writtenPdfHashes = new Set(importedBlobHashes.filter((hash) => pdfHashes.has(hash)));
+    // New PDF counters are distinct hashes and disjoint: a hash restored in this
+    // run is counted as written, never also as skipped by a repeat ZIP entry.
+    const skippedPdfHashes = new Set(
+      skippedBlobHashes.filter((hash) => pdfHashes.has(hash) && !writtenPdfHashes.has(hash)),
+    );
+    const writtenPdfCount = writtenPdfHashes.size;
+    const skippedPdfCount = skippedPdfHashes.size;
+    return {
+      bundle,
+      importedBlobs,
+      skippedBlobs,
+      writtenPdfCount,
+      skippedPdfCount,
+      verifiedBlobSizes,
+      attemptedBlobHashes,
+      hasBinaryEntries,
+    };
+  } catch (error) {
+    return cleanupAfterError(error);
   }
-
-  const bundle = parsedBundle ?? migrateBundle(strFromU8(manifestBytes ?? new Uint8Array(0)));
-  const pdfHashes = new Set(bundle.pdfFiles.map((pdf) => pdf.id.toLowerCase()));
-  const writtenPdfHashes = new Set(importedBlobHashes.filter((hash) => pdfHashes.has(hash)));
-  // New PDF counters are distinct hashes and disjoint: a hash restored in this
-  // run is counted as written, never also as skipped by a repeat ZIP entry.
-  const skippedPdfHashes = new Set(
-    skippedBlobHashes.filter((hash) => pdfHashes.has(hash) && !writtenPdfHashes.has(hash)),
-  );
-  const writtenPdfCount = writtenPdfHashes.size;
-  const skippedPdfCount = skippedPdfHashes.size;
-  return { bundle, importedBlobs, skippedBlobs, writtenPdfCount, skippedPdfCount };
 }
 
 /**
@@ -1885,6 +2073,7 @@ async function importBundleInner(
   let mergedEntities = 0;
   let blobWriteStarted = false;
   let blobWritten = false;
+  let streamingRestore: StreamUnzipResult | null = null;
   const metadataState: ImportMetadataTraceState = { batchesStarted: 0, batchesCommitted: 0 };
 
   const metadataFailureIrreversible = (): 'partial' | 'uncertain' | 'not-committed' => {
@@ -1953,6 +2142,7 @@ async function importBundleInner(
         diagnosticContext,
         bufferingHint,
       );
+      streamingRestore = unzipped;
       trace.event('extract-verify', 'ok', {
         count: unzipped.importedBlobs + unzipped.skippedBlobs,
         writtenPdfCount: unzipped.writtenPdfCount,
@@ -2603,8 +2793,26 @@ async function importBundleInner(
 
   trace.event('post-commit', 'started', { irreversible: 'committed' });
   try {
-    // Check whether any imported PdfFile references are missing binary blobs locally
+    // Check whether any imported PdfFile references are missing binary blobs locally.
+    // verifiedBlobSizes contains a fresh candidate proof or a successful
+    // hash-checked write, never presence alone. Other present/attempted ZIP
+    // candidates need proof too: denied cleanup can leave a partial namesake.
     let missingPdfCount = 0;
+    const postCommitBlobPresent = async (pdf: PdfFile, present: boolean): Promise<boolean> => {
+      const hash = pdf.id.toLowerCase();
+      if (streamingRestore?.verifiedBlobSizes.has(hash)) return true;
+      if (
+        streamingRestore?.hasBinaryEntries &&
+        (present || streamingRestore.attemptedBlobHashes.has(hash))
+      ) {
+        const provenSize = await proveExistingBlob(targetBlobStore, hash);
+        if (provenSize === null) return false;
+        streamingRestore.verifiedBlobSizes.set(hash, provenSize);
+        return true;
+      }
+      // JSON/metadata-only references retain their legacy presence rules.
+      return present;
+    };
     trace.event('blob-read', 'started', { backend, irreversible: 'committed' });
     try {
       try {
@@ -2612,14 +2820,14 @@ async function importBundleInner(
           (await targetBlobStore.listHashes()).map((h) => h.toLowerCase()),
         );
         for (const pdf of bundle.pdfFiles) {
-          if (!presentHashes.has(pdf.id.toLowerCase())) {
+          if (!(await postCommitBlobPresent(pdf, presentHashes.has(pdf.id.toLowerCase())))) {
             missingPdfCount++;
           }
         }
       } catch {
         for (const pdf of bundle.pdfFiles) {
           const present = await targetBlobStore.has(pdf.id);
-          if (!present) {
+          if (!(await postCommitBlobPresent(pdf, present))) {
             missingPdfCount++;
           }
         }

@@ -30,12 +30,17 @@ Copy the block below for each run. Mark each check **Pass**, **Fail**, or **Not 
 
 ## Standalone iPad physical release gate (separate from the synthetic diagnostics checks)
 
-This is a physical release gate for the installed iPad app, not a substitute for Safari-tab checks and not required for the synthetic diagnostics smoke checklist above. The restore mitigation buffers small PDFs up to a fixed 1 MiB uncompressed cap, bounded by both actual and declared expected lengths per PDF (never the whole ZIP), verifies their SHA-256 hash, and writes each with one open/write/flush/close OPFS worker operation so no sync access handle is held across ZIP chunks. Larger PDFs and other media keep the existing streaming path.
+This is a physical release gate for the installed iPad app, not a substitute for Safari-tab or Chromium checks and not required for the synthetic diagnostics smoke checklist above. Small PDFs up to a fixed 1 MiB uncompressed cap remain buffered, hash-verified, and written with one open/write/flush/close worker operation. Larger PDFs and other media use bounded 512 KiB worker batches: each batch opens, positioned-writes (including short-write handling), flushes, and closes a local sync handle before replying; no handle is retained across ZIP data or worker messages. Existing candidates are incrementally SHA-256-proven when matched by the archive, so a partial large leftover is not deduped after reload or denied cleanup. This bounds handle lifetime but does **not** guarantee that WebKit cannot close a short-lived handle; the cause of the reported failure remains unknown.
 
-- [ ] On the same installed Home Screen app and origin, verify the blob stores are empty first (do not rely on zero songs or a storage estimate), then perform a clean import of the same 1.41 GB backup with adequate free space. Confirm the report/UI separately shows PDFs written versus PDFs skipped (not the combined legacy blob/audio count) and that fresh PDFs were actually written.
-- [ ] After the import commits, fully close HipFolio from the app switcher, turn off network connectivity, reopen the installed app offline, and open `Ambulance.pdf` and other PDFs in Stage. Record the actual device/model, iPadOS/Safari version, build, installed-vs-tab mode, and expected vs. actual PDFs opened. A successful import in a Safari tab does not populate the installed app and does not pass this gate.
+- [ ] On the same installed Home Screen app and origin, perform a verified clean reset and confirm both OPFS and IndexedDB blob stores are empty first (do not rely on zero songs or a storage estimate). Perform a clean import of the same **1,411,630,515-byte (1.41 GB)** backup with adequate free space. Record the candidate build separately from the reported build `6d5a618`, Safari/iPadOS version, and installed-vs-tab mode. Confirm the report/UI separately shows PDFs written versus PDFs skipped (not the combined legacy blob/audio count) and that fresh PDFs were actually written.
+- [ ] After the import commits, fully close HipFolio from the app switcher, turn off network connectivity, reopen the installed app offline, and open **both `Ambulance.pdf` and `realbook-5th-bb.pdf` plus several other PDFs** in Stage. Record expected vs. actual PDFs opened and any OPFS report. A successful import in a Safari tab or Chromium does not populate the installed app and does not pass this gate; a passing retry does not prove the original cause was fixed.
+- [ ] If qualifying reset afterward, verify again that both OPFS and IndexedDB are empty and that any failure is surfaced rather than reloading or claiming success.
 
-**Ambulance.pdf opened offline in installed app:** [ ] Pass [ ] Fail [ ] Not tested — **Other PDFs opened offline:** ____________________
+**Ambulance.pdf opened offline in installed app:** [ ] Pass [ ] Fail [ ] Not tested
+
+**realbook-5th-bb.pdf opened offline in installed app:** [ ] Pass [ ] Fail [ ] Not tested
+
+**Several other PDFs opened offline (names/count):** ____________________
 
 **Notes / first failing step:** ______________________________________________________________________
 
