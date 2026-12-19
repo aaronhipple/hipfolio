@@ -10,6 +10,7 @@ import {
   SYNTHETIC_IGBSET_PATH,
   SYNTHETIC_PDF_PATH,
 } from '../test/checkSyntheticE2eFixtures';
+import { linkPdfToBook } from './bookIndexService';
 import {
   analyzeProjectBookImport,
   applyProjectBookImport,
@@ -306,6 +307,73 @@ describe('importService', () => {
       db: testDb,
     });
     expect(stalePlan.summary.stale).toBe(1);
+  });
+
+  it('classifies a replaced Book scan hash as stale after Book relink records it on an affected chart', async () => {
+    const projectId = 'proj-book-relink';
+    const bookId = 'book:relink-stale';
+    const oldBytes = new Uint8Array([11, 12, 13]);
+    const newBytes = new Uint8Array([21, 22, 23]);
+    const oldHash = await sha256Hex(oldBytes);
+    const newHash = await sha256Hex(newBytes);
+
+    await testDb.books.put({
+      id: bookId,
+      title: 'Relink Book',
+      projectIds: [projectId],
+      updatedAt: 1000,
+    });
+    await blobStore.put(oldHash, oldBytes);
+    await testDb.pdfFiles.put({
+      id: oldHash,
+      filename: 'old-scan.pdf',
+      aliases: [],
+      pageCount: 2,
+      byteSize: oldBytes.byteLength,
+      bookId,
+      kind: 'fakebook',
+      writtenFor: 'C',
+      projectIds: [projectId],
+      pageAnchors: [],
+      createdAt: 1000,
+    });
+    await testDb.charts.put({
+      id: 'chart-relink',
+      songId: 'song-relink',
+      bookId,
+      bookPage: 1,
+      pageCount: 2,
+      supersededPdfHashes: [],
+      projectIds: [projectId],
+      tags: [],
+      updatedAt: 1000,
+    });
+
+    const linkResult = await linkPdfToBook({
+      bookId,
+      pdfBytes: newBytes,
+      pdfFilename: 'new-scan.pdf',
+      writtenFor: 'C',
+      replaceExistingForInstrument: true,
+      db: testDb,
+      blobStore,
+      getPageCount: async () => 2,
+    });
+
+    expect(linkResult.unlinkedPreviousPdfId).toBe(oldHash);
+    expect(linkResult.pdfFile.id).toBe(newHash);
+    expect(linkResult.updatedCharts).toBe(1);
+    const chartAfter = await testDb.charts.get('chart-relink');
+    expect(chartAfter?.supersededPdfHashes).toEqual([oldHash]);
+
+    const plan = await analyzeProjectBookImport({
+      files: [{ name: 'Relink Tune.pdf', bytes: oldBytes }],
+      projectId,
+      defaultTransposition: 'C',
+      db: testDb,
+    });
+    expect(plan.summary.stale).toBe(1);
+    expect(plan.entries[0]?.status).toBe('stale');
   });
 
   it('classifies existing SHA-256 PDF as new when importing into a different project, and unchanged once added', async () => {

@@ -1,12 +1,15 @@
+import Dexie from 'dexie';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Book,
+  Chart,
   CuratedBookIndexFile,
   CuratedIndexManifest,
   KnownPdfScan,
 } from '../model/types';
-import { IdbBlobStore } from '../storage/blobStore';
+import { AutoBlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
+import { sha256Hex } from '../storage/hash';
 import {
   findMatchingKnownScan,
   importFakebookFromCsv,
@@ -132,6 +135,19 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
   });
 
   describe('linkPdfToBook', () => {
+    const makeChart = (
+      bookId: string,
+      overrides: Partial<Chart> & Pick<Chart, 'id' | 'songId'>,
+    ): Chart => ({
+      bookId,
+      pageCount: 2,
+      supersededPdfHashes: [],
+      projectIds: [],
+      tags: [],
+      updatedAt: 1000,
+      ...overrides,
+    });
+
     it('upgrades scan for a book while preserving chart IDs and recording superseded hashes', async () => {
       const bookCode = 'book-1';
       const expectedBookId = `book:${bookCode.toLowerCase()}`;
@@ -180,10 +196,1197 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       expect(linkResult.pdfFile.bookId).toBe(expectedBookId);
       expect(linkResult.updatedCharts).toBe(1);
 
+      const oldPdfAfter = await db.pdfFiles.get(oldImport.pdfFile?.id ?? '');
+      expect(oldPdfAfter?.bookId).toBeUndefined();
+      expect(await blobStore.has(oldImport.pdfFile?.id ?? '')).toBe(true);
+
       const chartAfter = await db.charts.get(chartBefore.id);
       expect(chartAfter?.id).toBe(chartBefore.id);
       expect(chartAfter?.pdfId).toBeUndefined();
       expect(chartAfter?.writtenFor).toBeUndefined();
+      expect(chartAfter?.supersededPdfHashes).toEqual([oldImport.pdfFile?.id]);
+    });
+
+    it('scopes superseded history to affected charts, clears only matching overrides, and preserves calibration', async () => {
+      const bookId = 'book:scope';
+      const oldBytes = new Uint8Array([31, 32, 33]);
+      const newBytes = new Uint8Array([34, 35, 36]);
+      const oldHash = await sha256Hex(oldBytes);
+      const newHash = await sha256Hex(newBytes);
+      const priorHash = 'prior-history-hash';
+      const otherPdfHash = 'unrelated-explicit-pdf';
+      const oldAnchors = [{ bookPage: 1, pdfPage: 3 }];
+
+      await db.books.put({
+        id: bookId,
+        title: 'Scope Book',
+        projectIds: ['proj-scope'],
+        updatedAt: 1000,
+      });
+      await blobStore.put(oldHash, oldBytes);
+      await db.pdfFiles.put({
+        id: oldHash,
+        filename: 'old.pdf',
+        aliases: ['old-alias.pdf'],
+        pageCount: 20,
+        byteSize: oldBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: ['proj-scope'],
+        pageAnchors: oldAnchors,
+        missingBookPages: [9],
+        createdAt: 1000,
+      });
+
+      await db.charts.bulkPut([
+        makeChart(bookId, {
+          id: 'chart-normal',
+          songId: 'song-normal',
+          bookPage: 3,
+          pdfStartPage: 2,
+          pdfPages: [2, 3],
+          label: 'Normal',
+          key: { pitchClass: 0, display: 'C', quality: 'maj' },
+          supersededPdfHashes: [priorHash],
+          projectIds: ['proj-scope'],
+          tags: ['standard'],
+        }),
+        makeChart(bookId, {
+          id: 'chart-written-c',
+          songId: 'song-written-c',
+          writtenFor: 'C',
+        }),
+        makeChart(bookId, {
+          id: 'chart-pdf-match-other-instrument',
+          songId: 'song-pdf-other',
+          pdfId: oldHash,
+          writtenFor: 'Bb',
+        }),
+        makeChart(bookId, {
+          id: 'chart-pdf-match-same-instrument',
+          songId: 'song-pdf-same',
+          pdfId: oldHash,
+          writtenFor: 'C',
+        }),
+        makeChart(bookId, {
+          id: 'chart-override-existing-history',
+          songId: 'song-existing-history',
+          writtenFor: 'C',
+          supersededPdfHashes: [oldHash],
+        }),
+        makeChart(bookId, {
+          id: 'chart-unrelated-pdf',
+          songId: 'song-unrelated-pdf',
+          pdfId: otherPdfHash,
+          writtenFor: 'C',
+        }),
+        makeChart(bookId, {
+          id: 'chart-unrelated-instrument',
+          songId: 'song-unrelated-instrument',
+          writtenFor: 'Eb',
+        }),
+        makeChart(bookId, {
+          id: 'chart-chord',
+          songId: 'song-chord',
+          chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 Z' },
+        }),
+      ]);
+
+      const beforeNormal = await db.charts.get('chart-normal');
+      const beforeWrittenC = await db.charts.get('chart-written-c');
+      const beforePdfOther = await db.charts.get('chart-pdf-match-other-instrument');
+      const beforePdfSame = await db.charts.get('chart-pdf-match-same-instrument');
+      const beforeExistingHistory = await db.charts.get('chart-override-existing-history');
+      const beforeUnrelatedPdf = await db.charts.get('chart-unrelated-pdf');
+      const beforeUnrelatedInstrument = await db.charts.get('chart-unrelated-instrument');
+      const beforeChord = await db.charts.get('chart-chord');
+
+      const result = await linkPdfToBook({
+        bookId,
+        pdfBytes: newBytes,
+        pdfFilename: 'new.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 20,
+      });
+
+      expect(result.unlinkedPreviousPdfId).toBe(oldHash);
+      expect(result.pdfFile.id).toBe(newHash);
+      expect(result.pdfFile.bookId).toBe(bookId);
+      expect(result.updatedCharts).toBe(5);
+      expect(result.pdfFile.pageAnchors).toEqual(oldAnchors);
+      expect(result.pdfFile.missingBookPages).toEqual([9]);
+
+      const oldPdfAfter = await db.pdfFiles.get(oldHash);
+      expect(oldPdfAfter?.bookId).toBeUndefined();
+      expect(oldPdfAfter?.pageAnchors).toEqual(oldAnchors);
+      expect(oldPdfAfter?.missingBookPages).toEqual([9]);
+      expect(await blobStore.has(oldHash)).toBe(true);
+      expect(await blobStore.has(newHash)).toBe(true);
+
+      const normalAfter = await db.charts.get('chart-normal');
+      expect({ ...(normalAfter ?? {}), updatedAt: 1000 }).toEqual({
+        ...(beforeNormal ?? {}),
+        supersededPdfHashes: [priorHash, oldHash],
+      });
+      expect(normalAfter?.updatedAt).toBeGreaterThan(1000);
+
+      const writtenCAfter = await db.charts.get('chart-written-c');
+      expect(writtenCAfter?.writtenFor).toBeUndefined();
+      expect(writtenCAfter?.supersededPdfHashes).toEqual([oldHash]);
+      expect(writtenCAfter?.updatedAt).toBeGreaterThan(1000);
+      expect({ ...(writtenCAfter ?? {}), writtenFor: undefined, updatedAt: 1000 }).toEqual({
+        ...(beforeWrittenC ?? {}),
+        writtenFor: undefined,
+        supersededPdfHashes: [oldHash],
+      });
+
+      const pdfOtherAfter = await db.charts.get('chart-pdf-match-other-instrument');
+      expect(pdfOtherAfter?.pdfId).toBeUndefined();
+      expect(pdfOtherAfter?.writtenFor).toBe('Bb');
+      expect(pdfOtherAfter?.supersededPdfHashes).toEqual([oldHash]);
+      expect(pdfOtherAfter?.updatedAt).toBeGreaterThan(1000);
+      expect({ ...(pdfOtherAfter ?? {}), pdfId: undefined, updatedAt: 1000 }).toEqual({
+        ...(beforePdfOther ?? {}),
+        pdfId: undefined,
+        supersededPdfHashes: [oldHash],
+      });
+
+      const pdfSameAfter = await db.charts.get('chart-pdf-match-same-instrument');
+      expect(pdfSameAfter?.pdfId).toBeUndefined();
+      expect(pdfSameAfter?.writtenFor).toBeUndefined();
+      expect(pdfSameAfter?.supersededPdfHashes).toEqual([oldHash]);
+      expect(pdfSameAfter?.updatedAt).toBeGreaterThan(1000);
+      expect({
+        ...(pdfSameAfter ?? {}),
+        pdfId: undefined,
+        writtenFor: undefined,
+        updatedAt: 1000,
+      }).toEqual({
+        ...(beforePdfSame ?? {}),
+        pdfId: undefined,
+        writtenFor: undefined,
+        supersededPdfHashes: [oldHash],
+      });
+
+      const existingHistoryAfter = await db.charts.get('chart-override-existing-history');
+      expect(existingHistoryAfter?.writtenFor).toBeUndefined();
+      expect(existingHistoryAfter?.supersededPdfHashes).toEqual([oldHash]);
+      expect(existingHistoryAfter?.updatedAt).toBeGreaterThan(1000);
+      expect({ ...(existingHistoryAfter ?? {}), writtenFor: undefined, updatedAt: 1000 }).toEqual({
+        ...(beforeExistingHistory ?? {}),
+        writtenFor: undefined,
+      });
+
+      expect(await db.charts.get('chart-unrelated-pdf')).toEqual(beforeUnrelatedPdf);
+      expect(await db.charts.get('chart-unrelated-instrument')).toEqual(beforeUnrelatedInstrument);
+      expect(await db.charts.get('chart-chord')).toEqual(beforeChord);
+    });
+
+    it('keeps old scan calibration and merges an existing incoming PdfFile without clobbering it', async () => {
+      const bookId = 'book:calibration-replace';
+      const oldBytes = new Uint8Array([41, 42, 43]);
+      const newBytes = new Uint8Array([44, 45, 46]);
+      const oldHash = await sha256Hex(oldBytes);
+      const newHash = await sha256Hex(newBytes);
+      const oldAnchors = [{ bookPage: 1, pdfPage: 4 }];
+      const incomingAnchors = [{ bookPage: 1, pdfPage: 8 }];
+
+      await db.books.put({
+        id: bookId,
+        title: 'Calibration Replace',
+        projectIds: ['proj-cal'],
+        updatedAt: 1000,
+      });
+      await db.pdfFiles.bulkPut([
+        {
+          id: oldHash,
+          filename: 'old-cal.pdf',
+          aliases: [],
+          pageCount: 10,
+          byteSize: oldBytes.byteLength,
+          bookId,
+          kind: 'fakebook',
+          writtenFor: 'C',
+          projectIds: ['proj-cal'],
+          pageAnchors: oldAnchors,
+          missingBookPages: [2],
+          createdAt: 1000,
+        },
+        {
+          id: newHash,
+          filename: 'incoming.pdf',
+          aliases: ['existing-alias.pdf'],
+          pageCount: 10,
+          byteSize: newBytes.byteLength,
+          kind: 'fakebook',
+          writtenFor: 'C',
+          projectIds: ['proj-other'],
+          pageAnchors: incomingAnchors,
+          missingBookPages: [7],
+          createdAt: 1000,
+        },
+      ]);
+      await db.charts.put(makeChart(bookId, { id: 'chart-cal', songId: 'song-cal' }));
+
+      const result = await linkPdfToBook({
+        bookId,
+        pdfBytes: newBytes,
+        pdfFilename: 'new-name.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 10,
+      });
+
+      expect(result.pdfFile.pageAnchors).toEqual(incomingAnchors);
+      expect(result.pdfFile.missingBookPages).toEqual([7]);
+      expect(result.pdfFile.projectIds).toEqual(['proj-other', 'proj-cal']);
+      expect(result.pdfFile.aliases).toEqual(['existing-alias.pdf', 'new-name.pdf']);
+
+      const oldAfter = await db.pdfFiles.get(oldHash);
+      expect(oldAfter?.bookId).toBeUndefined();
+      expect(oldAfter?.pageAnchors).toEqual(oldAnchors);
+      expect(oldAfter?.missingBookPages).toEqual([2]);
+
+      const chartAfter = await db.charts.get('chart-cal');
+      expect(chartAfter?.supersededPdfHashes).toEqual([oldHash]);
+    });
+
+    it('unions and deduplicates superseded history across chained distinct replacements', async () => {
+      const bookId = 'book:chain';
+      const bytesA = new Uint8Array([51]);
+      const bytesB = new Uint8Array([52]);
+      const bytesC = new Uint8Array([53]);
+      const hashA = await sha256Hex(bytesA);
+      const hashB = await sha256Hex(bytesB);
+      const hashC = await sha256Hex(bytesC);
+
+      await db.books.put({ id: bookId, title: 'Chain Book', projectIds: [], updatedAt: 1000 });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-chain',
+          songId: 'song-chain',
+          supersededPdfHashes: ['seed', 'seed'],
+        }),
+      );
+
+      const first = await linkPdfToBook({
+        bookId,
+        pdfBytes: bytesA,
+        pdfFilename: 'a.pdf',
+        writtenFor: 'C',
+        db,
+        blobStore,
+        getPageCount: async () => 5,
+      });
+      expect(first.unlinkedPreviousPdfId).toBeUndefined();
+      expect(first.updatedCharts).toBe(0);
+      expect((await db.charts.get('chart-chain'))?.supersededPdfHashes).toEqual(['seed', 'seed']);
+
+      const second = await linkPdfToBook({
+        bookId,
+        pdfBytes: bytesB,
+        pdfFilename: 'b.pdf',
+        writtenFor: 'C',
+        db,
+        blobStore,
+        getPageCount: async () => 5,
+      });
+      expect(second.unlinkedPreviousPdfId).toBe(hashA);
+      expect(second.updatedCharts).toBe(1);
+      expect((await db.charts.get('chart-chain'))?.supersededPdfHashes).toEqual(['seed', hashA]);
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBeUndefined();
+      expect(await blobStore.has(hashA)).toBe(true);
+
+      const third = await linkPdfToBook({
+        bookId,
+        pdfBytes: bytesC,
+        pdfFilename: 'c.pdf',
+        writtenFor: 'C',
+        db,
+        blobStore,
+        getPageCount: async () => 5,
+      });
+      expect(third.unlinkedPreviousPdfId).toBe(hashB);
+      expect(third.updatedCharts).toBe(1);
+
+      const chartAfter = await db.charts.get('chart-chain');
+      const history = chartAfter?.supersededPdfHashes ?? [];
+      expect(history).toEqual(['seed', hashA, hashB]);
+      expect(new Set(history).size).toBe(3);
+      expect((await db.pdfFiles.get(hashB))?.bookId).toBeUndefined();
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBeUndefined();
+      expect((await db.pdfFiles.get(hashC))?.bookId).toBe(bookId);
+      expect(await blobStore.has(hashA)).toBe(true);
+      expect(await blobStore.has(hashB)).toBe(true);
+      expect(await blobStore.has(hashC)).toBe(true);
+    });
+
+    it('does not mutate overrides or history on first link, same hash, or disabled replacement', async () => {
+      const bytesA = new Uint8Array([61]);
+      const hashA = await sha256Hex(bytesA);
+
+      const firstBookId = 'book:noop-first';
+      await db.books.put({ id: firstBookId, title: 'First Link', projectIds: [], updatedAt: 1000 });
+      await db.charts.put(
+        makeChart(firstBookId, {
+          id: 'chart-first',
+          songId: 'song-first',
+          pdfId: 'explicit-before-first-link',
+          writtenFor: 'C',
+          supersededPdfHashes: ['seed-history'],
+        }),
+      );
+      const firstBefore = await db.charts.get('chart-first');
+      const firstResult = await linkPdfToBook({
+        bookId: firstBookId,
+        pdfBytes: bytesA,
+        pdfFilename: 'a.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 3,
+      });
+      expect(firstResult.unlinkedPreviousPdfId).toBeUndefined();
+      expect(firstResult.updatedCharts).toBe(0);
+      expect(await db.charts.get('chart-first')).toEqual(firstBefore);
+
+      const sameBookId = 'book:noop-same';
+      await db.books.put({ id: sameBookId, title: 'Same Hash', projectIds: [], updatedAt: 1000 });
+      await db.pdfFiles.put({
+        id: hashA,
+        filename: 'a.pdf',
+        aliases: [],
+        pageCount: 3,
+        byteSize: bytesA.byteLength,
+        bookId: sameBookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(sameBookId, {
+          id: 'chart-same',
+          songId: 'song-same',
+          pdfId: hashA,
+          writtenFor: 'C',
+          supersededPdfHashes: ['seed-history'],
+        }),
+      );
+      const sameBefore = await db.charts.get('chart-same');
+      const sameResult = await linkPdfToBook({
+        bookId: sameBookId,
+        pdfBytes: bytesA,
+        pdfFilename: 'a.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 3,
+      });
+      expect(sameResult.unlinkedPreviousPdfId).toBeUndefined();
+      expect(sameResult.updatedCharts).toBe(0);
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBe(sameBookId);
+      expect(await db.charts.get('chart-same')).toEqual(sameBefore);
+
+      const bytesC = new Uint8Array([63]);
+      const bytesD = new Uint8Array([64]);
+      const hashC = await sha256Hex(bytesC);
+      const hashD = await sha256Hex(bytesD);
+      const disabledBookId = 'book:noop-disabled';
+      await db.books.put({
+        id: disabledBookId,
+        title: 'Disabled',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await db.pdfFiles.put({
+        id: hashC,
+        filename: 'c.pdf',
+        aliases: [],
+        pageCount: 3,
+        byteSize: bytesC.byteLength,
+        bookId: disabledBookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(disabledBookId, {
+          id: 'chart-disabled',
+          songId: 'song-disabled',
+          pdfId: hashC,
+          writtenFor: 'C',
+          supersededPdfHashes: ['seed-history'],
+        }),
+      );
+      const disabledBefore = await db.charts.get('chart-disabled');
+      const disabledResult = await linkPdfToBook({
+        bookId: disabledBookId,
+        pdfBytes: bytesD,
+        pdfFilename: 'd.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: false,
+        db,
+        blobStore,
+        getPageCount: async () => 3,
+      });
+      expect(disabledResult.unlinkedPreviousPdfId).toBeUndefined();
+      expect(disabledResult.pdfFile.id).toBe(hashD);
+      expect(disabledResult.updatedCharts).toBe(0);
+      expect((await db.pdfFiles.get(hashC))?.bookId).toBe(disabledBookId);
+      expect(await db.charts.get('chart-disabled')).toEqual(disabledBefore);
+    });
+
+    it('does not rewrite an affected chart that already records the replaced hash without overrides', async () => {
+      const bookId = 'book:already-recorded';
+      const oldBytes = new Uint8Array([71]);
+      const newBytes = new Uint8Array([72]);
+      const oldHash = await sha256Hex(oldBytes);
+      const newHash = await sha256Hex(newBytes);
+
+      await db.books.put({
+        id: bookId,
+        title: 'Already Recorded',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await db.pdfFiles.put({
+        id: oldHash,
+        filename: 'old.pdf',
+        aliases: [],
+        pageCount: 3,
+        byteSize: oldBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-already',
+          songId: 'song-already',
+          supersededPdfHashes: ['older', oldHash],
+        }),
+      );
+      const before = await db.charts.get('chart-already');
+
+      const result = await linkPdfToBook({
+        bookId,
+        pdfBytes: newBytes,
+        pdfFilename: 'new.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 3,
+      });
+
+      expect(result.unlinkedPreviousPdfId).toBe(oldHash);
+      expect(result.pdfFile.id).toBe(newHash);
+      expect(result.updatedCharts).toBe(0);
+      expect(await db.charts.get('chart-already')).toEqual(before);
+    });
+
+    it('rejects A→B→A before any writes when an affected no-write chart already records incoming A', async () => {
+      const bookId = 'book:reactivate';
+      const bytesA = new Uint8Array([81]);
+      const bytesB = new Uint8Array([82]);
+      const hashA = await sha256Hex(bytesA);
+      const hashB = await sha256Hex(bytesB);
+
+      await db.books.put({ id: bookId, title: 'Reactivate', projectIds: [], updatedAt: 1000 });
+      await blobStore.put(hashB, bytesB);
+      await db.pdfFiles.bulkPut([
+        {
+          id: hashB,
+          filename: 'b.pdf',
+          aliases: [],
+          pageCount: 2,
+          byteSize: bytesB.byteLength,
+          bookId,
+          kind: 'fakebook',
+          writtenFor: 'C',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: 1000,
+        },
+        {
+          id: hashA,
+          filename: 'a.pdf',
+          aliases: [],
+          pageCount: 2,
+          byteSize: bytesA.byteLength,
+          kind: 'fakebook',
+          writtenFor: 'C',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: 1000,
+        },
+      ]);
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-no-write',
+          songId: 'song-no-write',
+          supersededPdfHashes: [hashA, hashB],
+        }),
+      );
+
+      const booksBefore = await db.books.toArray();
+      const pdfsBefore = await db.pdfFiles.toArray();
+      const chartsBefore = await db.charts.toArray();
+      const blobsBefore = await db.blobs.toArray();
+
+      const blobPutSpy = vi.spyOn(blobStore, 'put');
+      const pdfPutSpy = vi.spyOn(db.pdfFiles, 'put');
+      const chartPutSpy = vi.spyOn(db.charts, 'put');
+      const bookPutSpy = vi.spyOn(db.books, 'put');
+
+      let caught: unknown;
+      try {
+        await linkPdfToBook({
+          bookId,
+          pdfBytes: bytesA,
+          pdfFilename: 'a.pdf',
+          writtenFor: 'C',
+          replaceExistingForInstrument: true,
+          db,
+          blobStore,
+          getPageCount: async () => 2,
+        });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(Error);
+      const message = (caught as Error).message;
+      expect(message).toMatch(/previously superseded/i);
+      expect(message).toMatch(/cannot be reactivated/i);
+      expect(message).toContain(bookId);
+      expect(message).toContain('C');
+
+      expect(blobPutSpy).not.toHaveBeenCalled();
+      expect(pdfPutSpy).not.toHaveBeenCalled();
+      expect(chartPutSpy).not.toHaveBeenCalled();
+      expect(bookPutSpy).not.toHaveBeenCalled();
+
+      expect(await db.books.toArray()).toEqual(booksBefore);
+      expect(await db.pdfFiles.toArray()).toEqual(pdfsBefore);
+      expect(await db.charts.toArray()).toEqual(chartsBefore);
+      expect(await db.blobs.toArray()).toEqual(blobsBefore);
+      expect(await db.blobs.get(hashA)).toBeUndefined();
+
+      expect((await db.pdfFiles.get(hashB))?.bookId).toBe(bookId);
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBeUndefined();
+      const chartAfter = await db.charts.get('chart-no-write');
+      expect(chartAfter?.supersededPdfHashes).toEqual([hashA, hashB]);
+      expect(chartAfter?.pdfId).toBeUndefined();
+      expect(chartAfter?.writtenFor).toBeUndefined();
+      expect(chartAfter?.updatedAt).toBe(1000);
+
+      blobPutSpy.mockRestore();
+      pdfPutSpy.mockRestore();
+      chartPutSpy.mockRestore();
+      bookPutSpy.mockRestore();
+    });
+
+    it('allows zero-eligible-chart A→B→A relinks without history or rejection', async () => {
+      const bookId = 'book:zero-eligible';
+      const bytesA = new Uint8Array([91]);
+      const bytesB = new Uint8Array([92]);
+      const hashA = await sha256Hex(bytesA);
+      const hashB = await sha256Hex(bytesB);
+
+      await db.books.put({
+        id: bookId,
+        title: 'Zero Eligible',
+        projectIds: ['proj-zero'],
+        updatedAt: 1000,
+      });
+      const bookBefore = await db.books.get(bookId);
+      await blobStore.put(hashA, bytesA);
+      await db.pdfFiles.put({
+        id: hashA,
+        filename: 'a.pdf',
+        aliases: [],
+        pageCount: 4,
+        byteSize: bytesA.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: ['proj-zero'],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.bulkPut([
+        makeChart(bookId, {
+          id: 'chart-zero-chord',
+          songId: 'song-zero-chord',
+          chordChart: { sourceFormat: 'ireal', rawProgression: '[*AT44C^7 Z' },
+        }),
+        makeChart(bookId, {
+          id: 'chart-zero-unrelated-pdf',
+          songId: 'song-zero-pdf',
+          pdfId: 'other-pdf',
+          writtenFor: 'C',
+        }),
+        makeChart(bookId, {
+          id: 'chart-zero-unrelated-instrument',
+          songId: 'song-zero-inst',
+          writtenFor: 'Eb',
+        }),
+      ]);
+      const chartsBefore = await db.charts.toArray();
+
+      const first = await linkPdfToBook({
+        bookId,
+        pdfBytes: bytesB,
+        pdfFilename: 'b.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 4,
+      });
+      expect(first.unlinkedPreviousPdfId).toBe(hashA);
+      expect(first.pdfFile.id).toBe(hashB);
+      expect(first.updatedCharts).toBe(0);
+      expect(await db.charts.toArray()).toEqual(chartsBefore);
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBeUndefined();
+      expect((await db.pdfFiles.get(hashB))?.bookId).toBe(bookId);
+      expect(await db.books.get(bookId)).toEqual(bookBefore);
+
+      const second = await linkPdfToBook({
+        bookId,
+        pdfBytes: bytesA,
+        pdfFilename: 'a.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore,
+        getPageCount: async () => 4,
+      });
+      expect(second.unlinkedPreviousPdfId).toBe(hashB);
+      expect(second.pdfFile.id).toBe(hashA);
+      expect(second.pdfFile.bookId).toBe(bookId);
+      expect(second.updatedCharts).toBe(0);
+      expect(await db.charts.toArray()).toEqual(chartsBefore);
+      expect((await db.pdfFiles.get(hashB))?.bookId).toBeUndefined();
+      expect((await db.pdfFiles.get(hashA))?.bookId).toBe(bookId);
+      expect(await db.books.get(bookId)).toEqual(bookBefore);
+      expect(await blobStore.has(hashA)).toBe(true);
+      expect(await blobStore.has(hashB)).toBe(true);
+    });
+
+    it('serializes concurrent chart edits with replacement writes without lost updates', async () => {
+      const bookId = 'book:concurrent-chart-edit';
+      const oldBytes = new Uint8Array([101]);
+      const newBytes = new Uint8Array([102]);
+      const oldHash = await sha256Hex(oldBytes);
+      const newHash = await sha256Hex(newBytes);
+
+      await db.books.put({
+        id: bookId,
+        title: 'Concurrent Chart Edit',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await blobStore.put(oldHash, oldBytes);
+      await db.pdfFiles.put({
+        id: oldHash,
+        filename: 'old.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: oldBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-concurrent-edit',
+          songId: 'song-concurrent-edit',
+          label: 'original',
+        }),
+      );
+
+      let releaseBlobCheck!: () => void;
+      let blobCheckStarted = false;
+      const blobCheckGate = new Promise<void>((resolve) => {
+        releaseBlobCheck = resolve;
+      });
+
+      const delayedBlobStore = new IdbBlobStore(db);
+      const originalHas = delayedBlobStore.has.bind(delayedBlobStore);
+      vi.spyOn(delayedBlobStore, 'has').mockImplementation((hash) => {
+        if (hash === newHash) {
+          blobCheckStarted = true;
+          // This test gate models external work. Production IDB fallback does
+          // not need waitFor because it starts in the resumed callback.
+          return Dexie.waitFor(blobCheckGate).then(() => originalHas(hash));
+        }
+        return originalHas(hash);
+      });
+
+      const linkPromise = linkPdfToBook({
+        bookId,
+        pdfBytes: newBytes,
+        pdfFilename: 'new.pdf',
+        writtenFor: 'C',
+        replaceExistingForInstrument: true,
+        db,
+        blobStore: delayedBlobStore,
+        getPageCount: async () => 2,
+      });
+
+      while (!blobCheckStarted) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      const concurrentEditPromise = db.transaction('rw', db.charts, async () => {
+        const chart = await db.charts.get('chart-concurrent-edit');
+        if (!chart) throw new Error('Expected chart-concurrent-edit to exist');
+        await db.charts.put({ ...chart, label: 'edited-concurrently' });
+      });
+
+      // Give the concurrent writer a chance to queue behind the link transaction.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releaseBlobCheck();
+
+      const [result] = await Promise.all([linkPromise, concurrentEditPromise]);
+      expect(result.unlinkedPreviousPdfId).toBe(oldHash);
+      expect(result.updatedCharts).toBe(1);
+
+      const chartAfter = await db.charts.get('chart-concurrent-edit');
+      expect(chartAfter?.label).toBe('edited-concurrently');
+      expect(chartAfter?.supersededPdfHashes).toEqual([oldHash]);
+    });
+
+    it('keeps exactly one active scan when two replacement relinks race', async () => {
+      const bookId = 'book:concurrent-relinks';
+      const oldBytes = new Uint8Array([111]);
+      const bytesB = new Uint8Array([112]);
+      const bytesC = new Uint8Array([113]);
+      const oldHash = await sha256Hex(oldBytes);
+      const hashB = await sha256Hex(bytesB);
+      const hashC = await sha256Hex(bytesC);
+
+      await db.books.put({
+        id: bookId,
+        title: 'Concurrent Relinks',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await blobStore.put(oldHash, oldBytes);
+      await db.pdfFiles.put({
+        id: oldHash,
+        filename: 'old.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: oldBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-concurrent-relink',
+          songId: 'song-concurrent-relink',
+        }),
+      );
+
+      let arrivals = 0;
+      let releaseGate!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
+      const getPageCount = async () => {
+        arrivals++;
+        if (arrivals === 2) {
+          releaseGate();
+        }
+        await gate;
+        return 2;
+      };
+
+      const [resultB, resultC] = await Promise.all([
+        linkPdfToBook({
+          bookId,
+          pdfBytes: bytesB,
+          pdfFilename: 'b.pdf',
+          writtenFor: 'C',
+          replaceExistingForInstrument: true,
+          db,
+          blobStore,
+          getPageCount,
+        }),
+        linkPdfToBook({
+          bookId,
+          pdfBytes: bytesC,
+          pdfFilename: 'c.pdf',
+          writtenFor: 'C',
+          replaceExistingForInstrument: true,
+          db,
+          blobStore,
+          getPageCount,
+        }),
+      ]);
+
+      const activeScans = (await db.pdfFiles.where('bookId').equals(bookId).toArray()).filter(
+        (pdf) => pdf.writtenFor === 'C',
+      );
+      expect(activeScans).toHaveLength(1);
+      const activeId = activeScans[0].id;
+      expect([hashB, hashC]).toContain(activeId);
+
+      const supersededNewHash = activeId === hashB ? hashC : hashB;
+      expect((await db.pdfFiles.get(oldHash))?.bookId).toBeUndefined();
+      expect((await db.pdfFiles.get(supersededNewHash))?.bookId).toBeUndefined();
+      expect(new Set([resultB.unlinkedPreviousPdfId, resultC.unlinkedPreviousPdfId])).toEqual(
+        new Set([oldHash, supersededNewHash]),
+      );
+
+      const chartAfter = await db.charts.get('chart-concurrent-relink');
+      expect(chartAfter?.supersededPdfHashes).toEqual([oldHash, supersededNewHash]);
+    });
+
+    it('does not probe OPFS or touch blobs when the preflight rejection fires', async () => {
+      const bookId = 'book:reject-no-probe';
+      const bytesA = new Uint8Array([114]);
+      const bytesB = new Uint8Array([115]);
+      const hashA = await sha256Hex(bytesA);
+      const hashB = await sha256Hex(bytesB);
+
+      await db.books.put({ id: bookId, title: 'Reject No Probe', projectIds: [], updatedAt: 1000 });
+      await blobStore.put(hashB, bytesB);
+      await db.pdfFiles.put({
+        id: hashB,
+        filename: 'b.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: bytesB.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-reject-no-probe',
+          songId: 'song-reject-no-probe',
+          supersededPdfHashes: [hashA, hashB],
+        }),
+      );
+
+      const autoStore = new AutoBlobStore(db);
+      const hasSpy = vi.spyOn(autoStore, 'has');
+      const putSpy = vi.spyOn(autoStore, 'put');
+      const prepareSpy = vi.spyOn(autoStore, 'prepareForRelink');
+      const putInIdbSpy = vi.spyOn(autoStore, 'putInIdb');
+      const putInOpfsSpy = vi.spyOn(autoStore, 'putInOpfs');
+      const getDirectory = vi.fn(async () => {
+        await Promise.resolve();
+        throw new Error('OPFS probe should not run on rejected link');
+      });
+      const originalStorage = navigator.storage;
+      Object.defineProperty(navigator, 'storage', {
+        value: { getDirectory },
+        configurable: true,
+      });
+
+      try {
+        await expect(
+          linkPdfToBook({
+            bookId,
+            pdfBytes: bytesA,
+            pdfFilename: 'a.pdf',
+            writtenFor: 'C',
+            replaceExistingForInstrument: true,
+            db,
+            blobStore: autoStore,
+            getPageCount: async () => 2,
+          }),
+        ).rejects.toThrow(/previously superseded/i);
+
+        expect(getDirectory).not.toHaveBeenCalled();
+        expect(hasSpy).not.toHaveBeenCalled();
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(prepareSpy).not.toHaveBeenCalled();
+        expect(putInIdbSpy).not.toHaveBeenCalled();
+        expect(putInOpfsSpy).not.toHaveBeenCalled();
+        expect(await db.blobs.get(hashA)).toBeUndefined();
+        expect((await db.pdfFiles.get(hashB))?.bookId).toBe(bookId);
+      } finally {
+        hasSpy.mockRestore();
+        putSpy.mockRestore();
+        prepareSpy.mockRestore();
+        putInIdbSpy.mockRestore();
+        putInOpfsSpy.mockRestore();
+        Object.defineProperty(navigator, 'storage', {
+          value: originalStorage,
+          configurable: true,
+        });
+      }
+    });
+
+    it('uses same-DB IDB fallback from the resumed transaction after an async OPFS probe', async () => {
+      const bookId = 'book:auto-fallback';
+      const pdfBytes = new Uint8Array([121, 122, 123]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      await db.books.put({
+        id: bookId,
+        title: 'Auto Fallback',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+
+      let fallbackSawActiveBlobTransaction = false;
+      // Start the rejection timer inside the mock, just as a real browser
+      // storage request would. isOpfsSupported handles the rejection directly.
+      const getDirectory = vi.fn(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            setTimeout(() => reject(new Error('OPFS unavailable')), 0);
+          }),
+      );
+      const originalStorage = navigator.storage;
+      Object.defineProperty(navigator, 'storage', {
+        value: { getDirectory },
+        configurable: true,
+      });
+
+      try {
+        const autoStore = new AutoBlobStore(db);
+        const originalHasInIdb = autoStore.hasInIdb.bind(autoStore);
+        vi.spyOn(autoStore, 'hasInIdb').mockImplementation((hash) => {
+          const transaction = Dexie.currentTransaction;
+          fallbackSawActiveBlobTransaction = Boolean(
+            transaction?.active &&
+              transaction.db === db &&
+              transaction.storeNames.includes('blobs'),
+          );
+          return originalHasInIdb(hash);
+        });
+
+        const result = await linkPdfToBook({
+          bookId,
+          pdfBytes,
+          pdfFilename: 'fallback.pdf',
+          writtenFor: 'C',
+          db,
+          blobStore: autoStore,
+          getPageCount: async () => 2,
+        });
+
+        expect(getDirectory).toHaveBeenCalledTimes(1);
+        expect(fallbackSawActiveBlobTransaction).toBe(true);
+        expect(result.pdfFile.id).toBe(pdfHash);
+        expect((await db.pdfFiles.get(pdfHash))?.bookId).toBe(bookId);
+        const stored = await db.blobs.get(pdfHash);
+        expect(stored?.bytes).toEqual(pdfBytes);
+      } finally {
+        Object.defineProperty(navigator, 'storage', {
+          value: originalStorage,
+          configurable: true,
+        });
+      }
+    });
+
+    it('does not duplicate an IDB blob into OPFS after an OPFS lookup miss', async () => {
+      const bookId = 'book:opfs-idb-lookup';
+      const pdfBytes = new Uint8Array([126, 127, 128]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      await db.books.put({
+        id: bookId,
+        title: 'OPFS IDB Lookup',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await db.blobs.put({ hash: pdfHash, bytes: pdfBytes });
+
+      const autoStore = new AutoBlobStore(db);
+      vi.spyOn(autoStore, 'prepareForRelink').mockResolvedValue({
+        opfsAvailable: true,
+        opfsHas: false,
+      });
+      const putInOpfsSpy = vi.spyOn(autoStore, 'putInOpfs').mockResolvedValue();
+      const putInIdbSpy = vi.spyOn(autoStore, 'putInIdb').mockResolvedValue();
+
+      const result = await linkPdfToBook({
+        bookId,
+        pdfBytes,
+        pdfFilename: 'existing-idb.pdf',
+        writtenFor: 'C',
+        db,
+        blobStore: autoStore,
+        getPageCount: async () => 2,
+      });
+
+      expect(result.pdfFile.id).toBe(pdfHash);
+      expect(putInOpfsSpy).not.toHaveBeenCalled();
+      expect(putInIdbSpy).not.toHaveBeenCalled();
+      expect((await db.blobs.get(pdfHash))?.bytes).toEqual(pdfBytes);
+    });
+
+    it('resumes the transaction after a delayed external OPFS put', async () => {
+      const bookId = 'book:delayed-opfs-put';
+      const pdfBytes = new Uint8Array([129, 130, 131]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      await db.books.put({
+        id: bookId,
+        title: 'Delayed OPFS Put',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+
+      const autoStore = new AutoBlobStore(db);
+      vi.spyOn(autoStore, 'prepareForRelink').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ opfsAvailable: true, opfsHas: false }), 0);
+          }),
+      );
+      let opfsBytes: Uint8Array | undefined;
+      const putInOpfsSpy = vi.spyOn(autoStore, 'putInOpfs').mockImplementation(
+        (_hash, bytes) =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              opfsBytes = bytes;
+              resolve();
+            }, 0);
+          }),
+      );
+      const putInIdbSpy = vi.spyOn(autoStore, 'putInIdb').mockResolvedValue();
+
+      const result = await linkPdfToBook({
+        bookId,
+        pdfBytes,
+        pdfFilename: 'opfs.pdf',
+        writtenFor: 'C',
+        db,
+        blobStore: autoStore,
+        getPageCount: async () => 2,
+      });
+
+      expect(result.pdfFile.id).toBe(pdfHash);
+      expect(putInOpfsSpy).toHaveBeenCalledWith(pdfHash, pdfBytes);
+      expect(putInIdbSpy).not.toHaveBeenCalled();
+      expect(opfsBytes).toEqual(pdfBytes);
+      expect((await db.pdfFiles.get(pdfHash))?.bookId).toBe(bookId);
+      expect(await db.blobs.get(pdfHash)).toBeUndefined();
+    });
+
+    it('rolls back cold IDB fallback on metadata failure and retains old data on retry', async () => {
+      const bookId = 'book:auto-rollback';
+      const oldBytes = new Uint8Array([124]);
+      const newBytes = new Uint8Array([125]);
+      const oldHash = await sha256Hex(oldBytes);
+      const newHash = await sha256Hex(newBytes);
+
+      await db.books.put({
+        id: bookId,
+        title: 'Auto Rollback',
+        projectIds: [],
+        updatedAt: 1000,
+      });
+      await blobStore.put(oldHash, oldBytes);
+      await db.pdfFiles.put({
+        id: oldHash,
+        filename: 'old.pdf',
+        aliases: [],
+        pageCount: 2,
+        byteSize: oldBytes.byteLength,
+        bookId,
+        kind: 'fakebook',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1000,
+      });
+      await db.charts.put(
+        makeChart(bookId, {
+          id: 'chart-auto-rollback',
+          songId: 'song-auto-rollback',
+        }),
+      );
+
+      const autoStore = new AutoBlobStore(db);
+      const blobPutSpy = vi.spyOn(autoStore, 'putInIdb');
+      const chartPutSpy = vi
+        .spyOn(db.charts, 'put')
+        .mockRejectedValueOnce(new Error('simulated metadata write failure'));
+
+      try {
+        await expect(
+          linkPdfToBook({
+            bookId,
+            pdfBytes: newBytes,
+            pdfFilename: 'new.pdf',
+            writtenFor: 'C',
+            replaceExistingForInstrument: true,
+            db,
+            blobStore: autoStore,
+            getPageCount: async () => 2,
+          }),
+        ).rejects.toThrow('simulated metadata write failure');
+
+        expect(blobPutSpy).toHaveBeenCalledTimes(1);
+        expect(blobPutSpy).toHaveBeenCalledWith(newHash, newBytes);
+        expect(await db.blobs.get(newHash)).toBeUndefined();
+        expect(await db.pdfFiles.get(newHash)).toBeUndefined();
+        expect((await db.pdfFiles.get(oldHash))?.bookId).toBe(bookId);
+        expect((await db.blobs.get(oldHash))?.bytes).toEqual(oldBytes);
+        const chartAfter = await db.charts.get('chart-auto-rollback');
+        expect(chartAfter?.supersededPdfHashes).toEqual([]);
+        expect(chartAfter?.updatedAt).toBe(1000);
+
+        chartPutSpy.mockRestore();
+        const retryResult = await linkPdfToBook({
+          bookId,
+          pdfBytes: newBytes,
+          pdfFilename: 'new.pdf',
+          writtenFor: 'C',
+          replaceExistingForInstrument: true,
+          db,
+          blobStore: autoStore,
+          getPageCount: async () => 2,
+        });
+
+        expect(retryResult.unlinkedPreviousPdfId).toBe(oldHash);
+        expect(retryResult.updatedCharts).toBe(1);
+        expect(blobPutSpy).toHaveBeenCalledTimes(2);
+        expect((await db.blobs.get(newHash))?.bytes).toEqual(newBytes);
+        expect((await db.pdfFiles.get(newHash))?.bookId).toBe(bookId);
+        expect(await db.pdfFiles.get(oldHash)).toBeDefined();
+        expect((await db.pdfFiles.get(oldHash))?.bookId).toBeUndefined();
+        expect((await db.blobs.get(oldHash))?.bytes).toEqual(oldBytes);
+        expect((await db.charts.get('chart-auto-rollback'))?.supersededPdfHashes).toEqual([
+          oldHash,
+        ]);
+      } finally {
+        blobPutSpy.mockRestore();
+        chartPutSpy.mockRestore();
+      }
     });
   });
 

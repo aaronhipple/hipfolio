@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { parseCsvIndex } from '../engine/csvIndexParser';
 import { normalizeTitle } from '../engine/titleMatch';
 import { parseMusicalKey } from '../engine/transposition';
@@ -23,7 +24,7 @@ import type {
 } from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
-import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import { AutoBlobStore, type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
   db as defaultDb,
   type HipFolioDb,
@@ -828,12 +829,84 @@ export interface LinkPdfToBookResult {
   appliedKnownScan?: KnownPdfScan;
 }
 
+interface AffectedChartReplacement {
+  chart: Chart;
+  clearPdfId: boolean;
+  clearWrittenFor: boolean;
+}
+
+function collectAffectedCharts(
+  charts: Chart[],
+  replacedPdfId: string,
+  replacedInstrument: InstrumentTransposition,
+): AffectedChartReplacement[] {
+  const affected: AffectedChartReplacement[] = [];
+
+  for (const chart of charts) {
+    // Chord charts have no PDF scan.
+    if (chart.chordChart) {
+      continue;
+    }
+
+    if (chart.pdfId !== undefined) {
+      // Explicit PDF override takes precedence; only the replaced scan is affected.
+      if (chart.pdfId !== replacedPdfId) {
+        continue;
+      }
+      affected.push({
+        chart,
+        clearPdfId: true,
+        clearWrittenFor: chart.writtenFor === replacedInstrument,
+      });
+      continue;
+    }
+
+    if (chart.writtenFor !== undefined) {
+      if (chart.writtenFor !== replacedInstrument) {
+        continue;
+      }
+      affected.push({
+        chart,
+        clearPdfId: false,
+        clearWrittenFor: true,
+      });
+      continue;
+    }
+
+    affected.push({
+      chart,
+      clearPdfId: false,
+      clearWrittenFor: false,
+    });
+  }
+
+  return affected;
+}
+
+function mergeSupersededHash(existing: string[], replacedPdfId: string): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const hash of existing) {
+    if (!seen.has(hash)) {
+      seen.add(hash);
+      merged.push(hash);
+    }
+  }
+  if (!seen.has(replacedPdfId)) {
+    merged.push(replacedPdfId);
+  }
+  return merged;
+}
+
 /**
  * Links or upgrades a physical PDF scan for a Book.
  *
  * If replacing an existing scan for that transposition, unlinks the previous PDF
- * and updates charts to point to the new hash (recording the old hash in supersededPdfHashes)
- * while preserving all Chart IDs, Setlists, and PageAnnotations.
+ * row (retaining it and its blob), links the new scan, and records the replaced
+ * hash in `supersededPdfHashes` only on affected Charts while clearing matching
+ * explicit overrides. Unrelated overrides, Chart IDs, Setlists, PageAnnotations,
+ * and calibration are preserved. If any affected Chart already records the
+ * incoming hash, the replacement is rejected before any writes.
  */
 export async function linkPdfToBook({
   bookId,
@@ -849,15 +922,9 @@ export async function linkPdfToBook({
   blobStore = defaultBlobStore,
   getPageCount,
 }: LinkPdfToBookParams): Promise<LinkPdfToBookResult> {
-  const book = await db.books.get(bookId);
-  if (!book) {
-    throw new Error(`Book "${bookId}" not found`);
-  }
-
   const pdfHash = await sha256Hex(pdfBytes);
-  if (!(await blobStore.has(pdfHash))) {
-    await blobStore.put(pdfHash, pdfBytes);
-  }
+  // Page count extraction is a pure read and can happen outside the metadata
+  // transaction.
   const pageCount = await resolvePdfPageCount(pdfBytes, getPageCount);
 
   const matchedKnownScan = findMatchingKnownScan(knownScans, writtenFor, pageCount);
@@ -873,19 +940,61 @@ export async function linkPdfToBook({
   let updatedCharts = 0;
   let appliedKnownScan: KnownPdfScan | undefined;
 
-  await db.transaction('rw', [db.pdfFiles, db.charts], async () => {
+  await db.transaction('rw', [db.books, db.pdfFiles, db.charts, db.blobs], async () => {
+    const book = await db.books.get(bookId);
+    if (!book) {
+      throw new Error(`Book "${bookId}" not found`);
+    }
+
+    // Select the active scan and affected charts inside the same rw
+    // transaction as the metadata mutations below. Only query charts when
+    // this call actually replaces an existing scan.
     const existingPdfs = await db.pdfFiles.where('bookId').equals(bookId).toArray();
     const oldPdf = existingPdfs.find((p) => p.writtenFor === writtenFor);
+    const replacedPdf =
+      replaceExistingForInstrument && oldPdf && oldPdf.id !== pdfHash ? oldPdf : undefined;
 
-    if (replaceExistingForInstrument && oldPdf && oldPdf.id !== pdfHash) {
+    let affectedCharts: AffectedChartReplacement[] = [];
+    if (replacedPdf) {
+      const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+      affectedCharts = collectAffectedCharts(bookCharts, replacedPdf.id, writtenFor);
+      if (affectedCharts.some(({ chart }) => (chart.supersededPdfHashes ?? []).includes(pdfHash))) {
+        throw new Error(
+          `Requested scan hash "${pdfHash}" was previously superseded for this Book/instrument (Book "${bookId}", instrument ${writtenFor}) and cannot be reactivated`,
+        );
+      }
+    }
+
+    // Blob work starts only after preflight succeeded. Keep this split inline
+    // in the transaction callback: awaiting a helper's native promise would
+    // lose Dexie's zone before the metadata writes below. Only external OPFS
+    // work is passed to waitFor; IDB fallback starts after that wait resumes.
+    if (blobStore instanceof AutoBlobStore) {
+      const prepared = await Dexie.waitFor(blobStore.prepareForRelink(pdfHash));
+      // Preserve AutoBlobStore's OPFS-then-IDB lookup. In particular, an
+      // IDB-only blob must not be copied to OPFS after an OPFS lookup miss.
+      if (!prepared.opfsHas && !(await blobStore.hasInIdb(pdfHash))) {
+        if (prepared.opfsAvailable) {
+          await Dexie.waitFor(blobStore.putInOpfs(pdfHash, pdfBytes));
+        } else {
+          await blobStore.putInIdb(pdfHash, pdfBytes);
+        }
+      }
+    } else if (!(await Dexie.waitFor(blobStore.has(pdfHash)))) {
+      // Injected stores can also do external I/O. Start their operations in
+      // this callback so a same-DB IdbBlobStore can join the transaction.
+      await Dexie.waitFor(blobStore.put(pdfHash, pdfBytes));
+    }
+
+    if (replacedPdf) {
       await putPdfFile(
         {
-          ...oldPdf,
+          ...replacedPdf,
           bookId: undefined,
         },
         db,
       );
-      unlinkedPreviousPdfId = oldPdf.id;
+      unlinkedPreviousPdfId = replacedPdf.id;
     }
 
     const existingPdf = await db.pdfFiles.get(pdfHash);
@@ -951,15 +1060,26 @@ export async function linkPdfToBook({
       await putPdfFile(newPdf, db);
     }
 
-    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
-    for (const chart of bookCharts) {
-      if (chart.pdfId !== undefined || chart.writtenFor !== undefined) {
+    if (replacedPdf) {
+      for (const affected of affectedCharts) {
+        const chart = affected.chart;
+        const existingHistory = chart.supersededPdfHashes ?? [];
+        const alreadyRecorded = existingHistory.includes(replacedPdf.id);
+        if (alreadyRecorded && !affected.clearPdfId && !affected.clearWrittenFor) {
+          continue;
+        }
+
         const updatedChart: Chart = {
           ...chart,
-          pdfId: undefined,
-          writtenFor: undefined,
+          supersededPdfHashes: mergeSupersededHash(existingHistory, replacedPdf.id),
           updatedAt: Date.now(),
         };
+        if (affected.clearPdfId) {
+          delete updatedChart.pdfId;
+        }
+        if (affected.clearWrittenFor) {
+          delete updatedChart.writtenFor;
+        }
         await putChart(updatedChart, db);
         updatedCharts++;
       }

@@ -452,6 +452,11 @@ export class IdbBlobStore implements BlobStore {
   }
 }
 
+export interface AutoBlobStorePreparation {
+  opfsAvailable: boolean;
+  opfsHas: boolean;
+}
+
 export class AutoBlobStore implements BlobStore {
   private opfsStore: OpfsBlobStore | null = null;
   private idbStore: IdbBlobStore;
@@ -473,6 +478,31 @@ export class AutoBlobStore implements BlobStore {
       this.opfsStore = new OpfsBlobStore();
     }
     return this.opfsStore;
+  }
+
+  /**
+   * Performs only external OPFS work for a book-scan relink. The caller keeps
+   * the transaction alive with Dexie.waitFor, then uses the IDB methods below
+   * from the resumed transaction callback rather than from this async task.
+   */
+  async prepareForRelink(hash: string): Promise<AutoBlobStorePreparation> {
+    if (!(await this.isOpfs())) {
+      return { opfsAvailable: false, opfsHas: false };
+    }
+    return { opfsAvailable: true, opfsHas: await this.getOpfs().has(hash) };
+  }
+
+  /** Same-DB fallback operations for the resumed relink transaction callback. */
+  hasInIdb(hash: string): Promise<boolean> {
+    return this.idbStore.has(hash);
+  }
+
+  putInIdb(hash: string, bytes: Uint8Array): Promise<void> {
+    return this.idbStore.put(hash, bytes);
+  }
+
+  putInOpfs(hash: string, bytes: Uint8Array): Promise<void> {
+    return this.getOpfs().put(hash, bytes);
   }
 
   async put(hash: string, bytes: Uint8Array, options?: { transfer?: boolean }): Promise<void> {
@@ -524,7 +554,6 @@ export class AutoBlobStore implements BlobStore {
       if (exists) {
         return true;
       }
-      return this.idbStore.has(hash);
     }
     return this.idbStore.has(hash);
   }
