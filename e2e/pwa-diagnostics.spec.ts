@@ -318,7 +318,9 @@ test.describe('original OPFS worker errors', () => {
 
   for (const nativeWithoutStack of [false, true]) {
     const expected = nativeWithoutStack ? 'labeled catch-site stack' : 'original stack';
-    test(`records the worker write site and ${expected}, not its message`, async ({ page }) => {
+    test(`records the worker write site, ${expected}, message, and restore context`, async ({
+      page,
+    }) => {
       await page.addInitScript(() => {
         // Exercise the same worker-backed storage route as Safari's sync access handles.
         Object.defineProperty(FileSystemFileHandle.prototype, 'createWritable', {
@@ -401,10 +403,43 @@ test.describe('original OPFS worker errors', () => {
         await expect(report).toHaveValue(/injectedOpfsWrite/);
         await expect(report).not.toHaveValue(/stackAtFailureSite/);
       }
-      await expect(report).not.toHaveValue(
-        /synthetic private worker detail|private-fixture|"irreversible": "committed"/,
-      );
+      await expect(report).toHaveValue(/"opfsRestore"/);
+      await expect(report).toHaveValue(/synthetic private worker detail/);
+      await expect(report).toHaveValue(/private-fixture\.pdf/);
+      await expect(report).toHaveValue(/private-fixture\.gigbundle/);
+      await expect(report).toHaveValue(/"offset": 0/);
+      await expect(report).toHaveValue(/"requestedBytes": \d+/);
+      await expect(report).toHaveValue(/"writeNumber": 1/);
+      await expect(report).toHaveValue(/"expectedInflatedBytes": \d+/);
+      await expect(report).not.toHaveValue(/"irreversible": "committed"/);
       expect(await report.inputValue()).not.toContain(hash);
+
+      // The generic extract-verify wrapper also fails, but the durable
+      // last-failure checkpoint keeps the specific OPFS evidence.
+      await expect
+        .poll(() => page.evaluate((key) => localStorage.getItem(key), checkpoint))
+        .toContain('"opfsRestore"');
+      const stored = await page.evaluate((key) => localStorage.getItem(key), checkpoint);
+      expect(stored).toContain('"phase":"blob-write"');
+      expect(stored).toContain('synthetic private worker detail');
+      expect(stored).toContain('private-fixture.pdf');
+      expect(stored).toContain('private-fixture.gigbundle');
+      expect(stored).toContain('"offset":0');
+      expect(stored).toContain('"writeNumber":1');
+      expect(stored).not.toContain(hash);
+      expect(stored).not.toContain('"irreversible":"committed"');
+
+      await page.reload();
+      await page.getByTestId('nav-settings-btn').click();
+      await expect(page.getByRole('switch', { name: 'Local diagnostics' })).toHaveAttribute(
+        'aria-checked',
+        'false',
+      );
+      await expect(page.getByText(/Last recorded phase from a local checkpoint/)).toBeVisible();
+      await page.getByRole('button', { name: 'Review report' }).click();
+      await expect(report).toHaveValue(/synthetic private worker detail/);
+      await expect(report).toHaveValue(/private-fixture\.gigbundle/);
+      await expect(report).toHaveValue(/"site": "stream-write"/);
     });
   }
 });

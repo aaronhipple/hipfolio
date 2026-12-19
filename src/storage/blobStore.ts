@@ -9,7 +9,11 @@ import {
   type OpfsErrorKind,
   type OpfsFailureDetails,
   type OpfsFailureSite,
+  type OpfsRestoreFailureDetails,
+  type OpfsRestoreImportContext,
+  type OpfsWorkerCorrelation,
   peekOpfsFailure,
+  sanitizeOpfsWorkerRestoreDetails,
   tagOpfsFailure,
 } from './opfsFailure';
 import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
@@ -21,10 +25,12 @@ export interface BlobStoreOperationOptions {
   onBackend?: (backend: BlobStoreBackend) => void;
   /** Diagnostic-only observer for OPFS failure metadata; never disrupts storage. */
   onOpfsFailure?: (failure: OpfsFailureDetails) => void;
-  /** Requests bounded stack frames from worker failures when true. */
+  /** Requests bounded frames and disclosed OPFS failure details when true. */
   captureStack?: boolean;
   /** Optional diagnostic gate evaluated per worker job. */
   shouldCaptureStack?: () => boolean;
+  /** Trusted import metadata consumed only by the opted-in restore trace wrapper. */
+  opfsRestoreContext?: OpfsRestoreImportContext;
 }
 
 export interface BlobStorePutOptions extends BlobStoreOperationOptions {
@@ -94,10 +100,11 @@ function noteOpfsFailure(
 ): void {
   try {
     if (typeof error !== 'object' || error === null) return;
-    if (peekOpfsFailure(error)) return;
+    const captureAllowed = shouldCaptureStack(options);
+    if (peekOpfsFailure(error, captureAllowed)) return;
     const errorKind = classifyOpfsErrorKind(error);
     let stackFrames: string[] | undefined;
-    if (shouldCaptureStack(options)) {
+    if (captureAllowed) {
       try {
         stackFrames = validateStackFrames(captureStackFrames(error));
       } catch {
@@ -118,8 +125,14 @@ function reportOpfsFailureForError(
   error: unknown,
   options: BlobStoreOperationOptions | undefined,
 ): void {
-  const failure = peekOpfsFailure(error);
+  const captureAllowed = shouldCaptureStack(options);
+  const failure = peekOpfsFailure(error, captureAllowed);
   if (!failure) return;
+  if (!captureAllowed) {
+    // Overwrite the weak tag with its non-sensitive base so a revoked error
+    // cannot retain the earlier message, import context, or frames.
+    tagOpfsFailure(error, failure);
+  }
   try {
     options?.onOpfsFailure?.(failure);
   } catch {
@@ -157,6 +170,7 @@ function createOpfsWorkerError(
   errorKind: OpfsErrorKind | undefined,
   stackFrames?: string[],
   stackAtFailureSite?: true,
+  opfsRestore?: OpfsRestoreFailureDetails,
 ): Error {
   let effectiveKind = errorKind;
   if (effectiveKind === undefined && code === 'quota-exceeded') {
@@ -167,6 +181,7 @@ function createOpfsWorkerError(
     ...(site !== undefined ? { site } : {}),
     errorKind: effectiveKind,
     ...(stackFrames ? { stackFrames, stackAtFailureSite } : {}),
+    ...(opfsRestore ? { opfsRestore } : {}),
   };
   if (code === 'quota-exceeded' || effectiveKind === 'quota-exceeded') {
     const error = new Error('OPFS worker quota exceeded') as Error & { code?: string };
@@ -181,7 +196,11 @@ function createOpfsWorkerError(
   return error;
 }
 
-function createOpfsWorkerResponseError(data: object, allowStackFrames: boolean): Error {
+function createOpfsWorkerResponseError(
+  data: object,
+  allowSensitiveFields: boolean,
+  expectedCorrelation: OpfsWorkerCorrelation,
+): Error {
   const rawCode = readTrustedField(data, 'code');
   const code = parseOpfsWorkerErrorCode(rawCode);
   if (rawCode !== undefined && code === undefined) return createOpfsWorkerProtocolError();
@@ -199,12 +218,27 @@ function createOpfsWorkerResponseError(data: object, allowStackFrames: boolean):
     return createOpfsWorkerProtocolError();
   }
 
-  const stackFrames = allowStackFrames
+  const stackFrames = allowSensitiveFields
     ? validateStackFrames(readTrustedField(data, 'stackFrames'))
     : undefined;
   const stackAtFailureSite =
     stackFrames && readTrustedField(data, 'stackAtFailureSite') === true ? true : undefined;
-  return createOpfsWorkerError(code, site, errorKind, stackFrames, stackAtFailureSite);
+  let opfsRestore = allowSensitiveFields
+    ? sanitizeOpfsWorkerRestoreDetails(readTrustedField(data, 'opfsRestore'))
+    : undefined;
+  if (opfsRestore?.correlation) {
+    const correlation = opfsRestore.correlation;
+    if (
+      correlation.requestId !== expectedCorrelation.requestId ||
+      correlation.streamId !== expectedCorrelation.streamId
+    ) {
+      delete opfsRestore.correlation;
+    }
+    if (opfsRestore.message === undefined && !opfsRestore.write && !opfsRestore.correlation) {
+      opfsRestore = undefined;
+    }
+  }
+  return createOpfsWorkerError(code, site, errorKind, stackFrames, stackAtFailureSite, opfsRestore);
 }
 
 let opfsSupportedPromise: Promise<boolean> | null = null;
@@ -305,6 +339,7 @@ export class OpfsBlobStore implements BlobStore {
       reject: (err: Error) => void;
       captureRequested: boolean;
       canCaptureStack: () => boolean;
+      correlation: OpfsWorkerCorrelation;
     }
   >();
   private deadWorkers = new WeakSet<Worker>();
@@ -361,7 +396,7 @@ export class OpfsBlobStore implements BlobStore {
             return;
           }
           const allowStackFrames = pending.captureRequested && pending.canCaptureStack();
-          const error = createOpfsWorkerResponseError(data, allowStackFrames);
+          const error = createOpfsWorkerResponseError(data, allowStackFrames, pending.correlation);
           this.pendingRequests.delete(id);
           pending.reject(error);
         } catch {
@@ -397,6 +432,10 @@ export class OpfsBlobStore implements BlobStore {
         reject,
         captureRequested,
         canCaptureStack,
+        correlation: {
+          requestId: request.id,
+          ...('streamId' in request ? { streamId: request.streamId } : {}),
+        },
       });
       try {
         if (transfer && transfer.length > 0) {

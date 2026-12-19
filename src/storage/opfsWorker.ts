@@ -2,13 +2,18 @@ import { captureStackFrames } from '../diagnostics/stackFrames';
 import {
   classifyOpfsErrorKind,
   createOpfsStructuredError,
+  OPFS_DIAGNOSTIC_LIMITS,
   type OpfsErrorKind,
   type OpfsFailureSite,
+  type OpfsRestoreFailureDetails,
+  type OpfsWriteAttempt,
+  sanitizeOpfsRestoreDetails,
 } from './opfsFailure';
 
 interface SyncAccessHandle {
   truncate(newSize: number): void;
   write(buffer: ArrayBufferView, options?: { at?: number }): number;
+  getSize?(): number;
   flush(): void;
   close(): void;
 }
@@ -50,12 +55,16 @@ export type OpfsWorkerResponse =
       errorKind?: OpfsErrorKind;
       stackFrames?: string[];
       stackAtFailureSite?: true;
+      opfsRestore?: OpfsRestoreFailureDetails;
     };
 
 interface ActiveStream {
   hash: string;
   accessHandle: SyncAccessHandle;
   offset: number;
+  openedAt: number;
+  writeCount: number;
+  recentWrites: OpfsWriteAttempt[];
 }
 
 interface WorkerFailure {
@@ -63,6 +72,62 @@ interface WorkerFailure {
   errorKind: OpfsErrorKind;
   stackFrames?: string[];
   stackAtFailureSite?: true;
+  opfsRestore?: OpfsRestoreFailureDetails;
+}
+
+function readOriginalMessage(error: unknown): string | undefined {
+  try {
+    if (error === null || (typeof error !== 'object' && typeof error !== 'function')) {
+      return undefined;
+    }
+    const message = (error as { message?: unknown }).message;
+    return typeof message === 'string' ? message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberWrite(stream: ActiveStream, attempt: OpfsWriteAttempt): void {
+  stream.recentWrites.push(attempt);
+  if (stream.recentWrites.length > OPFS_DIAGNOSTIC_LIMITS.recentWrites) {
+    stream.recentWrites.shift();
+  }
+}
+
+function writeFailureDetails(
+  stream: ActiveStream,
+  offset: number,
+  requestedBytes: number,
+  writeNumber: number,
+): OpfsRestoreFailureDetails['write'] {
+  return {
+    offset,
+    requestedBytes,
+    writeNumber,
+    handleAgeMs: Math.max(0, Date.now() - stream.openedAt),
+    recentWrites: stream.recentWrites.map((attempt) => ({ ...attempt })),
+  };
+}
+
+function probeSizeAtFailedWrite(
+  accessHandle: SyncAccessHandle,
+  details: OpfsRestoreFailureDetails | undefined,
+): void {
+  if (!details?.write) return;
+  // This is deliberately outside recordFailure: probe errors can never replace
+  // the original exception, classification, message, or stack.
+  try {
+    const getSize = accessHandle.getSize;
+    if (typeof getSize !== 'function') return;
+    const size = getSize.call(accessHandle);
+    if (!Number.isSafeInteger(size) || size < 0) return;
+    details.write.sizeProbe = { ...details.write.sizeProbe, size };
+  } catch (probeError) {
+    details.write.sizeProbe = {
+      ...details.write.sizeProbe,
+      error: readOriginalMessage(probeError),
+    };
+  }
 }
 
 let blobsDirPromise: Promise<FileSystemDirectoryHandle> | null = null;
@@ -89,16 +154,34 @@ function fallbackSiteForRequest(msg: OpfsWorkerRequest): OpfsFailureSite {
 self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
   const msg = event.data;
   const { id } = msg;
+  // The existing request/generation gate covers frames and the disclosed OPFS
+  // restore payload; there is no second opt-in flag.
   const captureStack = msg.captureStack === true;
   let failure: WorkerFailure | undefined;
 
-  const recordFailure = (err: unknown, site: OpfsFailureSite): void => {
+  const recordFailure = (
+    err: unknown,
+    site: OpfsFailureSite,
+    write?: OpfsRestoreFailureDetails['write'],
+  ): void => {
     // Capture the original failure before cleanup (close/remove) can replace it.
     if (failure) return;
     const errorKind = classifyOpfsErrorKind(err);
     let stackFrames: string[] | undefined;
     let stackAtFailureSite: true | undefined;
+    let opfsRestore: OpfsRestoreFailureDetails | undefined;
     if (captureStack) {
+      const correlation = {
+        requestId: id,
+        ...('streamId' in msg ? { streamId: msg.streamId } : {}),
+      };
+      // Read the native message only after the request-level opt-in. The
+      // sanitizer keeps an exact bounded prefix and marks any truncation.
+      opfsRestore = sanitizeOpfsRestoreDetails({
+        message: readOriginalMessage(err),
+        correlation,
+        ...(write ? { write } : {}),
+      });
       stackFrames = captureStackFrames(err);
       if (!stackFrames) {
         // Native DOMExceptions may have no stack, including in dedicated workers.
@@ -111,6 +194,7 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       site,
       errorKind,
       ...(stackFrames ? { stackFrames, stackAtFailureSite } : {}),
+      ...(opfsRestore ? { opfsRestore } : {}),
     };
   };
 
@@ -146,6 +230,7 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
         recordFailure(err, 'open-sync-handle');
         throw err;
       }
+      const openedAt = Date.now();
       try {
         accessHandle.truncate(0);
       } catch (err) {
@@ -159,7 +244,14 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
         await dir.removeEntry(msg.hash).catch(() => {});
         throw err;
       }
-      activeStreams.set(msg.streamId, { hash: msg.hash, accessHandle, offset: 0 });
+      activeStreams.set(msg.streamId, {
+        hash: msg.hash,
+        accessHandle,
+        offset: 0,
+        openedAt,
+        writeCount: 0,
+        recentWrites: [],
+      });
       self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
       return;
     }
@@ -176,11 +268,26 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       }
       const view = new Uint8Array(msg.buffer);
       if (view.byteLength > 0) {
+        if (!captureStack && stream.recentWrites.length > 0) stream.recentWrites.length = 0;
+        const offset = stream.offset;
+        const requestedBytes = view.byteLength;
+        const writeNumber = stream.writeCount + 1;
+        stream.writeCount = writeNumber;
         try {
-          const written = stream.accessHandle.write(view, { at: stream.offset });
+          const written = stream.accessHandle.write(view, { at: offset });
           stream.offset += written;
+          if (captureStack)
+            rememberWrite(stream, { attemptedBytes: requestedBytes, returnedBytes: written });
         } catch (err) {
-          recordFailure(err, 'stream-write');
+          if (captureStack) rememberWrite(stream, { attemptedBytes: requestedBytes });
+          recordFailure(
+            err,
+            'stream-write',
+            captureStack
+              ? writeFailureDetails(stream, offset, requestedBytes, writeNumber)
+              : undefined,
+          );
+          if (captureStack) probeSizeAtFailedWrite(stream.accessHandle, failure?.opfsRestore);
           throw err;
         }
       }
@@ -275,6 +382,8 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       recordFailure(err, 'open-sync-handle');
       throw err;
     }
+    const openedAt = Date.now();
+    const recentWrites: OpfsWriteAttempt[] = [];
     try {
       try {
         accessHandle.truncate(0);
@@ -283,9 +392,26 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
         throw err;
       }
       try {
-        accessHandle.write(new Uint8Array(buffer), { at: 0 });
+        const written = accessHandle.write(new Uint8Array(buffer), { at: 0 });
+        if (captureStack) {
+          recentWrites.push({ attemptedBytes: buffer.byteLength, returnedBytes: written });
+        }
       } catch (err) {
-        recordFailure(err, 'write');
+        if (captureStack) recentWrites.push({ attemptedBytes: buffer.byteLength });
+        recordFailure(
+          err,
+          'write',
+          captureStack
+            ? {
+                offset: 0,
+                requestedBytes: buffer.byteLength,
+                writeNumber: 1,
+                handleAgeMs: Math.max(0, Date.now() - openedAt),
+                recentWrites,
+              }
+            : undefined,
+        );
+        if (captureStack) probeSizeAtFailedWrite(accessHandle, failure?.opfsRestore);
         throw err;
       }
       try {
@@ -320,6 +446,7 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
     const detail = failure as WorkerFailure;
     const code: OpfsWorkerErrorCode | undefined =
       detail.errorKind === 'quota-exceeded' ? 'quota-exceeded' : undefined;
+    const opfsRestore = captureStack ? sanitizeOpfsRestoreDetails(detail.opfsRestore) : undefined;
     self.postMessage({
       id,
       ok: false,
@@ -329,6 +456,7 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       ...(detail.stackFrames
         ? { stackFrames: detail.stackFrames, stackAtFailureSite: detail.stackAtFailureSite }
         : {}),
+      ...(opfsRestore ? { opfsRestore } : {}),
     } satisfies OpfsWorkerResponse);
   }
 };

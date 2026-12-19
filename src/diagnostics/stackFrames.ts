@@ -2,9 +2,11 @@
  * Bounded, frame-only stack capture and validation.
  *
  * Stack frames can contain local file paths or URLs. They are only read while
- * an explicit diagnostic recording session is active, kept in memory, and
- * never written to checkpoints. This module stays pure and lightweight so it
- * can be shared with worker adapters without pulling in Zod or the recorder.
+ * an explicit diagnostic recording session is active. Ordinary frames stay in
+ * memory; the specifically disclosed OPFS restore-failure frames may be written
+ * to the bounded checkpoint as space allows. This module stays pure and
+ * lightweight so it can be shared with worker adapters without pulling in Zod
+ * or the recorder.
  */
 
 export const MAX_STACK_FRAMES = 24;

@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as recorder from '../diagnostics/recorder';
 import { type DiagnosticReport, DiagnosticReportSchema } from '../diagnostics/reportSchema';
 import { startTransferTrace } from '../diagnostics/transferTrace';
-import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
+import { type BlobStore, type BlobStoreOperationOptions, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { tagOpfsFailure } from '../storage/opfsFailure';
 import { deliverPreparedExport } from '../utils/exportDelivery';
 import { buildZipOffThread } from '../workers/exportWorkerClient';
 import { buildZipFromBlobs } from '../workers/pdfPackerCore';
@@ -592,5 +593,137 @@ describe('bundle transfer trace', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('adds trusted import context to an OPFS failure without changing the error or committing', async () => {
+    const now = Date.now();
+    const pdfBytes = strToU8('%PDF-1.7\nSECRET_RAW_PDF_BYTES');
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = makeManifest({
+      includesPdfBlobs: true,
+      projects: [
+        {
+          id: 'SECRET_PROJECT_ID',
+          name: 'SECRET_PROJECT_NAME',
+          color: '#222222',
+          updatedAt: now,
+        },
+      ],
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'manifest-private.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: pdfBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          projectIds: [],
+          pageAnchors: [],
+          createdAt: now,
+        },
+      ],
+    });
+    const zipBytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${pdfHash}.bin`]: pdfBytes,
+    });
+    const targetDb = makeDb();
+    await targetDb.open();
+    const nativeError = new Error('same public restore error');
+    tagOpfsFailure(nativeError, {
+      site: 'stream-write',
+      errorKind: 'operation-error',
+      opfsRestore: {
+        message: 'synthetic native OPFS message',
+        correlation: { requestId: 4, streamId: 2 },
+        write: {
+          offset: 3,
+          requestedBytes: pdfBytes.byteLength,
+          writeNumber: 2,
+          handleAgeMs: 10,
+          recentWrites: [
+            { attemptedBytes: 3, returnedBytes: 3 },
+            { attemptedBytes: pdfBytes.byteLength },
+          ],
+        },
+      },
+    });
+    const write = vi.fn(async () => {
+      throw nativeError;
+    });
+    const abort = vi.fn(async () => {});
+    let underlyingOptions: BlobStoreOperationOptions | undefined;
+    const unexpected = () => Promise.reject(new Error('unexpected store call'));
+    const store: BlobStore = {
+      put: unexpected,
+      putBlob: unexpected,
+      openWriteStream: async (_hash, options) => {
+        underlyingOptions = options;
+        options?.onBackend?.('opfs-worker');
+        return { write, close: async () => {}, abort };
+      },
+      get: async () => null,
+      getBlob: async () => null,
+      has: async () => false,
+      delete: unexpected,
+      listHashes: async () => [],
+      clear: unexpected,
+    };
+    const trace = startTransferTrace('import', 'transfer');
+    let caught: unknown;
+    try {
+      await importBundle(zipBytes, {
+        db: targetDb,
+        blobStore: store,
+        trace,
+        inputName: 'input-private.gigbundle',
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBe(nativeError);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(abort).toHaveBeenCalledTimes(1);
+    expect(underlyingOptions?.captureStack).toBe(true);
+    expect(underlyingOptions?.opfsRestoreContext).toBeUndefined();
+    expect(await targetDb.projects.get('SECRET_PROJECT_ID')).toBeUndefined();
+    expect(await targetDb.pdfFiles.get(pdfHash)).toBeUndefined();
+
+    const { raw, report } = readReport();
+    const blobError = report.events.find(
+      (event) => event.phase === 'blob-write' && event.outcome === 'error',
+    );
+    expect(blobError).toMatchObject({
+      site: 'stream-write',
+      errorKind: 'operation-error',
+      opfsRestore: {
+        message: 'synthetic native OPFS message',
+        correlation: { requestId: 4, streamId: 2 },
+        write: { offset: 3, writeNumber: 2 },
+        importContext: {
+          expectedInflatedBytes: pdfBytes.byteLength,
+          pdfFilename: 'manifest-private.pdf',
+          backupFilename: 'input-private.gigbundle',
+        },
+      },
+    });
+    expect(
+      report.events.some((event) => event.phase === 'extract-verify' && event.outcome === 'error'),
+    ).toBe(true);
+    expect(
+      report.events.some((event) => event.phase === 'commit' || event.phase === 'post-commit'),
+    ).toBe(false);
+    expect(raw).toContain('synthetic native OPFS message');
+    expect(raw).toContain('manifest-private.pdf');
+    expect(raw).toContain('input-private.gigbundle');
+    expectNoSecrets(raw, [
+      'SECRET_RAW_PDF_BYTES',
+      'SECRET_BUNDLE_LABEL',
+      'SECRET_PROJECT_ID',
+      'SECRET_PROJECT_NAME',
+      pdfHash,
+    ]);
   });
 });

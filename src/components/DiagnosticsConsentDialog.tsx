@@ -168,18 +168,26 @@ export function DiagnosticsConsentDialog({
           <p>
             Recording is off by default, applies to this tab only, and ends on reload; it never
             restarts automatically. Reports include app error and transfer phases and error codes,
-            not library content.
+            not song titles or PDF bytes.
           </p>
           <p>
-            Reports may contain personally identifiable information (URLs, file paths). Stack frames
-            are memory-only: they remain in memory only and are never included in a persisted or
-            recovered checkpoint. Review the report before sharing it.
+            Reports may contain personally identifiable information (URLs, file paths). For an OPFS
+            restore write failure, this same opt-in also captures a bounded original OPFS error
+            message, input backup and manifest PDF filenames, write state, and associated stack
+            frames. Those filenames, OPFS messages, and stacks can contain personally identifiable
+            information. There is no secondary opt-in.
+          </p>
+          <p>
+            Review the report before sharing it. Ordinary stack frames are memory-only. The specific
+            OPFS failure details, including filenames, OPFS error messages, and associated stacks as
+            space allows, are included in the manually reviewable report and can remain on this
+            device in the bounded last-failure checkpoint when persistence is available.
           </p>
           <p>
             Nothing is uploaded. Use Review report to copy or save a report manually. When
             supported, a small checkpoint stays on this device after closing or reloading so you can
-            review the last recorded phase. Recording and retained reports expire within 24 hours of
-            enabling.
+            review the last recorded failure or phase. Recording and retained reports expire within
+            24 hours of enabling.
           </p>
         </div>
         <div className={styles.actions}>

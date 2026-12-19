@@ -1,13 +1,29 @@
 import * as z from 'zod/mini';
 import {
+  diagnosticStringByteLength,
+  OPFS_DIAGNOSTIC_LIMITS,
   OPFS_ERROR_KINDS,
   OPFS_FAILURE_SITES,
+  OPFS_TRUNCATED_FIELDS,
   type OpfsErrorKind,
   type OpfsFailureSite,
+  type OpfsLifecycleContext,
+  type OpfsRestoreFailureDetails,
+  type OpfsRestoreImportContext,
+  type OpfsWorkerCorrelation,
+  type OpfsWriteFailureDetails,
 } from '../storage/opfsFailure';
 import { MAX_STACK_FRAME_CHARS, MAX_STACK_FRAMES, validateStackFrames } from './stackFrames';
 
-export type { OpfsErrorKind, OpfsFailureSite };
+export type {
+  OpfsErrorKind,
+  OpfsFailureSite,
+  OpfsLifecycleContext,
+  OpfsRestoreFailureDetails,
+  OpfsRestoreImportContext,
+  OpfsWorkerCorrelation,
+  OpfsWriteFailureDetails,
+};
 export { OPFS_ERROR_KINDS, OPFS_FAILURE_SITES };
 
 export const DIAGNOSTIC_REPORT_VERSION = 1 as const;
@@ -166,6 +182,77 @@ export const StackFramesSchema = z
 export const MetricSchema = z.number().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER));
 export const OperationSchema = z.int().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER));
 const RelativeTimeSchema = MetricSchema.check(z.maximum(DIAGNOSTIC_TTL_MS));
+const PositiveMetricSchema = OperationSchema.check(z.refine((value) => value > 0, 'not-positive'));
+const OpfsRelativeTimeSchema = OperationSchema.check(z.maximum(DIAGNOSTIC_TTL_MS));
+const BoundedStringSchema = (maxBytes: number) =>
+  z
+    .string()
+    .check(z.refine((value) => diagnosticStringByteLength(value) <= maxBytes, 'string-too-large'));
+const OpfsWriteAttemptSchema = z
+  .strictObject({
+    attemptedBytes: OperationSchema,
+    returnedBytes: z.optional(OperationSchema),
+  })
+  .check(
+    z.refine(
+      (attempt) =>
+        attempt.returnedBytes === undefined || attempt.returnedBytes <= attempt.attemptedBytes,
+      'invalid-returned-length',
+    ),
+  );
+const OpfsSizeProbeSchema = z.strictObject({
+  size: z.optional(OperationSchema),
+  error: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.probeErrorBytes)),
+});
+export const OpfsWriteFailureSchema = z.strictObject({
+  offset: OperationSchema,
+  requestedBytes: OperationSchema,
+  writeNumber: PositiveMetricSchema,
+  handleAgeMs: OperationSchema,
+  recentWrites: z
+    .array(OpfsWriteAttemptSchema)
+    .check(z.maxLength(OPFS_DIAGNOSTIC_LIMITS.recentWrites)),
+  sizeProbe: z.optional(OpfsSizeProbeSchema),
+});
+export const OpfsWorkerCorrelationSchema = z.strictObject({
+  requestId: PositiveMetricSchema,
+  streamId: z.optional(PositiveMetricSchema),
+});
+export const OpfsRestoreImportContextSchema = z.strictObject({
+  expectedInflatedBytes: z.optional(OperationSchema),
+  pdfFilename: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.filenameBytes)),
+  backupFilename: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.filenameBytes)),
+});
+export const OpfsLifecycleContextSchema = z.strictObject({
+  visibility: z.optional(z.enum(['visible', 'hidden', 'prerender'])),
+  lastTransition: z.optional(z.enum(['visibilitychange', 'pagehide', 'pageshow'])),
+  sinceLastTransitionMs: z.optional(OpfsRelativeTimeSchema),
+  browserVersion: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.browserVersionBytes)),
+});
+export const OpfsRestoreFailureSchema = z
+  .strictObject({
+    message: z.optional(BoundedStringSchema(OPFS_DIAGNOSTIC_LIMITS.messageBytes)),
+    write: z.optional(OpfsWriteFailureSchema),
+    correlation: z.optional(OpfsWorkerCorrelationSchema),
+    importContext: z.optional(OpfsRestoreImportContextSchema),
+    lifecycle: z.optional(OpfsLifecycleContextSchema),
+    truncated: z.optional(
+      z
+        .array(z.enum(OPFS_TRUNCATED_FIELDS))
+        .check(z.maxLength(OPFS_DIAGNOSTIC_LIMITS.truncatedFields)),
+    ),
+  })
+  .check(
+    z.refine(
+      (details) =>
+        details.message !== undefined ||
+        details.write !== undefined ||
+        details.correlation !== undefined ||
+        details.importContext !== undefined ||
+        details.lifecycle !== undefined,
+      'empty-opfs-restore',
+    ),
+  );
 const BuildSchema = z.string().check(z.regex(/^(?:[0-9a-f]{7,12}|dev)$/));
 const ReportIdSchema = z.string().check(z.regex(/^report-[0-9a-f]{24}$/));
 export const DiagnosticEnvironmentSchema = z.strictObject({
@@ -189,6 +276,7 @@ export const DiagnosticEventSchema = z.strictObject({
   errorKind: z.optional(OpfsErrorKindSchema),
   stackFrames: z.optional(StackFramesSchema),
   stackAtFailureSite: z.optional(z.literal(true)),
+  opfsRestore: z.optional(OpfsRestoreFailureSchema),
   at: z.optional(RelativeTimeSchema),
   durationMs: z.optional(RelativeTimeSchema),
   bytes: z.optional(MetricSchema),
@@ -225,10 +313,25 @@ export const CheckpointReportSchema = DiagnosticReportSchema.check(
     (report) =>
       report.checkpoint === true &&
       report.events.length <= 1 &&
-      // Stack frames are memory/report-only; reject them on checkpoint reads.
-      report.events.every(
-        (event) => event.stackFrames === undefined && event.stackAtFailureSite === undefined,
-      ),
+      report.events.every((event) => {
+        const isOpfsRestoreFailure =
+          event.phase === 'blob-write' &&
+          event.outcome === 'error' &&
+          event.direction === 'import' &&
+          event.opfsRestore !== undefined;
+        // Ordinary stacks remain memory-only. The specifically consented OPFS
+        // failure may retain its associated frames when the 4 KiB bound allows.
+        const stacksAllowed =
+          isOpfsRestoreFailure &&
+          (event.opfsRestore?.message !== undefined ||
+            event.opfsRestore?.write !== undefined ||
+            event.opfsRestore?.correlation !== undefined);
+        return (
+          (event.opfsRestore === undefined || isOpfsRestoreFailure) &&
+          (stacksAllowed ||
+            (event.stackFrames === undefined && event.stackAtFailureSite === undefined))
+        );
+      }),
     'invalid-checkpoint',
   ),
 );
@@ -278,6 +381,7 @@ export interface TransferFields {
   errorKind?: OpfsErrorKind;
   stackFrames?: string[];
   stackAtFailureSite?: true;
+  opfsRestore?: OpfsRestoreFailureDetails;
   usageBytes?: number;
   quotaBytes?: number;
 }

@@ -13,11 +13,15 @@ import type {
 } from './blobStore';
 import {
   classifyOpfsErrorKind,
+  copyOpfsFailureDetails,
   isOpfsErrorKind,
   isOpfsFailureSite,
   type OpfsErrorKind,
   type OpfsFailureDetails,
   type OpfsFailureSite,
+  type OpfsRestoreFailureDetails,
+  type OpfsRestoreImportContext,
+  sanitizeOpfsRestoreDetails,
   takeOpfsFailure,
 } from './opfsFailure';
 
@@ -27,6 +31,7 @@ type DiagnosticEventFields = EventFields & {
   errorKind?: OpfsErrorKind;
   stackFrames?: string[];
   stackAtFailureSite?: true;
+  opfsRestore?: OpfsRestoreFailureDetails;
 };
 type StackAwareTrace = TransferTrace & { canCaptureStack?: () => boolean };
 type WriteState = 'started' | 'written';
@@ -36,6 +41,7 @@ interface WriteOperation {
   done: boolean;
   backend: TransferBackend | null;
   failure?: OpfsFailureDetails;
+  importContext?: OpfsRestoreImportContext;
 }
 
 function canCaptureStack(trace: TransferTrace): boolean {
@@ -44,6 +50,19 @@ function canCaptureStack(trace: TransferTrace): boolean {
     return typeof candidate.canCaptureStack === 'function' && candidate.canCaptureStack() === true;
   } catch {
     return false;
+  }
+}
+
+function readImportContext(
+  options: BlobStoreOperationOptions | undefined,
+  allow: boolean,
+): OpfsRestoreImportContext | undefined {
+  if (!allow) return undefined;
+  try {
+    const context = options?.opfsRestoreContext;
+    return context !== null && typeof context === 'object' ? context : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -73,9 +92,10 @@ function reportTraceEvent(
 
 /**
  * Wraps a BlobStore so restore writes report the actually selected backend
- * without adding probes or changing fallback/retry behavior. Trace events are
- * aggregated at the first actual write transition, backend changes and the
- * first terminal write error; per-chunk/per-PDF activity goes to onWrite.
+ * without changing fallback/retry behavior. The worker's opted-in failure path
+ * separately isolates its non-mutating getSize probe. Trace events are aggregated
+ * at the first actual write transition, backend changes and the first terminal
+ * write error; per-chunk/per-PDF activity goes to onWrite.
  */
 export function traceRestoreBlobs(
   store: BlobStore,
@@ -101,7 +121,15 @@ export function traceRestoreBlobs(
   ): T => {
     const original = options?.onBackend;
     const originalFailure = options?.onOpfsFailure;
-    const next = (options ? { ...options } : {}) as T & BlobStoreOperationOptions;
+    const captureRequested = canCaptureStack(trace);
+    op.importContext = readImportContext(options, captureRequested);
+    // Do not spread options: that would read a sensitive context getter even
+    // when capture is off. Preserve the only additional put option explicitly.
+    const next = {} as T & BlobStoreOperationOptions;
+    if (options && 'transfer' in options) {
+      (next as BlobStorePutOptions).transfer = (options as BlobStorePutOptions).transfer;
+    }
+    delete next.opfsRestoreContext;
     next.onBackend = (backend: BlobStoreBackend) => {
       updateBackend(op, backend);
       if (typeof original === 'function') {
@@ -113,7 +141,11 @@ export function traceRestoreBlobs(
       }
     };
     next.onOpfsFailure = (failure: OpfsFailureDetails) => {
-      if (!op.done) op.failure = failure;
+      if (!op.done) {
+        const allowSensitive = canCaptureStack(trace);
+        op.failure = copyOpfsFailureDetails(failure, allowSensitive);
+        if (!allowSensitive) op.importContext = undefined;
+      }
       if (typeof originalFailure === 'function') {
         try {
           originalFailure(failure);
@@ -122,10 +154,18 @@ export function traceRestoreBlobs(
         }
       }
     };
-    if (canCaptureStack(trace)) {
+    if (captureRequested) {
       next.captureStack = true;
-      next.shouldCaptureStack = () => canCaptureStack(trace);
+      next.shouldCaptureStack = () => {
+        const allowSensitive = canCaptureStack(trace);
+        if (!allowSensitive) {
+          op.importContext = undefined;
+          if (op.failure) op.failure = copyOpfsFailureDetails(op.failure, false);
+        }
+        return allowSensitive;
+      };
     } else {
+      op.importContext = undefined;
       delete next.captureStack;
       delete next.shouldCaptureStack;
     }
@@ -159,14 +199,20 @@ export function traceRestoreBlobs(
       reportedSuccess = true;
     }
     op.failure = undefined;
+    op.importContext = undefined;
     op.done = true;
   };
 
   const failWrite = (op: WriteOperation, error: unknown): void => {
     if (op.started) noteStarted(op);
-    const observedFailure = op.failure;
+    const captureAllowed = canCaptureStack(trace);
+    const observedFailure = op.failure
+      ? copyOpfsFailureDetails(op.failure, captureAllowed)
+      : undefined;
+    const importContext = captureAllowed ? op.importContext : undefined;
     op.failure = undefined;
-    const taggedFailure = takeOpfsFailure(error);
+    op.importContext = undefined;
+    const taggedFailure = takeOpfsFailure(error, captureAllowed);
     const failure = observedFailure ?? taggedFailure;
     if (reportedTerminalError) return;
     const backend = op.backend ?? reportedBackend ?? 'unknown';
@@ -182,7 +228,7 @@ export function traceRestoreBlobs(
       errorKind,
     };
     if (site !== undefined) fields.site = site;
-    if (canCaptureStack(trace)) {
+    if (captureAllowed) {
       let frames: string[] | undefined;
       try {
         // Source-tagged OPFS/worker failures must never gain a replacement local
@@ -196,6 +242,13 @@ export function traceRestoreBlobs(
       if (frames) {
         fields.stackFrames = frames;
         if (failure?.stackAtFailureSite === true) fields.stackAtFailureSite = true;
+      }
+      const workerDetails = failure?.opfsRestore;
+      if (workerDetails) {
+        const details = sanitizeOpfsRestoreDetails(
+          importContext ? { ...workerDetails, importContext } : workerDetails,
+        );
+        if (details) fields.opfsRestore = details;
       }
     }
     reportTraceEvent(trace, 'error', fields);
@@ -238,6 +291,7 @@ export function traceRestoreBlobs(
           await writer.abort();
         } finally {
           op.failure = undefined;
+          op.importContext = undefined;
         }
       },
     };

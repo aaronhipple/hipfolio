@@ -238,12 +238,16 @@ function DiagnosticsPanelContent({ variant }: DiagnosticsPanelContentProps): JSX
         Diagnostic recording is a single opt-in, app-wide setting shared by Settings, Transfer, and
         onboarding, and recovery views. It is off by default and applies to this tab only when you
         enable it. Reports include app error and transfer phases, error codes, and stack frames.
-        Reports may contain personally identifiable information (URLs, file paths) in stack frames.
-        Stack frames are memory-only and are never included in a persisted or recovered checkpoint.
-        Library content is not recorded. Nothing is uploaded—use Review report to copy or save one
-        manually, and review before sharing. When supported, a small checkpoint stays on this device
-        after closing or reloading so you can review the last recorded phase, but recording never
-        restarts automatically. Recording and retained reports expire within 24 hours of enabling.
+        Reports may contain personally identifiable information (URLs, file paths). For an OPFS
+        restore write failure, the same opt-in also includes a bounded original OPFS error message,
+        input backup and manifest PDF filenames, write state, and associated stacks; these can
+        contain PII. There is no secondary opt-in. Ordinary stacks are memory-only, but these
+        specific OPFS details and associated stacks as space allows can remain in the bounded
+        last-failure checkpoint on this device when persistence is available. Song titles and PDF
+        bytes are not recorded. Nothing is uploaded—use Review report to copy or save one manually,
+        and review before sharing. When supported, the checkpoint stays on this device after closing
+        or reloading, but recording never restarts automatically. Recording and retained reports
+        expire within 24 hours of enabling.
       </p>
       <p role="status">{statusText}</p>
       {recoveredNotice}

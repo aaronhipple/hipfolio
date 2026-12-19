@@ -38,6 +38,7 @@ import type {
 import { runWithWriteActivity } from '../state/writeActivity';
 import {
   type BlobStore,
+  type BlobStoreOperationOptions,
   type BlobStreamWriter,
   blobStore as defaultBlobStore,
   IdbBlobStore,
@@ -46,6 +47,7 @@ import {
 } from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
+import type { OpfsRestoreImportContext } from '../storage/opfsFailure';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import { FooterlessZipStreamError, readBundleZipPreview } from './bundleZipPreview';
@@ -244,13 +246,22 @@ async function acquireTransferWakeLock(): Promise<(() => Promise<void>) | null> 
   }
 }
 
+interface RestoreDiagnosticContext {
+  canCapture: () => boolean;
+  backupFilename: () => string | undefined;
+}
+
 async function streamUnzipBundle(
   source: Blob | Uint8Array,
   targetBlobStore: BlobStore,
   onProgress?: (message: string) => void,
+  diagnostics?: RestoreDiagnosticContext,
 ): Promise<{ bundle: PortableBundleV1; importedBlobs: number; skippedBlobs: number }> {
   let manifestBytes: Uint8Array | null = null;
   let parsedBundle: PortableBundleV1 | null = null;
+  // This lookup exists only during an opted-in restore. It is never serialized;
+  // only the single matching manifest filename is passed to the target writer.
+  const manifestPdfFilenames = new Map<string, string>();
   let totalBlobs = 0;
   let processedBlobs = 0;
   let importedBlobs = 0;
@@ -321,6 +332,12 @@ async function streamUnzipBundle(
               ...parsed.audioTracks.map((a) => a.id),
             ]);
             totalBlobs = uniqueBlobIds.size;
+            manifestPdfFilenames.clear();
+            if (diagnostics?.canCapture()) {
+              for (const pdf of parsed.pdfFiles) {
+                manifestPdfFilenames.set(pdf.id, pdf.filename);
+              }
+            }
           } catch {
             // Defer validation error until after unzip finishes
           }
@@ -332,6 +349,31 @@ async function streamUnzipBundle(
 
     if (blobMatch) {
       const hash = blobMatch[1].toLowerCase();
+      const expectedInflatedBytes = ((): number | undefined => {
+        if (!diagnostics?.canCapture()) return undefined;
+        try {
+          const size = file.originalSize;
+          return typeof size === 'number' && Number.isSafeInteger(size) && size >= 0
+            ? size
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
+      const restoreOptions = (): BlobStoreOperationOptions | undefined => {
+        if (!diagnostics?.canCapture()) {
+          manifestPdfFilenames.clear();
+          return undefined;
+        }
+        const context: OpfsRestoreImportContext = {
+          ...(expectedInflatedBytes !== undefined ? { expectedInflatedBytes } : {}),
+        };
+        const pdfFilename = manifestPdfFilenames.get(hash);
+        if (pdfFilename) context.pdfFilename = pdfFilename;
+        const backupFilename = diagnostics.backupFilename();
+        if (backupFilename) context.backupFilename = backupFilename;
+        return Object.keys(context).length > 0 ? { opfsRestoreContext: context } : undefined;
+      };
       let streamInitialized = false;
       let streamSkipped = false;
       let streamWriter: BlobStreamWriter | null = null;
@@ -375,7 +417,10 @@ async function streamUnzipBundle(
             }
 
             if (typeof targetBlobStore.openWriteStream === 'function') {
-              streamWriter = await targetBlobStore.openWriteStream(hash);
+              const options = restoreOptions();
+              streamWriter = options
+                ? await targetBlobStore.openWriteStream(hash, options)
+                : await targetBlobStore.openWriteStream(hash);
             }
             if (streamWriter) {
               hasher = new StreamingSha256();
@@ -431,7 +476,12 @@ async function streamUnzipBundle(
                   `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
                 );
               }
-              await targetBlobStore.put(hash, bytes, { transfer: true });
+              const options = restoreOptions();
+              await targetBlobStore.put(
+                hash,
+                bytes,
+                options ? { transfer: true, ...options } : { transfer: true },
+              );
               existingHashes.add(hash);
               importedBlobs++;
               bytes = null;
@@ -1559,6 +1609,8 @@ export interface ImportBundleParams {
   overwriteSettings?: boolean;
   /** Optional trace shared with preview/entry UI; a service-owned trace is used when omitted. */
   trace?: TransferTrace;
+  /** Trusted input name for opted-in OPFS failure context when input is not a File. */
+  inputName?: string;
 }
 
 /**
@@ -1659,7 +1711,27 @@ async function importBundleInner(
         });
     trace.event('extract-verify', 'started');
     try {
-      const unzipped = await streamUnzipBundle(source, observedStore, onProgress);
+      const diagnosticContext: RestoreDiagnosticContext | undefined = isNoopTransferTrace(trace)
+        ? undefined
+        : {
+            canCapture: () => trace.canCaptureStack?.() === true,
+            backupFilename: () => {
+              if (trace.canCaptureStack?.() !== true) return undefined;
+              try {
+                if (typeof params.inputName === 'string') return params.inputName;
+                if (typeof File !== 'undefined' && input instanceof File) return input.name;
+              } catch {
+                // Input metadata is optional diagnostic context.
+              }
+              return undefined;
+            },
+          };
+      const unzipped = await streamUnzipBundle(
+        source,
+        observedStore,
+        onProgress,
+        diagnosticContext,
+      );
       trace.event('extract-verify', 'ok', {
         count: unzipped.importedBlobs + unzipped.skippedBlobs,
         irreversible: metadataFailureIrreversible(),

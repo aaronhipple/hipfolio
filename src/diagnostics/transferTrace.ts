@@ -183,7 +183,11 @@ function sampleUsage(): TransferFields {
   return sample;
 }
 
-function copyFields(source: TransferFields | undefined, sample: TransferFields): TransferFields {
+function copyFields(
+  source: TransferFields | undefined,
+  sample: TransferFields,
+  allowSensitiveFields: boolean,
+): TransferFields {
   const output: TransferFields = {};
   if (source !== undefined && isObject(source)) {
     const direction = readTrustedField(source, 'direction');
@@ -210,10 +214,17 @@ function copyFields(source: TransferFields | undefined, sample: TransferFields):
     if (site !== undefined) output.site = site as OpfsFailureSite;
     const errorKind = readTrustedField(source, 'errorKind');
     if (errorKind !== undefined) output.errorKind = errorKind as OpfsErrorKind;
-    const stackFrames = readTrustedField(source, 'stackFrames');
-    if (stackFrames !== undefined) {
-      output.stackFrames = stackFrames as string[];
-      if (readTrustedField(source, 'stackAtFailureSite') === true) output.stackAtFailureSite = true;
+    if (allowSensitiveFields) {
+      const stackFrames = readTrustedField(source, 'stackFrames');
+      if (stackFrames !== undefined) {
+        output.stackFrames = stackFrames as string[];
+        if (readTrustedField(source, 'stackAtFailureSite') === true) {
+          output.stackAtFailureSite = true;
+        }
+      }
+      const opfsRestore = readTrustedField(source, 'opfsRestore');
+      if (opfsRestore !== undefined)
+        output.opfsRestore = opfsRestore as TransferFields['opfsRestore'];
     }
     const usageBytes = readTrustedField(source, 'usageBytes');
     if (usageBytes !== undefined) output.usageBytes = usageBytes as number;
@@ -250,6 +261,9 @@ export function startTransferTrace(
     return {
       event(phase, outcome, fields, checkpoint) {
         try {
+          // In particular, do not invoke getters on sensitive fields from a
+          // disabled, cleared, expired, or replaced capture generation.
+          if (!isTransferDiagnosticActive(capture)) return;
           const explicit = explicitCheckpoint(fields, checkpoint);
           const decision =
             explicit ??
@@ -263,7 +277,7 @@ export function startTransferTrace(
             entry,
             phase,
             outcome,
-            copyFields(fields, usage),
+            copyFields(fields, usage, isTransferDiagnosticActive(capture)),
             decision,
           );
         } catch {

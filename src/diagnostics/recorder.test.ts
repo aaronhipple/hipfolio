@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPFS_DIAGNOSTIC_LIMITS, type OpfsRestoreFailureDetails } from '../storage/opfsFailure';
 import {
   CheckpointReportSchema,
   DIAGNOSTIC_TTL_MS,
@@ -10,6 +11,7 @@ import {
   MAX_DIAGNOSTIC_EVENTS,
   MAX_DIAGNOSTIC_REPORT_BYTES,
   MAX_DROPPED_EVENTS,
+  OpfsRestoreFailureSchema,
 } from './reportSchema';
 
 type RecorderModule = typeof import('./recorder');
@@ -20,6 +22,7 @@ const EVENT_KEYS = new Set([
   'phase',
   'outcome',
   'stackFrames',
+  'opfsRestore',
   'code',
   'irreversible',
   'irreversibleStatus',
@@ -1357,5 +1360,249 @@ describe('diagnostic recorder', () => {
     await recorder.clearDiagnostics();
     expect(recorder.diagnosticStatus.value.clearFailed).toBe(true);
     expect(fakeStorage.data.get(STORAGE_KEY)).toBe(storedBeforeClear);
+  });
+});
+
+describe('OPFS restore failure recorder', () => {
+  const workerFrame = 'at writeChunk (https://app.example.test/assets/opfsWorker.js:7:9)';
+
+  function details(): OpfsRestoreFailureDetails {
+    return {
+      message: 'synthetic native OPFS message /private/backup.pdf',
+      correlation: { requestId: 7, streamId: 3 },
+      write: {
+        offset: 4096,
+        requestedBytes: 2048,
+        writeNumber: 3,
+        handleAgeMs: 50,
+        recentWrites: [
+          { attemptedBytes: 4096, returnedBytes: 1024 },
+          { attemptedBytes: 2048, returnedBytes: 2048 },
+          { attemptedBytes: 2048 },
+        ],
+        sizeProbe: { size: 5120 },
+      },
+      importContext: {
+        expectedInflatedBytes: 8192,
+        pdfFilename: 'manifest-private.pdf',
+        backupFilename: 'input-private.gigbundle',
+      },
+    };
+  }
+
+  it('retains specific evidence in report and recovered checkpoint after generic extraction fails', async () => {
+    const recorder = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'transfer');
+    window.dispatchEvent(new Event('pagehide'));
+
+    trace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      irreversible: 'uncertain',
+      stackFrames: [workerFrame],
+      opfsRestore: details(),
+    });
+    trace.event('extract-verify', 'error', {
+      code: 'extract-verify-failed',
+      irreversible: 'uncertain',
+    });
+
+    const report = JSON.parse(recorder.getDiagnosticReport()) as DiagnosticReport;
+    expect(report.events).toHaveLength(2);
+    expect(report.events[0]).toMatchObject({
+      phase: 'blob-write',
+      outcome: 'error',
+      direction: 'import',
+      stackFrames: [workerFrame],
+      opfsRestore: {
+        ...details(),
+        lifecycle: { lastTransition: 'pagehide' },
+      },
+    });
+    expect(report.events[1]).toMatchObject({
+      phase: 'extract-verify',
+      code: 'extract-verify-failed',
+    });
+    expect(report.events[1].opfsRestore).toBeUndefined();
+
+    await advance(250);
+    const stored = storedRaw();
+    expect(new TextEncoder().encode(stored).byteLength).toBeLessThanOrEqual(
+      MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+    );
+    const checkpoint = JSON.parse(stored) as DiagnosticReport;
+    expect(CheckpointReportSchema.safeParse(checkpoint).success).toBe(true);
+    expect(checkpoint.events).toHaveLength(1);
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'blob-write',
+      stackFrames: [workerFrame],
+      opfsRestore: details(),
+    });
+    expect(stored).toContain('synthetic native OPFS message');
+    expect(stored).toContain('manifest-private.pdf');
+    expect(stored).toContain('input-private.gigbundle');
+    expect(stored).not.toContain('"phase":"extract-verify"');
+
+    const recovered = await loadRecorder();
+    recovered.initializeDiagnostics();
+    expect(recovered.diagnosticStatus.value).toMatchObject({
+      enabled: false,
+      recovered: true,
+      hasReport: true,
+    });
+    const recoveredReport = JSON.parse(recovered.getDiagnosticReport()) as DiagnosticReport;
+    expect(recoveredReport.events).toHaveLength(1);
+    expect(recoveredReport.events[0]).toMatchObject({
+      phase: 'blob-write',
+      opfsRestore: details(),
+    });
+    await recovered.clearDiagnostics();
+    expect(storedRaw()).not.toContain('manifest-private.pdf');
+    expect(storedRaw()).not.toContain('synthetic native OPFS message');
+  });
+
+  it('does not read sensitive getters while off or revoked and keeps ordinary events sanitized', async () => {
+    const recorder = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    const readOffDetails = vi.fn(() => details());
+    const offTrace = traceModule.startTransferTrace('import', 'transfer');
+    offTrace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      get opfsRestore() {
+        return readOffDetails();
+      },
+    });
+    expect(readOffDetails).not.toHaveBeenCalled();
+
+    await recorder.enableDiagnostics();
+    const staleTrace = traceModule.startTransferTrace('import', 'transfer');
+    await recorder.clearDiagnostics();
+    const readRevokedDetails = vi.fn(() => details());
+    staleTrace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      get opfsRestore() {
+        return readRevokedDetails();
+      },
+    });
+    expect(readRevokedDetails).not.toHaveBeenCalled();
+
+    await recorder.enableDiagnostics();
+    const ordinaryTrace = traceModule.startTransferTrace('import', 'transfer');
+    ordinaryTrace.event('preview', 'error', {
+      code: 'preview-failed',
+      opfsRestore: details(),
+    });
+    const readOrdinaryDetails = vi.fn(() => details());
+    recorder.recordDiagnostic({
+      subsystem: 'transfer',
+      phase: 'blob-write',
+      outcome: 'error',
+      direction: 'import',
+      get opfsRestore() {
+        return readOrdinaryDetails();
+      },
+    } as unknown as DiagnosticEvent);
+
+    const raw = recorder.getDiagnosticReport();
+    expect(raw).not.toContain('synthetic native OPFS message');
+    expect(raw).not.toContain('manifest-private.pdf');
+    expect(readOrdinaryDetails).not.toHaveBeenCalled();
+    const report = JSON.parse(raw) as DiagnosticReport;
+    expect(report.events.every((event) => event.opfsRestore === undefined)).toBe(true);
+    expect(storedRaw()).not.toContain('manifest-private.pdf');
+  });
+
+  it('bounds multibyte details and optional stacks in exported and checkpoint bytes', async () => {
+    const recorder = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    const large = details();
+    large.message = '\u0800'.repeat(2_000);
+    large.importContext = {
+      expectedInflatedBytes: 8192,
+      pdfFilename: `private-${'\u0800'.repeat(500)}.pdf`,
+      backupFilename: `backup-${'\u0800'.repeat(500)}.gigbundle`,
+    };
+    const frames = Array.from(
+      { length: 15 },
+      (_, index) => `at heavy${index} (/${'\u0800'.repeat(480)}.js:${index + 1}:2)`,
+    );
+    trace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      stackFrames: frames,
+      opfsRestore: large,
+    });
+    trace.event('extract-verify', 'error', { code: 'extract-verify-failed' });
+
+    const raw = recorder.getDiagnosticReport();
+    expect(new TextEncoder().encode(raw).byteLength).toBeLessThanOrEqual(
+      MAX_DIAGNOSTIC_REPORT_BYTES,
+    );
+    expect(DiagnosticReportSchema.safeParse(JSON.parse(raw)).success).toBe(true);
+    await advance(250);
+    const stored = storedRaw();
+    expect(new TextEncoder().encode(stored).byteLength).toBeLessThanOrEqual(
+      MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+    );
+    const checkpoint = JSON.parse(stored) as DiagnosticReport;
+    expect(CheckpointReportSchema.safeParse(checkpoint).success).toBe(true);
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'blob-write',
+      opfsRestore: {
+        correlation: { requestId: 7, streamId: 3 },
+        write: { offset: 4096, requestedBytes: 2048, writeNumber: 3 },
+      },
+    });
+    expect(checkpoint.events[0].opfsRestore?.truncated).toContain('message');
+    expect(checkpoint.events[0].opfsRestore?.write?.recentWrites.length).toBeLessThanOrEqual(
+      OPFS_DIAGNOSTIC_LIMITS.recentWrites,
+    );
+
+    const recovered = await loadRecorder();
+    recovered.initializeDiagnostics();
+    expect(recovered.diagnosticStatus.value.recovered).toBe(true);
+    expect(
+      (JSON.parse(recovered.getDiagnosticReport()) as DiagnosticReport).events[0].opfsRestore?.write
+        ?.offset,
+    ).toBe(4096);
+  });
+
+  it('rejects empty and fractional nested payloads at the validated report boundary', () => {
+    expect(OpfsRestoreFailureSchema.safeParse({}).success).toBe(false);
+    expect(
+      OpfsRestoreFailureSchema.safeParse({
+        write: {
+          offset: 0.5,
+          requestedBytes: 20,
+          writeNumber: 1,
+          handleAgeMs: 0,
+          recentWrites: [],
+        },
+      }).success,
+    ).toBe(false);
+    expect(OpfsRestoreFailureSchema.safeParse(details()).success).toBe(true);
+  });
+
+  it('keeps confirmed commit precedence over an earlier OPFS failure in the same operation', async () => {
+    const recorder = await loadRecorder();
+    const traceModule = await import('./transferTrace');
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    trace.event('blob-write', 'error', {
+      code: 'blob-write-failed',
+      opfsRestore: details(),
+    });
+    trace.event('commit', 'ok', { irreversible: 'committed', count: 1 });
+    await advance(250);
+
+    const checkpoint = JSON.parse(storedRaw()) as DiagnosticReport;
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'commit',
+      outcome: 'ok',
+      irreversible: 'committed',
+    });
+    expect(checkpoint.events[0].opfsRestore).toBeUndefined();
   });
 });

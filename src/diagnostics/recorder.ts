@@ -1,4 +1,12 @@
 import { signal } from '@preact/signals';
+import {
+  boundDiagnosticString,
+  type OpfsLifecycleContext,
+  type OpfsLifecycleTransition,
+  type OpfsRestoreFailureDetails,
+  type OpfsVisibility,
+  sanitizeOpfsRestoreDetails,
+} from '../storage/opfsFailure';
 import { isDiagnosticsRecordingAvailable } from './availability';
 import * as S from './reportSchema';
 import { captureStackFrames, validateStackFrames } from './stackFrames';
@@ -58,6 +66,11 @@ export const diagnosticStatus = signal<DiagnosticStatus>({
   clearFailed: false,
 });
 type ConfirmedCommitPresence = { irreversible: boolean; irreversibleStatus: boolean };
+type LifecycleState = {
+  visibility: OpfsVisibility | null;
+  lastTransition: OpfsLifecycleTransition | null;
+  lastTransitionAt: number;
+};
 function blank() {
   return {
     mode: 'off' as Mode,
@@ -78,6 +91,7 @@ function blank() {
     rateCount: 0,
     rateReserved: new Set<string>(),
     nextOperation: 1,
+    lifecycle: { visibility: null, lastTransition: null, lastTransitionAt: 0 } as LifecycleState,
     seen: new WeakSet<object>(),
   };
 }
@@ -184,6 +198,64 @@ function readEnvironment(): S.DiagnosticEnvironment | undefined {
     return undefined;
   }
 }
+function currentVisibility(): OpfsVisibility | null {
+  try {
+    if (typeof document === 'undefined') return null;
+    const visibility = document.visibilityState;
+    return visibility === 'visible' || visibility === 'hidden' || visibility === 'prerender'
+      ? visibility
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function noteLifecycle(transition?: OpfsLifecycleTransition): void {
+  if (!enabled()) return;
+  try {
+    state.lifecycle.visibility = currentVisibility();
+    if (transition) {
+      state.lifecycle.lastTransition = transition;
+      state.lifecycle.lastTransitionAt = Date.now();
+    }
+  } catch {
+    // Lifecycle context is optional and must not affect application events.
+  }
+}
+
+function readBrowserVersion(): string | undefined {
+  try {
+    if (typeof navigator === 'undefined') return undefined;
+    const ua = navigator.userAgent.slice(0, 512);
+    const match =
+      /(?:EdgA|EdgiOS|Edg)\/(\d+(?:\.\d+){0,3})/i.exec(ua) ??
+      /(?:FxiOS|Firefox)\/(\d+(?:\.\d+){0,3})/i.exec(ua) ??
+      /(?:CriOS|Chrome|Chromium)\/(\d+(?:\.\d+){0,3})/i.exec(ua) ??
+      /Version\/(\d+(?:\.\d+){0,3})/i.exec(ua);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function readOpfsLifecycle(): OpfsLifecycleContext | undefined {
+  if (!enabled()) return undefined;
+  const visibility = currentVisibility() ?? state.lifecycle.visibility ?? undefined;
+  const lastTransition = state.lifecycle.lastTransition ?? undefined;
+  const sinceLastTransitionMs = state.lifecycle.lastTransitionAt
+    ? Math.min(TTL, Math.max(0, Date.now() - state.lifecycle.lastTransitionAt))
+    : undefined;
+  const browserVersion = readBrowserVersion();
+  return visibility || lastTransition || browserVersion
+    ? {
+        ...(visibility ? { visibility } : {}),
+        ...(lastTransition ? { lastTransition } : {}),
+        ...(sinceLastTransitionMs !== undefined ? { sinceLastTransitionMs } : {}),
+        ...(browserVersion ? { browserVersion } : {}),
+      }
+    : undefined;
+}
+
 function getLocks(): Locks | null {
   try {
     return typeof navigator === 'undefined'
@@ -260,7 +332,17 @@ function encodeRevocation(generation: string, expiresAt: number): string | null 
   return bytes(raw) <= S.MAX_DIAGNOSTIC_CHECKPOINT_BYTES ? raw : null;
 }
 
-// Stack frames are memory/report-only: strip them from every checkpoint write.
+function isOpfsRestoreFailure(event: Event): boolean {
+  return (
+    event.phase === 'blob-write' &&
+    event.outcome === 'error' &&
+    event.direction === 'import' &&
+    event.opfsRestore !== undefined
+  );
+}
+
+// Ordinary stack frames are memory/report-only. Only the specifically
+// consented OPFS restore failure can retain its associated frames on device.
 function withoutStackFrames(event: Event): Event {
   if (event.stackFrames === undefined && event.stackAtFailureSite === undefined) return event;
   const copy: Event = { ...event };
@@ -268,6 +350,101 @@ function withoutStackFrames(event: Event): Event {
   delete copy.stackAtFailureSite;
   return copy;
 }
+function checkpointEvent(event: Event): Event {
+  return isOpfsRestoreFailure(event) ? event : withoutStackFrames(event);
+}
+function updateOpfsDetails(
+  event: Event,
+  update: (details: OpfsRestoreFailureDetails) => void,
+): Event {
+  const details = sanitizeOpfsRestoreDetails(event.opfsRestore);
+  if (!details) return withoutStackFrames(event);
+  update(details);
+  const sanitized = sanitizeOpfsRestoreDetails(details);
+  return sanitized ? { ...event, opfsRestore: sanitized } : withoutStackFrames(event);
+}
+function withStackCount(event: Event, count: number): Event {
+  if (!event.stackFrames || count >= event.stackFrames.length) return event;
+  const copy = { ...event };
+  if (count <= 0) {
+    delete copy.stackFrames;
+    delete copy.stackAtFailureSite;
+  } else {
+    copy.stackFrames = event.stackFrames.slice(0, count);
+  }
+  return copy;
+}
+function truncateOpfsStrings(event: Event, maxBytes: number): Event {
+  return updateOpfsDetails(event, (details) => {
+    const truncated = new Set(details.truncated);
+    const bound = (
+      value: string | undefined,
+      field: 'message' | 'pdfFilename' | 'backupFilename' | 'sizeProbeError' | 'browserVersion',
+    ) => {
+      if (value === undefined) return undefined;
+      const next = boundDiagnosticString(value, maxBytes) ?? '';
+      if (next !== value) truncated.add(field);
+      return next;
+    };
+    details.message = bound(details.message, 'message');
+    if (details.importContext) {
+      details.importContext.pdfFilename = bound(details.importContext.pdfFilename, 'pdfFilename');
+      details.importContext.backupFilename = bound(
+        details.importContext.backupFilename,
+        'backupFilename',
+      );
+    }
+    if (details.write?.sizeProbe) {
+      details.write.sizeProbe.error = bound(details.write.sizeProbe.error, 'sizeProbeError');
+    }
+    if (details.lifecycle) {
+      details.lifecycle.browserVersion = bound(details.lifecycle.browserVersion, 'browserVersion');
+    }
+    details.truncated = Array.from(truncated);
+  });
+}
+
+function opfsCheckpointCandidates(event: Event): Event[] {
+  const cores = [event];
+  let current = event;
+  const compactTransforms: Array<(candidate: Event) => Event> = [
+    (candidate) =>
+      updateOpfsDetails(candidate, (details) => {
+        if (details.write?.sizeProbe) delete details.write.sizeProbe.error;
+      }),
+    (candidate) =>
+      updateOpfsDetails(candidate, (details) => {
+        delete details.lifecycle;
+      }),
+    (candidate) =>
+      updateOpfsDetails(candidate, (details) => {
+        if (details.write) details.write.recentWrites = details.write.recentWrites.slice(-4);
+      }),
+    (candidate) =>
+      updateOpfsDetails(candidate, (details) => {
+        if (details.write) delete details.write.sizeProbe;
+      }),
+  ];
+  for (const transform of compactTransforms) {
+    current = transform(current);
+    cores.push(current);
+  }
+
+  const candidates: Event[] = [];
+  for (const core of cores) {
+    const counts = new Set([core.stackFrames?.length ?? 0, 4, 2, 1, 0]);
+    for (const count of counts) candidates.push(withStackCount(core, count));
+  }
+  // If escaping/multibyte text still exceeds 4 KiB, retain every typed section
+  // with shorter exact prefixes and explicit truncation markers. Numeric write
+  // evidence and correlation are never truncated.
+  for (const budget of [512, 256, 128, 64, 32, 16, 8, 0]) {
+    current = truncateOpfsStrings(current, budget);
+    for (const count of [2, 1, 0]) candidates.push(withStackCount(current, count));
+  }
+  return candidates;
+}
+
 function isErrorEvent(event: Pick<Event, 'phase' | 'outcome'>): boolean {
   return event.outcome === 'error' || event.phase === 'error' || event.phase === 'rejection';
 }
@@ -282,7 +459,7 @@ function readField(source: unknown, key: string): unknown {
 }
 
 function encode(report: Report, pretty = false, checkpoint = false): string | null {
-  const events = checkpoint ? report.events.map(withoutStackFrames) : report.events;
+  const events = checkpoint ? report.events.map(checkpointEvent) : report.events;
   const candidate = {
     version: S.DIAGNOSTIC_REPORT_VERSION,
     reportId: report.reportId,
@@ -306,17 +483,22 @@ function encode(report: Report, pretty = false, checkpoint = false): string | nu
 }
 function checkpointJson(): string | null {
   const report = state.report;
-  return report
-    ? encode(
-        {
-          ...report,
-          events: state.checkpointEvent ? [state.checkpointEvent] : [],
-          checkpoint: true,
-        },
-        false,
-        true,
-      )
-    : null;
+  if (!report) return null;
+  const event = state.checkpointEvent;
+  const candidates: Array<Event | undefined> = event
+    ? isOpfsRestoreFailure(event)
+      ? opfsCheckpointCandidates(event)
+      : [checkpointEvent(event)]
+    : [undefined];
+  for (const candidate of candidates) {
+    const raw = encode(
+      { ...report, events: candidate ? [candidate] : [], checkpoint: true },
+      false,
+      true,
+    );
+    if (raw) return raw;
+  }
+  return null;
 }
 function emptyReport(): Report {
   const now = Date.now();
@@ -345,22 +527,49 @@ const isCommit = (event: Event) =>
   [event.irreversible, event.irreversibleStatus].some(
     (status) => status === 'partial' || status === 'committed' || status === 'uncertain',
   );
+function isRedundantExtractError(event: Event, events: readonly Event[]): boolean {
+  return (
+    event.phase === 'extract-verify' &&
+    event.outcome === 'error' &&
+    events.some(
+      (candidate) =>
+        candidate !== event &&
+        candidate.operation === event.operation &&
+        isOpfsRestoreFailure(candidate),
+    )
+  );
+}
 function removableIndex(events: readonly Event[]): number {
   let terminal = -1,
     commit = -1,
     confirmed = -1,
     confirmation = -1,
-    postCommit = -1;
+    postCommit = -1,
+    latestOpfsFailure = -1;
   for (let i = 0; i < events.length; i++) {
     if (isTerminal(events[i])) terminal = i;
     if (isCommit(events[i])) commit = i;
     if (isConfirmedCommit(events[i])) confirmed = i;
     if (isCommitConfirmation(events[i])) confirmation = i;
     if (events[i].phase === 'post-commit') postCommit = i;
+    if (isOpfsRestoreFailure(events[i])) latestOpfsFailure = i;
   }
-  for (let i = 0; i < events.length; i++)
-    if (i !== terminal && i !== commit && i !== confirmed && i !== confirmation && i !== postCommit)
+  // The specific OPFS evidence is more useful than its generic wrapper error.
+  for (let i = 0; i < events.length; i++) {
+    if (isRedundantExtractError(events[i], events)) return i;
+  }
+  for (let i = 0; i < events.length; i++) {
+    if (
+      i !== terminal &&
+      i !== commit &&
+      i !== confirmed &&
+      i !== confirmation &&
+      i !== postCommit &&
+      i !== latestOpfsFailure
+    ) {
       return i;
+    }
+  }
   return -1;
 }
 function exportReport(report: Report): string {
@@ -369,10 +578,22 @@ function exportReport(report: Report): string {
   let raw = encode({ ...report, events, dropped }, true);
   if (raw) return raw;
 
-  // Stack frames are optional report-only evidence. Remove them before evicting
-  // any event, especially terminal/commit evidence that removableIndex protects.
-  // This also uses the UTF-8 byte-aware encode limit for multibyte frames.
-  const withoutStacks = events.map(withoutStackFrames);
+  // Drop only the redundant generic wrapper before sacrificing optional
+  // stacks or any protected terminal/commit evidence.
+  for (;;) {
+    const index = events.findIndex((event) => isRedundantExtractError(event, events));
+    if (index < 0) break;
+    events.splice(index, 1);
+    dropped = clamp(dropped + 1);
+    raw = encode({ ...report, events, dropped }, true);
+    if (raw) return raw;
+  }
+
+  // Ordinary stacks are optional report-only evidence. Keep an associated
+  // OPFS stack while space allows, then use the UTF-8-aware eviction path.
+  const withoutStacks = events.map((event) =>
+    isOpfsRestoreFailure(event) ? event : withoutStackFrames(event),
+  );
   if (withoutStacks.some((event, index) => event !== events[index])) {
     events = withoutStacks;
     raw = encode({ ...report, events, dropped }, true);
@@ -381,7 +602,15 @@ function exportReport(report: Report): string {
 
   for (;;) {
     const index = removableIndex(events);
-    if (index < 0) return JSON.stringify(emptyReport(), null, 2);
+    if (index < 0) {
+      const withoutAllStacks = events.map(withoutStackFrames);
+      if (withoutAllStacks.some((event, eventIndex) => event !== events[eventIndex])) {
+        events = withoutAllStacks;
+        raw = encode({ ...report, events, dropped }, true);
+        if (raw) return raw;
+      }
+      return JSON.stringify(emptyReport(), null, 2);
+    }
     events.splice(index, 1);
     dropped = clamp(dropped + 1);
     raw = encode({ ...report, events, dropped }, true);
@@ -609,7 +838,10 @@ function ensureListeners(): void {
         /* contained */
       }
     });
+    window.addEventListener('pagehide', () => noteLifecycle('pagehide'));
+    window.addEventListener('pageshow', () => noteLifecycle('pageshow'));
     document.addEventListener('visibilitychange', () => {
+      noteLifecycle('visibilitychange');
       if (document.visibilityState === 'visible') reconcile();
     });
   } catch {
@@ -685,6 +917,7 @@ export async function enableDiagnostics(): Promise<void> {
       expiryToken: report.reportId,
       expiryAt: expiryOf(report),
     });
+    noteLifecycle();
     sync();
     scheduleExpiry();
     if (!manager || base.kind === 'error') return;
@@ -892,6 +1125,8 @@ export function emitTransferDiagnostic(
   try {
     const source = fields && typeof fields === 'object' ? fields : undefined;
     const sourceDirection = S.TransferDirectionSchema.safeParse(source?.direction);
+    const direction =
+      capture?.direction ?? (sourceDirection.success ? sourceDirection.data : undefined);
     const sourceSite = readField(source, 'site');
     const sourceErrorKind = readField(source, 'errorKind');
     const wantsStack =
@@ -901,13 +1136,33 @@ export function emitTransferDiagnostic(
       wantsStack && captureActive(capture)
         ? validateStackFrames(readField(source, 'stackFrames'))
         : undefined;
+    const stackAtFailureSite =
+      stackFrames && captureActive(capture) && readField(source, 'stackAtFailureSite') === true
+        ? true
+        : undefined;
+    let opfsRestore: OpfsRestoreFailureDetails | undefined;
+    if (
+      phase === 'blob-write' &&
+      outcome === 'error' &&
+      direction === 'import' &&
+      captureActive(capture)
+    ) {
+      const candidate = sanitizeOpfsRestoreDetails(readField(source, 'opfsRestore'));
+      if (candidate && captureActive(capture)) {
+        // Lifecycle comes from the recorder, never from a worker/event object.
+        opfsRestore = sanitizeOpfsRestoreDetails({
+          ...candidate,
+          lifecycle: readOpfsLifecycle(),
+        });
+      }
+    }
     const event = {
       subsystem: 'transfer',
       phase,
       outcome,
       operation: capture?.operation,
       entry,
-      direction: capture?.direction ?? (sourceDirection.success ? sourceDirection.data : undefined),
+      direction,
       code: source?.code,
       irreversible: source?.irreversible,
       irreversibleStatus: source?.irreversibleStatus,
@@ -928,7 +1183,8 @@ export function emitTransferDiagnostic(
       capture,
       checkpoint === true ? 'force' : checkpoint === false ? 'suppress' : 'default',
       stackFrames,
-      stackFrames && readField(source, 'stackAtFailureSite') === true ? true : undefined,
+      stackAtFailureSite,
+      opfsRestore,
     );
   } catch {
     /* diagnostics never disrupt application behavior */
@@ -998,6 +1254,7 @@ function appendDiagnostic(
   checkpointMode?: CheckpointMode,
   receivedStackFrames?: unknown,
   stackAtFailureSite?: true,
+  receivedOpfsRestore?: OpfsRestoreFailureDetails,
 ): void {
   if (!enabled()) return;
   try {
@@ -1057,17 +1314,31 @@ function appendDiagnostic(
           ...(stackAtFailureSite ? { stackAtFailureSite } : {}),
         };
     }
+    if (
+      receivedOpfsRestore &&
+      capture &&
+      captureActive(capture) &&
+      stored.phase === 'blob-write' &&
+      stored.outcome === 'error' &&
+      stored.direction === 'import'
+    ) {
+      const details = sanitizeOpfsRestoreDetails(receivedOpfsRestore);
+      if (details) stored = { ...stored, opfsRestore: details };
+    }
     report.events.push(stored);
     sync();
     diagnosticReportRevision.value = diagnosticReportRevision.peek() + 1;
     const mode: CheckpointMode = checkpointMode ?? (checkpoint === true ? 'force' : 'default');
     const operation = operationKey(stored);
-    if (shouldCheckpoint(stored, mode)) {
+    const redundantExtractError =
+      state.checkpointEvent !== null &&
+      isRedundantExtractError(stored, [state.checkpointEvent, stored]);
+    if (shouldCheckpoint(stored, mode) && !redundantExtractError) {
       const confirmed = state.confirmedOperations.get(operation);
-      const checkpointEvent = withoutStackFrames(stored);
+      const nextCheckpoint = checkpointEvent(stored);
       state.checkpointEvent = confirmed
-        ? preserveCommittedCheckpoint(confirmed, checkpointEvent)
-        : checkpointEvent;
+        ? preserveCommittedCheckpoint(confirmed, nextCheckpoint)
+        : nextCheckpoint;
       queuePersist();
     }
     if (isConfirmedCommit(stored)) rememberConfirmedCommit(operation, stored);
