@@ -1,7 +1,7 @@
 ---
 name: implementer-heavy
 description: Escalation implementer for design-heavy, visual/UI, or cross-cutting changes, or tasks the standard implementer failed review on twice
-model: openrouter/mistralai/mistral-5-flash:high
+model: openrouter/openai/gpt-6.2-sol:medium
 tools: read, write, edit, bash
 ---
 
