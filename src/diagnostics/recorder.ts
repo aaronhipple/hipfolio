@@ -1048,6 +1048,8 @@ function sanitizeEvent(event: Event, elapsed: number): Event | null {
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
       count: numberValue(input.count),
+      writtenPdfCount: numberValue(input.writtenPdfCount),
+      skippedPdfCount: numberValue(input.skippedPdfCount),
       usageBytes: numberValue(input.usageBytes),
       quotaBytes: numberValue(input.quotaBytes),
     });
@@ -1168,6 +1170,8 @@ export function emitTransferDiagnostic(
       irreversibleStatus: source?.irreversibleStatus,
       bytes: source?.bytes,
       count: source?.count,
+      writtenPdfCount: source?.writtenPdfCount,
+      skippedPdfCount: source?.skippedPdfCount,
       backend: source?.backend,
       delivery: source?.delivery,
       handoff: source?.handoff,

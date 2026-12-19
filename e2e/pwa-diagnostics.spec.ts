@@ -393,7 +393,7 @@ test.describe('original OPFS worker errors', () => {
       await page.getByTestId('confirm-import-bundle-btn').click();
       await page.getByRole('button', { name: 'Review report' }).click();
       const report = page.getByRole('textbox', { name: 'Diagnostic report' });
-      await expect(report).toHaveValue(/"site": "stream-write"/);
+      await expect(report).toHaveValue(/"site": "write"/);
       await expect(report).toHaveValue(/"stackFrames"/);
       if (nativeWithoutStack) {
         await expect(report).toHaveValue(/"stackAtFailureSite": true/);
@@ -439,7 +439,7 @@ test.describe('original OPFS worker errors', () => {
       await page.getByRole('button', { name: 'Review report' }).click();
       await expect(report).toHaveValue(/synthetic private worker detail/);
       await expect(report).toHaveValue(/private-fixture\.gigbundle/);
-      await expect(report).toHaveValue(/"site": "stream-write"/);
+      await expect(report).toHaveValue(/"site": "write"/);
     });
   }
 });

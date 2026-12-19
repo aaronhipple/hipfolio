@@ -58,13 +58,16 @@ export type OpfsWorkerResponse =
       opfsRestore?: OpfsRestoreFailureDetails;
     };
 
-interface ActiveStream {
-  hash: string;
-  accessHandle: SyncAccessHandle;
+interface WriteProgress {
   offset: number;
   openedAt: number;
   writeCount: number;
   recentWrites: OpfsWriteAttempt[];
+}
+
+interface ActiveStream extends WriteProgress {
+  hash: string;
+  accessHandle: SyncAccessHandle;
 }
 
 interface WorkerFailure {
@@ -87,15 +90,15 @@ function readOriginalMessage(error: unknown): string | undefined {
   }
 }
 
-function rememberWrite(stream: ActiveStream, attempt: OpfsWriteAttempt): void {
-  stream.recentWrites.push(attempt);
-  if (stream.recentWrites.length > OPFS_DIAGNOSTIC_LIMITS.recentWrites) {
-    stream.recentWrites.shift();
+function rememberWrite(progress: WriteProgress, attempt: OpfsWriteAttempt): void {
+  progress.recentWrites.push(attempt);
+  if (progress.recentWrites.length > OPFS_DIAGNOSTIC_LIMITS.recentWrites) {
+    progress.recentWrites.shift();
   }
 }
 
 function writeFailureDetails(
-  stream: ActiveStream,
+  progress: WriteProgress,
   offset: number,
   requestedBytes: number,
   writeNumber: number,
@@ -104,8 +107,8 @@ function writeFailureDetails(
     offset,
     requestedBytes,
     writeNumber,
-    handleAgeMs: Math.max(0, Date.now() - stream.openedAt),
-    recentWrites: stream.recentWrites.map((attempt) => ({ ...attempt })),
+    handleAgeMs: Math.max(0, Date.now() - progress.openedAt),
+    recentWrites: progress.recentWrites.map((attempt) => ({ ...attempt })),
   };
 }
 
@@ -357,87 +360,134 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
       recordFailure(err, 'directory');
       throw err;
     }
-    let fileHandle: FileHandleWithSync;
+    let closeAttempted = false;
+    let accessHandle: SyncAccessHandle | null = null;
     try {
-      fileHandle = (await dir.getFileHandle(hash, { create: true })) as FileHandleWithSync;
-    } catch (err) {
-      recordFailure(err, 'get-file');
-      throw err;
-    }
-
-    if (typeof fileHandle.createSyncAccessHandle !== 'function') {
-      const err = createOpfsStructuredError(
-        'unsupported',
-        'FileSystemFileHandle.createSyncAccessHandle is not supported',
-      );
-      recordFailure(err, 'open-sync-handle');
-      await dir.removeEntry(hash).catch(() => {});
-      throw err;
-    }
-
-    let accessHandle: SyncAccessHandle;
-    try {
-      accessHandle = await fileHandle.createSyncAccessHandle();
-    } catch (err) {
-      recordFailure(err, 'open-sync-handle');
-      throw err;
-    }
-    const openedAt = Date.now();
-    const recentWrites: OpfsWriteAttempt[] = [];
-    try {
+      let fileHandle: FileHandleWithSync;
       try {
-        accessHandle.truncate(0);
+        fileHandle = (await dir.getFileHandle(hash, { create: true })) as FileHandleWithSync;
       } catch (err) {
-        recordFailure(err, 'truncate');
+        recordFailure(err, 'get-file');
         throw err;
       }
+
+      if (typeof fileHandle.createSyncAccessHandle !== 'function') {
+        const err = createOpfsStructuredError(
+          'unsupported',
+          'FileSystemFileHandle.createSyncAccessHandle is not supported',
+        );
+        recordFailure(err, 'open-sync-handle');
+        throw err;
+      }
+
       try {
-        const written = accessHandle.write(new Uint8Array(buffer), { at: 0 });
-        if (captureStack) {
-          recentWrites.push({ attemptedBytes: buffer.byteLength, returnedBytes: written });
-        }
+        accessHandle = await fileHandle.createSyncAccessHandle();
       } catch (err) {
-        if (captureStack) recentWrites.push({ attemptedBytes: buffer.byteLength });
+        recordFailure(err, 'open-sync-handle');
+        throw err;
+      }
+      const handle = accessHandle;
+      const progress: WriteProgress = {
+        offset: 0,
+        openedAt: Date.now(),
+        writeCount: 0,
+        recentWrites: [],
+      };
+      const view = new Uint8Array(buffer);
+      const failWrite = (err: unknown, requestedBytes: number): never => {
+        if (captureStack) rememberWrite(progress, { attemptedBytes: requestedBytes });
         recordFailure(
           err,
           'write',
           captureStack
-            ? {
-                offset: 0,
-                requestedBytes: buffer.byteLength,
-                writeNumber: 1,
-                handleAgeMs: Math.max(0, Date.now() - openedAt),
-                recentWrites,
-              }
+            ? writeFailureDetails(progress, progress.offset, requestedBytes, progress.writeCount)
             : undefined,
         );
-        if (captureStack) probeSizeAtFailedWrite(accessHandle, failure?.opfsRestore);
+        if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+        throw err;
+      };
+      try {
+        handle.truncate(0);
+      } catch (err) {
+        recordFailure(err, 'truncate');
         throw err;
       }
+      while (progress.offset < view.byteLength) {
+        const remaining = view.subarray(progress.offset);
+        const requestedBytes = remaining.byteLength;
+        const offset = progress.offset;
+        progress.writeCount++;
+        const writeNumber = progress.writeCount;
+        let written: number;
+        try {
+          written = handle.write(remaining, { at: offset });
+        } catch (err) {
+          failWrite(err, requestedBytes);
+          return;
+        }
+        if (!Number.isSafeInteger(written) || written < 0 || written > requestedBytes) {
+          if (captureStack) rememberWrite(progress, { attemptedBytes: requestedBytes });
+          const invalid = new Error('OPFS write returned an invalid byte count');
+          recordFailure(
+            invalid,
+            'write',
+            captureStack
+              ? writeFailureDetails(progress, offset, requestedBytes, writeNumber)
+              : undefined,
+          );
+          if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+          throw invalid;
+        }
+        if (captureStack) {
+          rememberWrite(progress, { attemptedBytes: requestedBytes, returnedBytes: written });
+        }
+        if (written === 0) {
+          const stalled = new Error('OPFS write made no progress');
+          recordFailure(
+            stalled,
+            'write',
+            captureStack
+              ? writeFailureDetails(progress, offset, requestedBytes, writeNumber)
+              : undefined,
+          );
+          if (captureStack) probeSizeAtFailedWrite(handle, failure?.opfsRestore);
+          throw stalled;
+        }
+        progress.offset += written;
+      }
       try {
-        accessHandle.flush();
+        handle.flush();
       } catch (err) {
         recordFailure(err, 'flush');
         throw err;
       }
-    } catch (err) {
+      closeAttempted = true;
       try {
-        accessHandle.close();
-      } catch (closeErr) {
-        recordFailure(closeErr, 'close');
-        throw closeErr;
+        handle.close();
+      } catch (err) {
+        recordFailure(err, 'close');
+        throw err;
       }
+      self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
+      return;
+    } catch (err) {
+      // Attempt close/removal even if close fails, but never replace the
+      // original operation failure or its diagnostics with cleanup errors.
+      if (accessHandle && !closeAttempted) {
+        closeAttempted = true;
+        try {
+          accessHandle.close();
+        } catch (closeErr) {
+          recordFailure(closeErr, 'close');
+        }
+      }
+      // This worker is the sole one-shot cleanup owner. Always attempt target
+      // removal once the directory opened, including after close failures. A
+      // leftover is harmless to retry because restore hash-verifies small
+      // candidates instead of trusting presence alone.
       await dir.removeEntry(hash).catch(() => {});
       throw err;
     }
-    try {
-      accessHandle.close();
-    } catch (err) {
-      recordFailure(err, 'close');
-      throw err;
-    }
-
-    self.postMessage({ id, ok: true } satisfies OpfsWorkerResponse);
   } catch (err) {
     if (!failure) {
       const site = fallbackSiteForRequest(msg);

@@ -1,10 +1,79 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { strToU8 } from 'fflate';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
-import { exportBundle, importBundle, inspectBundle, migrateBundle } from './bundleService';
+import {
+  exportBundle,
+  importBundle,
+  inspectBundle,
+  migrateBundle,
+  SMALL_PDF_BUFFER_CAP_BYTES,
+} from './bundleService';
+import * as bundleZipPreview from './bundleZipPreview';
 import { resetLocalAppData } from './resetService';
+
+async function buildStreamingTestZip(
+  entries: Array<{ name: string; bytes: Uint8Array }>,
+): Promise<Uint8Array> {
+  const { Zip, ZipPassThrough } = await import('fflate');
+  const chunks: Uint8Array[] = [];
+  let resolveDone: (() => void) | null = null;
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+  const zip = new Zip((err, chunk, final) => {
+    if (err) throw err;
+    if (chunk) chunks.push(chunk.slice());
+    if (final) resolveDone?.();
+  });
+  for (const entry of entries) {
+    const file = new ZipPassThrough(entry.name);
+    zip.add(file);
+    file.push(entry.bytes, true);
+  }
+  zip.end();
+  await done;
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
+function singlePdfManifest(hash: string, byteSize: number, now: number, filename: string) {
+  return {
+    schemaVersion: 1,
+    exportedAt: now,
+    scope: 'full',
+    includesPdfBlobs: true,
+    books: [],
+    songs: [],
+    charts: [],
+    projects: [],
+    setlists: [],
+    audioTracks: [],
+    annotations: [],
+    pdfFiles: [
+      {
+        id: hash,
+        filename,
+        aliases: [],
+        pageCount: 1,
+        byteSize,
+        kind: 'standalone',
+        writtenFor: 'C',
+        pageAnchors: [],
+        projectIds: [],
+        createdAt: now,
+      },
+    ],
+  };
+}
 
 describe('bundleService', () => {
   let testDb: HipFolioDb;
@@ -331,6 +400,65 @@ describe('bundleService', () => {
         blobStore,
       }),
     ).rejects.toThrow(/Blob hash mismatch/);
+  });
+
+  it('verifies a small buffered PDF hash before any write call', async () => {
+    const { zipSync, strToU8 } = await import('fflate');
+    const claimedHash = '1'.repeat(64);
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      scope: 'full',
+      includesPdfBlobs: true,
+      books: [],
+      songs: [],
+      charts: [],
+      projects: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+      pdfFiles: [
+        {
+          id: claimedHash,
+          filename: 'corrupt.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: 3,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: Date.now(),
+        },
+      ],
+    };
+    const corruptedZip = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${claimedHash}.bin`]: new Uint8Array([1, 2, 3]),
+    });
+    let putCalls = 0;
+    const trackingStore: BlobStore = {
+      ...blobStore,
+      put: async (hash, bytes, options) => {
+        putCalls++;
+        return blobStore.put(hash, bytes, options);
+      },
+      putBlob: (hash, blob) => blobStore.putBlob(hash, blob),
+      get: (hash) => blobStore.get(hash),
+      getBlob: (hash) => blobStore.getBlob(hash),
+      has: (hash) => blobStore.has(hash),
+      delete: (hash) => blobStore.delete(hash),
+      listHashes: () => blobStore.listHashes(),
+      clear: () => blobStore.clear(),
+    };
+
+    await expect(
+      importBundle(corruptedZip, {
+        db: testDb,
+        blobStore: trackingStore,
+      }),
+    ).rejects.toThrow(/Blob hash mismatch/);
+    expect(putCalls).toBe(0);
   });
 
   it('preserves existing pageAnchors and unions supersededPdfHashes on import', async () => {
@@ -1007,9 +1135,661 @@ describe('bundleService', () => {
     expect(result.skippedBlobs).toBe(1);
   });
 
-  it('streams new blobs chunk-by-chunk via openWriteStream() without calling put()', async () => {
+  it('buffers a small PDF delivered in multiple chunks, verifies its hash, and writes it in one put() call', async () => {
     const now = Date.now();
-    const pdfBytes = new Uint8Array(64 * 1024);
+    const pdfBytes = new Uint8Array(32 * 1024);
+    for (let i = 0; i < pdfBytes.length; i++) {
+      pdfBytes[i] = (i * 131 + 17) & 0xff;
+    }
+    const pdfHash = await sha256Hex(pdfBytes);
+    await blobStore.put(pdfHash, pdfBytes);
+    await testDb.pdfFiles.put({
+      id: pdfHash,
+      filename: 'small-chunked.pdf',
+      aliases: [],
+      pageCount: 2,
+      byteSize: pdfBytes.byteLength,
+      kind: 'standalone',
+      writtenFor: 'C',
+      pageAnchors: [],
+      projectIds: [],
+      createdAt: now,
+    });
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+    const zipBytes = exported.data as Uint8Array;
+    const chunkedZip = new Blob([zipBytes as BlobPart]);
+    let sourceChunks = 0;
+    Object.defineProperty(chunkedZip, 'stream', {
+      configurable: true,
+      value: () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let offset = 0; offset < zipBytes.byteLength; offset += 512) {
+              sourceChunks++;
+              controller.enqueue(zipBytes.slice(offset, offset + 512));
+            }
+            controller.close();
+          },
+        }),
+    });
+
+    const targetDb = createDb(`test-small-one-shot-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      let putCalls = 0;
+      let openStreamCalls = 0;
+      let putBytes: Uint8Array | null = null;
+      const trackingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putCalls++;
+          putBytes = bytes.slice();
+          return targetStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+        openWriteStream: async () => {
+          openStreamCalls++;
+          return null;
+        },
+        get: (hash, options) => targetStore.get(hash, options),
+        getBlob: (hash, options) => targetStore.getBlob(hash, options),
+        has: (hash, options) => targetStore.has(hash, options),
+        delete: (hash, options) => targetStore.delete(hash, options),
+        listHashes: (options) => targetStore.listHashes(options),
+        clear: (options) => targetStore.clear(options),
+      };
+
+      const result = await importBundle(chunkedZip, {
+        db: targetDb,
+        blobStore: trackingStore,
+      });
+
+      expect(sourceChunks).toBeGreaterThan(1);
+      expect(putCalls).toBe(1);
+      expect(openStreamCalls).toBe(0);
+      expect(putBytes).toEqual(pdfBytes);
+      expect(result.importedBlobs).toBe(1);
+      expect(result.writtenPdfCount).toBe(1);
+      expect(result.skippedPdfCount).toBe(0);
+      expect(await targetStore.get(pdfHash)).toEqual(pdfBytes);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('buffers a small PDF that appears before the manifest for one-shot write while retaining streaming for audio', async () => {
+    const { strToU8 } = await import('fflate');
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+    const audioBytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 1]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const audioHash = await sha256Hex(audioBytes);
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      includesPdfBlobs: true,
+      books: [],
+      songs: [],
+      charts: [],
+      projects: [],
+      setlists: [],
+      audioTracks: [
+        {
+          id: audioHash,
+          filename: 'track.mp3',
+          title: 'Practice Track',
+          mimeType: 'audio/mpeg',
+          projectIds: [],
+          createdAt: now,
+        },
+      ],
+      annotations: [],
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'before-manifest.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: pdfBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+      ],
+    };
+    const zip = await buildStreamingTestZip([
+      { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+      { name: `blobs/${audioHash}.bin`, bytes: audioBytes },
+      { name: 'manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+    ]);
+
+    const targetDb = createDb(`test-before-manifest-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      const putHashes: string[] = [];
+      const streamHashes: string[] = [];
+      const trackingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putHashes.push(hash);
+          return targetStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+        openWriteStream: async (hash) => {
+          streamHashes.push(hash);
+          const chunks: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              chunks.push(chunk.slice());
+            },
+            close: async () => {
+              const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+              const merged = new Uint8Array(total);
+              let offset = 0;
+              for (const chunk of chunks) {
+                merged.set(chunk, offset);
+                offset += chunk.byteLength;
+              }
+              await targetStore.put(hash, merged);
+            },
+            abort: async () => {
+              chunks.length = 0;
+            },
+          };
+        },
+        get: (hash, options) => targetStore.get(hash, options),
+        getBlob: (hash, options) => targetStore.getBlob(hash, options),
+        has: (hash, options) => targetStore.has(hash, options),
+        delete: (hash, options) => targetStore.delete(hash, options),
+        listHashes: (options) => targetStore.listHashes(options),
+        clear: (options) => targetStore.clear(options),
+      };
+
+      const result = await importBundle(new Blob([zip as BlobPart]), {
+        db: targetDb,
+        blobStore: trackingStore,
+      });
+
+      expect(putHashes).toEqual([pdfHash]);
+      expect(streamHashes).toEqual([audioHash]);
+      expect(result.importedBlobs).toBe(2);
+      expect(result.writtenPdfCount).toBe(1);
+      expect(result.skippedPdfCount).toBe(0);
+      expect(await targetStore.get(pdfHash)).toEqual(pdfBytes);
+      expect(await targetStore.get(audioHash)).toEqual(audioBytes);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it.each([true, false])(
+    'hash-verifies a partial small blob on retry instead of skipping it (preindex: %s)',
+    async (preindex) => {
+      const now = Date.now();
+      const pdfBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const manifest = singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'partial-retry.pdf');
+      const zip = await buildStreamingTestZip([
+        { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+        { name: 'manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+      ]);
+      const files = new Map<string, Uint8Array>();
+      let failPut = true;
+      let putCalls = 0;
+
+      const makeStore = (): BlobStore => {
+        const put = async (hash: string, bytes: Uint8Array): Promise<void> => {
+          putCalls++;
+          files.set(hash, bytes.slice(0, 2));
+          if (failPut) {
+            failPut = false;
+            throw new Error('simulated interrupted one-shot write');
+          }
+          files.set(hash, bytes.slice());
+        };
+        return {
+          put,
+          putBlob: async (hash, blob) => put(hash, new Uint8Array(await blob.arrayBuffer())),
+          get: async (hash) => files.get(hash) ?? null,
+          getBlob: async (hash) => {
+            const bytes = files.get(hash);
+            return bytes ? new Blob([bytes as BlobPart]) : null;
+          },
+          has: async (hash) => files.has(hash),
+          delete: async (hash) => {
+            files.delete(hash);
+          },
+          listHashes: async () => {
+            if (!preindex) throw new Error('custom store has no list support');
+            return Array.from(files.keys());
+          },
+          clear: async () => {
+            files.clear();
+          },
+        };
+      };
+
+      const targetDb = createDb(`test-partial-retry-${preindex}-${crypto.randomUUID()}`);
+      await targetDb.open();
+      try {
+        await expect(importBundle(zip, { db: targetDb, blobStore: makeStore() })).rejects.toThrow(
+          'simulated interrupted one-shot write',
+        );
+        expect(Array.from(files.get(pdfHash) ?? [])).toEqual([1, 2]);
+
+        // Reopen both the store and DB: durability, not an in-memory marker,
+        // must determine whether the next attempt can reuse the candidate.
+        targetDb.close();
+        await targetDb.open();
+        const result = await importBundle(zip, { db: targetDb, blobStore: makeStore() });
+
+        expect(putCalls).toBe(2);
+        expect(result.importedBlobs).toBe(1);
+        expect(result.skippedBlobs).toBe(0);
+        expect(result.writtenPdfCount).toBe(1);
+        expect(result.skippedPdfCount).toBe(0);
+        expect(result.missingPdfCount).toBe(0);
+        expect(files.get(pdfHash)).toEqual(pdfBytes);
+      } finally {
+        await targetDb.delete();
+      }
+    },
+  );
+
+  it.each(['nested', 'footerless'] as const)(
+    'uses the provisional small-blob cap before a %s manifest',
+    async (manifestKind) => {
+      const now = Date.now();
+      const pdfBytes = new Uint8Array([9, 8, 7, 6, 5, 4]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const manifest = singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'provisional.pdf');
+      const completeZip = await buildStreamingTestZip([
+        { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+        {
+          name: manifestKind === 'nested' ? 'nested/manifest.json' : 'manifest.json',
+          bytes: strToU8(JSON.stringify(manifest)),
+        },
+      ]);
+      let zip = completeZip;
+      if (manifestKind === 'footerless') {
+        const view = new DataView(
+          completeZip.buffer,
+          completeZip.byteOffset,
+          completeZip.byteLength,
+        );
+        const centralOffset = view.getUint32(completeZip.byteLength - 22 + 16, true);
+        zip = completeZip.slice(0, centralOffset);
+      }
+
+      const targetDb = createDb(`test-provisional-${manifestKind}-${crypto.randomUUID()}`);
+      await targetDb.open();
+      try {
+        const targetStore = new IdbBlobStore(targetDb);
+        const putHashes: string[] = [];
+        const streamHashes: string[] = [];
+        const trackingStore: BlobStore = {
+          put: async (hash, bytes, options) => {
+            putHashes.push(hash);
+            return targetStore.put(hash, bytes, options);
+          },
+          putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+          openWriteStream: async (hash) => {
+            streamHashes.push(hash);
+            return null;
+          },
+          get: (hash, options) => targetStore.get(hash, options),
+          getBlob: (hash, options) => targetStore.getBlob(hash, options),
+          has: (hash, options) => targetStore.has(hash, options),
+          delete: (hash, options) => targetStore.delete(hash, options),
+          listHashes: (options) => targetStore.listHashes(options),
+          clear: (options) => targetStore.clear(options),
+        };
+
+        const result = await importBundle(zip, { db: targetDb, blobStore: trackingStore });
+
+        expect(putHashes).toEqual([pdfHash]);
+        expect(streamHashes).toEqual([]);
+        expect(result.importedBlobs).toBe(1);
+        expect(result.writtenPdfCount).toBe(1);
+        expect(await targetStore.get(pdfHash)).toEqual(pdfBytes);
+      } finally {
+        await targetDb.delete();
+      }
+    },
+  );
+
+  it('spills an unknown pre-manifest blob to streaming when it grows past the cap', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 2048);
+    for (let index = 0; index < pdfBytes.byteLength; index++) {
+      pdfBytes[index] = (index * 19 + 3) & 0xff;
+    }
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'provisional-spill.pdf');
+    const zip = await buildStreamingTestZip([
+      { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+      { name: 'nested/manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+    ]);
+
+    const targetDb = createDb(`test-provisional-spill-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      const putHashes: string[] = [];
+      const streamHashes: string[] = [];
+      let streamedBytes = 0;
+      const trackingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putHashes.push(hash);
+          return targetStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+        openWriteStream: async (hash) => {
+          streamHashes.push(hash);
+          const chunks: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              streamedBytes += chunk.byteLength;
+              chunks.push(chunk.slice());
+            },
+            close: async () => {
+              const merged = new Uint8Array(
+                chunks.reduce((total, chunk) => total + chunk.byteLength, 0),
+              );
+              let offset = 0;
+              for (const chunk of chunks) {
+                merged.set(chunk, offset);
+                offset += chunk.byteLength;
+              }
+              await targetStore.put(hash, merged);
+            },
+            abort: async () => {
+              chunks.length = 0;
+            },
+          };
+        },
+        get: (hash, options) => targetStore.get(hash, options),
+        getBlob: (hash, options) => targetStore.getBlob(hash, options),
+        has: (hash, options) => targetStore.has(hash, options),
+        delete: (hash, options) => targetStore.delete(hash, options),
+        listHashes: (options) => targetStore.listHashes(options),
+        clear: (options) => targetStore.clear(options),
+      };
+
+      const result = await importBundle(new Blob([zip as BlobPart]), {
+        db: targetDb,
+        blobStore: trackingStore,
+      });
+
+      expect(putHashes).toEqual([]);
+      expect(streamHashes).toEqual([pdfHash]);
+      expect(streamedBytes).toBe(pdfBytes.byteLength);
+      expect(result.writtenPdfCount).toBe(1);
+      expect(await targetStore.get(pdfHash)).toEqual(pdfBytes);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('does not accept a buffering hint without a manifest read by the streaming reader', async () => {
+    const now = Date.now();
+    const missingHash = 'a'.repeat(64);
+    const hint = singlePdfManifest(missingHash, 123, now, 'directory-only.pdf');
+    const previewSpy = vi.spyOn(bundleZipPreview, 'readBundleZipPreview').mockResolvedValue({
+      manifestText: JSON.stringify(hint),
+      embeddedBlobIds: new Set(),
+      embeddedBlobBytes: 0,
+    });
+    const targetDb = createDb(`test-directory-only-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      await expect(
+        importBundle(new Uint8Array([0x50, 0x4b, 0x04, 0x03]), {
+          db: targetDb,
+          blobStore: new IdbBlobStore(targetDb),
+        }),
+      ).rejects.toThrow(/missing manifest/i);
+      expect(await targetDb.pdfFiles.count()).toBe(0);
+    } finally {
+      previewSpy.mockRestore();
+      await targetDb.delete();
+    }
+  });
+
+  it('retains presence-based skip without reading an existing blob over the cap', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 1);
+    pdfBytes.fill(0x5a);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = singlePdfManifest(pdfHash, pdfBytes.byteLength, now, 'existing-large.pdf');
+    const zip = await buildStreamingTestZip([
+      { name: 'manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+      { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+    ]);
+    const existingBlob = new Blob([pdfBytes as BlobPart]);
+    let bodyReads = 0;
+    Object.defineProperty(existingBlob, 'stream', {
+      value: () => {
+        bodyReads++;
+        throw new Error('large existing blob must not be hashed');
+      },
+    });
+    let putCalls = 0;
+    const existingStore: BlobStore = {
+      put: async () => {
+        putCalls++;
+      },
+      putBlob: async () => {
+        putCalls++;
+      },
+      get: async () => pdfBytes,
+      getBlob: async () => existingBlob,
+      has: async () => true,
+      delete: async () => {},
+      listHashes: async () => [pdfHash],
+      clear: async () => {},
+    };
+    const targetDb = createDb(`test-existing-large-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const result = await importBundle(zip, { db: targetDb, blobStore: existingStore });
+
+      expect(bodyReads).toBe(0);
+      expect(putCalls).toBe(0);
+      expect(result.importedBlobs).toBe(0);
+      expect(result.skippedBlobs).toBe(1);
+      expect(result.writtenPdfCount).toBe(0);
+      expect(result.skippedPdfCount).toBe(1);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('counts distinct disjoint PDF hashes when repeat ZIP entries target empty or prepopulated stores', async () => {
+    const { strToU8 } = await import('fflate');
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([3, 1, 4, 1, 5, 9]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      includesPdfBlobs: true,
+      books: [],
+      songs: [],
+      charts: [],
+      projects: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'repeat.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: pdfBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+      ],
+    };
+    const zip = await buildStreamingTestZip([
+      { name: 'manifest.json', bytes: strToU8(JSON.stringify(manifest)) },
+      { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+      { name: `blobs/${pdfHash}.bin`, bytes: pdfBytes },
+    ]);
+
+    const emptyDb = createDb(`test-repeat-empty-${crypto.randomUUID()}`);
+    await emptyDb.open();
+    try {
+      const emptyStore = new IdbBlobStore(emptyDb);
+      const emptyResult = await importBundle(zip, { db: emptyDb, blobStore: emptyStore });
+      expect(emptyResult.writtenPdfCount).toBe(1);
+      expect(emptyResult.skippedPdfCount).toBe(0);
+      expect(emptyResult.importedBlobs).toBe(1);
+      expect(emptyResult.skippedBlobs).toBe(1);
+    } finally {
+      await emptyDb.delete();
+    }
+
+    const prepopulatedDb = createDb(`test-repeat-prepopulated-${crypto.randomUUID()}`);
+    await prepopulatedDb.open();
+    try {
+      const prepopulatedStore = new IdbBlobStore(prepopulatedDb);
+      await prepopulatedStore.put(pdfHash, pdfBytes);
+      const prepopulatedResult = await importBundle(zip, {
+        db: prepopulatedDb,
+        blobStore: prepopulatedStore,
+      });
+      expect(prepopulatedResult.writtenPdfCount).toBe(0);
+      expect(prepopulatedResult.skippedPdfCount).toBe(1);
+      expect(prepopulatedResult.importedBlobs).toBe(0);
+      expect(prepopulatedResult.skippedBlobs).toBe(2);
+    } finally {
+      await prepopulatedDb.delete();
+    }
+  });
+
+  it('applies the small-PDF buffer cap per PDF at the exact boundary and streams larger PDFs in the same ZIP', async () => {
+    const now = Date.now();
+    const smallBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES);
+    const largeBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 1);
+    for (let i = 0; i < 4096; i++) {
+      smallBytes[i] = (i * 7 + 1) & 0xff;
+      largeBytes[i] = (i * 11 + 3) & 0xff;
+    }
+    const smallHash = await sha256Hex(smallBytes);
+    const largeHash = await sha256Hex(largeBytes);
+    await blobStore.put(smallHash, smallBytes);
+    await blobStore.put(largeHash, largeBytes);
+    await testDb.pdfFiles.bulkPut([
+      {
+        id: smallHash,
+        filename: 'exact-cap.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: smallBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        pageAnchors: [],
+        projectIds: [],
+        createdAt: now,
+      },
+      {
+        id: largeHash,
+        filename: 'over-cap.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: largeBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        pageAnchors: [],
+        projectIds: [],
+        createdAt: now,
+      },
+    ]);
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+
+    const targetDb = createDb(`test-cap-boundary-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      const putHashes: string[] = [];
+      const streamHashes: string[] = [];
+      const streamingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putHashes.push(hash);
+          return targetStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+        openWriteStream: async (hash) => {
+          streamHashes.push(hash);
+          const chunks: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              chunks.push(chunk.slice());
+            },
+            close: async () => {
+              const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+              const merged = new Uint8Array(total);
+              let offset = 0;
+              for (const chunk of chunks) {
+                merged.set(chunk, offset);
+                offset += chunk.byteLength;
+              }
+              await targetStore.put(hash, merged);
+            },
+            abort: async () => {
+              chunks.length = 0;
+            },
+          };
+        },
+        get: (hash, options) => targetStore.get(hash, options),
+        getBlob: (hash, options) => targetStore.getBlob(hash, options),
+        has: (hash, options) => targetStore.has(hash, options),
+        delete: (hash, options) => targetStore.delete(hash, options),
+        listHashes: (options) => targetStore.listHashes(options),
+        clear: (options) => targetStore.clear(options),
+      };
+
+      const result = await importBundle(exported.data as Uint8Array, {
+        db: targetDb,
+        blobStore: streamingStore,
+      });
+
+      expect(putHashes).toEqual([smallHash]);
+      expect(streamHashes).toEqual([largeHash]);
+      expect(result.importedBlobs).toBe(2);
+      expect(result.writtenPdfCount).toBe(2);
+      expect(result.skippedPdfCount).toBe(0);
+      expect(await targetStore.get(smallHash)).toEqual(smallBytes);
+      expect(await targetStore.get(largeHash)).toEqual(largeBytes);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('streams new large PDFs chunk-by-chunk via openWriteStream() without calling put()', async () => {
+    const now = Date.now();
+    // Above the small-PDF buffering cap, so the existing streaming path is used.
+    const pdfBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 1024);
     for (let i = 0; i < pdfBytes.length; i++) {
       pdfBytes[i] = (i * 29 + 7) & 0xff;
     }
@@ -1094,6 +1874,248 @@ describe('bundleService', () => {
       expect(result.importedBlobs).toBe(1);
       const stored = await targetIdbStore.get(pdfHash);
       expect(stored?.byteLength).toBe(pdfBytes.byteLength);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('reports PDF written and skipped counts separately from legacy audio blobs', async () => {
+    const now = Date.now();
+    const pdfWrittenBytes = new Uint8Array([1, 2, 3, 4]);
+    const pdfSkippedBytes = new Uint8Array([5, 6, 7, 8]);
+    const audioBytes = new Uint8Array([9, 10, 11, 12]);
+    const pdfWrittenHash = await sha256Hex(pdfWrittenBytes);
+    const pdfSkippedHash = await sha256Hex(pdfSkippedBytes);
+    const audioHash = await sha256Hex(audioBytes);
+    await blobStore.put(pdfWrittenHash, pdfWrittenBytes);
+    await blobStore.put(pdfSkippedHash, pdfSkippedBytes);
+    await blobStore.put(audioHash, audioBytes);
+    await testDb.pdfFiles.bulkPut([
+      {
+        id: pdfWrittenHash,
+        filename: 'written.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: pdfWrittenBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        pageAnchors: [],
+        projectIds: [],
+        createdAt: now,
+      },
+      {
+        id: pdfSkippedHash,
+        filename: 'skipped.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: pdfSkippedBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        pageAnchors: [],
+        projectIds: [],
+        createdAt: now,
+      },
+    ]);
+    await testDb.audioTracks.put({
+      id: audioHash,
+      filename: 'legacy.mp3',
+      title: 'Legacy Practice Track',
+      mimeType: 'audio/mpeg',
+      projectIds: [],
+      createdAt: now,
+    });
+    const exported = await exportBundle({
+      scope: 'full',
+      includeBlobs: true,
+      db: testDb,
+      blobStore,
+    });
+
+    const targetDb = createDb(`test-pdf-counts-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      // Pre-populate one PDF and the legacy audio blob.
+      await targetStore.put(pdfSkippedHash, pdfSkippedBytes);
+      await targetStore.put(audioHash, audioBytes);
+
+      const result = await importBundle(exported.data as Uint8Array, {
+        db: targetDb,
+        blobStore: targetStore,
+      });
+
+      expect(result.importedBlobs).toBe(1); // legacy combined: one PDF written, audio skipped
+      expect(result.skippedBlobs).toBe(2); // legacy combined: one PDF + one audio skipped
+      expect(result.writtenPdfCount).toBe(1);
+      expect(result.skippedPdfCount).toBe(1);
+      expect(await targetStore.has(pdfWrittenHash)).toBe(true);
+    } finally {
+      await targetDb.delete();
+    }
+  });
+
+  it('spills buffered data to the streaming path when an unexpectedly small declared PDF grows past the cap or is declared large', async () => {
+    const { Zip, ZipPassThrough, strToU8 } = await import('fflate');
+    const now = Date.now();
+    const normalBytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const overflowBytes = new Uint8Array(SMALL_PDF_BUFFER_CAP_BYTES + 2048);
+    const declaredLargeBytes = new Uint8Array(4096);
+    for (let i = 0; i < overflowBytes.length; i++) overflowBytes[i] = (i * 13 + 5) & 0xff;
+    for (let i = 0; i < declaredLargeBytes.length; i++) declaredLargeBytes[i] = (i * 17 + 9) & 0xff;
+    const normalHash = await sha256Hex(normalBytes);
+    const overflowHash = await sha256Hex(overflowBytes);
+    const declaredLargeHash = await sha256Hex(declaredLargeBytes);
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      includesPdfBlobs: true,
+      books: [],
+      projects: [],
+      songs: [],
+      charts: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+      pdfFiles: [
+        // ZIP streaming headers omit sizes; the manifest still declares these sizes.
+        {
+          id: overflowHash,
+          filename: 'overflow.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: 1024,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+        {
+          id: declaredLargeHash,
+          filename: 'declared-large.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: SMALL_PDF_BUFFER_CAP_BYTES + 1,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+        {
+          id: normalHash,
+          filename: 'normal.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: normalBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+      ],
+    };
+    const chunks: Uint8Array[] = [];
+    let resolveZip: (() => void) | null = null;
+    const zipDone = new Promise<void>((resolve) => {
+      resolveZip = resolve;
+    });
+    const zip = new Zip((err, chunk, final) => {
+      if (err) throw err;
+      if (chunk) chunks.push(chunk.slice());
+      if (final) resolveZip?.();
+    });
+    const manifestEntry = new ZipPassThrough('manifest.json');
+    zip.add(manifestEntry);
+    manifestEntry.push(strToU8(JSON.stringify(manifest)), true);
+    for (const [hash, bytes] of [
+      [overflowHash, overflowBytes],
+      [declaredLargeHash, declaredLargeBytes],
+      [normalHash, normalBytes],
+    ] as const) {
+      const entry = new ZipPassThrough(`blobs/${hash}.bin`);
+      zip.add(entry);
+      entry.push(bytes, true);
+    }
+    zip.end();
+    await zipDone;
+    expect(resolveZip).not.toBeNull();
+    const zipBytes = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      zipBytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const chunkedZip = new Blob([zipBytes]);
+    Object.defineProperty(chunkedZip, 'stream', {
+      configurable: true,
+      value: () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let index = 0; index < zipBytes.byteLength; index += 64 * 1024) {
+              controller.enqueue(zipBytes.slice(index, index + 64 * 1024));
+            }
+            controller.close();
+          },
+        }),
+    });
+
+    const targetDb = createDb(`test-cap-overflow-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      const targetStore = new IdbBlobStore(targetDb);
+      const putHashes: string[] = [];
+      const streamHashes: string[] = [];
+      const streamingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          putHashes.push(hash);
+          return targetStore.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => targetStore.putBlob(hash, blob, options),
+        openWriteStream: async (hash) => {
+          streamHashes.push(hash);
+          const streamed: Uint8Array[] = [];
+          return {
+            write: async (chunk) => {
+              streamed.push(chunk.slice());
+            },
+            close: async () => {
+              const total = streamed.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+              const merged = new Uint8Array(total);
+              let writeOffset = 0;
+              for (const chunk of streamed) {
+                merged.set(chunk, writeOffset);
+                writeOffset += chunk.byteLength;
+              }
+              await targetStore.put(hash, merged);
+            },
+            abort: async () => {
+              streamed.length = 0;
+            },
+          };
+        },
+        get: (hash, options) => targetStore.get(hash, options),
+        getBlob: (hash, options) => targetStore.getBlob(hash, options),
+        has: (hash, options) => targetStore.has(hash, options),
+        delete: (hash, options) => targetStore.delete(hash, options),
+        listHashes: (options) => targetStore.listHashes(options),
+        clear: (options) => targetStore.clear(options),
+      };
+
+      const result = await importBundle(chunkedZip, {
+        db: targetDb,
+        blobStore: streamingStore,
+      });
+
+      expect(putHashes).toEqual([normalHash]);
+      expect(streamHashes).toEqual([overflowHash, declaredLargeHash]);
+      expect(result.importedBlobs).toBe(3);
+      expect(result.writtenPdfCount).toBe(3);
+      expect(await targetStore.get(normalHash)).toEqual(normalBytes);
+      expect(await targetStore.get(overflowHash)).toEqual(overflowBytes);
+      expect(await targetStore.get(declaredLargeHash)).toEqual(declaredLargeBytes);
     } finally {
       await targetDb.delete();
     }

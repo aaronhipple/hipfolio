@@ -59,6 +59,15 @@ import {
 
 const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
 
+/**
+ * Small PDFs are buffered in memory, hash-verified, and written with one
+ * open/write/flush/close worker operation so no OPFS sync access handle is
+ * held across ZIP chunks (Safari standalone mitigation). Unknown pre-manifest
+ * blobs use the same provisional per-entry cap and spill to streaming on overflow.
+ * Known PDFs require both their actual and declared uncompressed lengths to fit.
+ */
+export const SMALL_PDF_BUFFER_CAP_BYTES = 1024 * 1024; // 1 MiB uncompressed
+
 function concatChunks(chunks: Uint8Array[]): Uint8Array {
   if (chunks.length === 0) {
     return new Uint8Array(0);
@@ -108,6 +117,35 @@ async function forEachBlobChunk(
     if (buffer.byteLength > 0) {
       await onChunk(new Uint8Array(buffer));
     }
+  }
+}
+
+/**
+ * Returns whether an existing entry is safe to dedupe without writing. Small
+ * candidates must match their content hash; the read is capped even if a custom
+ * Blob reports a smaller size than its stream delivers. Larger entries retain
+ * the legacy presence-based skip and are never read here.
+ */
+async function canReuseExistingBlob(store: BlobStore, hash: string): Promise<boolean> {
+  try {
+    const blob = await store.getBlob(hash);
+    if (!blob) return false;
+    const size = blob.size;
+    if (!Number.isSafeInteger(size) || size <= 0) return false;
+    if (size > SMALL_PDF_BUFFER_CAP_BYTES) return true;
+
+    const hasher = new StreamingSha256();
+    let totalBytes = 0;
+    await forEachBlobChunk(blob, (chunk) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > SMALL_PDF_BUFFER_CAP_BYTES) {
+        throw new Error('Existing blob exceeded the bounded verification cap');
+      }
+      hasher.update(chunk);
+    });
+    return totalBytes === size && hasher.digestHex() === hash;
+  } catch {
+    return false;
   }
 }
 
@@ -251,17 +289,34 @@ interface RestoreDiagnosticContext {
   backupFilename: () => string | undefined;
 }
 
+interface StreamUnzipResult {
+  bundle: PortableBundleV1;
+  importedBlobs: number;
+  skippedBlobs: number;
+  writtenPdfCount: number;
+  skippedPdfCount: number;
+}
+
 async function streamUnzipBundle(
   source: Blob | Uint8Array,
   targetBlobStore: BlobStore,
   onProgress?: (message: string) => void,
   diagnostics?: RestoreDiagnosticContext,
-): Promise<{ bundle: PortableBundleV1; importedBlobs: number; skippedBlobs: number }> {
+  bufferingHint?: PortableBundleV1,
+): Promise<StreamUnzipResult> {
   let manifestBytes: Uint8Array | null = null;
+  // A central-directory hint may choose a buffering strategy, but only a
+  // manifest actually read by this Unzip stream can satisfy/accept the bundle.
+  let manifestSeen = false;
   let parsedBundle: PortableBundleV1 | null = null;
   // This lookup exists only during an opted-in restore. It is never serialized;
   // only the single matching manifest filename is passed to the target writer.
   const manifestPdfFilenames = new Map<string, string>();
+  const manifestPdfHashes = new Set<string>();
+  const manifestAudioHashes = new Set<string>();
+  const manifestPdfDeclaredBytes = new Map<string, number>();
+  const importedBlobHashes: string[] = [];
+  const skippedBlobHashes: string[] = [];
   let totalBlobs = 0;
   let processedBlobs = 0;
   let importedBlobs = 0;
@@ -269,15 +324,57 @@ async function streamUnzipBundle(
   let streamError: Error | null = null;
   let writeChain: Promise<void> = Promise.resolve();
 
-  // Pre-index existing local blobs so already-installed PDFs skip file.start() completely
-  // and ZERO IndexedDB calls happen during the 474-file OPFS unzip stream.
+  const indexBufferingManifest = (parsed: PortableBundleV1): void => {
+    manifestPdfHashes.clear();
+    manifestAudioHashes.clear();
+    manifestPdfDeclaredBytes.clear();
+    for (const pdf of parsed.pdfFiles) {
+      const id = pdf.id.toLowerCase();
+      manifestPdfHashes.add(id);
+      if (Number.isSafeInteger(pdf.byteSize) && pdf.byteSize >= 0) {
+        manifestPdfDeclaredBytes.set(id, pdf.byteSize);
+      }
+    }
+    for (const audio of parsed.audioTracks) {
+      manifestAudioHashes.add(audio.id.toLowerCase());
+    }
+  };
+  const acceptManifest = (parsed: PortableBundleV1): void => {
+    parsedBundle = parsed;
+    indexBufferingManifest(parsed);
+    totalBlobs = new Set([
+      ...parsed.pdfFiles.map((p) => p.id),
+      ...parsed.audioTracks.map((a) => a.id),
+    ]).size;
+    manifestPdfFilenames.clear();
+    if (diagnostics?.canCapture()) {
+      for (const pdf of parsed.pdfFiles) {
+        manifestPdfFilenames.set(pdf.id, pdf.filename);
+      }
+    }
+  };
+  if (bufferingHint) {
+    // Hint data is deliberately limited to transport choices. It does not set
+    // manifestSeen, parsedBundle, progress totals, or diagnostic filenames.
+    indexBufferingManifest(bufferingHint);
+  }
+
+  // Verify reusable entries before Unzip starts so valid dedupe can still skip
+  // file.start(). Invalid/empty small leftovers are omitted and overwritten on
+  // retry; larger existing entries keep their presence-based skip behavior.
   let existingHashes: Set<string>;
   let hasPreindexedHashes = false;
   try {
-    existingHashes = new Set((await targetBlobStore.listHashes()).map((h) => h.toLowerCase()));
+    const listedHashes = await targetBlobStore.listHashes();
+    existingHashes = new Set();
     hasPreindexedHashes = true;
+    for (const listedHash of listedHashes) {
+      const hash = listedHash.toLowerCase();
+      if (await canReuseExistingBlob(targetBlobStore, hash)) existingHashes.add(hash);
+    }
   } catch {
     existingHashes = new Set();
+    hasPreindexedHashes = false;
   }
 
   const unzipper = new Unzip();
@@ -298,6 +395,7 @@ async function streamUnzipBundle(
         // Skip buffering this blob into RAM altogether!
         processedBlobs++;
         skippedBlobs++;
+        skippedBlobHashes.push(hash);
         const progressMsg =
           totalBlobs >= processedBlobs
             ? `Skipping existing file ${processedBlobs} of ${totalBlobs}...`
@@ -324,20 +422,10 @@ async function streamUnzipBundle(
           manifestChunks = [];
           manifestBytes = concatChunks(completedChunks);
           completedChunks.length = 0;
+          manifestSeen = true;
+          parsedBundle = null;
           try {
-            const parsed = migrateBundle(strFromU8(manifestBytes));
-            parsedBundle = parsed;
-            const uniqueBlobIds = new Set([
-              ...parsed.pdfFiles.map((p) => p.id),
-              ...parsed.audioTracks.map((a) => a.id),
-            ]);
-            totalBlobs = uniqueBlobIds.size;
-            manifestPdfFilenames.clear();
-            if (diagnostics?.canCapture()) {
-              for (const pdf of parsed.pdfFiles) {
-                manifestPdfFilenames.set(pdf.id, pdf.filename);
-              }
-            }
+            acceptManifest(migrateBundle(strFromU8(manifestBytes)));
           } catch {
             // Defer validation error until after unzip finishes
           }
@@ -349,6 +437,16 @@ async function streamUnzipBundle(
 
     if (blobMatch) {
       const hash = blobMatch[1].toLowerCase();
+      const declaredZipBytes = ((): number | undefined => {
+        try {
+          const size = file.originalSize;
+          return typeof size === 'number' && Number.isSafeInteger(size) && size >= 0
+            ? size
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      })();
       const expectedInflatedBytes = ((): number | undefined => {
         if (!diagnostics?.canCapture()) return undefined;
         try {
@@ -374,11 +472,59 @@ async function streamUnzipBundle(
         if (backupFilename) context.backupFilename = backupFilename;
         return Object.keys(context).length > 0 ? { opfsRestoreContext: context } : undefined;
       };
+      const manifestDeclaredBytes = manifestPdfDeclaredBytes.get(hash);
+      const declaredWithinCap =
+        (declaredZipBytes === undefined || declaredZipBytes <= SMALL_PDF_BUFFER_CAP_BYTES) &&
+        (manifestDeclaredBytes === undefined ||
+          manifestDeclaredBytes <= SMALL_PDF_BUFFER_CAP_BYTES);
+      const knownPdf = manifestPdfHashes.has(hash);
+      const knownAudio = manifestAudioHashes.has(hash);
+      // With no accepted manifest yet, an unknown blob gets the same bounded
+      // provisional buffer as a small PDF. Known audio keeps its streaming path;
+      // unknown entries after an accepted manifest also remain streaming.
+      const provisionalSmallBlob = !manifestSeen && !knownPdf && !knownAudio;
+      const canBufferSmallPdf = declaredWithinCap && (knownPdf || provisionalSmallBlob);
       let streamInitialized = false;
       let streamSkipped = false;
       let streamWriter: BlobStreamWriter | null = null;
       let hasher: StreamingSha256 | null = null;
       let fallbackChunks: Uint8Array[] | null = null;
+      let mode: 'buffer' | 'defer-stream' | 'stream' | 'fallback' = canBufferSmallPdf
+        ? 'buffer'
+        : 'defer-stream';
+      let bufferedChunks: Uint8Array[] | null = canBufferSmallPdf ? [] : null;
+      let bufferedHasher: StreamingSha256 | null = canBufferSmallPdf ? new StreamingSha256() : null;
+      let bufferedBytes = 0;
+
+      const openStreamingTransport = async (): Promise<void> => {
+        if (typeof targetBlobStore.openWriteStream === 'function') {
+          const options = restoreOptions();
+          streamWriter = options
+            ? await targetBlobStore.openWriteStream(hash, options)
+            : await targetBlobStore.openWriteStream(hash);
+        }
+        if (streamWriter) {
+          hasher = new StreamingSha256();
+          mode = 'stream';
+        } else {
+          fallbackChunks = [];
+          mode = 'fallback';
+        }
+      };
+
+      const writeStreamChunk = async (chunk: Uint8Array): Promise<void> => {
+        if (!streamWriter || !hasher) return;
+        try {
+          hasher.update(chunk);
+          await streamWriter.write(chunk);
+        } catch (writeErr) {
+          const w = streamWriter;
+          streamWriter = null;
+          hasher = null;
+          await w.abort();
+          throw writeErr;
+        }
+      };
 
       file.ondata = (err, chunk, final) => {
         if (err) {
@@ -389,6 +535,10 @@ async function streamUnzipBundle(
               streamWriter = null;
               await w.abort();
             }
+            bufferedChunks = null;
+            bufferedHasher = null;
+            fallbackChunks = null;
+            hasher = null;
           });
           return;
         }
@@ -406,26 +556,26 @@ async function streamUnzipBundle(
                 : `Importing file ${processedBlobs}...`;
             onProgress?.(progressMsg);
 
-            if (
-              existingHashes.has(hash) ||
-              (!hasPreindexedHashes && (await targetBlobStore.has(hash)))
-            ) {
-              streamSkipped = true;
-              existingHashes.add(hash);
-              skippedBlobs++;
-              return;
+            const preindexed = existingHashes.has(hash);
+            const targetPresent =
+              preindexed || (!hasPreindexedHashes && (await targetBlobStore.has(hash)));
+            if (targetPresent) {
+              // A preindexed entry was verified above. Without a usable list,
+              // target presence alone is insufficient for a small candidate.
+              const reusable = preindexed || (await canReuseExistingBlob(targetBlobStore, hash));
+              if (reusable) {
+                streamSkipped = true;
+                existingHashes.add(hash);
+                skippedBlobs++;
+                skippedBlobHashes.push(hash);
+                bufferedChunks = null;
+                bufferedHasher = null;
+                return;
+              }
             }
 
-            if (typeof targetBlobStore.openWriteStream === 'function') {
-              const options = restoreOptions();
-              streamWriter = options
-                ? await targetBlobStore.openWriteStream(hash, options)
-                : await targetBlobStore.openWriteStream(hash);
-            }
-            if (streamWriter) {
-              hasher = new StreamingSha256();
-            } else {
-              fallbackChunks = [];
+            if (mode === 'defer-stream') {
+              await openStreamingTransport();
             }
           }
 
@@ -434,23 +584,60 @@ async function streamUnzipBundle(
           }
 
           if (chunkCopy) {
-            if (streamWriter && hasher) {
-              try {
-                hasher.update(chunkCopy);
-                await streamWriter.write(chunkCopy);
-              } catch (writeErr) {
-                const w = streamWriter;
-                streamWriter = null;
-                await w.abort();
-                throw writeErr;
+            if (mode === 'buffer') {
+              if (bufferedBytes + chunkCopy.byteLength <= SMALL_PDF_BUFFER_CAP_BYTES) {
+                bufferedChunks?.push(chunkCopy);
+                bufferedHasher?.update(chunkCopy);
+                bufferedBytes += chunkCopy.byteLength;
+              } else {
+                // Declared size fit the cap but the actual PDF grew past it.
+                // Spill the buffered prefix into the existing streaming path.
+                const priorChunks = bufferedChunks ?? [];
+                bufferedChunks = null;
+                bufferedHasher = null;
+                await openStreamingTransport();
+                if (streamWriter) {
+                  mode = 'stream';
+                  for (const prior of priorChunks) {
+                    await writeStreamChunk(prior);
+                  }
+                  await writeStreamChunk(chunkCopy);
+                } else if (fallbackChunks) {
+                  mode = 'fallback';
+                  fallbackChunks.push(...priorChunks, chunkCopy);
+                }
               }
-            } else if (fallbackChunks) {
+            } else if (mode === 'stream') {
+              await writeStreamChunk(chunkCopy);
+            } else if (mode === 'fallback' && fallbackChunks) {
               fallbackChunks.push(chunkCopy);
             }
           }
 
           if (final) {
-            if (streamWriter && hasher) {
+            if (mode === 'buffer' && bufferedChunks && bufferedHasher) {
+              const completedChunks = bufferedChunks;
+              const completedHasher = bufferedHasher;
+              bufferedChunks = null;
+              bufferedHasher = null;
+              const bytes = concatChunks(completedChunks);
+              completedChunks.length = 0;
+              const actualHash = completedHasher.digestHex();
+              if (actualHash !== hash) {
+                throw new Error(
+                  `Blob hash mismatch for ${entryName}: expected ${hash}, computed ${actualHash}`,
+                );
+              }
+              const options = restoreOptions();
+              await targetBlobStore.put(
+                hash,
+                bytes,
+                options ? { transfer: true, ...options } : { transfer: true },
+              );
+              existingHashes.add(hash);
+              importedBlobs++;
+              importedBlobHashes.push(hash);
+            } else if (mode === 'stream' && streamWriter && hasher) {
               const w = streamWriter;
               streamWriter = null;
               const actualHash = hasher.digestHex();
@@ -464,6 +651,7 @@ async function streamUnzipBundle(
               await w.close();
               existingHashes.add(hash);
               importedBlobs++;
+              importedBlobHashes.push(hash);
             } else if (fallbackChunks) {
               const completed = fallbackChunks;
               fallbackChunks = null;
@@ -484,6 +672,7 @@ async function streamUnzipBundle(
               );
               existingHashes.add(hash);
               importedBlobs++;
+              importedBlobHashes.push(hash);
               bytes = null;
             }
           }
@@ -524,12 +713,21 @@ async function streamUnzipBundle(
     throw streamError;
   }
 
-  if (!manifestBytes) {
+  if (!manifestSeen) {
     throw new Error('Invalid .gigbundle: missing manifest.json');
   }
 
-  const bundle = parsedBundle ?? migrateBundle(strFromU8(manifestBytes));
-  return { bundle, importedBlobs, skippedBlobs };
+  const bundle = parsedBundle ?? migrateBundle(strFromU8(manifestBytes ?? new Uint8Array(0)));
+  const pdfHashes = new Set(bundle.pdfFiles.map((pdf) => pdf.id.toLowerCase()));
+  const writtenPdfHashes = new Set(importedBlobHashes.filter((hash) => pdfHashes.has(hash)));
+  // New PDF counters are distinct hashes and disjoint: a hash restored in this
+  // run is counted as written, never also as skipped by a repeat ZIP entry.
+  const skippedPdfHashes = new Set(
+    skippedBlobHashes.filter((hash) => pdfHashes.has(hash) && !writtenPdfHashes.has(hash)),
+  );
+  const writtenPdfCount = writtenPdfHashes.size;
+  const skippedPdfCount = skippedPdfHashes.size;
+  return { bundle, importedBlobs, skippedBlobs, writtenPdfCount, skippedPdfCount };
 }
 
 /**
@@ -1630,8 +1828,14 @@ export class BundlePostCommitError extends Error {
 }
 
 export interface ImportBundleResult {
+  /** Legacy combined blob count (PDFs plus legacy audio/media blobs). */
   importedBlobs: number;
+  /** Legacy combined deduplicated blob count (PDFs plus legacy audio/media blobs). */
   skippedBlobs: number;
+  /** PDF blobs actually written during this restore (excludes legacy audio/media). */
+  writtenPdfCount?: number;
+  /** PDF blobs skipped because they already existed locally (excludes legacy audio/media). */
+  skippedPdfCount?: number;
   mergedEntities: number;
   /** Count of PdfFiles referenced by the bundle whose binary blobs are not currently stored on this device. */
   missingPdfCount: number;
@@ -1676,6 +1880,8 @@ async function importBundleInner(
 
   let importedBlobs = 0;
   let skippedBlobs = 0;
+  let writtenPdfCount = 0;
+  let skippedPdfCount = 0;
   let mergedEntities = 0;
   let blobWriteStarted = false;
   let blobWritten = false;
@@ -1699,6 +1905,19 @@ async function importBundleInner(
         backend,
       });
       throw err;
+    }
+  };
+
+  const preloadBufferingHint = async (
+    source: Blob | Uint8Array,
+  ): Promise<PortableBundleV1 | undefined> => {
+    try {
+      const preview = await readBundleZipPreview(source);
+      return preview.manifestText ? migrateBundle(preview.manifestText) : undefined;
+    } catch {
+      // Footerless, nested-manifest and other preview limitations use the
+      // provisional cap. The streaming reader still performs all acceptance.
+      return undefined;
     }
   };
 
@@ -1726,14 +1945,18 @@ async function importBundleInner(
               return undefined;
             },
           };
+      const bufferingHint = await preloadBufferingHint(source);
       const unzipped = await streamUnzipBundle(
         source,
         observedStore,
         onProgress,
         diagnosticContext,
+        bufferingHint,
       );
       trace.event('extract-verify', 'ok', {
         count: unzipped.importedBlobs + unzipped.skippedBlobs,
+        writtenPdfCount: unzipped.writtenPdfCount,
+        skippedPdfCount: unzipped.skippedPdfCount,
         irreversible: metadataFailureIrreversible(),
       });
       return unzipped;
@@ -1777,6 +2000,8 @@ async function importBundleInner(
       bundle = unzipped.bundle;
       importedBlobs = unzipped.importedBlobs;
       skippedBlobs = unzipped.skippedBlobs;
+      writtenPdfCount = unzipped.writtenPdfCount;
+      skippedPdfCount = unzipped.skippedPdfCount;
     } else {
       bundle = migrateWithTrace(text ?? '');
     }
@@ -1790,6 +2015,8 @@ async function importBundleInner(
       bundle = unzipped.bundle;
       importedBlobs = unzipped.importedBlobs;
       skippedBlobs = unzipped.skippedBlobs;
+      writtenPdfCount = unzipped.writtenPdfCount;
+      skippedPdfCount = unzipped.skippedPdfCount;
     } else {
       bundle = migrateWithTrace(input);
     }
@@ -2428,6 +2655,8 @@ async function importBundleInner(
     const result: ImportBundleResult = {
       importedBlobs,
       skippedBlobs,
+      writtenPdfCount,
+      skippedPdfCount,
       mergedEntities,
       missingPdfCount,
       bundleKind,
@@ -2438,6 +2667,8 @@ async function importBundleInner(
     trace.event('post-commit', 'ok', {
       irreversible: 'committed',
       count: missingPdfCount,
+      writtenPdfCount,
+      skippedPdfCount,
     });
     return result;
   } catch (err) {

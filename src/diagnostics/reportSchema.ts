@@ -281,6 +281,8 @@ export const DiagnosticEventSchema = z.strictObject({
   durationMs: z.optional(RelativeTimeSchema),
   bytes: z.optional(MetricSchema),
   count: z.optional(MetricSchema),
+  writtenPdfCount: z.optional(MetricSchema),
+  skippedPdfCount: z.optional(MetricSchema),
   usageBytes: z.optional(MetricSchema),
   quotaBytes: z.optional(MetricSchema),
 });
@@ -374,6 +376,8 @@ export interface TransferFields {
   irreversibleStatus?: IrreversibleStatus;
   bytes?: number;
   count?: number;
+  writtenPdfCount?: number;
+  skippedPdfCount?: number;
   backend?: TransferBackend;
   delivery?: TransferDelivery;
   handoff?: TransferHandoff;

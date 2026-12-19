@@ -267,7 +267,6 @@ async function listNonEmptyOpfsFiles(dir: FileSystemDirectoryHandle): Promise<st
   } else {
     return [];
   }
-
   const keep = new Array<boolean>(entries.length).fill(false);
   let nextIndex = 0;
   const workerCount = Math.min(OPFS_LIST_SIZE_CHECK_CONCURRENCY, entries.length);
@@ -292,6 +291,128 @@ async function listNonEmptyOpfsFiles(dir: FileSystemDirectoryHandle): Promise<st
   });
   await Promise.all(workers);
   return entries.filter((_, index) => keep[index]).map((entry) => entry.name);
+}
+
+function readErrorMessage(error: unknown): string {
+  try {
+    if (error instanceof Error) return error.message || error.name;
+    return String(error);
+  } catch {
+    return 'unknown error';
+  }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  try {
+    if (typeof error === 'object' && error !== null) {
+      const name = (error as { name?: unknown }).name;
+      if (name === 'NotFoundError') return true;
+      const message = (error as { message?: unknown }).message;
+      if (message === 'NotFoundError') return true;
+    }
+  } catch {
+    // Fall through to the conservative answer.
+  }
+  return false;
+}
+
+async function listOpfsEntryNamesForReset(dir: FileSystemDirectoryHandle): Promise<string[]> {
+  const iterableDir = dir as unknown as OpfsDirectoryIterators;
+  const names: string[] = [];
+  if (typeof iterableDir.entries === 'function') {
+    for await (const [name] of iterableDir.entries()) {
+      names.push(name);
+    }
+    return names;
+  }
+  if (typeof iterableDir.keys === 'function') {
+    for await (const name of iterableDir.keys()) {
+      names.push(name);
+    }
+    return names;
+  }
+  throw new Error('OPFS blobs directory does not support entry enumeration');
+}
+
+/**
+ * Clears every entry in the OPFS blobs directory and verifies it is empty.
+ * Only a genuinely absent OPFS API (or a missing blobs directory) is treated as
+ * unavailable; access, enumeration and per-entry removal errors are surfaced.
+ */
+export async function clearOpfsBlobStorageForReset(): Promise<'cleared' | 'unavailable'> {
+  if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') {
+    return 'unavailable';
+  }
+
+  let root: FileSystemDirectoryHandle;
+  try {
+    root = await navigator.storage.getDirectory();
+  } catch (error) {
+    throw new Error(`Failed to access OPFS for reset: ${readErrorMessage(error)}`, {
+      cause: error,
+    });
+  }
+
+  let dir: FileSystemDirectoryHandle;
+  try {
+    dir = await root.getDirectoryHandle('blobs');
+  } catch (error) {
+    if (isNotFoundError(error)) return 'cleared';
+    throw new Error(`Failed to open OPFS blobs directory for reset: ${readErrorMessage(error)}`, {
+      cause: error,
+    });
+  }
+
+  let names: string[];
+  try {
+    names = await listOpfsEntryNamesForReset(dir);
+  } catch (error) {
+    throw new Error(`Failed to enumerate OPFS blob entries for reset: ${readErrorMessage(error)}`, {
+      cause: error,
+    });
+  }
+
+  const removalFailures: Array<{ name: string; error: unknown }> = [];
+  for (const name of names) {
+    try {
+      await dir.removeEntry(name);
+    } catch (error) {
+      removalFailures.push({ name, error });
+    }
+  }
+
+  let remaining: string[] | null = null;
+  let verificationError: unknown;
+  try {
+    remaining = await listOpfsEntryNamesForReset(dir);
+  } catch (error) {
+    verificationError = error;
+  }
+
+  if (
+    removalFailures.length > 0 ||
+    verificationError !== undefined ||
+    (remaining?.length ?? 0) > 0
+  ) {
+    const details: string[] = [];
+    if (removalFailures.length > 0) {
+      details.push(
+        `could not remove ${removalFailures.length} of ${names.length} entries (${removalFailures
+          .map(({ name, error }) => `${name}: ${readErrorMessage(error)}`)
+          .join('; ')})`,
+      );
+    }
+    if (verificationError !== undefined) {
+      details.push(`could not verify remaining entries (${readErrorMessage(verificationError)})`);
+    }
+    if (remaining && remaining.length > 0) {
+      details.push(`${remaining.length} entries still present (${remaining.join(', ')})`);
+    }
+    throw new Error(`OPFS blob reset verification failed: ${details.join('; ')}`, {
+      cause: removalFailures[0]?.error ?? verificationError,
+    });
+  }
+  return 'cleared';
 }
 
 export async function isOpfsSupported(): Promise<boolean> {
@@ -450,14 +571,17 @@ export class OpfsBlobStore implements BlobStore {
     });
   }
 
-  private writeViaWorker(
+  private async writeViaWorker(
     hash: string,
     buffer: ArrayBuffer,
     options?: BlobStoreOperationOptions,
   ): Promise<void> {
     const worker = this.getWorker();
     const id = this.nextRequestId++;
-    return this.postWorkerRequest(worker, { id, op: 'write', hash, buffer }, options, [buffer]);
+    // The worker solely owns one-shot cleanup. A main-thread cleanup can race a
+    // retry and remove its newly-written blob, so failure details propagate here
+    // without a second removeEntry() owner.
+    await this.postWorkerRequest(worker, { id, op: 'write', hash, buffer }, options, [buffer]);
   }
 
   private async openWorkerStream(
@@ -653,7 +777,6 @@ export class OpfsBlobStore implements BlobStore {
           return;
         } catch (err) {
           noteOpfsFailure(err, 'write', options);
-          await dir.removeEntry(hash).catch(() => {});
           throw err;
         }
       }
@@ -671,7 +794,6 @@ export class OpfsBlobStore implements BlobStore {
             return;
           } catch (workerErr) {
             noteOpfsFailure(workerErr, 'write', options);
-            await dir.removeEntry(hash).catch(() => {});
             throw workerErr;
           }
         }
@@ -724,7 +846,6 @@ export class OpfsBlobStore implements BlobStore {
           return;
         } catch (err) {
           noteOpfsFailure(err, 'write', options);
-          await dir.removeEntry(hash).catch(() => {});
           throw err;
         }
       }
@@ -743,7 +864,6 @@ export class OpfsBlobStore implements BlobStore {
             return;
           } catch (workerErr) {
             noteOpfsFailure(workerErr, 'write', options);
-            await dir.removeEntry(hash).catch(() => {});
             throw workerErr;
           }
         }
@@ -819,7 +939,7 @@ export class OpfsBlobStore implements BlobStore {
       reportBackend(options, 'opfs');
       try {
         const dir = await this.getBlobsDir();
-        await dir.removeEntry(hash);
+        await dir.removeEntry(hash).catch(() => {});
       } catch {
         // Idempotent: ignore if not found
       }
@@ -838,17 +958,7 @@ export class OpfsBlobStore implements BlobStore {
     const release = beginWriteActivity();
     try {
       reportBackend(options, 'opfs');
-      const dir = await this.getBlobsDir();
-      const dirWithEntries = dir as unknown as {
-        entries(): AsyncIterable<[string, FileSystemHandle]>;
-      };
-      const names: string[] = [];
-      for await (const [name] of dirWithEntries.entries()) {
-        names.push(name);
-      }
-      for (const name of names) {
-        await dir.removeEntry(name).catch(() => {});
-      }
+      await clearOpfsBlobStorageForReset();
     } finally {
       release();
     }
@@ -912,6 +1022,19 @@ export class IdbBlobStore implements BlobStore {
   async clear(options?: BlobStoreOperationOptions): Promise<void> {
     reportBackend(options, 'idb');
     await this.db.blobs.clear();
+    let remaining: number;
+    try {
+      remaining = await this.db.blobs.count();
+    } catch (error) {
+      throw new Error(`Failed to verify IndexedDB blob reset: ${readErrorMessage(error)}`, {
+        cause: error,
+      });
+    }
+    if (remaining > 0) {
+      throw new Error(
+        `IndexedDB blob reset verification failed: ${remaining} entries still present`,
+      );
+    }
   }
 }
 
@@ -1043,10 +1166,24 @@ export class AutoBlobStore implements BlobStore {
   }
 
   async clear(options?: BlobStoreOperationOptions): Promise<void> {
-    if (await this.isOpfs()) {
-      await this.getOpfs().clear(options);
+    const failures: Array<{ backend: string; error: unknown }> = [];
+    try {
+      reportBackend(options, 'opfs');
+      await clearOpfsBlobStorageForReset();
+    } catch (error) {
+      failures.push({ backend: 'OPFS', error });
     }
-    await this.idbStore.clear(options);
+    try {
+      await this.idbStore.clear(options);
+    } catch (error) {
+      failures.push({ backend: 'IndexedDB', error });
+    }
+    if (failures.length > 0) {
+      const message = failures
+        .map(({ backend, error }) => `${backend}: ${readErrorMessage(error)}`)
+        .join('; ');
+      throw new Error(`Blob store reset failed: ${message}`, { cause: failures[0].error });
+    }
   }
 }
 

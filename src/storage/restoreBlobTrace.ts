@@ -224,7 +224,7 @@ export function traceRestoreBlobs(
     const fields: DiagnosticEventFields = {
       code: errorCode === 'unknown' ? 'blob-write-failed' : errorCode,
       backend,
-      irreversible: 'uncertain',
+      irreversible: anyWriteSucceeded ? 'partial' : 'uncertain',
       errorKind,
     };
     if (site !== undefined) fields.site = site;

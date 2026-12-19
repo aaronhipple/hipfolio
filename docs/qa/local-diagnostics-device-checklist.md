@@ -24,8 +24,21 @@ Copy the block below for each run. Mark each check **Pass**, **Fail**, or **Not 
 
 - [ ] In the **installed app**, enable recording again. Start a synthetic import or export. **While it still shows progress**, use the system app switcher to close HipFolio, then reopen it. If the transfer finishes before you can close the app, mark this **Not tested**; don’t fill your device to make it slower. Recording must be off on reopen. If a checkpoint is available, it should be labeled **last recorded phase** and must not claim a crash, a cause, or that the transfer saved successfully. For an OPFS failure it can retain the disclosed filenames, original error message, and associated stacks as space allows; review them as PII. **No checkpoint** is possible; note that outcome. Clear diagnostics when finished.
 
+## Reset verification on each surface
+
+- [ ] Put at least one PDF into the library, then use **Transfer → Reset Local Library**. After the reload succeeds, confirm there are no PDFs, songs, charts, books, setlists, projects, annotations, or audio tracks, and that re-importing a backup writes fresh PDFs rather than skipping them. If reset reports an error, confirm it names the failing OPFS/IndexedDB step, does **not** reload, and leaves the error visible; note the exact message. A clean result cannot be inferred from zero songs or an origin storage estimate of `0` alone—use the reset error/verification behavior and a fresh import check. Recording/reset consent and reports must be cleared by reset.
+
+## Standalone iPad physical release gate (separate from the synthetic diagnostics checks)
+
+This is a physical release gate for the installed iPad app, not a substitute for Safari-tab checks and not required for the synthetic diagnostics smoke checklist above. The restore mitigation buffers small PDFs up to a fixed 1 MiB uncompressed cap, bounded by both actual and declared expected lengths per PDF (never the whole ZIP), verifies their SHA-256 hash, and writes each with one open/write/flush/close OPFS worker operation so no sync access handle is held across ZIP chunks. Larger PDFs and other media keep the existing streaming path.
+
+- [ ] On the same installed Home Screen app and origin, verify the blob stores are empty first (do not rely on zero songs or a storage estimate), then perform a clean import of the same 1.41 GB backup with adequate free space. Confirm the report/UI separately shows PDFs written versus PDFs skipped (not the combined legacy blob/audio count) and that fresh PDFs were actually written.
+- [ ] After the import commits, fully close HipFolio from the app switcher, turn off network connectivity, reopen the installed app offline, and open `Ambulance.pdf` and other PDFs in Stage. Record the actual device/model, iPadOS/Safari version, build, installed-vs-tab mode, and expected vs. actual PDFs opened. A successful import in a Safari tab does not populate the installed app and does not pass this gate.
+
+**Ambulance.pdf opened offline in installed app:** [ ] Pass [ ] Fail [ ] Not tested — **Other PDFs opened offline:** ____________________
+
 **Notes / first failing step:** ______________________________________________________________________
 
 **Report filename (optional, only after reviewing it):** _______________________________________________
 
-This checklist verifies diagnostics on real devices. It does **not** require the 1.32 GB backup, a quota test, or a cross-device transfer.
+The synthetic checklist above verifies diagnostics on real devices. It does **not** require the 1.41 GB backup, a quota test, or a cross-device transfer; run the standalone iPad gate separately when qualifying a release.

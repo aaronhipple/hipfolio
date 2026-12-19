@@ -716,12 +716,16 @@ export function TransferView({ onBack }: TransferViewProps) {
                 </strong>
                 <div className={styles.summaryGrid}>
                   <div className={styles.summaryItem}>
-                    <div className={styles.summaryVal}>{importSummary.importedBlobs}</div>
-                    <div className={styles.summaryLabel}>Blobs Stored</div>
+                    <div className={styles.summaryVal}>
+                      {importSummary.writtenPdfCount ?? importSummary.importedBlobs}
+                    </div>
+                    <div className={styles.summaryLabel}>PDFs Written</div>
                   </div>
                   <div className={styles.summaryItem}>
-                    <div className={styles.summaryVal}>{importSummary.skippedBlobs}</div>
-                    <div className={styles.summaryLabel}>Blobs Skipped (Deduplicated)</div>
+                    <div className={styles.summaryVal}>
+                      {importSummary.skippedPdfCount ?? importSummary.skippedBlobs}
+                    </div>
+                    <div className={styles.summaryLabel}>PDFs Skipped (Deduplicated)</div>
                   </div>
                   <div className={styles.summaryItem}>
                     <div className={styles.summaryVal}>{importSummary.mergedEntities}</div>
@@ -897,7 +901,9 @@ export function TransferView({ onBack }: TransferViewProps) {
             )}
 
             {resetError && (
-              <div className={`${styles.callout} ${styles.calloutError}`}>{resetError}</div>
+              <div className={`${styles.callout} ${styles.calloutError}`} data-testid="reset-error">
+                {resetError}
+              </div>
             )}
           </section>
         </div>

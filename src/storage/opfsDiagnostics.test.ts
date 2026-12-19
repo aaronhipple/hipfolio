@@ -1,7 +1,11 @@
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TransferFields, TransferTrace } from '../diagnostics/transferTrace';
 import { transferErrorCode } from '../diagnostics/transferTrace';
+import { importBundle } from '../services/bundleService';
 import { type BlobStoreOperationOptions, OpfsBlobStore } from './blobStore';
+import { createDb } from './db';
+import { sha256Hex } from './hash';
 import {
   classifyOpfsErrorKind,
   createOpfsStructuredError,
@@ -46,7 +50,7 @@ class FakeWorker {
   }
 }
 
-function installOpfsWithoutWritable(): void {
+function installOpfsWithoutWritable() {
   const blobsDir = {
     getFileHandle: vi.fn(async () => ({})),
     removeEntry: vi.fn(async () => {}),
@@ -58,6 +62,7 @@ function installOpfsWithoutWritable(): void {
     configurable: true,
     value: { getDirectory: vi.fn(async () => root) },
   });
+  return { blobsDir, root };
 }
 
 async function waitForRequest(): Promise<{
@@ -121,6 +126,119 @@ function installWorkerHandle(handle: FakeWorkerHandle): void {
     configurable: true,
     value: { getDirectory: vi.fn(async () => root) },
   });
+}
+
+function installMutableWorkerFs(
+  initial: Map<string, Uint8Array>,
+  options: {
+    removeError?: (name: string) => Error | null;
+    onHandle?: (name: string, node: { bytes: Uint8Array }) => Partial<FakeWorkerHandle> | undefined;
+  } = {},
+): { files: Map<string, Uint8Array>; removedEntries: string[] } {
+  const files = new Map(initial);
+  const removedEntries: string[] = [];
+  const makeHandle = (name: string) => {
+    const node = {
+      get bytes(): Uint8Array {
+        return files.get(name) ?? new Uint8Array(0);
+      },
+      set bytes(value: Uint8Array) {
+        files.set(name, value);
+      },
+    };
+    const base: FakeWorkerHandle = {
+      truncate(newSize) {
+        node.bytes = new Uint8Array(newSize);
+      },
+      write(view, writeOptions) {
+        const at = writeOptions?.at ?? 0;
+        const next = new Uint8Array(Math.max(node.bytes.byteLength, at + view.byteLength));
+        next.set(node.bytes);
+        next.set(view, at);
+        node.bytes = next;
+        return view.byteLength;
+      },
+      getSize() {
+        return node.bytes.byteLength;
+      },
+      flush() {},
+      close() {},
+    };
+    const overrides = options.onHandle?.(name, node) ?? {};
+    return {
+      kind: 'file',
+      name,
+      async getFile() {
+        const bytes = node.bytes;
+        const arrayBuffer = (value: Uint8Array): ArrayBuffer =>
+          value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer;
+        return {
+          size: bytes.byteLength,
+          async arrayBuffer() {
+            return arrayBuffer(bytes);
+          },
+          slice(start = 0, end = bytes.byteLength) {
+            const sliced = bytes.slice(start, end);
+            return {
+              size: sliced.byteLength,
+              arrayBuffer: async () => arrayBuffer(sliced),
+            };
+          },
+        } as unknown as File;
+      },
+      async createSyncAccessHandle() {
+        return { ...base, ...overrides };
+      },
+    };
+  };
+  const dir = {
+    kind: 'directory',
+    name: 'blobs',
+    async getFileHandle(name: string, handleOptions?: { create?: boolean }) {
+      if (!files.has(name)) {
+        if (handleOptions?.create) files.set(name, new Uint8Array(0));
+        else {
+          const error = new Error('NotFoundError');
+          error.name = 'NotFoundError';
+          throw error;
+        }
+      }
+      return makeHandle(name);
+    },
+    async removeEntry(name: string) {
+      const error = options.removeError?.(name);
+      if (error) throw error;
+      if (!files.has(name)) {
+        const notFound = new Error('NotFoundError');
+        notFound.name = 'NotFoundError';
+        throw notFound;
+      }
+      removedEntries.push(name);
+      files.delete(name);
+    },
+    async *entries() {
+      for (const name of files.keys()) {
+        yield [name, makeHandle(name)] as unknown as [string, FileSystemHandle];
+      }
+    },
+    async *keys() {
+      for (const name of files.keys()) {
+        yield name;
+      }
+    },
+  };
+  const root = {
+    kind: 'directory',
+    name: '',
+    async getDirectoryHandle() {
+      return dir;
+    },
+  };
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: { getDirectory: vi.fn(async () => root) },
+  });
+  return { files, removedEntries };
 }
 
 async function loadWorkerHandler(): Promise<{
@@ -452,6 +570,35 @@ describe('OPFS restore failure details', () => {
     expect(responses.slice(0, 3).every((response) => response.ok)).toBe(true);
   });
 
+  it('sends a single one-shot write worker request for a buffered small PDF', async () => {
+    const store = new OpfsBlobStore();
+    const bytes = new Uint8Array([1, 2, 3, 4, 5]);
+    const write = store.put('small-pdf-hash', bytes);
+    const { worker, request } = await waitForRequest();
+    expect(worker.requests).toHaveLength(1);
+    expect(request).toMatchObject({
+      op: 'write',
+      hash: 'small-pdf-hash',
+    });
+    if (!('buffer' in request)) throw new Error('Expected a one-shot write buffer');
+    expect(Array.from(new Uint8Array(request.buffer))).toEqual([1, 2, 3, 4, 5]);
+    worker.respond({ id: request.id, ok: true });
+    await write;
+    expect(worker.requests).toHaveLength(1);
+  });
+
+  it('does not race the worker with a second main-thread one-shot cleanup', async () => {
+    const { blobsDir } = installOpfsWithoutWritable();
+    const store = new OpfsBlobStore();
+    const operation = store.put('hash', new Uint8Array([1, 2, 3]));
+    const { worker, request } = await waitForRequest();
+
+    worker.respond({ id: request.id, ok: false, site: 'write', errorKind: 'unknown' });
+    await rejectionOf(operation);
+
+    expect(blobsDir.removeEntry).not.toHaveBeenCalled();
+  });
+
   it('isolates a getSize probe error from the original single-shot write failure', async () => {
     const original = new DOMException('original native message', 'QuotaExceededError');
     installWorkerHandle({
@@ -490,6 +637,404 @@ describe('OPFS restore failure details', () => {
         sizeProbe: { error: 'separate probe message' },
       },
     });
+  });
+
+  it('completes a one-shot write across short writes before flushing and closing', async () => {
+    const writes: Array<{ at?: number; bytes: number[] }> = [];
+    const flush = vi.fn();
+    const close = vi.fn();
+    installWorkerHandle({
+      truncate: vi.fn(),
+      write: vi.fn((view: Uint8Array, options?: { at?: number }) => {
+        writes.push({ at: options?.at, bytes: Array.from(view) });
+        // Return short writes until all bytes are delivered.
+        return Math.min(view.byteLength, 4);
+      }),
+      flush,
+      close,
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    await handler(
+      workerMessage({
+        id: 4,
+        op: 'write',
+        hash: 'hash',
+        buffer: payload.buffer,
+        captureStack: true,
+      }),
+    );
+
+    expect(writes.map((entry) => entry.at)).toEqual([0, 4, 8]);
+    expect(writes.map((entry) => entry.bytes)).toEqual([
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [5, 6, 7, 8, 9, 10],
+      [9, 10],
+    ]);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(responses).toEqual([{ id: 4, ok: true }]);
+  });
+
+  it('records the offset and write number when a one-shot short write later fails', async () => {
+    const original = new Error('second write failed');
+    let attempt = 0;
+    const write = vi.fn((view: Uint8Array, _options?: { at?: number }): number => {
+      attempt += 1;
+      if (attempt === 2) throw original;
+      return Math.min(4, view.byteLength);
+    });
+    installWorkerHandle({
+      truncate: vi.fn(),
+      write,
+      getSize: vi.fn(() => 4),
+      flush: vi.fn(),
+      close: vi.fn(),
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    await handler(
+      workerMessage({
+        id: 5,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array(10).buffer,
+        captureStack: true,
+      }),
+    );
+
+    expect(write.mock.calls.map((call) => call[1]?.at)).toEqual([0, 4]);
+    const failure = responses[0];
+    if (!failure || failure.ok) throw new Error('Expected a worker write failure');
+    expect(failure).toMatchObject({
+      id: 5,
+      site: 'write',
+      errorKind: 'unknown',
+      opfsRestore: {
+        message: 'second write failed',
+        correlation: { requestId: 5 },
+        write: {
+          offset: 4,
+          requestedBytes: 6,
+          writeNumber: 2,
+          recentWrites: [{ attemptedBytes: 10, returnedBytes: 4 }, { attemptedBytes: 6 }],
+          sizeProbe: { size: 4 },
+        },
+      },
+    });
+  });
+
+  it('bounds one-shot recent writes to eight entries with the failing write last', async () => {
+    const original = new Error('tenth write failed');
+    let attempt = 0;
+    const write = vi.fn((_view: Uint8Array, _options?: { at?: number }): number => {
+      attempt += 1;
+      if (attempt === 10) throw original;
+      return 1;
+    });
+    installWorkerHandle({
+      truncate: vi.fn(),
+      write,
+      getSize: vi.fn(() => 9),
+      flush: vi.fn(),
+      close: vi.fn(),
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    await handler(
+      workerMessage({
+        id: 6,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array(12).buffer,
+        captureStack: true,
+      }),
+    );
+
+    expect(write).toHaveBeenCalledTimes(10);
+    const failure = responses[0];
+    if (!failure || failure.ok) throw new Error('Expected a worker write failure');
+    expect(failure.opfsRestore).toMatchObject({
+      message: 'tenth write failed',
+      correlation: { requestId: 6 },
+      write: {
+        offset: 9,
+        requestedBytes: 3,
+        writeNumber: 10,
+        recentWrites: [
+          { attemptedBytes: 10, returnedBytes: 1 },
+          { attemptedBytes: 9, returnedBytes: 1 },
+          { attemptedBytes: 8, returnedBytes: 1 },
+          { attemptedBytes: 7, returnedBytes: 1 },
+          { attemptedBytes: 6, returnedBytes: 1 },
+          { attemptedBytes: 5, returnedBytes: 1 },
+          { attemptedBytes: 4, returnedBytes: 1 },
+          { attemptedBytes: 3 },
+        ],
+      },
+    });
+    expect(failure.opfsRestore?.write?.recentWrites).toHaveLength(
+      OPFS_DIAGNOSTIC_LIMITS.recentWrites,
+    );
+  });
+
+  it('attempts one-shot cleanup when close throws and preserves the original failure', async () => {
+    const original = new Error('original write failure');
+    const closeError = new Error('close exploded');
+    const close = vi.fn(() => {
+      throw closeError;
+    });
+    const { files, removedEntries } = installMutableWorkerFs(new Map(), {
+      onHandle: (name) =>
+        name === 'hash'
+          ? {
+              write: () => {
+                throw original;
+              },
+              close,
+            }
+          : undefined,
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    await handler(
+      workerMessage({
+        id: 7,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array(8).buffer,
+        captureStack: true,
+      }),
+    );
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(removedEntries).toEqual(['hash']);
+    expect(files.size).toBe(0);
+    const failure = responses[0];
+    if (!failure || failure.ok) throw new Error('Expected a worker write failure');
+    expect(failure).toMatchObject({
+      site: 'write',
+      opfsRestore: {
+        message: 'original write failure',
+        write: { offset: 0, requestedBytes: 8, writeNumber: 1 },
+      },
+    });
+  });
+
+  it('attempts one-shot removal when the primary close itself fails', async () => {
+    const closeError = new Error('primary close failed');
+    const { files, removedEntries } = installMutableWorkerFs(new Map(), {
+      onHandle: (name) =>
+        name === 'hash'
+          ? {
+              close() {
+                throw closeError;
+              },
+            }
+          : undefined,
+    });
+    const { handler, responses } = await loadWorkerHandler();
+
+    await handler(
+      workerMessage({
+        id: 70,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array([1, 2, 3]).buffer,
+        captureStack: true,
+      }),
+    );
+
+    expect(removedEntries).toEqual(['hash']);
+    expect(files.size).toBe(0);
+    expect(responses[0]).toMatchObject({
+      id: 70,
+      ok: false,
+      site: 'close',
+      opfsRestore: { message: 'primary close failed' },
+    });
+  });
+
+  it('leaves no marker and permits a clean one-shot retry after partial write/close/removal failure', async () => {
+    const original = new Error('second write failed');
+    const closeError = new Error('close exploded');
+    let failing = true;
+    let attempts = 0;
+    const { files } = installMutableWorkerFs(new Map(), {
+      removeError: (name) => (failing && name === 'hash' ? new Error('remove denied') : null),
+      onHandle: (name, node) =>
+        name === 'hash'
+          ? {
+              write(view, _options) {
+                if (failing) {
+                  attempts += 1;
+                  if (attempts === 1) {
+                    node.bytes = view.slice(0, 2);
+                    return 2;
+                  }
+                  throw original;
+                }
+                node.bytes = view.slice();
+                return view.byteLength;
+              },
+              close() {
+                if (failing) throw closeError;
+              },
+            }
+          : undefined,
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    await handler(
+      workerMessage({
+        id: 8,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array([1, 2, 3, 4, 5]).buffer,
+        captureStack: true,
+      }),
+    );
+
+    const failure = responses[0];
+    if (!failure || failure.ok) throw new Error('Expected a worker write failure');
+    expect(failure.opfsRestore).toMatchObject({
+      message: 'second write failed',
+      write: { offset: 2, requestedBytes: 3, writeNumber: 2 },
+    });
+    expect(files.has('hash')).toBe(true);
+    expect(Array.from(files.keys())).toEqual(['hash']);
+
+    failing = false;
+    await handler(
+      workerMessage({
+        id: 9,
+        op: 'write',
+        hash: 'hash',
+        buffer: new Uint8Array([1, 2, 3, 4, 5]).buffer,
+      }),
+    );
+    expect(responses[1]).toEqual({ id: 9, ok: true });
+    expect(Array.from(files.keys())).toEqual(['hash']);
+    expect(Array.from(files.get('hash') ?? [])).toEqual([1, 2, 3, 4, 5]);
+
+    // A new store sees the same durable bytes after the retry, with no sidecar.
+    const store = new OpfsBlobStore();
+    expect(await store.listHashes()).toEqual(['hash']);
+    expect(await store.has('hash')).toBe(true);
+    expect(Array.from((await store.get('hash')) ?? [])).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('hash-rejects a partial leftover and rewrites through the same warmed worker on retry', async () => {
+    const now = Date.now();
+    const pdfBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      includesPdfBlobs: true,
+      books: [],
+      songs: [],
+      charts: [],
+      projects: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+      pdfFiles: [
+        {
+          id: pdfHash,
+          filename: 'warmed-worker-retry.pdf',
+          aliases: [],
+          pageCount: 1,
+          byteSize: pdfBytes.byteLength,
+          kind: 'standalone',
+          writtenFor: 'C',
+          pageAnchors: [],
+          projectIds: [],
+          createdAt: now,
+        },
+      ],
+    };
+    const zip = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${pdfHash}.bin`]: pdfBytes,
+    });
+    const original = new Error('second write failed');
+    let failing = true;
+    let attempts = 0;
+    const { files } = installMutableWorkerFs(new Map(), {
+      removeError: (name) => (failing && name === pdfHash ? new Error('remove denied') : null),
+      onHandle: (name, node) =>
+        name === pdfHash
+          ? {
+              write(view, _options) {
+                if (failing) {
+                  attempts += 1;
+                  if (attempts === 1) {
+                    node.bytes = view.slice(0, 2);
+                    return 2;
+                  }
+                  throw original;
+                }
+                node.bytes = view.slice();
+                return view.byteLength;
+              },
+              close() {
+                if (failing) throw new Error('close exploded');
+              },
+            }
+          : undefined,
+    });
+    const { handler, responses } = await loadWorkerHandler();
+    const workerSelf = globalThis.self;
+    // Construct the main-thread worker with window globals, then install the
+    // worker scope only while its handler is dispatching a reply.
+    vi.unstubAllGlobals();
+    const mainSelf = globalThis.self;
+    let responseIndex = 0;
+    class LoopbackWorker {
+      onmessage: ((event: MessageEvent<OpfsWorkerResponse>) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+
+      postMessage(request: OpfsWorkerRequest): void {
+        vi.stubGlobal('self', workerSelf);
+        void handler(workerMessage(request)).then(() => {
+          const response = responses[responseIndex++];
+          vi.stubGlobal('self', mainSelf);
+          if (response) {
+            queueMicrotask(() => {
+              this.onmessage?.({ data: response } as MessageEvent<OpfsWorkerResponse>);
+            });
+          }
+        });
+      }
+
+      terminate(): void {}
+    }
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const store = new OpfsBlobStore();
+    const targetDb = createDb(`test-warmed-worker-retry-${crypto.randomUUID()}`);
+    await targetDb.open();
+    try {
+      await expect(importBundle(zip, { db: targetDb, blobStore: store })).rejects.toThrow(
+        'OPFS worker operation failed',
+      );
+      expect(Array.from(files.get(pdfHash) ?? [])).toEqual([1, 2]);
+      expect(Array.from(files.keys())).toEqual([pdfHash]);
+
+      failing = false;
+      const result = await importBundle(zip, { db: targetDb, blobStore: store });
+
+      expect(responses).toHaveLength(2);
+      expect(responses[0]).toMatchObject({ ok: false, site: 'write' });
+      expect(responses[1]).toEqual({ id: 2, ok: true });
+      expect(files.get(pdfHash)).toEqual(pdfBytes);
+      expect(Array.from(files.keys())).toEqual([pdfHash]);
+      expect(result.importedBlobs).toBe(1);
+      expect(result.skippedBlobs).toBe(0);
+      expect(result.writtenPdfCount).toBe(1);
+      expect(result.skippedPdfCount).toBe(0);
+      expect(result.missingPdfCount).toBe(0);
+    } finally {
+      await targetDb.delete();
+    }
   });
 
   it('does not read an exception message or probe getSize while capture is off', async () => {

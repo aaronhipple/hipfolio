@@ -204,6 +204,10 @@ function copyFields(
     if (bytes !== undefined) output.bytes = bytes as number;
     const count = readTrustedField(source, 'count');
     if (count !== undefined) output.count = count as number;
+    const writtenPdfCount = readTrustedField(source, 'writtenPdfCount');
+    if (writtenPdfCount !== undefined) output.writtenPdfCount = writtenPdfCount as number;
+    const skippedPdfCount = readTrustedField(source, 'skippedPdfCount');
+    if (skippedPdfCount !== undefined) output.skippedPdfCount = skippedPdfCount as number;
     const backend = readTrustedField(source, 'backend');
     if (backend !== undefined) output.backend = backend as TransferBackend;
     const delivery = readTrustedField(source, 'delivery');
