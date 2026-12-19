@@ -58,6 +58,9 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 - **7. [Persistent chart-level arrangement notes and reference links](./specs/07-chart-arrangement-notes-links.md).** Add canonical Chart fields, metadata editing UI, Stage display, versioned schema/bundle migration, and merge tests; keep these distinct from one-off setlist notes. Arbitrary absolute HTTP(S) links, including external music-service URLs such as YouTube Music and Spotify, are the lightweight alternative to local reference audio. Done when the fields are editable, visible on Stage, migrated/merged safely, and covered by tests/docs.
 - **8. [Live setlist tracking](./specs/08-live-setlist-tracking.md).** Make played markers and upcoming-slot reordering **session-only by default**, with an explicit **Save Order** action to persist a reorder. Sections and placeholders must remain intact and every placeholder must remain reachable. Done when session-versus-saved behavior, the P0 navigation guarantee, tests, and docs all ship.
 
+### Planned — Setlist Curator (Gig Prep)
+- **11. [Preview and add charts to a setlist](./specs/11-setlist-curation.md).** As a setlist curator, I want to preview the chart I’m about to add so I can confirm the right edition, and add the chart I’m reading in the Library, a Project, or a Book to a saved setlist without leaving the reader.
+
 ### Later
 9. **[Optional client-side incremental cloud backup/sync](./specs/09-dropbox-incremental-sync.md).** Start with a **Dropbox** adapter behind `RemoteSyncStore`, using user-owned storage and no HipFolio backend; reuse content-addressed blobs and non-destructive bundle merge. Done when a two-device first sync succeeds, a repeat sync uploads no unchanged blobs, and a concurrent-edit test proves stable-ID and timestamp merging without deleting unrelated local data while surfacing unresolved conflicts. Delta bundles and tombstones are outside this initial milestone. Not started.
 

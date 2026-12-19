@@ -15,6 +15,7 @@ Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active 
 | 08 | [Live setlist tracking](./08-live-setlist-tracking.md) | Next feature | 02; 03 for browser E2E |
 | 09 | [Dropbox incremental sync](./09-dropbox-incremental-sync.md) | Later | 07 + 04 |
 | 10 | [Component maintainability refactor](./10-component-maintainability-refactor.md) | **Foundational maintainability — start now** | No feature gates; same-file feature/refactor PRs serialize by merge order |
+| 11 | [Setlist curation: preview and add from the reader](./11-setlist-curation.md) | Planned feature | 03 for browser E2E; coordinate shared files with 08 and 10 |
 
 ## Shared implementation constraints
 
