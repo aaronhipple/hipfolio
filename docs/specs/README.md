@@ -6,6 +6,8 @@ Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active 
 
 | # | Spec | Priority | Dependencies |
 | :--- | :--- | :--- | :--- |
+| 12 | [Cross-platform import/export reliability](./12-cross-platform-transfer-reliability.md) | **P0 — release gate; top priority** | Physical iPad, Android and Windows testing; trusted HTTPS QA build; 13 for production diagnostics |
+| 13 | [Local crash and error diagnostics](./13-local-crash-and-error-diagnostics.md) | **P0 enabler for 12** | Prototype privacy, recovery, and checkpoint behavior before production implementation |
 | 01 | [Book-scan superseded hashes](./01-book-scan-superseded-hashes.md) | Implemented and verified | None |
 | 02 | [Placeholder navigation](./02-placeholder-navigation.md) | Implemented and verified | None; unblocks 08 |
 | 04 | [Stage annotations](./04-stage-annotations.md) | Next feature | 03 for browser E2E |

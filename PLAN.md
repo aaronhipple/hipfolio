@@ -272,6 +272,7 @@ Implementation handoff specs for every roadmap item and the parallel component r
 ## 6. Cross-Platform Parity, Migration, Shared Indexes & Updates
 
 ### A. PC / iPad / Android Feature Parity
+- **P0 release gate: import/export reliability.** [Spec 12](docs/specs/12-cross-platform-transfer-reliability.md) requires real saved-file round trips, large-library qualification, and safe quota/interruption recovery on physical iPad, Android, and Windows PC. This work takes priority over new features; browser emulation alone does not qualify a release that changes transfer, formats, storage, or delivery.
 - **No intentional platform gating for shipped workflows:** Bulk editing, Project Book re-import, Paste-to-Setlist, Stage Reader, chord-chart transposition, sibling-edition switching, and export/import have no intentional platform gating across PC, iPadOS Safari, and Android Chrome.
 - **Active roadmap features follow the same rule:** Stage annotations, chart arrangement notes/external reference links, and live setlist tracking must follow the same no-platform-gating rule.
 - **Adaptive ergonomics only:** Use CSS `@media (pointer: coarse)`, `@container` queries, and viewport breakpoints to adjust touch-target sizing (`>= 52px` on touch) and split-pane vs. drawer layouts—never hide capabilities on mobile or desktop.
