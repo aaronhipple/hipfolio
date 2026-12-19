@@ -110,8 +110,8 @@ function ReelPdfSlide({
   const [renderError, setRenderError] = useState<string | null>(null);
   const pageNum = slide.pdfPages[0];
 
-  // Strict iPadOS GPU memory cleanup on unmount and error recovery
-  useEffect(() => {
+  // Release the backing store synchronously when the render window evicts this slide.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     return () => {
       if (canvas) {
@@ -913,10 +913,7 @@ export function StageRibbonViewport({
 
   const renderedVerticalRows = useMemo(() => {
     if (axis !== 'vertical') return null;
-    const afterRowRadius = isTwoUpRibbon ? 1 : 2;
     return verticalRows.slice(domRowStart, domRowEnd).map((row) => {
-      const inWindow =
-        row.rowIndex >= activeRowIdx - 1 && row.rowIndex <= activeRowIdx + afterRowRadius;
       const singleSlide =
         !row.fullWidth && row.slideIndices.length === 1 ? slides[row.slideIndices[0]] : undefined;
       return (
@@ -928,6 +925,7 @@ export function StageRibbonViewport({
           {row.slideIndices.map((slideIdx) => {
             const slide = slides[slideIdx];
             if (!slide) return null;
+            const inWindow = isSlideInRenderWindow(slideIdx, activeSlideIndex, isLandscape);
             return (
               <div
                 key={slide.id}
@@ -954,7 +952,16 @@ export function StageRibbonViewport({
         </div>
       );
     });
-  }, [axis, verticalRows, domRowStart, domRowEnd, activeRowIdx, slides, renderSlideInner]);
+  }, [
+    axis,
+    verticalRows,
+    domRowStart,
+    domRowEnd,
+    activeSlideIndex,
+    isLandscape,
+    slides,
+    renderSlideInner,
+  ]);
 
   if (axis === 'vertical') {
     return (

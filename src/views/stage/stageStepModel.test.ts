@@ -8,8 +8,56 @@ import {
   resolveRibbonStepTarget,
 } from './stageStepModel';
 
-/** Index arithmetic only; slide contents are irrelevant to the current policy. */
-const slidesOf = (n: number): ReelSlide[] => Array.from({ length: n }, () => ({}) as ReelSlide);
+let nextSlideId = 0;
+
+const pdfSlide = (
+  setlistItemIndex: number,
+  pageOffset: number,
+  identity: { chartId?: string; pdfId?: string } = {},
+): ReelSlide => ({
+  id: `pdf-${nextSlideId++}`,
+  kind: 'pdf-pages',
+  setlistItemIndex,
+  chartId: identity.chartId ?? `chart-${setlistItemIndex}`,
+  pdfId: identity.pdfId ?? `pdf-${setlistItemIndex}`,
+  pdfPages: [pageOffset + 1],
+  pageOffset,
+  totalChartPages: 4,
+  title: `Item ${setlistItemIndex}`,
+});
+
+const cardSlide = (
+  kind: 'section' | 'placeholder' | 'chord' | 'missing-pdf',
+  setlistItemIndex: number,
+): ReelSlide => {
+  const id = `${kind}-${nextSlideId++}`;
+  if (kind === 'section') {
+    return { id, kind, setlistItemIndex, title: kind, pageOffset: 0 };
+  }
+  if (kind === 'placeholder') {
+    return { id, kind, setlistItemIndex, title: kind, pageOffset: 0 };
+  }
+  if (kind === 'chord') {
+    return {
+      id,
+      kind,
+      setlistItemIndex,
+      chartId: `chart-${setlistItemIndex}`,
+      pageOffset: 0,
+      title: kind,
+      concertKey: { pitchClass: 0, display: 'C', quality: 'maj' },
+      instrument: 'C',
+    };
+  }
+  return {
+    id,
+    kind,
+    setlistItemIndex,
+    chartId: `chart-${setlistItemIndex}`,
+    pageOffset: 0,
+    title: kind,
+  };
+};
 
 describe('resolveAdjacentItemTarget', () => {
   const items: SetlistItem[] = [
@@ -217,40 +265,112 @@ describe('resolveAdjacentBookChartIndex', () => {
 });
 
 describe('resolveRibbonStepTarget', () => {
-  // Index arithmetic only. The known Spec 02 defect (landscape horizontal 2-step
-  // turns can skip a boundary setlist item) is tracked in the Spec 10 defect
-  // register and intentionally preserved here, not asserted as intended behavior.
-  it('returns null at both ribbon edges', () => {
+  it('handles empty, single-slide, and sequence-edge inputs without out-of-range targets', () => {
     expect(
-      resolveRibbonStepTarget({ liveIdx: 4, slides: slidesOf(5), step: 1, direction: 'next' }),
+      resolveRibbonStepTarget({ liveIdx: 0, slides: [], step: 2, direction: 'next' }),
     ).toBeNull();
     expect(
-      resolveRibbonStepTarget({ liveIdx: 0, slides: slidesOf(5), step: 1, direction: 'prev' }),
+      resolveRibbonStepTarget({ liveIdx: 0, slides: [], step: 2, direction: 'prev' }),
     ).toBeNull();
-  });
 
-  it('advances and clamps to the last slide', () => {
+    const single = [pdfSlide(0, 0)];
     expect(
-      resolveRibbonStepTarget({ liveIdx: 0, slides: slidesOf(5), step: 1, direction: 'next' }),
-    ).toBe(1);
-    expect(
-      resolveRibbonStepTarget({ liveIdx: 3, slides: slidesOf(5), step: 2, direction: 'next' }),
-    ).toBe(4);
-    expect(
-      resolveRibbonStepTarget({ liveIdx: 4, slides: slidesOf(5), step: 2, direction: 'next' }),
-    ).toBeNull();
-  });
-
-  it('goes back and clamps to the first slide', () => {
-    expect(
-      resolveRibbonStepTarget({ liveIdx: 4, slides: slidesOf(5), step: 1, direction: 'prev' }),
-    ).toBe(3);
-    expect(
-      resolveRibbonStepTarget({ liveIdx: 1, slides: slidesOf(5), step: 2, direction: 'prev' }),
+      resolveRibbonStepTarget({ liveIdx: 0, slides: single, step: 2, direction: 'next' }),
     ).toBe(0);
     expect(
-      resolveRibbonStepTarget({ liveIdx: 0, slides: slidesOf(5), step: 2, direction: 'prev' }),
-    ).toBeNull();
+      resolveRibbonStepTarget({ liveIdx: 0, slides: single, step: 2, direction: 'prev' }),
+    ).toBe(0);
+
+    const slides = [pdfSlide(0, 0), pdfSlide(0, 1), pdfSlide(0, 2)];
+    expect(resolveRibbonStepTarget({ liveIdx: 2, slides, step: 2, direction: 'next' })).toBe(2);
+    expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 2, direction: 'prev' })).toBe(0);
+    expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 8, direction: 'next' })).toBe(2);
+    expect(resolveRibbonStepTarget({ liveIdx: 2, slides, step: 8, direction: 'prev' })).toBe(0);
+  });
+
+  it('uses the adjacent slide for every one-step move in both directions', () => {
+    const slides = [
+      pdfSlide(0, 0),
+      pdfSlide(0, 1),
+      cardSlide('section', 1),
+      cardSlide('placeholder', 2),
+      cardSlide('chord', 3),
+      cardSlide('missing-pdf', 4),
+      pdfSlide(5, 0),
+    ];
+    for (let liveIdx = 0; liveIdx < slides.length; liveIdx++) {
+      expect(resolveRibbonStepTarget({ liveIdx, slides, step: 1, direction: 'next' })).toBe(
+        Math.min(slides.length - 1, liveIdx + 1),
+      );
+      expect(resolveRibbonStepTarget({ liveIdx, slides, step: 1, direction: 'prev' })).toBe(
+        Math.max(0, liveIdx - 1),
+      );
+    }
+  });
+
+  it('traverses only consecutive PDF pages with identical item, chart, PDF, and offset identity', () => {
+    const slides = [
+      pdfSlide(0, 0, { chartId: 'shared-chart', pdfId: 'shared-pdf' }),
+      pdfSlide(0, 1, { chartId: 'shared-chart', pdfId: 'shared-pdf' }),
+      pdfSlide(0, 2, { chartId: 'shared-chart', pdfId: 'shared-pdf' }),
+      pdfSlide(0, 3, { chartId: 'shared-chart', pdfId: 'shared-pdf' }),
+    ];
+    expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 2, direction: 'next' })).toBe(2);
+    expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 3, direction: 'next' })).toBe(3);
+    expect(resolveRibbonStepTarget({ liveIdx: 3, slides, step: 2, direction: 'prev' })).toBe(1);
+    expect(resolveRibbonStepTarget({ liveIdx: 3, slides, step: 3, direction: 'prev' })).toBe(0);
+  });
+
+  it.each([
+    {
+      label: 'setlist item',
+      boundary: pdfSlide(1, 1, { chartId: 'chart-0', pdfId: 'pdf-0' }),
+    },
+    {
+      label: 'chart',
+      boundary: pdfSlide(0, 1, { chartId: 'other-chart', pdfId: 'pdf-0' }),
+    },
+    {
+      label: 'PDF',
+      boundary: pdfSlide(0, 1, { chartId: 'chart-0', pdfId: 'other-pdf' }),
+    },
+    {
+      label: 'consecutive offset',
+      boundary: pdfSlide(0, 2, { chartId: 'chart-0', pdfId: 'pdf-0' }),
+    },
+  ])('stops on the first slide when $label identity changes', ({ boundary }) => {
+    const slides = [pdfSlide(0, 0), boundary, pdfSlide(0, 4)];
+    expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 2, direction: 'next' })).toBe(1);
+    expect(resolveRibbonStepTarget({ liveIdx: 2, slides, step: 2, direction: 'prev' })).toBe(1);
+  });
+
+  it('stops ON the first boundary after an odd three-page chart in both directions', () => {
+    const slides = [pdfSlide(0, 0), pdfSlide(1, 0), pdfSlide(1, 1), pdfSlide(1, 2), pdfSlide(2, 0)];
+    expect(resolveRibbonStepTarget({ liveIdx: 1, slides, step: 2, direction: 'next' })).toBe(3);
+    expect(resolveRibbonStepTarget({ liveIdx: 3, slides, step: 2, direction: 'next' })).toBe(4);
+    expect(resolveRibbonStepTarget({ liveIdx: 2, slides, step: 2, direction: 'next' })).toBe(4);
+    expect(resolveRibbonStepTarget({ liveIdx: 4, slides, step: 2, direction: 'prev' })).toBe(3);
+    expect(resolveRibbonStepTarget({ liveIdx: 3, slides, step: 2, direction: 'prev' })).toBe(1);
+    expect(resolveRibbonStepTarget({ liveIdx: 2, slides, step: 2, direction: 'prev' })).toBe(0);
+  });
+
+  it.each(['section', 'placeholder', 'chord', 'missing-pdf'] as const)(
+    'activates a %s boundary instead of skipping it with a multi-page step',
+    (kind) => {
+      const slides = [pdfSlide(0, 0), cardSlide(kind, 1), pdfSlide(2, 0), pdfSlide(2, 1)];
+      expect(resolveRibbonStepTarget({ liveIdx: 0, slides, step: 2, direction: 'next' })).toBe(1);
+      expect(resolveRibbonStepTarget({ liveIdx: 3, slides, step: 2, direction: 'prev' })).toBe(1);
+      expect(resolveRibbonStepTarget({ liveIdx: 1, slides, step: 3, direction: 'next' })).toBe(2);
+      expect(resolveRibbonStepTarget({ liveIdx: 1, slides, step: 3, direction: 'prev' })).toBe(0);
+    },
+  );
+
+  it('clamps an out-of-range live index before resolving a move', () => {
+    const slides = [pdfSlide(0, 0), pdfSlide(0, 1), pdfSlide(0, 2)];
+    expect(resolveRibbonStepTarget({ liveIdx: -20, slides, step: 1, direction: 'next' })).toBe(1);
+    expect(resolveRibbonStepTarget({ liveIdx: 20, slides, step: 1, direction: 'prev' })).toBe(1);
+    expect(resolveRibbonStepTarget({ liveIdx: 20, slides, step: 1, direction: 'next' })).toBe(2);
+    expect(resolveRibbonStepTarget({ liveIdx: -20, slides, step: 1, direction: 'prev' })).toBe(0);
   });
 });
 
@@ -374,6 +494,57 @@ describe('resolvePagedStep', () => {
         isCardOrChord: false,
       }),
     ).toEqual({ kind: 'page', pageIndex: 1 });
+  });
+
+  it('keeps odd three-page charts in range in portrait and landscape Paged mode', () => {
+    const portraitBase = {
+      isLandscape: false,
+      resolvedPageCount: 3,
+      landscapeSpreadStep: 2,
+      isCardOrChord: false,
+    };
+    expect(resolvePagedStep({ ...portraitBase, direction: 'next', chartPageIndex: 1 })).toEqual({
+      kind: 'page',
+      pageIndex: 2,
+    });
+    expect(resolvePagedStep({ ...portraitBase, direction: 'next', chartPageIndex: 2 })).toEqual({
+      kind: 'tune',
+    });
+    expect(resolvePagedStep({ ...portraitBase, direction: 'prev', chartPageIndex: 2 })).toEqual({
+      kind: 'page',
+      pageIndex: 1,
+    });
+
+    const landscapeBase = { ...portraitBase, isLandscape: true };
+    expect(resolvePagedStep({ ...landscapeBase, direction: 'next', chartPageIndex: 0 })).toEqual({
+      kind: 'page',
+      pageIndex: 1,
+    });
+    expect(resolvePagedStep({ ...landscapeBase, direction: 'next', chartPageIndex: 1 })).toEqual({
+      kind: 'tune',
+    });
+    expect(resolvePagedStep({ ...landscapeBase, direction: 'prev', chartPageIndex: 1 })).toEqual({
+      kind: 'page',
+      pageIndex: 0,
+    });
+    expect(resolvePagedStep({ ...landscapeBase, direction: 'prev', chartPageIndex: 0 })).toEqual({
+      kind: 'tune',
+    });
+  });
+
+  it('falls through cleanly from a missing-PDF card with zero resolved pages', () => {
+    for (const direction of ['next', 'prev'] as const) {
+      expect(
+        resolvePagedStep({
+          direction,
+          isLandscape: true,
+          resolvedPageCount: 0,
+          chartPageIndex: 0,
+          landscapeSpreadStep: 2,
+          isCardOrChord: false,
+        }),
+      ).toEqual({ kind: 'tune' });
+    }
   });
 
   it('stops at the final landscape spread without leaving the chart', () => {

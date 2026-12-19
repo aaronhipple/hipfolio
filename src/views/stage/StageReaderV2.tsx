@@ -354,27 +354,36 @@ export function StageReaderV2(): JSX.Element {
     }
   }, [isRibbonMode, reelSourceKey, isAudible, reader.itemIndex, reelSlides]);
 
-  // Strict one-way scroll callback from StageRibbonViewport (ZERO write-back to scrollLeft)
-  const handleRibbonActiveSlideChange = useCallback((nextIdx: number) => {
-    setActiveSlideIndex(nextIdx);
-    activeSlideIndexRef.current = nextIdx;
-    const slide = reelSlidesRef.current[nextIdx];
-    if (slide && !isAudibleRef.current && slide.setlistItemIndex !== readerState.value.itemIndex) {
-      const nextChartId =
-        'chartId' in slide && typeof slide.chartId === 'string'
-          ? slide.chartId
-          : readerState.value.chartId;
-      readerState.value = {
-        ...readerState.value,
-        itemIndex: slide.setlistItemIndex,
-        chartId: nextChartId,
-      };
+  const syncReaderStateToSlide = useCallback((slideIdx: number): void => {
+    const slide = reelSlidesRef.current[slideIdx];
+    if (!slide || isAudibleRef.current) return;
+    const chartId = 'chartId' in slide ? slide.chartId : null;
+    if (
+      readerState.value.itemIndex === slide.setlistItemIndex &&
+      readerState.value.chartId === chartId
+    ) {
+      return;
     }
-    if (zoomRef.current > 1.05) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-    }
+    readerState.value = {
+      ...readerState.value,
+      itemIndex: slide.setlistItemIndex,
+      chartId,
+    };
   }, []);
+
+  // Strict one-way scroll callback from StageRibbonViewport (ZERO write-back to scrollLeft)
+  const handleRibbonActiveSlideChange = useCallback(
+    (nextIdx: number) => {
+      setActiveSlideIndex(nextIdx);
+      activeSlideIndexRef.current = nextIdx;
+      syncReaderStateToSlide(nextIdx);
+      if (zoomRef.current > 1.05) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      }
+    },
+    [syncReaderStateToSlide],
+  );
 
   const scrollToSlideAndSync = useCallback(
     (targetIdx: number, behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -382,23 +391,13 @@ export function StageReaderV2(): JSX.Element {
       const clamped = Math.max(0, Math.min(reelSlides.length - 1, targetIdx));
       setActiveSlideIndex(clamped);
       activeSlideIndexRef.current = clamped;
-      const slide = reelSlides[clamped];
-      if (
-        slide &&
-        !isAudibleRef.current &&
-        slide.setlistItemIndex !== readerState.value.itemIndex
-      ) {
-        readerState.value = {
-          ...readerState.value,
-          itemIndex: slide.setlistItemIndex,
-        };
-      }
+      syncReaderStateToSlide(clamped);
       if (zoomRef.current > 1.05) {
         resetZoom();
       }
       ribbonHandleRef.current?.scrollToSlide(clamped, behavior);
     },
-    [reelSlides, resetZoom],
+    [reelSlides, resetZoom, syncReaderStateToSlide],
   );
 
   // Derive single-source-of-truth itemIndex & active metadata
@@ -946,19 +945,14 @@ export function StageReaderV2(): JSX.Element {
       if (isRibbonMode) {
         const slideIdx = findSlideIndexForPosition(reelSlides, targetIdx, 0);
         scrollToSlideAndSync(slideIdx, 'auto');
-        if (chartId && readerState.value.chartId !== chartId) {
-          readerState.value = {
-            ...readerState.value,
-            chartId,
-          };
-        }
       } else {
+        pendingStartPageIndexRef.current = 0;
         setChartPageIndex(0);
         readerState.value = {
           ...readerState.value,
           audibleChartId: null,
           itemIndex: targetIdx,
-          ...(chartId ? { chartId } : {}),
+          chartId,
         };
       }
     },
@@ -1043,8 +1037,14 @@ export function StageReaderV2(): JSX.Element {
 
   const goToNextPage = useCallback(() => {
     if (isVerticalMode) {
-      const nextIdx = ribbonHandleRef.current?.getAdjacentRowSlideIndex(1);
-      if (nextIdx !== null && nextIdx !== undefined) {
+      const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
+      const nextIdx = resolveRibbonStepTarget({
+        liveIdx,
+        slides: reelSlides,
+        step: 1,
+        direction: 'next',
+      });
+      if (nextIdx !== null && nextIdx !== liveIdx) {
         scrollToSlideAndSync(nextIdx, 'smooth');
         return;
       }
@@ -1070,7 +1070,7 @@ export function StageReaderV2(): JSX.Element {
         step,
         direction: 'next',
       });
-      if (targetIdx !== null) {
+      if (targetIdx !== null && targetIdx !== liveIdx) {
         scrollToSlideAndSync(targetIdx, 'smooth');
         return;
       }
@@ -1128,8 +1128,14 @@ export function StageReaderV2(): JSX.Element {
 
   const goToPrevPage = useCallback(() => {
     if (isVerticalMode) {
-      const prevIdx = ribbonHandleRef.current?.getAdjacentRowSlideIndex(-1);
-      if (prevIdx !== null && prevIdx !== undefined) {
+      const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
+      const prevIdx = resolveRibbonStepTarget({
+        liveIdx,
+        slides: reelSlides,
+        step: 1,
+        direction: 'prev',
+      });
+      if (prevIdx !== null && prevIdx !== liveIdx) {
         scrollToSlideAndSync(prevIdx, 'smooth');
         return;
       }
@@ -1155,7 +1161,7 @@ export function StageReaderV2(): JSX.Element {
         step,
         direction: 'prev',
       });
-      if (targetIdx !== null) {
+      if (targetIdx !== null && targetIdx !== liveIdx) {
         scrollToSlideAndSync(targetIdx, 'smooth');
         return;
       }
@@ -1205,7 +1211,7 @@ export function StageReaderV2(): JSX.Element {
           ...readerState.value,
           audibleChartId: null,
           itemIndex: target.itemIndex,
-          ...(target.chartId ? { chartId: target.chartId } : {}),
+          chartId: target.chartId,
         };
       }
       return;
@@ -1282,12 +1288,11 @@ export function StageReaderV2(): JSX.Element {
       const nextItemIdx = activeReelSlide.setlistItemIndex;
       const nextPageOffset = activeReelSlide.pageOffset;
       setChartPageIndex(nextPageOffset);
-      if (currentSetlist && !isAudible) {
-        const it = currentSetlist.items[nextItemIdx];
+      if (!isAudible) {
         readerState.value = {
           ...readerState.value,
           itemIndex: nextItemIdx,
-          ...(it?.kind === 'chart' ? { chartId: it.chartId } : {}),
+          chartId: 'chartId' in activeReelSlide ? activeReelSlide.chartId : null,
         };
       }
     } else if (nextMode !== 'paged' && !isRibbonMode) {
@@ -1307,7 +1312,6 @@ export function StageReaderV2(): JSX.Element {
     settings.readerMode,
     isRibbonMode,
     activeReelSlide,
-    currentSetlist,
     isAudible,
     reelSlides,
     effectiveItemIndex,

@@ -416,6 +416,7 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
   });
 
   test('3. Chartless Placeholder Stage Card (Never Skipped)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
     await performImport(page);
     await page.getByRole('button', { name: 'Open Setlist' }).click();
 
@@ -457,63 +458,113 @@ test.describe('HipFolio Phase 1 E2E Suite', () => {
     await expect(page.getByTestId('stage-hud')).toBeVisible();
     await expect(page.getByTestId('stage-hud')).toContainText('Last Call');
 
-    // Step forward through the trailing run using item stepping
-    await page.getByTestId('next-tune-button').click();
+    const viewport = page.viewportSize();
+    const useTwoPageTurns = viewport ? viewport.width >= viewport.height : false;
+    if (useTwoPageTurns) {
+      // Spec 02 regression: Last Call (slide 17) is a one-page PDF immediately
+      // before slide 18. Raw +2 arithmetic skipped that first placeholder.
+      await page.getByTestId('hud-mobile-more-btn').click();
+      const turnStepToggle = page.getByTestId('hud-landscape-turn-step-toggle');
+      await expect(turnStepToggle).toContainText('1p');
+      await turnStepToggle.click();
+      await expect(page.getByTestId('hud-mobile-more-btn')).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      await expect(page.locator('output[class*="toastBanner"]')).toBeHidden({ timeout: 3000 });
+    }
+
+    let turnCount = 0;
+    const stepItemOrPage = async (direction: 'next' | 'prev') => {
+      if (!useTwoPageTurns) {
+        await page.getByTestId(`${direction}-tune-button`).click();
+        return;
+      }
+      const offset = turnCount % 2 === 0 ? -60 : 60;
+      turnCount++;
+      await stageContainer.click({
+        position: {
+          x: (box?.width ?? 0) * (direction === 'next' ? 0.9 : 0.1),
+          y: (box?.height ?? 0) / 2 + offset,
+        },
+      });
+    };
+    const expectHudLandmark = async (title: string, itemPosition: number) => {
+      await expect(page.getByTestId('stage-hud')).toContainText(title);
+      await expect(page.getByTestId('setlist-button')).toContainText(
+        `Setlist (${itemPosition}/19)`,
+      );
+    };
+
+    // Portrait retains Spec 03's item-stepping baseline. Landscape uses real 2p
+    // page turns and must activate every boundary card in both directions.
+    await stepItemOrPage('next');
     const importedPlaceholderSlide = await expectActiveSlide(page, 18, 'placeholder');
     const importedPlaceholderCard = importedPlaceholderSlide.getByTestId('placeholder-stage-card');
     await expect(importedPlaceholderCard).toBeVisible();
     await expect(importedPlaceholderCard).toContainText('Impromptu Encore');
     await expect(importedPlaceholderCard).toContainText('By Ear');
+    await expectHudLandmark('Impromptu Encore', 16);
 
-    await page.getByTestId('next-tune-button').click();
+    await stepItemOrPage('next');
     const houseLightsSlide = await expectActiveSlide(page, 19, 'placeholder');
     const houseLightsCard = houseLightsSlide.getByTestId('placeholder-stage-card');
     await expect(houseLightsCard).toBeVisible();
     await expect(houseLightsCard).toContainText('House Lights');
+    await expectHudLandmark('House Lights', 17);
 
-    await page.getByTestId('next-tune-button').click();
+    await stepItemOrPage('next');
     const sectionSlide = await expectActiveSlide(page, 20, 'section');
     const intermissionCard = sectionSlide.getByTestId('intermission-card');
     await expect(intermissionCard).toBeVisible();
     await expect(intermissionCard).toContainText('Set 1');
+    await expectHudLandmark('Set 1', 18);
 
-    // Advance from the section card via its Continue page-turn action
-    await intermissionCard.getByTestId('intermission-continue').click();
+    // Preserve the section's Continue action in the portrait baseline; the
+    // landscape regression enters through the same outer page-turn zone.
+    if (useTwoPageTurns) {
+      await stepItemOrPage('next');
+    } else {
+      await intermissionCard.getByTestId('intermission-continue').click();
+    }
     const manualPlaceholderSlide = await expectActiveSlide(page, 21, 'placeholder');
     const manualPlaceholderCard = manualPlaceholderSlide.getByTestId('placeholder-stage-card');
     await expect(manualPlaceholderCard).toBeVisible();
     await expect(manualPlaceholderCard).toContainText('Closing Cue');
     await expect(manualPlaceholderCard).toContainText('Bass intro');
     await expect(manualPlaceholderCard).toContainText('Key: Gm');
+    await expectHudLandmark('Closing Cue', 19);
 
     // Capture Visual QA screenshot of Placeholder Stage Card
     await page.screenshot({
       path: testInfo.outputPath('placeholder-stage-card.png'),
     });
 
-    // Step backward through the same cards using item stepping to verify both directions
-    await page.getByTestId('prev-tune-button').click();
+    await stepItemOrPage('prev');
     const backSectionSlide = await expectActiveSlide(page, 20, 'section');
     const backIntermissionCard = backSectionSlide.getByTestId('intermission-card');
     await expect(backIntermissionCard).toBeVisible();
     await expect(backIntermissionCard).toContainText('Set 1');
+    await expectHudLandmark('Set 1', 18);
 
-    await page.getByTestId('prev-tune-button').click();
+    await stepItemOrPage('prev');
     const backHouseLightsSlide = await expectActiveSlide(page, 19, 'placeholder');
     await expect(backHouseLightsSlide.getByTestId('placeholder-stage-card')).toContainText(
       'House Lights',
     );
+    await expectHudLandmark('House Lights', 17);
 
-    await page.getByTestId('prev-tune-button').click();
+    await stepItemOrPage('prev');
     const backImportedPlaceholderSlide = await expectActiveSlide(page, 18, 'placeholder');
     const backImportedPlaceholderCard =
       backImportedPlaceholderSlide.getByTestId('placeholder-stage-card');
     await expect(backImportedPlaceholderCard).toContainText('Impromptu Encore');
     await expect(backImportedPlaceholderCard).toContainText('By Ear');
+    await expectHudLandmark('Impromptu Encore', 16);
 
-    await page.getByTestId('prev-tune-button').click();
+    await stepItemOrPage('prev');
     await expectActiveSlide(page, 17, 'pdf-pages');
-    await expect(page.getByTestId('stage-hud')).toContainText('Last Call');
+    await expectHudLandmark('Last Call', 15);
     await expectSlideCanvasPainted(page, 17);
   });
 

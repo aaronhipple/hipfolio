@@ -1751,19 +1751,25 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
     });
     await flush();
 
-    // Slide 2 -> Slide 4 (placeholder itemIndex = 1, left = 4 * 496 = 1984)
+    // Slide 2 -> Slide 4: the placeholder is the first boundary and must activate.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     await vi.waitFor(() => {
       expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 4, behavior: 'smooth' });
       expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBeNull();
     });
+    expect(
+      container.querySelector('[data-reel-slide-index="4"] [data-testid="placeholder-stage-card"]'),
+    ).not.toBeNull();
     await flush();
 
-    // Step back by 2 -> Slide 2 (itemIndex = 0, left = 2 * 496 = 992)
+    // A multi-step from a non-PDF card crosses one boundary only: Slide 4 -> Slide 3,
+    // the last page of the previous item, rather than skipping back to Slide 2.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     await vi.waitFor(() => {
-      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 2, behavior: 'smooth' });
+      expect(scrollToSpy).toHaveBeenLastCalledWith({ left: stepPx * 3, behavior: 'smooth' });
       expect(readerState.value.itemIndex).toBe(0);
+      expect(readerState.value.chartId).toBe('chart-h-1');
     });
   });
 
@@ -1774,6 +1780,11 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
       '[data-testid="horizontal-scroll-container"]',
     ) as HTMLElement;
     Object.defineProperty(filmstrip, 'clientWidth', { value: 1000, configurable: true });
+    const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
+    const evictedCanvases = [0, 1, 2].map(
+      (index) => slides[index].querySelector('canvas') as HTMLCanvasElement | null,
+    );
+    for (const canvas of evictedCanvases) expect(canvas).not.toBeNull();
 
     // In Landscape at clientWidth=1000, stepPx = 500.5 -> slide 4 (placeholder) is at scrollLeft = 4 * 500.5 = 2002
     filmstrip.scrollLeft = 4 * 500.5;
@@ -1785,13 +1796,17 @@ describe('StageReaderView - Continuous Horizontal Scroll Mode', () => {
 
     // At active=4 in Landscape, window is [3, 4, 5, 6]:
     // Slide 4 mounts its placeholder stage card, Slide 3 stays mounted (1 canvas behind),
-    // and Slides 0, 1, 2 unmounted their canvases.
-    const slides = filmstrip.querySelectorAll('[data-reel-slide-index]');
+    // and Slides 0, 1, 2 unmounted and zeroed their canvases.
     expect(slides[4].querySelector('[data-testid="placeholder-stage-card"]')).not.toBeNull();
     expect(slides[3].querySelectorAll('canvas').length).toBe(1);
     expect(slides[0].querySelectorAll('canvas').length).toBe(0);
     expect(slides[1].querySelectorAll('canvas').length).toBe(0);
     expect(slides[2].querySelectorAll('canvas').length).toBe(0);
+    for (const canvas of evictedCanvases) {
+      expect(canvas).not.toBeNull();
+      expect(canvas?.width).toBe(0);
+      expect(canvas?.height).toBe(0);
+    }
   });
 
   it('toggles between Horizontal and Paged modes from the Stage Reader HUD', async () => {

@@ -82,10 +82,7 @@ export function resolveAdjacentBookChartIndex({
 
 export interface RibbonStepTargetInput {
   liveIdx: number;
-  /**
-   * Full reel, not just its length, so item-boundary-aware stepping (Spec 02)
-   * can change here without touching the shell's call site.
-   */
+  /** Full ordered reel used to enforce item/chart/PDF/offset continuation. */
   slides: readonly ReelSlide[];
   step: number;
   direction: StepDirection;
@@ -98,17 +95,38 @@ export function resolveRibbonStepTarget({
   direction,
 }: RibbonStepTargetInput): number | null {
   const slideCount = slides.length;
-  if (direction === 'next') {
-    if (liveIdx < slideCount - 1) {
-      return Math.min(slideCount - 1, liveIdx + step);
-    }
-    return null;
+  if (slideCount === 0) return null;
+
+  const requestedIdx = Number.isFinite(liveIdx) ? Math.trunc(liveIdx) : 0;
+  const currentIdx = Math.max(0, Math.min(slideCount - 1, requestedIdx));
+  const maxStep = Number.isFinite(step) ? Math.max(1, Math.floor(step)) : 1;
+  const offset = direction === 'next' ? 1 : -1;
+  let targetIdx = currentIdx;
+
+  for (let moved = 0; moved < maxStep; moved++) {
+    const previousIdx = targetIdx;
+    const nextIdx = previousIdx + offset;
+    if (nextIdx < 0 || nextIdx >= slideCount) return targetIdx;
+
+    const previous = slides[previousIdx];
+    const next = slides[nextIdx];
+    targetIdx = nextIdx;
+
+    const continuesCurrentItem =
+      previous.kind === 'pdf-pages' &&
+      next.kind === 'pdf-pages' &&
+      previous.setlistItemIndex === next.setlistItemIndex &&
+      previous.chartId === next.chartId &&
+      previous.pdfId === next.pdfId &&
+      next.pageOffset === previous.pageOffset + offset;
+
+    // One-step moves always land here. Multi-step moves continue only across
+    // identical, consecutive in-item PDF pages; every other slide is a boundary
+    // and must be activated rather than skipped.
+    if (!continuesCurrentItem) return targetIdx;
   }
 
-  if (liveIdx > 0) {
-    return Math.max(0, liveIdx - step);
-  }
-  return null;
+  return targetIdx;
 }
 
 export interface PagedStepInput {

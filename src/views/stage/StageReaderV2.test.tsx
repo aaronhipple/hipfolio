@@ -365,11 +365,14 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         container.querySelector('[data-testid="hud-landscape-turn-step-toggle"]')?.textContent,
       ).toContain('2p');
 
-      // Step once with ArrowRight in 2p mode -> advances from slide 1 to slide 3
+      // Slide 1 is the last page of chart-1. A 2p turn must stop ON slide 2,
+      // the first slide of chart-2, rather than skipping its first page.
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
       await flushMicrotasks();
       const step2Left = scrollToSpy.mock.calls[1][0].left as number;
-      expect(step2Left).toBeCloseTo(step1Left * 3, 0);
+      expect(step2Left).toBeCloseTo(step1Left * 2, 0);
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
     });
 
     it('performs strictly one-way scroll updates without writing back to scrollLeft', async () => {
@@ -438,6 +441,406 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         left: expect.closeTo(stepPx * 3, 1),
         behavior: 'smooth',
       });
+    });
+  });
+
+  describe('Spec 02 item-ordered navigation', () => {
+    const itemTitles = [
+      'Autumn Leaves',
+      'Set 2',
+      'By Ear',
+      'All The Things You Are',
+      'Stella By Starlight',
+      'Blue Bossa',
+    ];
+    const itemCharts: (string | null)[] = [
+      'chart-1',
+      null,
+      null,
+      'chart-3-chord',
+      'chart-missing',
+      'chart-2',
+    ];
+    const itemKinds = ['pdf-pages', 'section', 'placeholder', 'chord', 'missing-pdf', 'pdf-pages'];
+    const slideItems = [0, 0, 0, 1, 2, 3, 4, 5];
+    const slideKinds = [
+      'pdf-pages',
+      'pdf-pages',
+      'pdf-pages',
+      'section',
+      'placeholder',
+      'chord',
+      'missing-pdf',
+      'pdf-pages',
+    ];
+
+    const installItemOrderedFixture = (): void => {
+      const oddChart = chartsSignal.value.find((chart) => chart.id === 'chart-1');
+      const missingBase = chartsSignal.value.find((chart) => chart.id === 'chart-4-lib');
+      const baseSetlist = setlistsSignal.value[0];
+      if (!oddChart || !missingBase || !baseSetlist) {
+        throw new Error('Base StageReaderV2 fixtures are required');
+      }
+
+      chartsSignal.value = chartsSignal.value.map((chart) => {
+        if (chart.id === oddChart.id) return { ...chart, pageCount: 3 };
+        if (chart.id === 'chart-2') return { ...chart, pageCount: 1 };
+        return chart;
+      });
+      const missingChart: Chart = {
+        ...missingBase,
+        id: 'chart-missing',
+        bookId: undefined,
+        pdfId: 'pdf-not-mounted',
+        pageCount: 1,
+      };
+      chartsSignal.value = [...chartsSignal.value, missingChart];
+      setlistsSignal.value = [
+        {
+          ...baseSetlist,
+          id: 'setlist-item-ordered',
+          items: [
+            { id: 'ordered-odd', kind: 'chart', chartId: 'chart-1' },
+            { id: 'ordered-section', kind: 'section', title: 'Set 2' },
+            { id: 'ordered-placeholder', kind: 'placeholder', title: 'By Ear' },
+            { id: 'ordered-chord', kind: 'chart', chartId: 'chart-3-chord' },
+            { id: 'ordered-missing', kind: 'chart', chartId: 'chart-missing' },
+            { id: 'ordered-next-pdf', kind: 'chart', chartId: 'chart-2' },
+          ],
+        },
+      ];
+      readerState.value = {
+        setlistId: 'setlist-item-ordered',
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      };
+    };
+
+    const cardTestIdForKind = (kind: string): string | null => {
+      if (kind === 'section') return 'intermission-card';
+      if (kind === 'placeholder') return 'placeholder-stage-card';
+      if (kind === 'chord') return 'stage-chord-chart-view';
+      if (kind === 'missing-pdf') return 'missing-pdf-card';
+      return null;
+    };
+
+    const expectReaderItem = (itemIndex: number): void => {
+      expect(readerState.value.itemIndex).toBe(itemIndex);
+      expect(readerState.value.chartId).toBe(itemCharts[itemIndex]);
+      const hud = container.querySelector('[data-testid="stage-hud"]');
+      expect(hud?.textContent).toContain(itemTitles[itemIndex]);
+      expect(container.querySelector('[data-testid="setlist-button"]')?.textContent).toContain(
+        `Setlist (${itemIndex + 1}/6)`,
+      );
+    };
+
+    const expectRibbonLanding = (slideIndex: number, isLandscape: boolean): void => {
+      const itemIndex = slideItems[slideIndex];
+      const kind = slideKinds[slideIndex];
+      expectReaderItem(itemIndex);
+      const slide = container.querySelector<HTMLElement>(`[data-reel-slide-index="${slideIndex}"]`);
+      if (!slide) throw new Error(`Missing reel slide ${slideIndex}`);
+      expect(slide.dataset.reelSlideKind).toBe(kind);
+      const cardTestId = cardTestIdForKind(kind);
+      if (cardTestId) {
+        expect(slide.querySelector(`[data-testid="${cardTestId}"]`)).not.toBeNull();
+      }
+      expect(
+        container.querySelectorAll('[data-testid="pdf-page-canvas"]').length,
+      ).toBeLessThanOrEqual(isLandscape ? 4 : 3);
+    };
+
+    const revealHud = async (): Promise<void> => {
+      const stage = container.querySelector('[data-testid="stage-reader-container"]');
+      stage?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await flushMicrotasks();
+      expect(container.querySelector('[data-testid="stage-hud"]')).not.toBeNull();
+    };
+
+    it.each([
+      {
+        label: 'portrait Horizontal 1p',
+        width: 600,
+        height: 900,
+        landscape: false,
+        turnStep: 2 as const,
+        forward: [1, 2, 3, 4, 5, 6, 7],
+        backward: [6, 5, 4, 3, 2, 1, 0],
+      },
+      {
+        label: 'landscape Horizontal 1p',
+        width: 1000,
+        height: 700,
+        landscape: true,
+        turnStep: 1 as const,
+        forward: [1, 2, 3, 4, 5, 6, 7],
+        backward: [6, 5, 4, 3, 2, 1, 0],
+      },
+      {
+        label: 'landscape Horizontal 2p',
+        width: 1000,
+        height: 700,
+        landscape: true,
+        turnStep: 2 as const,
+        forward: [2, 3, 4, 5, 6, 7],
+        backward: [6, 5, 4, 3, 2, 0],
+      },
+    ])('activates every item in $label without skipping boundaries', async (scenario) => {
+      installItemOrderedFixture();
+      setViewportSize(scenario.width, scenario.height);
+      settingsSignal.value = {
+        ...settingsSignal.value,
+        readerMode: 'horizontal',
+        landscapeTurnStep: scenario.turnStep,
+      };
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientWidth', {
+        configurable: true,
+        value: scenario.width,
+      });
+      const scrollToSpy = vi.fn((options: ScrollToOptions) => {
+        if (typeof options.left === 'number') scroller.scrollLeft = options.left;
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+      await revealHud();
+      expectRibbonLanding(0, scenario.landscape);
+      if (scenario.landscape) {
+        expect(container.querySelector('[data-testid="reel-trailing-spacer"]')).not.toBeNull();
+      }
+
+      const stepPx = scenario.landscape ? (scenario.width - 1) / 2 + 1 : scenario.width + 1;
+      const expectScrollLanding = (slideIndex: number): void => {
+        const lastOptions = scrollToSpy.mock.calls.at(-1)?.[0];
+        expect(lastOptions?.left).toBeCloseTo(slideIndex * stepPx, 0);
+      };
+
+      for (const slideIndex of scenario.forward) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        await flushMicrotasks();
+        expectRibbonLanding(slideIndex, scenario.landscape);
+        expectScrollLanding(slideIndex);
+      }
+      const forwardCallCount = scrollToSpy.mock.calls.length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+      expect(scrollToSpy.mock.calls.length).toBe(forwardCallCount);
+      expectRibbonLanding(7, scenario.landscape);
+
+      for (const slideIndex of scenario.backward) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        await flushMicrotasks();
+        expectRibbonLanding(slideIndex, scenario.landscape);
+        expectScrollLanding(slideIndex);
+      }
+      const backwardCallCount = scrollToSpy.mock.calls.length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      await flushMicrotasks();
+      expect(scrollToSpy.mock.calls.length).toBe(backwardCallCount);
+      expectRibbonLanding(0, scenario.landscape);
+    });
+
+    it.each([
+      {
+        label: 'portrait Vertical',
+        width: 600,
+        height: 900,
+        landscape: false,
+        rowBySlide: [0, 1, 2, 3, 4, 5, 6, 7],
+      },
+      {
+        label: 'landscape Vertical paired rows',
+        width: 1000,
+        height: 700,
+        landscape: true,
+        rowBySlide: [0, 0, 1, 2, 3, 4, 4, 5],
+      },
+    ])('activates every slide in $label, including second tiles', async (scenario) => {
+      installItemOrderedFixture();
+      setViewportSize(scenario.width, scenario.height);
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'vertical' };
+      render(<StageReaderV2 />, container);
+
+      const scroller = container.querySelector(
+        '[data-testid="vertical-scroll-container"]',
+      ) as HTMLDivElement;
+      Object.defineProperty(scroller, 'clientHeight', {
+        configurable: true,
+        value: scenario.height,
+      });
+      const scrollToSpy = vi.fn((options: ScrollToOptions) => {
+        if (typeof options.top === 'number') scroller.scrollTop = options.top;
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+      await revealHud();
+      expectRibbonLanding(0, scenario.landscape);
+      const initialCanvases = Array.from(
+        container.querySelectorAll<HTMLCanvasElement>('[data-testid="pdf-page-canvas"]'),
+      );
+      expect(initialCanvases.length).toBeGreaterThan(0);
+
+      const rowStepPx = scenario.height + 1;
+      const expectScrollLanding = (slideIndex: number): void => {
+        const lastOptions = scrollToSpy.mock.calls.at(-1)?.[0];
+        expect(lastOptions?.top).toBeCloseTo(scenario.rowBySlide[slideIndex] * rowStepPx, 0);
+      };
+      const forward = [1, 2, 3, 4, 5, 6, 7];
+      const backward = [6, 5, 4, 3, 2, 1, 0];
+
+      for (const slideIndex of forward) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        await flushMicrotasks();
+        expectRibbonLanding(slideIndex, scenario.landscape);
+        expectScrollLanding(slideIndex);
+        if (slideIndex === 4) {
+          expect(container.querySelectorAll('[data-testid="pdf-page-canvas"]').length).toBe(0);
+          for (const canvas of initialCanvases) {
+            expect(canvas.width).toBe(0);
+            expect(canvas.height).toBe(0);
+          }
+        }
+      }
+      for (const slideIndex of backward) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        await flushMicrotasks();
+        expectRibbonLanding(slideIndex, scenario.landscape);
+        expectScrollLanding(slideIndex);
+      }
+
+      if (scenario.landscape) {
+        for (const secondTileIndex of [1, 6]) {
+          const secondTile = container.querySelector(
+            `[data-reel-slide-index="${secondTileIndex}"]`,
+          );
+          expect(secondTile?.className).toContain('verticalRowSlotHalf');
+        }
+      }
+    });
+
+    it.each([
+      { label: 'portrait Paged', width: 600, height: 900, landscape: false },
+      { label: 'landscape Paged', width: 1000, height: 700, landscape: true },
+    ])(
+      'activates cards and odd-chart boundaries in $label in both directions',
+      async (scenario) => {
+        installItemOrderedFixture();
+        setViewportSize(scenario.width, scenario.height);
+        settingsSignal.value = {
+          ...settingsSignal.value,
+          readerMode: 'paged',
+          landscapeSpreadStep: 2,
+        };
+        render(<StageReaderV2 />, container);
+        await revealHud();
+        expectReaderItem(0);
+
+        const pageTurnsBeforeSection = scenario.landscape ? 1 : 2;
+        for (let turn = 0; turn < pageTurnsBeforeSection; turn++) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+          await flushMicrotasks();
+          expectReaderItem(0);
+          expect(container.querySelectorAll('[data-testid="pdf-page-canvas"]').length).toBe(
+            scenario.landscape ? 2 : 1,
+          );
+        }
+
+        for (const itemIndex of [1, 2, 3, 4, 5]) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+          await flushMicrotasks();
+          expectReaderItem(itemIndex);
+          const cardTestId = cardTestIdForKind(itemKinds[itemIndex]);
+          if (cardTestId) {
+            expect(container.querySelector(`[data-testid="${cardTestId}"]`)).not.toBeNull();
+          }
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        await flushMicrotasks();
+        expectReaderItem(5);
+
+        for (const itemIndex of [4, 3, 2, 1, 0]) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+          await flushMicrotasks();
+          expectReaderItem(itemIndex);
+          const cardTestId = cardTestIdForKind(itemKinds[itemIndex]);
+          if (cardTestId) {
+            expect(container.querySelector(`[data-testid="${cardTestId}"]`)).not.toBeNull();
+          }
+        }
+        expect(container.querySelectorAll('[data-testid="pdf-page-canvas"]').length).toBe(
+          scenario.landscape ? 2 : 1,
+        );
+
+        for (let turn = 0; turn < pageTurnsBeforeSection; turn++) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+          await flushMicrotasks();
+          expectReaderItem(0);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        await flushMicrotasks();
+        expectReaderItem(0);
+      },
+    );
+
+    it('does not leak a backward Paged landing across cards into a forward PDF turn', async () => {
+      setViewportSize(600, 900);
+      settingsSignal.value = { ...settingsSignal.value, readerMode: 'paged' };
+      setlistsSignal.value = [
+        {
+          id: 'setlist-paged-cards',
+          name: 'Paged Cards',
+          items: [
+            { id: 'paged-card-a', kind: 'chart', chartId: 'chart-1' },
+            { id: 'paged-card-section', kind: 'section', title: 'Set 2' },
+            { id: 'paged-card-placeholder', kind: 'placeholder', title: 'By Ear' },
+            { id: 'paged-card-b', kind: 'chart', chartId: 'chart-2' },
+          ],
+          updatedAt: 1,
+        },
+      ];
+      readerState.value = {
+        setlistId: 'setlist-paged-cards',
+        itemIndex: 3,
+        chartId: 'chart-2',
+        audibleChartId: null,
+      };
+      render(<StageReaderV2 />, container);
+      await revealHud();
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(2);
+      expect(readerState.value.chartId).toBeNull();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBeNull();
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(2);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(3);
+      expect(readerState.value.chartId).toBe('chart-2');
+
+      // Paged -> Horizontal preserves chartPageIndex. From the correct first
+      // page, Previous enters the placeholder; from a stale last page it would
+      // remain on chart-2's first page instead.
+      (container.querySelector('[data-testid="hud-mobile-more-btn"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      (
+        container.querySelector('[data-testid="hud-reader-mode-toggle"]') as HTMLButtonElement
+      ).click();
+      await flushMicrotasks();
+      expect(settingsSignal.value.readerMode).toBe('horizontal');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+      await flushMicrotasks();
+      expect(readerState.value.itemIndex).toBe(2);
+      expect(readerState.value.chartId).toBeNull();
     });
   });
 
@@ -774,12 +1177,26 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
 
     it('mounts Setlist/Audible Drawer only when open, searches Setlist vs Library, and opens/returns from Audible', async () => {
       render(<StageReaderV2 />, container);
-      expect(container.querySelector('[data-testid="setlist-drawer"]')).toBeNull();
-
-      // Open HUD -> Search button
       const scroller = container.querySelector(
         '[data-testid="horizontal-scroll-container"]',
       ) as HTMLElement;
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 1000 });
+      const scrollToSpy = vi.fn((options: ScrollToOptions) => {
+        if (typeof options.left === 'number') scroller.scrollLeft = options.left;
+      });
+      scroller.scrollTo = scrollToSpy as unknown as typeof scroller.scrollTo;
+
+      // Return must preserve the exact item and page, not merely the setlist source.
+      for (let step = 0; step < 3; step++) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        await flushMicrotasks();
+      }
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
+      expect(scrollToSpy).toHaveBeenCalledTimes(3);
+      expect(container.querySelector('[data-testid="setlist-drawer"]')).toBeNull();
+
+      // Open HUD -> Search button
       scroller.dispatchEvent(
         new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
       );
@@ -809,6 +1226,8 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       await flushMicrotasks();
 
       expect(readerState.value.audibleChartId).toBe('chart-4-lib');
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
       expect(container.querySelector('[data-testid="setlist-drawer"]')).toBeNull();
 
       // Return to setlist pill is visible in HUD
@@ -819,6 +1238,12 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       returnBtn.click();
       await flushMicrotasks();
       expect(readerState.value.audibleChartId).toBeNull();
+      expect(readerState.value.itemIndex).toBe(1);
+      expect(readerState.value.chartId).toBe('chart-2');
+      expect(scroller.scrollLeft).toBeCloseTo(3 * 500.5, 0);
+      expect(container.querySelector('[data-testid="stage-hud"]')?.textContent).toContain(
+        'Blue Bossa',
+      );
     });
 
     it('steps across Book Mode adjacent charts at boundaries', async () => {
