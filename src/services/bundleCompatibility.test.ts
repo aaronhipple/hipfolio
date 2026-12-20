@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AppSettingsSchema,
   AudioTrackSchema,
@@ -12,8 +13,14 @@ import {
   SetlistSchema,
   SongSchema,
 } from '../model/schemas';
-import { IdbBlobStore } from '../storage/blobStore';
-import { createDb, type HipFolioDb } from '../storage/db';
+import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
+import {
+  blobStorageTables,
+  controlTables,
+  createDb,
+  type HipFolioDb,
+  readResetEpoch,
+} from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import {
   exportBundle,
@@ -47,8 +54,17 @@ describe('bundleService compatibility & completeness guardrails', () => {
     const db = makeDb();
     const blobStore = new IdbBlobStore(db);
 
-    // Every Dexie table except 'blobs' (which is serialized as blobs/<sha256>.bin) must exist on PortableBundleV1Schema
-    const dexieTableNames = db.tables.map((t) => t.name).filter((name) => name !== 'blobs');
+    // Every non-internal Dexie table must exist on PortableBundleV1Schema.
+    // 'blobs' is serialized as blobs/<sha256>.bin; v2 restore tables and the
+    // singleton reset control table are private storage infrastructure
+    // explicitly excluded from the export model.
+    for (const internalTable of [...blobStorageTables, ...controlTables]) {
+      expect(db.tables.some((table) => table.name === internalTable)).toBe(true);
+    }
+    const excludedTables = new Set<string>(['blobs', ...blobStorageTables, ...controlTables]);
+    const dexieTableNames = db.tables
+      .map((t) => t.name)
+      .filter((name) => !excludedTables.has(name));
     const schemaKeys = new Set(Object.keys(PortableBundleV1Schema.shape));
 
     for (const tableName of dexieTableNames) {
@@ -56,11 +72,131 @@ describe('bundleService compatibility & completeness guardrails', () => {
     }
 
     // Confirm full JSON export emits every non-settings array key
+    await db.control.put({ id: 'reset', epoch: 7 });
     const exported = await exportBundle({ scope: 'full', includeBlobs: false, db, blobStore });
     const parsed = JSON.parse(exported.data as string) as Record<string, unknown>;
     for (const tableName of dexieTableNames) {
       if (tableName === 'settings') continue; // optional when db.settings('app') is absent
       expect(Array.isArray(parsed[tableName])).toBe(true);
+    }
+    expect(parsed).not.toHaveProperty('control');
+    expect(exported.data as string).not.toContain('"epoch"');
+  });
+
+  it('retains only reset fencing metadata across reset and advances the durable epoch', async () => {
+    const db = makeDb();
+    const blobStore = new IdbBlobStore(db);
+    await db.projects.put({ id: 'p1', name: 'Project', color: '#3b82f6', updatedAt: 1 });
+    await db.blobs.put({ hash: 'legacy-hash', bytes: Uint8Array.of(1, 2) });
+    const before = await readResetEpoch(db);
+
+    await resetLocalAppData({ db, blobStore });
+
+    expect(await readResetEpoch(db)).toBe(before + 1);
+    expect(await db.control.toArray()).toEqual([{ id: 'reset', epoch: before + 1 }]);
+    for (const table of db.tables) {
+      if (table.name === 'control') continue;
+      expect(await table.count(), table.name).toBe(0);
+    }
+  });
+
+  it('fences a stale import across separate Dexie connections to the same database', async () => {
+    const dbName = `BundleCompatCrossContext_${Math.random().toString(36).slice(2)}`;
+    const dbA = createDb(dbName);
+    const dbB = createDb(dbName);
+    try {
+      await Promise.all([dbA.open(), dbB.open()]);
+      const storeA = new IdbBlobStore(dbA);
+      const pdfBytes = Uint8Array.of(37, 80, 68, 70, 1, 2, 3);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const now = Date.now();
+      const zip = zipSync({
+        'manifest.json': strToU8(
+          JSON.stringify({
+            schemaVersion: 1,
+            exportedAt: now,
+            scope: 'full',
+            includesPdfBlobs: true,
+            books: [],
+            pdfFiles: [
+              {
+                id: pdfHash,
+                filename: 'cross-context.pdf',
+                aliases: [],
+                pageCount: 1,
+                byteSize: pdfBytes.byteLength,
+                kind: 'standalone',
+                writtenFor: 'C',
+                pageAnchors: [],
+                projectIds: [],
+                createdAt: now,
+              },
+            ],
+            songs: [],
+            charts: [],
+            projects: [],
+            setlists: [],
+            audioTracks: [],
+            annotations: [],
+          }),
+        ),
+        [`blobs/${pdfHash}.bin`]: pdfBytes,
+      });
+
+      let releaseWrite!: () => void;
+      const writeGate = new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      });
+      let markWriteEntered!: () => void;
+      const writeEntered = new Promise<void>((resolve) => {
+        markWriteEntered = resolve;
+      });
+      let paused = false;
+      const pacingStore: BlobStore = {
+        put: async (hash, bytes, options) => {
+          if (!paused) {
+            paused = true;
+            markWriteEntered();
+            await writeGate;
+          }
+          await storeA.put(hash, bytes, options);
+        },
+        putBlob: (hash, blob, options) => storeA.putBlob(hash, blob, options),
+        get: (hash, options) => storeA.get(hash, options),
+        getBlob: (hash, options) => storeA.getBlob(hash, options),
+        readBlob: (hash, options) => storeA.readBlob(hash, options),
+        has: (hash, options) => storeA.has(hash, options),
+        delete: (hash, options) => storeA.delete(hash, options),
+        listHashes: (options) => storeA.listHashes(options),
+        clear: (options) => storeA.clear(options),
+      };
+
+      const importPromise = importBundle(zip, { db: dbA, blobStore: pacingStore });
+      await writeEntered;
+      expect(await readResetEpoch(dbA)).toBe(0);
+
+      // Load a fresh module graph and reset through the second Dexie connection
+      // so no module-local reset state is shared with the in-flight import.
+      vi.resetModules();
+      const [{ resetLocalAppData: resetFromOtherContext }, { IdbBlobStore: OtherIdbBlobStore }] =
+        await Promise.all([import('./resetService'), import('../storage/blobStore')]);
+      await resetFromOtherContext({ db: dbB, blobStore: new OtherIdbBlobStore(dbB) });
+      expect(await readResetEpoch(dbA)).toBe(1);
+      expect(await dbA.control.toArray()).toEqual([{ id: 'reset', epoch: 1 }]);
+      expect(await dbA.projects.count()).toBe(0);
+
+      // The stale import resumes after reset, writes a canonical blob again
+      // (leaving it unreferenced), but must not publish metadata.
+      releaseWrite();
+      await expect(importPromise).rejects.toThrow(/reset during the operation/i);
+      expect(await dbA.pdfFiles.count()).toBe(0);
+      expect(await dbA.pdfFiles.get(pdfHash)).toBeUndefined();
+      expect(await dbA.books.count()).toBe(0);
+      expect(await storeA.has(pdfHash)).toBe(true);
+    } finally {
+      dbA.close();
+      dbB.close();
+      await dbA.delete();
     }
   });
 

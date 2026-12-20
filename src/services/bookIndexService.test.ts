@@ -1068,6 +1068,73 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       expect(chartAfter?.supersededPdfHashes).toEqual([oldHash, supersededNewHash]);
     });
 
+    it('acquires mutation ownership before the relink transaction and uses lock-free injected IDB writes', async () => {
+      const activeLocks = new Set<string>();
+      const queues = new Map<string, Promise<unknown>>();
+      const locks = {
+        request<T>(name: string, _options: LockOptions, callback: () => Promise<T>): Promise<T> {
+          const result = (queues.get(name) ?? Promise.resolve()).then(async () => {
+            activeLocks.add(name);
+            try {
+              return await callback();
+            } finally {
+              activeLocks.delete(name);
+            }
+          });
+          queues.set(
+            name,
+            result.catch(() => undefined),
+          );
+          return result;
+        },
+      };
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
+      const putSpy = vi.spyOn(blobStore, 'put');
+      const putUnlockedSpy = vi.spyOn(blobStore, 'putUnlocked');
+      const originalBooksGet = db.books.get.bind(db.books);
+      let lockHeldDuringTransaction = false;
+      const booksGetSpy = vi.spyOn(db.books, 'get').mockImplementation((id) => {
+        lockHeldDuringTransaction = activeLocks.has('hipfolio:blob-mutation');
+        return originalBooksGet(id);
+      });
+
+      try {
+        const bookId = 'book:locked-relink';
+        await db.books.put({
+          id: bookId,
+          title: 'Locked Relink',
+          projectIds: [],
+          updatedAt: 1000,
+        });
+        const bytes = new Uint8Array([131, 132, 133]);
+        const result = await linkPdfToBook({
+          bookId,
+          pdfBytes: bytes,
+          pdfFilename: 'locked.pdf',
+          writtenFor: 'C',
+          db,
+          blobStore,
+          getPageCount: async () => 2,
+        });
+
+        expect(result.pdfFile.bookId).toBe(bookId);
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(putUnlockedSpy).toHaveBeenCalledTimes(1);
+        expect(lockHeldDuringTransaction).toBe(true);
+        expect(activeLocks.size).toBe(0);
+      } finally {
+        putSpy.mockRestore();
+        putUnlockedSpy.mockRestore();
+        booksGetSpy.mockRestore();
+        if (originalLocks) {
+          Object.defineProperty(navigator, 'locks', originalLocks);
+        } else {
+          Reflect.deleteProperty(navigator, 'locks');
+        }
+      }
+    });
+
     it('does not probe OPFS or touch blobs when the preflight rejection fires', async () => {
       const bookId = 'book:reject-no-probe';
       const bytesA = new Uint8Array([114]);

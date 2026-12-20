@@ -30,6 +30,87 @@ export interface IdbBlobRecord {
   bytes: Uint8Array;
 }
 
+/** v2 storage infrastructure, separate from library metadata and legacy `blobs`. */
+export const blobStorageTables = ['blobCatalog', 'restoreObjects', 'blobChunks'] as const;
+
+/**
+ * Singleton control table holding only reset fencing metadata. It is
+ * intentionally retained (and its epoch advanced) across a factory reset so
+ * in-flight imports cannot publish stale metadata after another context resets
+ * the database. It is never part of portable exports.
+ */
+export const controlTables = ['control'] as const;
+export const RESET_CONTROL_ID = 'reset';
+
+export interface ControlRecord {
+  id: typeof RESET_CONTROL_ID;
+  /** Monotonic cross-context reset fence; incremented transactionally. */
+  epoch: number;
+}
+
+/**
+ * Reads the durable reset epoch from the supplied database connection. Missing
+ * rows on a fresh database represent epoch 0. Callers must await this before
+ * treating a metadata publication as fenced.
+ */
+export async function readResetEpoch(targetDb: HipFolioDb = db): Promise<number> {
+  const record = await targetDb.control.get(RESET_CONTROL_ID);
+  if (!record) return 0;
+  if (!Number.isSafeInteger(record.epoch) || record.epoch < 0) {
+    throw new Error('Invalid reset control epoch');
+  }
+  return record.epoch;
+}
+
+/**
+ * Advances the durable reset epoch transactionally so reset fencing works
+ * across tabs/workers/Dexie connections, not just module memory. Must be
+ * called outside an active Dexie transaction (reset callers already hold the
+ * shared blob mutation lock).
+ */
+export async function advanceResetEpoch(targetDb: HipFolioDb = db): Promise<number> {
+  return await targetDb.transaction('rw', targetDb.control, async () => {
+    const current = await targetDb.control.get(RESET_CONTROL_ID);
+    const epoch = current?.epoch ?? 0;
+    if (!Number.isSafeInteger(epoch) || epoch < 0 || !Number.isSafeInteger(epoch + 1)) {
+      throw new Error('Invalid reset control epoch');
+    }
+    const next = epoch + 1;
+    await targetDb.control.put({ id: RESET_CONTROL_ID, epoch: next });
+    return next;
+  });
+}
+
+/** Rejects work whose captured durable epoch no longer matches targetDb. */
+export async function assertResetEpoch(expected: number, targetDb: HipFolioDb = db): Promise<void> {
+  const current = await readResetEpoch(targetDb);
+  if (current !== expected) {
+    throw new Error('Local data was reset during the operation');
+  }
+}
+
+export type BlobSelection =
+  | { hash: string; kind: 'legacy-opfs' | 'legacy-idb' }
+  | { hash: string; kind: 'private'; objectId: string };
+
+export interface RestoreObjectRecord {
+  id: string;
+  ownerId?: string;
+  hash: string;
+  size: number;
+  backend: 'opfs' | 'idb';
+  // `source-validated` is a receipt from the archive runner BEFORE physical seal.
+  state: 'allocated' | 'source-validated' | 'sealed' | 'verified';
+  chunkCount?: number;
+}
+
+export interface RestoreBlobChunk {
+  objectId: string;
+  index: number;
+  offset: number;
+  data: Blob;
+}
+
 function createDbWriteActivityMiddleware(): Middleware<DBCore> {
   return {
     stack: 'dbcore',
@@ -131,6 +212,10 @@ export class HipFolioDb extends Dexie {
   annotations!: Table<PageAnnotation, string>;
   settings!: Table<AppSettings, string>;
   blobs!: Table<IdbBlobRecord, string>;
+  blobCatalog!: Table<BlobSelection, string>;
+  restoreObjects!: Table<RestoreObjectRecord, string>;
+  blobChunks!: Table<RestoreBlobChunk, [string, number]>;
+  control!: Table<ControlRecord, string>;
 
   constructor(dbName = 'HipFolioDb') {
     super(dbName);
@@ -146,6 +231,14 @@ export class HipFolioDb extends Dexie {
       annotations: 'id, chartId, pageIndex, [chartId+pageIndex], updatedAt',
       settings: 'id',
       blobs: 'hash',
+    });
+    // Existing metadata and canonical blobs stay in place; absence of a catalog
+    // entry preserves legacy lookup. No eager copying or integrity assumptions.
+    this.version(2).stores({
+      blobCatalog: 'hash, objectId',
+      restoreObjects: 'id, ownerId',
+      blobChunks: '[objectId+index], objectId',
+      control: 'id',
     });
   }
 }

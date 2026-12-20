@@ -53,7 +53,7 @@ import {
   opfsSnapshotReadSignature,
   traceRestoreBlobs,
 } from '../storage/blobStore';
-import { db as defaultDb, type HipFolioDb } from '../storage/db';
+import { assertResetEpoch, db as defaultDb, type HipFolioDb, readResetEpoch } from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
 import { runWithIdbReconnect, withImportMetadata } from '../storage/idbRecovery';
 import {
@@ -61,6 +61,7 @@ import {
   OPFS_STREAM_BATCH_CAP_BYTES,
   type OpfsRestoreImportContext,
 } from '../storage/opfsFailure';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
 import { StorageDeadlineError, withStorageDeadline } from '../storage/storageRecovery';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
@@ -1105,14 +1106,28 @@ export async function previewExperimentalBundleRestore(
   throw new Error('Experimental bundle restore is disabled in production');
 }
 
-/** A preview confirms its original source; direct entry runs the same validation. */
+/**
+ * A preview confirms its original source; direct entry runs the same validation.
+ * Injected dependencies remain supported; otherwise the scoped private-object
+ * adapter is used with no metadata publication.
+ */
 export async function runExperimentalBundleRestore(
   input: RestoreArchiveInput | RestoreArchivePreview,
-  deps: RestoreArchiveDependencies,
+  deps?: RestoreArchiveDependencies,
 ): Promise<RestoreArchiveResult> {
   if (import.meta.env.DEV && !import.meta.env.PROD) {
     const { runRestoreArchive } = await import('./restore/archive/archiveRestore');
-    return runRestoreArchive(input, deps, migrateBundle);
+    if (deps) return runRestoreArchive(input, deps, migrateBundle);
+    const { withRestoreObjects } = await import('../storage/restoreObjects');
+    return await withRestoreObjects(async (objects) => {
+      const defaultDeps: RestoreArchiveDependencies = {
+        resolveLocal: async () => null,
+        hasLocal: (hash) => defaultBlobStore.has(hash),
+        proveLocal: (hash) => objects.proveLocal(hash),
+        openTarget: (hash, size) => objects.openTarget(hash, size),
+      };
+      return await runRestoreArchive(input, defaultDeps, migrateBundle);
+    });
   }
   throw new Error('Experimental bundle restore is disabled in production');
 }
@@ -1413,6 +1428,8 @@ export async function exportBundle({
                 ? `${books[0].title} + ${books.length - 1} more`
                 : 'Books';
 
+    // Portable bundles contain only entity/settings tables; internal storage
+    // tables (blobs, restore tables) and the reset control table are excluded.
     const rawBundle: PortableBundleV1 = {
       schemaVersion: 1,
       exportedAt: Date.now(),
@@ -2234,6 +2251,20 @@ async function importBundleInner(
   const { onProgress } = params;
   const trace = params.trace ?? startTransferTrace('import', 'service');
   const backend = blobStoreBackend(targetBlobStore);
+  // A factory reset advances the durable control-table epoch under the
+  // mutation lock, including from another tab/connection. Capture it under
+  // that shared lock before any extraction/blob writes so capture cannot observe
+  // a reset mid-flight; publication awaits a fresh read while holding the same
+  // lock so old metadata cannot commit after reset deleted blobs. An old import
+  // may still write canonical blobs after reset (leaving unreferenced blobs),
+  // but it must fail before publishing any metadata. Acquire the metadata-busy
+  // guard first so a pending recovery rejects before waiting on any lock/IDB.
+  let observedResetEpoch!: number;
+  await withImportMetadata(targetDb, async () => {
+    await withBlobMutationLock(async () => {
+      observedResetEpoch = await readResetEpoch(targetDb);
+    }, false);
+  });
 
   let importedBlobs = 0;
   let skippedBlobs = 0;
@@ -2956,22 +2987,28 @@ async function importBundleInner(
 
       // Commit in independent 500-record chunks (each chunk is its own tiny IDB transaction)
       // so WebKit's IDBServer never buffers 15,000+ records in one uncommitted IPC transaction.
-      if (projectsToPut.length > 0)
-        await chunkedBulkPut(targetDb.projects, projectsToPut, writeBatch);
-      if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut, writeBatch);
-      if (pdfFilesToPut.length > 0)
-        await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut, writeBatch);
-      if (songsToPutMap.size > 0)
-        await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()), writeBatch);
-      if (chartsToPutMap.size > 0)
-        await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()), writeBatch);
-      if (setlistsToPut.length > 0)
-        await chunkedBulkPut(targetDb.setlists, setlistsToPut, writeBatch);
-      if (audioTracksToPut.length > 0)
-        await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut, writeBatch);
-      if (annotationsToPut.length > 0)
-        await chunkedBulkPut(targetDb.annotations, annotationsToPut, writeBatch);
-      if (settingsToPut) await writeBatch(1, () => targetDb.settings.put(settingsToPut));
+      // Claim mutation ownership only for publication and await the durable
+      // reset epoch read under that lock before any metadata write. The control
+      // table is excluded from portable export and survives reset.
+      await withBlobMutationLock(async () => {
+        await assertResetEpoch(observedResetEpoch, targetDb);
+        if (projectsToPut.length > 0)
+          await chunkedBulkPut(targetDb.projects, projectsToPut, writeBatch);
+        if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut, writeBatch);
+        if (pdfFilesToPut.length > 0)
+          await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut, writeBatch);
+        if (songsToPutMap.size > 0)
+          await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()), writeBatch);
+        if (chartsToPutMap.size > 0)
+          await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()), writeBatch);
+        if (setlistsToPut.length > 0)
+          await chunkedBulkPut(targetDb.setlists, setlistsToPut, writeBatch);
+        if (audioTracksToPut.length > 0)
+          await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut, writeBatch);
+        if (annotationsToPut.length > 0)
+          await chunkedBulkPut(targetDb.annotations, annotationsToPut, writeBatch);
+        if (settingsToPut) await writeBatch(1, () => targetDb.settings.put(settingsToPut));
+      }, false);
     });
     trace.event('commit', 'ok', {
       irreversible: 'committed',

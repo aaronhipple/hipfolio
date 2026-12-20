@@ -24,7 +24,13 @@ import type {
 } from '../model/types';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import type { PdfOutlineItem } from '../pdf/types';
-import { AutoBlobStore, type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import {
+  AutoBlobStore,
+  type BlobStore,
+  blobStore as defaultBlobStore,
+  IdbBlobStore,
+  OpfsBlobStore,
+} from '../storage/blobStore';
 import {
   db as defaultDb,
   type HipFolioDb,
@@ -34,6 +40,7 @@ import {
   putSong,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
 
 async function resolvePdfPageCount(
   bytes: Uint8Array,
@@ -940,151 +947,165 @@ export async function linkPdfToBook({
   let updatedCharts = 0;
   let appliedKnownScan: KnownPdfScan | undefined;
 
-  await db.transaction('rw', [db.books, db.pdfFiles, db.charts, db.blobs], async () => {
-    const book = await db.books.get(bookId);
-    if (!book) {
-      throw new Error(`Book "${bookId}" not found`);
-    }
+  await withBlobMutationLock(async () => {
+    await db.transaction('rw', [db.books, db.pdfFiles, db.charts, db.blobs], async () => {
+      const book = await db.books.get(bookId);
+      if (!book) {
+        throw new Error(`Book "${bookId}" not found`);
+      }
 
-    // Select the active scan and affected charts inside the same rw
-    // transaction as the metadata mutations below. Only query charts when
-    // this call actually replaces an existing scan.
-    const existingPdfs = await db.pdfFiles.where('bookId').equals(bookId).toArray();
-    const oldPdf = existingPdfs.find((p) => p.writtenFor === writtenFor);
-    const replacedPdf =
-      replaceExistingForInstrument && oldPdf && oldPdf.id !== pdfHash ? oldPdf : undefined;
+      // Select the active scan and affected charts inside the same rw
+      // transaction as the metadata mutations below. Only query charts when
+      // this call actually replaces an existing scan.
+      const existingPdfs = await db.pdfFiles.where('bookId').equals(bookId).toArray();
+      const oldPdf = existingPdfs.find((p) => p.writtenFor === writtenFor);
+      const replacedPdf =
+        replaceExistingForInstrument && oldPdf && oldPdf.id !== pdfHash ? oldPdf : undefined;
 
-    let affectedCharts: AffectedChartReplacement[] = [];
-    if (replacedPdf) {
-      const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
-      affectedCharts = collectAffectedCharts(bookCharts, replacedPdf.id, writtenFor);
-      if (affectedCharts.some(({ chart }) => (chart.supersededPdfHashes ?? []).includes(pdfHash))) {
-        throw new Error(
-          `Requested scan hash "${pdfHash}" was previously superseded for this Book/instrument (Book "${bookId}", instrument ${writtenFor}) and cannot be reactivated`,
+      let affectedCharts: AffectedChartReplacement[] = [];
+      if (replacedPdf) {
+        const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+        affectedCharts = collectAffectedCharts(bookCharts, replacedPdf.id, writtenFor);
+        if (
+          affectedCharts.some(({ chart }) => (chart.supersededPdfHashes ?? []).includes(pdfHash))
+        ) {
+          throw new Error(
+            `Requested scan hash "${pdfHash}" was previously superseded for this Book/instrument (Book "${bookId}", instrument ${writtenFor}) and cannot be reactivated`,
+          );
+        }
+      }
+
+      // Blob work starts only after preflight succeeded. Keep this split inline
+      // in the transaction callback: awaiting a helper's native promise would
+      // lose Dexie's zone before the metadata writes below. Only external OPFS
+      // work is passed to waitFor; IDB fallback starts after that wait resumes.
+      if (blobStore instanceof AutoBlobStore) {
+        const prepared = await Dexie.waitFor(blobStore.prepareForRelink(pdfHash));
+        // Preserve AutoBlobStore's OPFS-then-IDB lookup. In particular, an
+        // IDB-only blob must not be copied to OPFS after an OPFS lookup miss.
+        if (!prepared.opfsHas && !(await blobStore.hasInIdb(pdfHash))) {
+          if (prepared.opfsAvailable) {
+            await Dexie.waitFor(blobStore.putInOpfs(pdfHash, pdfBytes));
+          } else {
+            await blobStore.putInIdb(pdfHash, pdfBytes);
+          }
+        }
+      } else if (blobStore instanceof IdbBlobStore) {
+        // The outer mutation lock is already held; use the lock-free write so it
+        // stays in this Dexie transaction instead of recursively requesting it.
+        if (!(await Dexie.waitFor(blobStore.has(pdfHash)))) {
+          await blobStore.putUnlocked(pdfHash, pdfBytes);
+        }
+      } else if (blobStore instanceof OpfsBlobStore) {
+        if (!(await Dexie.waitFor(blobStore.has(pdfHash)))) {
+          await Dexie.waitFor(blobStore.putUnlocked(pdfHash, pdfBytes));
+        }
+      } else if (!(await Dexie.waitFor(blobStore.has(pdfHash)))) {
+        // Injected stores can also do external I/O. Start their operations in
+        // this callback so a same-DB IdbBlobStore can join the transaction.
+        await Dexie.waitFor(blobStore.put(pdfHash, pdfBytes));
+      }
+
+      if (replacedPdf) {
+        await putPdfFile(
+          {
+            ...replacedPdf,
+            bookId: undefined,
+          },
+          db,
         );
-      }
-    }
-
-    // Blob work starts only after preflight succeeded. Keep this split inline
-    // in the transaction callback: awaiting a helper's native promise would
-    // lose Dexie's zone before the metadata writes below. Only external OPFS
-    // work is passed to waitFor; IDB fallback starts after that wait resumes.
-    if (blobStore instanceof AutoBlobStore) {
-      const prepared = await Dexie.waitFor(blobStore.prepareForRelink(pdfHash));
-      // Preserve AutoBlobStore's OPFS-then-IDB lookup. In particular, an
-      // IDB-only blob must not be copied to OPFS after an OPFS lookup miss.
-      if (!prepared.opfsHas && !(await blobStore.hasInIdb(pdfHash))) {
-        if (prepared.opfsAvailable) {
-          await Dexie.waitFor(blobStore.putInOpfs(pdfHash, pdfBytes));
-        } else {
-          await blobStore.putInIdb(pdfHash, pdfBytes);
-        }
-      }
-    } else if (!(await Dexie.waitFor(blobStore.has(pdfHash)))) {
-      // Injected stores can also do external I/O. Start their operations in
-      // this callback so a same-DB IdbBlobStore can join the transaction.
-      await Dexie.waitFor(blobStore.put(pdfHash, pdfBytes));
-    }
-
-    if (replacedPdf) {
-      await putPdfFile(
-        {
-          ...replacedPdf,
-          bookId: undefined,
-        },
-        db,
-      );
-      unlinkedPreviousPdfId = replacedPdf.id;
-    }
-
-    const existingPdf = await db.pdfFiles.get(pdfHash);
-    if (existingPdf) {
-      const projectIds = Array.from(new Set([...existingPdf.projectIds, ...book.projectIds]));
-      const aliases =
-        existingPdf.filename !== pdfFilename && !existingPdf.aliases.includes(pdfFilename)
-          ? [...existingPdf.aliases, pdfFilename]
-          : existingPdf.aliases;
-
-      const hasExistingCalibration =
-        existingPdf.pageAnchors.length > 0 || (existingPdf.missingBookPages?.length ?? 0) > 0;
-
-      const resolvedAnchors = hasExistingCalibration
-        ? existingPdf.pageAnchors
-        : seeded.pageAnchors.length > 0
-          ? seeded.pageAnchors
-          : (oldPdf?.pageAnchors ?? []);
-
-      const resolvedMissingPages = hasExistingCalibration
-        ? existingPdf.missingBookPages
-        : (seeded.missingBookPages ?? oldPdf?.missingBookPages);
-
-      if (!hasExistingCalibration && seeded.usedKnownScan && matchedKnownScan) {
-        appliedKnownScan = matchedKnownScan;
+        unlinkedPreviousPdfId = replacedPdf.id;
       }
 
-      newPdf = {
-        ...existingPdf,
-        filename: existingPdf.filename,
-        aliases,
-        bookId,
-        kind: 'fakebook',
-        writtenFor,
-        projectIds,
-        pageAnchors: resolvedAnchors,
-        ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
-      };
-      await putPdfFile(newPdf, db);
-    } else {
-      const resolvedAnchors =
-        seeded.pageAnchors.length > 0 ? seeded.pageAnchors : (oldPdf?.pageAnchors ?? []);
-      const resolvedMissingPages = seeded.missingBookPages ?? oldPdf?.missingBookPages;
+      const existingPdf = await db.pdfFiles.get(pdfHash);
+      if (existingPdf) {
+        const projectIds = Array.from(new Set([...existingPdf.projectIds, ...book.projectIds]));
+        const aliases =
+          existingPdf.filename !== pdfFilename && !existingPdf.aliases.includes(pdfFilename)
+            ? [...existingPdf.aliases, pdfFilename]
+            : existingPdf.aliases;
 
-      if (seeded.usedKnownScan && matchedKnownScan) {
-        appliedKnownScan = matchedKnownScan;
-      }
+        const hasExistingCalibration =
+          existingPdf.pageAnchors.length > 0 || (existingPdf.missingBookPages?.length ?? 0) > 0;
 
-      newPdf = {
-        id: pdfHash,
-        filename: pdfFilename,
-        aliases: [],
-        pageCount,
-        byteSize: pdfBytes.byteLength,
-        bookId,
-        kind: 'fakebook',
-        writtenFor,
-        projectIds: [...book.projectIds],
-        pageAnchors: resolvedAnchors,
-        ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
-        createdAt: Date.now(),
-      };
-      await putPdfFile(newPdf, db);
-    }
+        const resolvedAnchors = hasExistingCalibration
+          ? existingPdf.pageAnchors
+          : seeded.pageAnchors.length > 0
+            ? seeded.pageAnchors
+            : (oldPdf?.pageAnchors ?? []);
 
-    if (replacedPdf) {
-      for (const affected of affectedCharts) {
-        const chart = affected.chart;
-        const existingHistory = chart.supersededPdfHashes ?? [];
-        const alreadyRecorded = existingHistory.includes(replacedPdf.id);
-        if (alreadyRecorded && !affected.clearPdfId && !affected.clearWrittenFor) {
-          continue;
+        const resolvedMissingPages = hasExistingCalibration
+          ? existingPdf.missingBookPages
+          : (seeded.missingBookPages ?? oldPdf?.missingBookPages);
+
+        if (!hasExistingCalibration && seeded.usedKnownScan && matchedKnownScan) {
+          appliedKnownScan = matchedKnownScan;
         }
 
-        const updatedChart: Chart = {
-          ...chart,
-          supersededPdfHashes: mergeSupersededHash(existingHistory, replacedPdf.id),
-          updatedAt: Date.now(),
+        newPdf = {
+          ...existingPdf,
+          filename: existingPdf.filename,
+          aliases,
+          bookId,
+          kind: 'fakebook',
+          writtenFor,
+          projectIds,
+          pageAnchors: resolvedAnchors,
+          ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
         };
-        if (affected.clearPdfId) {
-          delete updatedChart.pdfId;
+        await putPdfFile(newPdf, db);
+      } else {
+        const resolvedAnchors =
+          seeded.pageAnchors.length > 0 ? seeded.pageAnchors : (oldPdf?.pageAnchors ?? []);
+        const resolvedMissingPages = seeded.missingBookPages ?? oldPdf?.missingBookPages;
+
+        if (seeded.usedKnownScan && matchedKnownScan) {
+          appliedKnownScan = matchedKnownScan;
         }
-        if (affected.clearWrittenFor) {
-          delete updatedChart.writtenFor;
-        }
-        await putChart(updatedChart, db);
-        updatedCharts++;
+
+        newPdf = {
+          id: pdfHash,
+          filename: pdfFilename,
+          aliases: [],
+          pageCount,
+          byteSize: pdfBytes.byteLength,
+          bookId,
+          kind: 'fakebook',
+          writtenFor,
+          projectIds: [...book.projectIds],
+          pageAnchors: resolvedAnchors,
+          ...(resolvedMissingPages !== undefined ? { missingBookPages: resolvedMissingPages } : {}),
+          createdAt: Date.now(),
+        };
+        await putPdfFile(newPdf, db);
       }
-    }
-  });
+
+      if (replacedPdf) {
+        for (const affected of affectedCharts) {
+          const chart = affected.chart;
+          const existingHistory = chart.supersededPdfHashes ?? [];
+          const alreadyRecorded = existingHistory.includes(replacedPdf.id);
+          if (alreadyRecorded && !affected.clearPdfId && !affected.clearWrittenFor) {
+            continue;
+          }
+
+          const updatedChart: Chart = {
+            ...chart,
+            supersededPdfHashes: mergeSupersededHash(existingHistory, replacedPdf.id),
+            updatedAt: Date.now(),
+          };
+          if (affected.clearPdfId) {
+            delete updatedChart.pdfId;
+          }
+          if (affected.clearWrittenFor) {
+            delete updatedChart.writtenFor;
+          }
+          await putChart(updatedChart, db);
+          updatedCharts++;
+        }
+      }
+    });
+  }, false);
 
   return {
     pdfFile: newPdf,

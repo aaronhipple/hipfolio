@@ -5,14 +5,36 @@ import {
   type BlobStore,
   clearOpfsBlobStorageForReset,
   blobStore as defaultBlobStore,
+  IdbBlobStore,
+  OpfsBlobStore,
 } from '../storage/blobStore';
-import { db as defaultDb, type HipFolioDb } from '../storage/db';
+import {
+  advanceResetEpoch,
+  blobStorageTables,
+  db as defaultDb,
+  type HipFolioDb,
+} from '../storage/db';
+import {
+  clearPrivateOpfsObjectsForReset,
+  withBlobMutationLock,
+} from '../storage/restoreObjectCatalog';
 
 const DIAGNOSTICS_CLEAR_WAIT_MS = 1_000;
 
 export interface ResetLocalAppDataParams {
   db?: HipFolioDb;
   blobStore?: BlobStore;
+}
+
+async function resetPrivateOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
+  const storage = typeof navigator === 'undefined' ? undefined : navigator.storage;
+  if (typeof storage?.getDirectory !== 'function') return null;
+  const root = await storage.getDirectory();
+  // Legacy mocks may expose only the blobs directory. A real OPFS root always
+  // supports recursive removal; if rows claim private OPFS data, core refuses
+  // to certify reset when this returns null.
+  if (typeof (root as { removeEntry?: unknown }).removeEntry !== 'function') return null;
+  return root;
 }
 
 function readErrorMessage(error: unknown): string {
@@ -52,78 +74,127 @@ export async function resetLocalAppData(
     failures.push({ step: 'document cache', error });
   }
 
-  if (targetBlobStore instanceof AutoBlobStore) {
-    // AutoBlobStore.clear clears and verifies both OPFS and IndexedDB
-    // regardless of which backend would currently be selected for writes.
-    try {
-      await targetBlobStore.clear();
-    } catch (error) {
-      failures.push({ step: 'blob stores', error });
-    }
-  } else {
-    // Even when the injected store uses only IndexedDB, stale entries may
-    // remain in OPFS from another backend/session. Only a genuinely absent
-    // OPFS API is skipped; access/removal/enumeration errors are surfaced.
-    try {
-      await clearOpfsBlobStorageForReset();
-    } catch (error) {
-      failures.push({ step: 'OPFS blob store', error });
-    }
-    try {
-      await targetBlobStore.clear();
-    } catch (error) {
-      failures.push({ step: 'blob store', error });
-    }
-    try {
-      const remaining = await targetBlobStore.listHashes();
-      if (remaining.length > 0) {
-        throw new Error(
-          `Blob store reset verification failed: ${remaining.length} entries still present`,
-        );
-      }
-    } catch (error) {
-      failures.push({ step: 'blob store verification', error });
-    }
-  }
-
+  let fenceAdvanced = false;
   try {
-    await targetDb.transaction(
-      'rw',
-      [
-        targetDb.projects,
-        targetDb.books,
-        targetDb.pdfFiles,
-        targetDb.songs,
-        targetDb.charts,
-        targetDb.setlists,
-        targetDb.audioTracks,
-        targetDb.annotations,
-        targetDb.settings,
-        targetDb.blobs,
-      ],
-      async () => {
-        await Promise.all([
-          targetDb.projects.clear(),
-          targetDb.books.clear(),
-          targetDb.pdfFiles.clear(),
-          targetDb.songs.clear(),
-          targetDb.charts.clear(),
-          targetDb.setlists.clear(),
-          targetDb.audioTracks.clear(),
-          targetDb.annotations.clear(),
-          targetDb.settings.clear(),
-          targetDb.blobs.clear(),
-        ]);
-      },
-    );
-    const remainingBlobs = await targetDb.blobs.toCollection().primaryKeys();
-    if (remainingBlobs.length > 0) {
-      throw new Error(
-        `IndexedDB blob reset verification failed: ${remainingBlobs.length} entries still present`,
-      );
-    }
+    await withBlobMutationLock(async () => {
+      // Invalidate any in-flight legacy restore before deleting storage by
+      // advancing the durable cross-context reset epoch. The control table is
+      // deliberately not cleared below: only this fencing metadata survives
+      // reset, and all other local metadata/blobs are cleared. Publication
+      // re-reads the epoch under the same shared lock before writing metadata.
+      await advanceResetEpoch(targetDb);
+      fenceAdvanced = true;
+      const blobTables = blobStorageTables.map((name) => targetDb.table(name));
+      if (targetBlobStore instanceof AutoBlobStore) {
+        // AutoBlobStore's unlocked helper clears and verifies legacy OPFS and
+        // IndexedDB regardless of which backend would currently be selected.
+        try {
+          await targetBlobStore.clearLegacyUnlocked();
+        } catch (error) {
+          failures.push({ step: 'blob stores', error });
+        }
+      } else {
+        // Even when the injected store uses only IndexedDB, stale entries may
+        // remain in OPFS from another backend/session. Only a genuinely absent
+        // OPFS API is skipped; access/removal/enumeration errors are surfaced.
+        try {
+          await clearOpfsBlobStorageForReset();
+        } catch (error) {
+          failures.push({ step: 'OPFS blob store', error });
+        }
+        try {
+          if (targetBlobStore instanceof IdbBlobStore) {
+            await targetBlobStore.clearUnlocked();
+          } else if (targetBlobStore instanceof OpfsBlobStore) {
+            await targetBlobStore.clearUnlocked();
+          } else {
+            await targetBlobStore.clear();
+          }
+        } catch (error) {
+          failures.push({ step: 'blob store', error });
+        }
+      }
+
+      let privateOpfsCleared = false;
+      try {
+        await clearPrivateOpfsObjectsForReset({
+          db: targetDb,
+          getOpfsRoot: resetPrivateOpfsRoot,
+        });
+        privateOpfsCleared = true;
+      } catch (error) {
+        failures.push({ step: 'private OPFS', error });
+      }
+
+      // Preserve private restore evidence when OPFS cleanup could not be
+      // verified. Clearing restoreObjects here would let a retry with OPFS
+      // inaccessible certify success while private files may still exist.
+      const storageTablesToClear = privateOpfsCleared ? blobTables : [];
+      try {
+        await targetDb.transaction(
+          'rw',
+          [
+            targetDb.projects,
+            targetDb.books,
+            targetDb.pdfFiles,
+            targetDb.songs,
+            targetDb.charts,
+            targetDb.setlists,
+            targetDb.audioTracks,
+            targetDb.annotations,
+            targetDb.settings,
+            targetDb.blobs,
+            ...storageTablesToClear,
+          ],
+          async () => {
+            await Promise.all([
+              targetDb.projects.clear(),
+              targetDb.books.clear(),
+              targetDb.pdfFiles.clear(),
+              targetDb.songs.clear(),
+              targetDb.charts.clear(),
+              targetDb.setlists.clear(),
+              targetDb.audioTracks.clear(),
+              targetDb.annotations.clear(),
+              targetDb.settings.clear(),
+              targetDb.blobs.clear(),
+              ...storageTablesToClear.map((table) => table.clear()),
+            ]);
+          },
+        );
+        const remainingBlobs = await targetDb.blobs.toCollection().primaryKeys();
+        if (remainingBlobs.length > 0) {
+          throw new Error(
+            `IndexedDB blob reset verification failed: ${remainingBlobs.length} entries still present`,
+          );
+        }
+        if (privateOpfsCleared) {
+          for (const name of blobStorageTables) {
+            const remaining = await targetDb.table(name).toCollection().primaryKeys();
+            if (remaining.length > 0) {
+              throw new Error(
+                `IndexedDB ${name} reset verification failed: ${remaining.length} entries still present`,
+              );
+            }
+          }
+        }
+      } catch (error) {
+        failures.push({ step: 'library metadata', error });
+      }
+
+      try {
+        const remaining = await targetBlobStore.listHashes();
+        if (remaining.length > 0) {
+          throw new Error(
+            `Blob store reset verification failed: ${remaining.length} entries still present`,
+          );
+        }
+      } catch (error) {
+        failures.push({ step: 'blob store verification', error });
+      }
+    }, false);
   } catch (error) {
-    failures.push({ step: 'library metadata', error });
+    failures.push({ step: fenceAdvanced ? 'storage lock' : 'reset fence', error });
   }
 
   try {

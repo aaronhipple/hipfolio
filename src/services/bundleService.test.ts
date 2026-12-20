@@ -663,6 +663,57 @@ describe('bundleService', () => {
     expect(restoredBytes).toEqual(pdfBytes);
   });
 
+  it('rejects metadata publication when a factory reset occurs after a legacy blob write', async () => {
+    const now = Date.now();
+    const pdfBytes = Uint8Array.of(3, 1, 4, 1);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = singlePdfManifest(pdfHash, pdfBytes.length, now, 'reset-race.pdf');
+    const zip = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${pdfHash}.bin`]: pdfBytes,
+    });
+
+    let releaseWrite!: () => void;
+    const writeCanContinue = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    let markWritten!: () => void;
+    const blobWritten = new Promise<void>((resolve) => {
+      markWritten = resolve;
+    });
+    let intercepted = false;
+    const pacingStore: BlobStore = {
+      put: async (hash, bytes, options) => {
+        await blobStore.put(hash, bytes, options);
+        if (!intercepted) {
+          intercepted = true;
+          markWritten();
+          await writeCanContinue;
+        }
+      },
+      putBlob: (hash, blob, options) => blobStore.putBlob(hash, blob, options),
+      get: (hash, options) => blobStore.get(hash, options),
+      getBlob: (hash, options) => blobStore.getBlob(hash, options),
+      readBlob: (hash, options) => blobStore.readBlob(hash, options),
+      has: (hash, options) => blobStore.has(hash, options),
+      delete: (hash, options) => blobStore.delete(hash, options),
+      listHashes: (options) => blobStore.listHashes(options),
+      clear: (options) => blobStore.clear(options),
+    };
+
+    const importPromise = importBundle(zip, { db: testDb, blobStore: pacingStore });
+    await blobWritten;
+    await resetLocalAppData({ db: testDb, blobStore });
+    expect(await blobStore.has(pdfHash)).toBe(false);
+    releaseWrite();
+
+    await expect(importPromise).rejects.toThrow(/reset during the operation/i);
+    expect(await testDb.pdfFiles.count()).toBe(0);
+    expect(await testDb.pdfFiles.get(pdfHash)).toBeUndefined();
+    expect(await testDb.books.count()).toBe(0);
+    expect(await blobStore.has(pdfHash)).toBe(false);
+  });
+
   it('round-trips iReal Pro Chord Book, chordChart, and Setlist targetKey in full and setlist scopes', async () => {
     const now = Date.now();
     const bookId = 'book:ireal-jazz-standards';

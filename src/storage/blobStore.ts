@@ -1,7 +1,13 @@
 import { captureStackFrames, validateStackFrames } from '../diagnostics/stackFrames';
 import { tagTransferError } from '../diagnostics/transferTrace';
 import { beginWriteActivity } from '../state/writeActivity';
-import { db as defaultDb, type HipFolioDb } from './db';
+import {
+  advanceResetEpoch,
+  type BlobSelection,
+  blobStorageTables,
+  db as defaultDb,
+  type HipFolioDb,
+} from './db';
 import {
   classifyOpfsErrorKind,
   isOpfsConnectionLost,
@@ -27,6 +33,19 @@ import {
   withOpfsBlobLock,
 } from './opfsLocks';
 import type { OpfsWorkerErrorCode, OpfsWorkerRequest, OpfsWorkerResponse } from './opfsWorker';
+import {
+  clearPrivateOpfsObjectsForReset,
+  listSelectedHashes,
+  readSelectedBlob,
+  removeSelectedBlob,
+  withBlobMutationLock,
+} from './restoreObjectCatalog';
+import {
+  isFsError,
+  PRIVATE_OPFS_DIRECTORY,
+  proveBlob,
+  proveLegacyIdb,
+} from './restoreObjectPhysical';
 import { StorageRecoveryBudget } from './storageRecovery';
 
 export type BlobStoreBackend = 'opfs' | 'opfs-worker' | 'idb';
@@ -82,6 +101,39 @@ export function opfsSnapshotReadSignature(
     // Not a native DOMException.
   }
   return undefined;
+}
+
+function selectedBlobReader(blob: Blob): BlobStoreReader | null {
+  if (blob.size <= 0) return null;
+  return {
+    size: blob.size,
+    read: async (offset, maxBytes) => {
+      if (
+        !Number.isSafeInteger(offset) ||
+        !Number.isSafeInteger(maxBytes) ||
+        offset < 0 ||
+        maxBytes <= 0 ||
+        offset >= blob.size
+      ) {
+        return null;
+      }
+      const end = Math.min(blob.size, offset + maxBytes);
+      const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
+      if (bytes.byteLength !== end - offset) {
+        throw new Error('Inexact selected blob read');
+      }
+      return bytes;
+    },
+  };
+}
+
+/** Returns null when a non-conforming OPFS mock lacks the root removal API. */
+async function resetPrivateOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
+  const storage = typeof navigator === 'undefined' ? undefined : navigator.storage;
+  if (typeof storage?.getDirectory !== 'function') return null;
+  const root = await storage.getDirectory();
+  if (typeof (root as { removeEntry?: unknown }).removeEntry !== 'function') return null;
+  return root;
 }
 
 export interface BlobStore {
@@ -447,7 +499,15 @@ export async function clearOpfsBlobStorageForReset(): Promise<'cleared' | 'unava
   const removalFailures: Array<{ name: string; error: unknown }> = [];
   for (const name of names) {
     try {
-      await dir.removeEntry(name);
+      // A live legacy stream holds this per-hash lock until close/abort. Wait
+      // for it so reset cannot delete a file that is still being written.
+      await withOpfsBlobLock(
+        name,
+        async () => {
+          await dir.removeEntry(name);
+        },
+        false,
+      );
     } catch (error) {
       removalFailures.push({ name, error });
     }
@@ -874,6 +934,16 @@ export class OpfsBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStreamWriter> {
+    // Serialize stream admission with reset/restore mutations. The per-hash lock
+    // is then held for the full stream lifetime, so reset/delete also wait for
+    // close/abort before removing this entry instead of deleting a live file.
+    return await withBlobMutationLock(() => this.openWriteStreamUnlocked(hash, options), false);
+  }
+
+  private async openWriteStreamUnlocked(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<BlobStreamWriter> {
     let site: OpfsFailureSite = 'directory';
     let lock: HeldOpfsBlobLock | null = null;
     let lockHeld = false;
@@ -977,6 +1047,10 @@ export class OpfsBlobStore implements BlobStore {
   }
 
   async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
+    return await withBlobMutationLock(() => this.putUnlocked(hash, bytes, options), false);
+  }
+
+  async putUnlocked(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
     const release = beginWriteActivity();
     let site: OpfsFailureSite = 'directory';
     try {
@@ -1054,6 +1128,14 @@ export class OpfsBlobStore implements BlobStore {
   }
 
   async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
+    return await withBlobMutationLock(() => this.putBlobUnlocked(hash, blob, options), false);
+  }
+
+  async putBlobUnlocked(
+    hash: string,
+    blob: Blob,
+    options?: BlobStoreOperationOptions,
+  ): Promise<void> {
     const release = beginWriteActivity();
     let site: OpfsFailureSite = 'directory';
     try {
@@ -1236,6 +1318,10 @@ export class OpfsBlobStore implements BlobStore {
   }
 
   async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.deleteUnlocked(hash, options), false);
+  }
+
+  async deleteUnlocked(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
     const release = beginWriteActivity();
     try {
       reportBackend(options, 'opfs');
@@ -1263,6 +1349,10 @@ export class OpfsBlobStore implements BlobStore {
   }
 
   async clear(options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.clearUnlocked(options), false);
+  }
+
+  async clearUnlocked(options?: BlobStoreOperationOptions): Promise<void> {
     const release = beginWriteActivity();
     try {
       reportBackend(options, 'opfs');
@@ -1281,14 +1371,26 @@ export class IdbBlobStore implements BlobStore {
   }
 
   async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
+    await withBlobMutationLock(() => this.putUnlocked(hash, bytes, options), false);
+  }
+
+  async putUnlocked(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
     reportBackend(options, 'idb');
     await this.db.blobs.put({ hash, bytes });
   }
 
   async putBlob(hash: string, blob: Blob, options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.putBlobUnlocked(hash, blob, options), false);
+  }
+
+  async putBlobUnlocked(
+    hash: string,
+    blob: Blob,
+    options?: BlobStoreOperationOptions,
+  ): Promise<void> {
     reportBackend(options, 'idb');
     const buffer = await blob.arrayBuffer();
-    await this.put(hash, new Uint8Array(buffer));
+    await this.putUnlocked(hash, new Uint8Array(buffer), options);
   }
 
   async get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null> {
@@ -1343,6 +1445,10 @@ export class IdbBlobStore implements BlobStore {
   }
 
   async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.deleteUnlocked(hash, options), false);
+  }
+
+  async deleteUnlocked(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
     reportBackend(options, 'idb');
     await this.db.blobs.delete(hash);
   }
@@ -1354,6 +1460,10 @@ export class IdbBlobStore implements BlobStore {
   }
 
   async clear(options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.clearUnlocked(options), false);
+  }
+
+  async clearUnlocked(options?: BlobStoreOperationOptions): Promise<void> {
     reportBackend(options, 'idb');
     await this.db.blobs.clear();
     let remaining: number;
@@ -1372,6 +1482,57 @@ export class IdbBlobStore implements BlobStore {
   }
 }
 
+async function selectedObjectIsMissing(
+  targetDb: HipFolioDb,
+  selection: BlobSelection,
+): Promise<boolean> {
+  switch (selection.kind) {
+    case 'private': {
+      const record = await targetDb.restoreObjects.get(selection.objectId);
+      if (!record || record.hash !== selection.hash) return true;
+      if (record.state !== 'verified') return false;
+      if (record.backend === 'idb') {
+        if (
+          record.chunkCount === undefined ||
+          !Number.isSafeInteger(record.chunkCount) ||
+          record.chunkCount < 1
+        ) {
+          return false;
+        }
+        const count = await targetDb.blobChunks.where('objectId').equals(record.id).count();
+        return count < record.chunkCount;
+      }
+      try {
+        const storage = globalThis.navigator?.storage;
+        if (typeof storage?.getDirectory !== 'function') return false;
+        const root = await storage.getDirectory();
+        const dir = await root.getDirectoryHandle(PRIVATE_OPFS_DIRECTORY);
+        await dir.getFileHandle(record.id);
+        return false;
+      } catch (error) {
+        return isFsError(error, 'NotFoundError');
+      }
+    }
+    case 'legacy-opfs': {
+      try {
+        const storage = globalThis.navigator?.storage;
+        if (typeof storage?.getDirectory !== 'function') return false;
+        const root = await storage.getDirectory();
+        const dir = await root.getDirectoryHandle('blobs');
+        const handle = await dir.getFileHandle(selection.hash);
+        const file = await handle.getFile();
+        return file.size === 0;
+      } catch (error) {
+        return isFsError(error, 'NotFoundError');
+      }
+    }
+    case 'legacy-idb': {
+      const record = await targetDb.blobs.get(selection.hash);
+      return !record || record.bytes.byteLength === 0;
+    }
+  }
+}
+
 export interface AutoBlobStorePreparation {
   opfsAvailable: boolean;
   opfsHas: boolean;
@@ -1379,11 +1540,13 @@ export interface AutoBlobStorePreparation {
 
 export class AutoBlobStore implements BlobStore {
   private opfsStore: OpfsBlobStore | null = null;
-  private idbStore: IdbBlobStore;
+  private readonly idbStore: IdbBlobStore;
+  private readonly db: HipFolioDb;
   private isOpfsPromise: Promise<boolean> | null = null;
 
   constructor(dbInstance?: HipFolioDb) {
-    this.idbStore = new IdbBlobStore(dbInstance);
+    this.db = dbInstance ?? defaultDb;
+    this.idbStore = new IdbBlobStore(this.db);
   }
 
   private async isOpfs(): Promise<boolean> {
@@ -1398,6 +1561,37 @@ export class AutoBlobStore implements BlobStore {
       this.opfsStore = new OpfsBlobStore();
     }
     return this.opfsStore;
+  }
+
+  /**
+   * Used only when an explicit selected locator is conclusively missing. A
+   * legacy candidate is returned only after its bytes prove the content hash,
+   * so stale or corrupt legacy copies can never mask a missing selection.
+   */
+  private async readProvenLegacyBlob(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<Blob | null> {
+    if (await this.isOpfs()) {
+      const blob = await this.getOpfs().getBlob(hash, options);
+      if (blob && blob.size > 0 && (await proveBlob(blob, hash, () => {}))) {
+        return blob;
+      }
+    }
+    const bytes = await this.idbStore.get(hash, options);
+    if (bytes && bytes.byteLength > 0 && proveLegacyIdb(bytes, hash)) {
+      return new Blob([bytes as Uint8Array<ArrayBuffer>]);
+    }
+    return null;
+  }
+
+  private async resolveMissingSelectedBlob(
+    hash: string,
+    options?: BlobStoreOperationOptions,
+  ): Promise<Blob | null> {
+    const selection = await this.db.blobCatalog.get(hash);
+    if (!selection || !(await selectedObjectIsMissing(this.db, selection))) return null;
+    return await this.readProvenLegacyBlob(hash, options);
   }
 
   /**
@@ -1418,11 +1612,13 @@ export class AutoBlobStore implements BlobStore {
   }
 
   putInIdb(hash: string, bytes: Uint8Array): Promise<void> {
-    return this.idbStore.put(hash, bytes);
+    // Called from inside a resumed Dexie transaction; acquiring an outer
+    // cross-context lock here would drop the transaction zone or deadlock reset.
+    return this.idbStore.putUnlocked(hash, bytes);
   }
 
   putInOpfs(hash: string, bytes: Uint8Array): Promise<void> {
-    return this.getOpfs().put(hash, bytes);
+    return this.getOpfs().putUnlocked(hash, bytes);
   }
 
   async put(hash: string, bytes: Uint8Array, options?: BlobStorePutOptions): Promise<void> {
@@ -1450,6 +1646,14 @@ export class AutoBlobStore implements BlobStore {
   }
 
   async get(hash: string, options?: BlobStoreOperationOptions): Promise<Uint8Array | null> {
+    const selected = await readSelectedBlob(hash, { db: this.db });
+    if (selected !== undefined) {
+      if (selected === null) {
+        const replacement = await this.resolveMissingSelectedBlob(hash, options);
+        return replacement ? new Uint8Array(await replacement.arrayBuffer()) : null;
+      }
+      return new Uint8Array(await selected.arrayBuffer());
+    }
     if (await this.isOpfs()) {
       const result = await this.getOpfs().get(hash, options);
       if (result !== null) {
@@ -1461,6 +1665,10 @@ export class AutoBlobStore implements BlobStore {
   }
 
   async getBlob(hash: string, options?: BlobStoreOperationOptions): Promise<Blob | null> {
+    const selected = await readSelectedBlob(hash, { db: this.db });
+    if (selected !== undefined) {
+      return selected ?? (await this.resolveMissingSelectedBlob(hash, options));
+    }
     if (await this.isOpfs()) {
       const result = await this.getOpfs().getBlob(hash, options);
       if (result !== null) {
@@ -1475,6 +1683,14 @@ export class AutoBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<BlobStoreReader | null> {
+    const selected = await readSelectedBlob(hash, { db: this.db });
+    if (selected !== undefined) {
+      if (selected === null) {
+        const replacement = await this.resolveMissingSelectedBlob(hash, options);
+        return replacement ? selectedBlobReader(replacement) : null;
+      }
+      return selectedBlobReader(selected);
+    }
     if (await this.isOpfs()) {
       const result = await this.getOpfs().readBlob(hash, options);
       if (result !== null) return result;
@@ -1483,6 +1699,12 @@ export class AutoBlobStore implements BlobStore {
   }
 
   async has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean> {
+    const selected = await readSelectedBlob(hash, { db: this.db });
+    if (selected !== undefined) {
+      if (selected !== null) return selected.size > 0;
+      const replacement = await this.resolveMissingSelectedBlob(hash, options);
+      return replacement !== null && replacement.size > 0;
+    }
     if (await this.isOpfs()) {
       const exists = await this.getOpfs().has(hash, options);
       if (exists) {
@@ -1493,24 +1715,30 @@ export class AutoBlobStore implements BlobStore {
   }
 
   async delete(hash: string, options?: BlobStoreOperationOptions): Promise<void> {
-    if (await this.isOpfs()) {
-      await this.getOpfs().delete(hash, options);
-      await this.idbStore.delete(hash, options);
-      return;
-    }
-    return this.idbStore.delete(hash, options);
+    await withBlobMutationLock(async () => {
+      await removeSelectedBlob(hash, { db: this.db });
+      if (await this.isOpfs()) {
+        await this.getOpfs().deleteUnlocked(hash, options);
+        await this.idbStore.deleteUnlocked(hash, options);
+        return;
+      }
+      await this.idbStore.deleteUnlocked(hash, options);
+    }, false);
   }
 
   async listHashes(options?: BlobStoreOperationOptions): Promise<string[]> {
+    const selectedHashes = await listSelectedHashes({ db: this.db });
     if (await this.isOpfs()) {
       const opfsHashes = await this.getOpfs().listHashes(options);
       const idbHashes = await this.idbStore.listHashes(options);
-      return Array.from(new Set([...opfsHashes, ...idbHashes]));
+      return Array.from(new Set([...selectedHashes, ...opfsHashes, ...idbHashes]));
     }
-    return this.idbStore.listHashes(options);
+    const idbHashes = await this.idbStore.listHashes(options);
+    return Array.from(new Set([...selectedHashes, ...idbHashes]));
   }
 
-  async clear(options?: BlobStoreOperationOptions): Promise<void> {
+  /** Legacy OPFS + IDB clear only. Caller already holds the mutation lock. */
+  async clearLegacyUnlocked(options?: BlobStoreOperationOptions): Promise<void> {
     const failures: Array<{ backend: string; error: unknown }> = [];
     try {
       reportBackend(options, 'opfs');
@@ -1519,7 +1747,7 @@ export class AutoBlobStore implements BlobStore {
       failures.push({ backend: 'OPFS', error });
     }
     try {
-      await this.idbStore.clear(options);
+      await this.idbStore.clearUnlocked(options);
     } catch (error) {
       failures.push({ backend: 'IndexedDB', error });
     }
@@ -1529,6 +1757,56 @@ export class AutoBlobStore implements BlobStore {
         .join('; ');
       throw new Error(`Blob store reset failed: ${message}`, { cause: failures[0].error });
     }
+  }
+
+  /** Clears every blob namespace. Caller already holds the mutation lock. */
+  async clearUnlocked(options?: BlobStoreOperationOptions): Promise<void> {
+    // Advance the durable cross-context fence before deleting blobs so an
+    // in-flight import that captured the previous epoch cannot publish.
+    await advanceResetEpoch(this.db);
+    const failures: Array<{ backend: string; error: unknown }> = [];
+    try {
+      await this.clearLegacyUnlocked(options);
+    } catch (error) {
+      failures.push({ backend: 'legacy blob stores', error });
+    }
+    let privateOpfsCleared = false;
+    try {
+      await clearPrivateOpfsObjectsForReset({
+        db: this.db,
+        getOpfsRoot: resetPrivateOpfsRoot,
+      });
+      privateOpfsCleared = true;
+    } catch (error) {
+      failures.push({ backend: 'private OPFS', error });
+    }
+    // Preserve restore evidence on private cleanup denial so a retry with OPFS
+    // inaccessible cannot certify success while private files may remain.
+    if (privateOpfsCleared) {
+      try {
+        const tables = blobStorageTables.map((name) => this.db.table(name));
+        await this.db.transaction('rw', tables, async () => {
+          await Promise.all(tables.map((table) => table.clear()));
+        });
+        for (const name of blobStorageTables) {
+          if ((await this.db.table(name).count()) > 0) {
+            throw new Error(`${name} entries still present`);
+          }
+        }
+      } catch (error) {
+        failures.push({ backend: 'restore tables', error });
+      }
+    }
+    if (failures.length > 0) {
+      const message = failures
+        .map(({ backend, error }) => `${backend}: ${readErrorMessage(error)}`)
+        .join('; ');
+      throw new Error(`Blob store reset failed: ${message}`, { cause: failures[0].error });
+    }
+  }
+
+  async clear(options?: BlobStoreOperationOptions): Promise<void> {
+    await withBlobMutationLock(() => this.clearUnlocked(options), false);
   }
 }
 

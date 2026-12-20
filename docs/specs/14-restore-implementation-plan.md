@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Part 1 implemented behind a test/dev service seam. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
+- **Status:** Parts 1–2 implemented behind a test/dev service seam. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -48,6 +48,12 @@ Each PR must be independently reviewable. Keep the new restore route test/dev-on
 - Only bytes consumed from the archive are verified. Reusing SHA-proven local content skips its archived payload, including repeats. An archive-backed target may seal only after all physical repeats validate. The injected sink is intentionally non-publishing; a seal here is not a stored-byte proof, durable receipt, or metadata commit.
 - The opt-in archive trace reports aggregate requested source ranges, emitted decoder bytes and buffer peaks, peak pending sink bytes, and the first failing operation at phase completion or error. It does not persist a per-range log or survive a kill as a restore receipt.
 
+### Part 2 implementation notes
+
+- Dexie v2 adds private object, bounded chunk, selected locator, and reset-fence tables without rewriting v1 blobs. Reset retains only the internal epoch marker on success so stale legacy bundle imports cannot publish after reset. The marker is not portable library data.
+- Private writes try async OPFS, then a dedicated sync OPFS worker, then bounded IndexedDB only for unsupported capability. The experimental scope requires Web Locks and holds ownership through actual settlement. If the worker's mutation outcome cannot be settled safely, the page must reopen before another operation can acquire ownership.
+- An allocated target is never a canonical path. A fresh stored-byte proof is required after sealing; ordinary readers and exports only see explicitly selected locators, not staged objects. The default experimental run reclaims its temporary objects rather than publishing them. Legacy single-row reads and normal whole-PDF consumers are not covered by the new bounded proof budget.
+
 ### Contracts to settle before subsequent PRs
 
 - **Object and ownership:** Allocate a uniquely owned opaque target before physical writes. Seal, verify stored bytes, then checkpoint the locator; no shared OPFS/IDB transaction is assumed. Release origin mutation ownership on pause. Fence stale execution/attempt IDs, keep one unresolved mutating command at a time, and reclaim only unreferenced objects after checking active, staged and resumable state. Reset must clear and verify both legacy and new namespaces, both metadata banks, chunks and journal state.
@@ -74,4 +80,4 @@ For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `np
 
 **Physical release gate:** installed Safari 18.7.5 Home Screen PWA, same origin and same 1,411,630,515-byte/474-PDF backup. Verify storage is empty after reset, complete import, fully close, reopen offline, and open `Ambulance.pdf`, `realbook-5th-bb.pdf` and representative other PDFs through the normal reader. Separately verify no-reset local reuse and force-quit/resume during binary and metadata work, including offline reader checks after publication. A Safari tab, Playwright WebKit or a successful import return value cannot substitute for that evidence.
 
-**Next implementation handoff:** PR 1 only. Do not add a schema migration, change production routing, or start a backend migration in that PR.
+**Next implementation handoff:** Part 3 only. Keep the production restore route on the legacy implementation and do not start library publication.

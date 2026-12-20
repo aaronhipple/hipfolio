@@ -57,6 +57,13 @@ export interface RestoreArchiveDependencies {
   resolveLocal(hash: string): Promise<RestoreRangeSource | null>;
   /** Must create a private, unpublished target; there is intentionally no publish API. */
   openTarget(hash: string, size: number): Promise<UnpublishedRestoreTarget>;
+  /**
+   * Optional SHA proof hook returning the proven byte size, or null when no
+   * local candidate is SHA-proven. Supplying it bypasses resolveLocal proof.
+   */
+  proveLocal?(hash: string): Promise<number | null>;
+  /** Optional metadata-only presence check that never reads payload bytes. */
+  hasLocal?(hash: string): Promise<boolean>;
 }
 
 export interface RestoreArchiveResult {
@@ -265,8 +272,23 @@ async function proveLocal(
   deps: RestoreArchiveDependencies,
   hash: string,
   trace?: RestoreArchiveTrace,
+  expectedSize?: number,
 ): Promise<boolean> {
   return step(trace, 'local-resolve', async () => {
+    const assertSize = (size: number) => {
+      if (expectedSize !== undefined && size !== expectedSize) {
+        fail(trace, 'length', 'Verified local size contradicts the archive');
+      }
+    };
+    if (deps.proveLocal) {
+      const provenSize = await deps.proveLocal(hash);
+      if (provenSize === null) return false;
+      if (!Number.isSafeInteger(provenSize) || provenSize < 0) {
+        throw new Error('Invalid local restore proof size');
+      }
+      assertSize(provenSize);
+      return true;
+    }
     const local = await deps.resolveLocal(hash);
     if (!local) return false;
     const size = local.size;
@@ -282,7 +304,21 @@ async function proveLocal(
       sha.update(bytes);
       offset += bytes.byteLength;
     }
-    return sha.digestHex() === hash;
+    if (sha.digestHex() !== hash) return false;
+    assertSize(size);
+    return true;
+  });
+}
+
+async function hasLocalPresence(
+  deps: RestoreArchiveDependencies,
+  hash: string,
+  trace?: RestoreArchiveTrace,
+): Promise<boolean> {
+  return step(trace, 'local-resolve', async () => {
+    if (deps.hasLocal) return await deps.hasLocal(hash);
+    const local = await deps.resolveLocal(hash);
+    return Boolean(local && local.size > 0);
   });
 }
 
@@ -306,7 +342,7 @@ export async function runRestoreArchive(
       let verifiedArchiveBlobCount = 0;
       let reusedLocalBlobCount = 0;
       for (const [hash, [entry, ...repeats]] of archive.blobs) {
-        if (await proveLocal(deps, hash, trace)) {
+        if (await proveLocal(deps, hash, trace, entry.uncompressedSize)) {
           reusedLocalBlobCount++;
           continue;
         }
@@ -350,8 +386,7 @@ export async function runRestoreArchive(
           missingReferencedPdfCount++;
         } else if (archive.blobs.size === 0) {
           // Setlist Sync and other metadata-only bundles check availability, not content.
-          const local = await step(trace, 'local-resolve', () => deps.resolveLocal(hash));
-          if (local && local.size > 0) presentUnverifiedPdfCount++;
+          if (await hasLocalPresence(deps, hash, trace)) presentUnverifiedPdfCount++;
           else missingReferencedPdfCount++;
         } else if (await proveLocal(deps, hash, trace)) {
           reusedLocalBlobCount++;
