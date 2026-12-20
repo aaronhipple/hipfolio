@@ -62,6 +62,26 @@ export interface BlobStreamWriter {
 export interface BlobStoreReader {
   readonly size: number;
   read(offset: number, maxBytes: number): Promise<Uint8Array | null>;
+  /** Opt-in for whole-proof restart, never for retrying an individual slice. */
+  restartAfterReadFailure?(
+    error: unknown,
+  ): ((check: () => void) => Promise<BlobStoreReader | null>) | undefined;
+}
+
+export function opfsSnapshotReadSignature(
+  error: unknown,
+): 'connection-lost' | 'not-readable' | undefined {
+  try {
+    const name = Object.getOwnPropertyDescriptor(DOMException.prototype, 'name')?.get?.call(error);
+    if (name === 'NotReadableError') return 'not-readable';
+    const message = Object.getOwnPropertyDescriptor(DOMException.prototype, 'message')?.get;
+    if (name === 'UnknownError' && message?.call(error) === 'Connection is lost') {
+      return 'connection-lost';
+    }
+  } catch {
+    // Not a native DOMException.
+  }
+  return undefined;
 }
 
 export interface BlobStore {
@@ -76,7 +96,8 @@ export interface BlobStore {
   /**
    * Optional bounded reader for proof without a Blob copy. IndexedDB must
    * materialize the one requested legacy row through Dexie; it can then expose
-   * direct Uint8Array views without loading any other rows.
+   * direct Uint8Array views without loading any other rows. Return null for no
+   * candidate, but reject lookup/read failures rather than reporting absence.
    */
   readBlob?(hash: string, options?: BlobStoreOperationOptions): Promise<BlobStoreReader | null>;
   has(hash: string, options?: BlobStoreOperationOptions): Promise<boolean>;
@@ -500,6 +521,9 @@ export async function isOpfsSupported(): Promise<boolean> {
 export class OpfsBlobStore implements BlobStore {
   private dirPromise: Promise<FileSystemDirectoryHandle> | null = null;
   private directoryGeneration = 0;
+  // Native opens cannot be cancelled. A later lookup must not overlap a
+  // timed-out recovery open for the same hash on this store.
+  private readonly reopening = new Set<string>();
   private useWorkerWriter = false;
   private worker: Worker | null = null;
   private nextRequestId = 1;
@@ -534,13 +558,16 @@ export class OpfsBlobStore implements BlobStore {
 
   /** Retry only lookup and snapshot acquisition, never a consumer's read/cursor. */
   private async lookupSnapshot(hash: string): Promise<File | null> {
+    if (this.reopening.has(hash)) throw new Error('Existing OPFS snapshot open is pending');
     const directory = this.dirPromise;
     const observedGeneration = this.directoryGeneration;
+    let foundHandle = false;
     try {
       const dir = directory
         ? await directory
         : await (await navigator.storage.getDirectory()).getDirectoryHandle('blobs');
       const handle = await dir.getFileHandle(hash);
+      foundHandle = true;
       const file = await handle.getFile();
       if (!directory && this.directoryGeneration === observedGeneration) {
         this.dirPromise = Promise.resolve(dir);
@@ -549,7 +576,7 @@ export class OpfsBlobStore implements BlobStore {
       return file;
     } catch (original) {
       if (!isOpfsConnectionLost(original)) {
-        if (isNotFoundError(original)) return null;
+        if (!foundHandle && isNotFoundError(original)) return null;
         throw original;
       }
       let generation: number | undefined;
@@ -1127,9 +1154,49 @@ export class OpfsBlobStore implements BlobStore {
     // bounded reader to silently switch backends.
     const file = await this.lookupSnapshot(hash);
     if (!file || file.size === 0) return null;
+    return this.snapshotReader(hash, file);
+  }
+
+  private async reopenSnapshot(hash: string, check: () => void): Promise<File | null> {
+    check();
+    if (this.reopening.has(hash)) throw new Error('Existing OPFS snapshot open is pending');
+    this.reopening.add(hash);
+    try {
+      const root = await navigator.storage.getDirectory();
+      check();
+      const dir = await root.getDirectoryHandle('blobs');
+      check();
+      const handle = await dir.getFileHandle(hash);
+      check();
+      const file = await handle.getFile();
+      check();
+      return file;
+    } catch (error) {
+      check();
+      if (isNotFoundError(error)) return null;
+      throw error;
+    } finally {
+      this.reopening.delete(hash);
+    }
+  }
+
+  private snapshotReader(hash: string, file: File): BlobStoreReader {
+    const { size, lastModified } = file;
+    let restartableFailure: unknown;
     return {
-      size: file.size,
+      size,
+      restartAfterReadFailure: (error) => {
+        if (restartableFailure === undefined || restartableFailure !== error) return undefined;
+        restartableFailure = undefined;
+        return async (check) => {
+          const fresh = await this.reopenSnapshot(hash, check);
+          check();
+          if (!fresh || fresh.size !== size || fresh.lastModified !== lastModified) return null;
+          return this.snapshotReader(hash, fresh);
+        };
+      },
       read: async (offset, maxBytes) => {
+        restartableFailure = undefined;
         if (
           !Number.isSafeInteger(offset) ||
           !Number.isSafeInteger(maxBytes) ||
@@ -1140,7 +1207,18 @@ export class OpfsBlobStore implements BlobStore {
           return null;
         }
         const end = Math.min(file.size, offset + maxBytes);
-        return new Uint8Array(await file.slice(offset, end).arrayBuffer());
+        const slice = file.slice(offset, end);
+        try {
+          return new Uint8Array(await slice.arrayBuffer());
+        } catch (error) {
+          // WebKit's FileReaderLoader maps many underlying Blob read failures
+          // to NotReadableError. This is not proof of a disconnect: only a
+          // fresh snapshot of the same entry plus full proof can justify reuse.
+          if (opfsSnapshotReadSignature(error)) {
+            restartableFailure = error;
+          }
+          throw error;
+        }
       },
     };
   }

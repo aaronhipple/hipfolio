@@ -1078,7 +1078,10 @@ describe('bundleService', () => {
     expect(putSong).not.toHaveBeenCalled();
     expect((await testDb.songs.get(song.id))?.title).toBe('Local newer title');
     expect(
-      event.mock.calls.filter(([phase, outcome]) => phase === 'extract-verify' && outcome === 'ok'),
+      event.mock.calls.filter(
+        ([phase, outcome, fields]) =>
+          phase === 'extract-verify' && outcome === 'ok' && !fields?.extractStep,
+      ),
     ).toHaveLength(1);
     expect(
       event.mock.calls.filter(([phase, outcome]) => phase === 'commit' && outcome === 'ok'),
@@ -1311,7 +1314,7 @@ describe('bundleService', () => {
     });
   });
 
-  it('skips already-installed blobs before buffering via listHashes() on re-import', async () => {
+  it('skips already-installed blobs before decoding on re-import', async () => {
     const now = Date.now();
     const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
     const pdfHash = await sha256Hex(pdfBytes);

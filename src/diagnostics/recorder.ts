@@ -528,15 +528,21 @@ const isCommit = (event: Event) =>
   [event.irreversible, event.irreversibleStatus].some(
     (status) => status === 'partial' || status === 'committed' || status === 'uncertain',
   );
+function isExtractFailure(event: Event): boolean {
+  return (
+    event.outcome === 'error' && !!event.extractStep && event.extractStep.result !== 'retrying'
+  );
+}
 function isRedundantExtractError(event: Event, events: readonly Event[]): boolean {
   return (
     event.phase === 'extract-verify' &&
     event.outcome === 'error' &&
+    event.extractStep === undefined &&
     events.some(
       (candidate) =>
         candidate !== event &&
         candidate.operation === event.operation &&
-        isOpfsRestoreFailure(candidate),
+        (isOpfsRestoreFailure(candidate) || isExtractFailure(candidate)),
     )
   );
 }
@@ -547,6 +553,7 @@ function removableIndex(events: readonly Event[]): number {
     confirmation = -1,
     postCommit = -1,
     latestOpfsFailure = -1,
+    latestExtractFailure = -1,
     latestRecoverySuccess = -1;
   for (let i = 0; i < events.length; i++) {
     if (isTerminal(events[i])) terminal = i;
@@ -555,6 +562,7 @@ function removableIndex(events: readonly Event[]): number {
     if (isCommitConfirmation(events[i])) confirmation = i;
     if (events[i].phase === 'post-commit') postCommit = i;
     if (isOpfsRestoreFailure(events[i])) latestOpfsFailure = i;
+    if (isExtractFailure(events[i])) latestExtractFailure = i;
     if (events[i].opfsRecovery?.stored === 'pass') latestRecoverySuccess = i;
   }
   // The specific OPFS evidence is more useful than its generic wrapper error.
@@ -569,6 +577,7 @@ function removableIndex(events: readonly Event[]): number {
       i !== confirmation &&
       i !== postCommit &&
       i !== latestOpfsFailure &&
+      i !== latestExtractFailure &&
       i !== latestRecoverySuccess
     ) {
       return i;
@@ -1050,6 +1059,7 @@ function sanitizeEvent(event: Event, elapsed: number, allowRecovery: boolean): E
       errorKind: errorKind.success ? errorKind.data : undefined,
       opfsRecovery: allowRecovery ? event.opfsRecovery : undefined,
       idbRecovery: allowRecovery ? event.idbRecovery : undefined,
+      extractStep: allowRecovery ? event.extractStep : undefined,
       at: Math.min(TTL, Math.max(0, Math.round(elapsed))),
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
@@ -1137,8 +1147,10 @@ export function emitTransferDiagnostic(
       capture?.direction ?? (sourceDirection.success ? sourceDirection.data : undefined);
     const sourceSite = readField(source, 'site');
     const sourceErrorKind = readField(source, 'errorKind');
+    const rawExtractStep = readField(source, 'extractStep');
     const wantsStack =
-      outcome === 'error' || (phase as string) === 'error' || (phase as string) === 'rejection';
+      rawExtractStep === undefined &&
+      (outcome === 'error' || (phase as string) === 'error' || (phase as string) === 'rejection');
     // Worker frames are accepted only through this still-active capture.
     const stackFrames =
       wantsStack && captureActive(capture)
@@ -1176,6 +1188,10 @@ export function emitTransferDiagnostic(
       direction === 'import'
         ? S.IdbRecoverySchema.safeParse(readField(source, 'idbRecovery'))
         : undefined;
+    const extractStep =
+      phase === 'extract-verify' && direction === 'import'
+        ? S.ExtractStepSchema.safeParse(rawExtractStep)
+        : undefined;
     const event = {
       subsystem: 'transfer',
       phase,
@@ -1186,6 +1202,8 @@ export function emitTransferDiagnostic(
       code: source?.code,
       irreversible: source?.irreversible,
       irreversibleStatus: source?.irreversibleStatus,
+      durationMs: source?.durationMs,
+      extractStep: extractStep?.success ? extractStep.data : undefined,
       bytes: source?.bytes,
       count: source?.count,
       writtenPdfCount: source?.writtenPdfCount,
@@ -1268,7 +1286,20 @@ function reserveBurstSlot(event: Event): boolean {
     state.rateReserved.add(key);
     return true;
   };
-  if (event.phase === 'extract-verify' && event.outcome === 'ok' && tryReserve('extracted'))
+  if (
+    event.phase === 'extract-verify' &&
+    event.outcome === 'ok' &&
+    !event.extractStep &&
+    tryReserve('extracted')
+  )
+    return true;
+  if (
+    event.extractStep &&
+    (event.outcome === 'error' || event.extractStep.attempt === 2) &&
+    tryReserve(
+      `extract:${event.extractStep.stage}:${event.extractStep.attempt ?? 1}:${event.outcome}`,
+    )
+  )
     return true;
   if (
     event.idbRecovery &&

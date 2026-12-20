@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, Unzip, unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as recorder from '../diagnostics/recorder';
 import {
@@ -9,7 +9,12 @@ import {
   MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
 } from '../diagnostics/reportSchema';
 import { startTransferTrace } from '../diagnostics/transferTrace';
-import { type BlobStore, type BlobStoreOperationOptions, IdbBlobStore } from '../storage/blobStore';
+import {
+  type BlobStore,
+  type BlobStoreOperationOptions,
+  IdbBlobStore,
+  OpfsBlobStore,
+} from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import {
@@ -31,6 +36,7 @@ import {
 
 const openDbs: HipFolioDb[] = [];
 const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage');
 
 function makeDb(): HipFolioDb {
   const db = createDb(`BundleTraceDb_${Math.random().toString(36).slice(2)}`);
@@ -141,6 +147,11 @@ afterEach(async () => {
     Object.defineProperty(navigator, 'locks', originalLocksDescriptor);
   } else {
     Reflect.deleteProperty(navigator, 'locks');
+  }
+  if (originalStorageDescriptor) {
+    Object.defineProperty(navigator, 'storage', originalStorageDescriptor);
+  } else {
+    Reflect.deleteProperty(navigator, 'storage');
   }
   while (openDbs.length > 0) {
     const db = openDbs.pop();
@@ -379,6 +390,351 @@ describe('IndexedDB metadata checkpoints', () => {
   });
 });
 
+describe('actual archive extraction and local PDF proof', () => {
+  beforeEach(async () => {
+    // happy-dom's DOMException has no brand-checking accessors. Model the
+    // browser's intrinsic semantics without weakening production matching.
+    class BrandCheckedDOMException {
+      #message: string;
+      #name: string;
+      constructor(message: string, name: string) {
+        this.#message = message;
+        this.#name = name;
+      }
+      get name() {
+        return this.#name;
+      }
+      get message() {
+        return this.#message;
+      }
+    }
+    vi.stubGlobal('DOMException', BrandCheckedDOMException);
+    installFakeOpfsLocks();
+    await recorder.clearDiagnostics();
+    await recorder.enableDiagnostics();
+    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
+  });
+
+  const cap = OPFS_STREAM_BATCH_CAP_BYTES;
+  const privateFilename = 'private-existing-candidate.pdf';
+  const privateError = '/Users/secret/external/archive.pdf';
+
+  async function archive() {
+    const first = strToU8('%PDF-1.7\nfirst known candidate');
+    const pdf = new Uint8Array(cap + 17).fill(42);
+    pdf.set(strToU8('%PDF-1.7\n'));
+    const firstHash = await sha256Hex(first);
+    const hash = await sha256Hex(pdf);
+    const pdfRecord = (id: string, byteSize: number) => ({
+      id,
+      byteSize,
+      filename: privateFilename,
+      aliases: [],
+      pageCount: 1,
+      kind: 'standalone',
+      writtenFor: 'C',
+      pageAnchors: [],
+      projectIds: [],
+      createdAt: Date.now(),
+    });
+    const zip = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify(
+          makeManifest({
+            includesPdfBlobs: true,
+            pdfFiles: [pdfRecord(firstHash, first.byteLength), pdfRecord(hash, pdf.byteLength)],
+          }),
+        ),
+      ),
+      [`blobs/${firstHash}.bin`]: first,
+      [`blobs/${hash}.bin`]: pdf,
+    });
+    return { first, firstHash, pdf, hash, zip };
+  }
+
+  it.each([
+    'success',
+    'recording-off',
+    'persistent',
+    'not-readable',
+    'permission',
+    'quota',
+    'generic',
+    'lookup',
+    'missing',
+    'changed-metadata',
+    'changed-bytes',
+    'late-open',
+    'late-read',
+  ] as const)('handles existing OPFS proof in the real restore (%s)', async (scenario) => {
+    const db = makeDb();
+    await db.open();
+    const { first, firstHash, pdf, hash, zip } = await archive();
+    if (scenario === 'recording-off') await recorder.clearDiagnostics();
+    const beforeImportCheckpoint = localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY);
+    const source = new Blob([zip as BlobPart]);
+    const stream = vi.spyOn(source, 'stream');
+    const original =
+      scenario === 'not-readable'
+        ? new DOMException(privateError, 'NotReadableError')
+        : scenario === 'permission' || scenario === 'lookup'
+          ? new DOMException(privateError, 'NotAllowedError')
+          : scenario === 'quota'
+            ? new DOMException('Connection is lost', 'QuotaExceededError')
+            : scenario === 'generic'
+              ? Object.assign(new Error('Connection is lost'), { name: 'UnknownError' })
+              : new DOMException('Connection is lost', 'UnknownError');
+    const boundedReads: Array<[number, number]> = [];
+    const firstRead = vi.fn();
+    let candidateSnapshots = 0;
+    let releaseLate: (() => void) | undefined;
+    let enteredLate!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      enteredLate = resolve;
+    });
+    const delayNative = () =>
+      new Promise<void>((resolve) => {
+        releaseLate = resolve;
+        enteredLate();
+      });
+    const getFileHandle = vi.fn(async (requested: string) => ({
+      getFile: async () => {
+        if (requested === firstHash)
+          return {
+            size: first.length,
+            lastModified: 1,
+            slice(_offset: number, _end: number) {
+              firstRead();
+              return { arrayBuffer: async () => first.slice().buffer };
+            },
+          };
+        expect(requested).toBe(hash);
+        const snapshot = ++candidateSnapshots;
+        if (scenario === 'lookup') throw original;
+        if (snapshot === 2 && scenario === 'missing')
+          throw new DOMException(privateError, 'NotFoundError');
+        if (snapshot === 2 && scenario === 'late-open') await delayNative();
+        return {
+          size: pdf.length,
+          lastModified: snapshot === 2 && scenario === 'changed-metadata' ? 2 : 1,
+          slice(offset: number, end: number) {
+            boundedReads.push([snapshot, offset]);
+            return {
+              arrayBuffer: async () => {
+                if ((snapshot === 1 || scenario === 'persistent') && offset === cap) throw original;
+                if (snapshot === 2 && scenario === 'late-read') await delayNative();
+                const bytes = pdf.slice(offset, end);
+                if (snapshot === 2 && scenario === 'changed-bytes') bytes.fill(1);
+                return bytes.buffer;
+              },
+            };
+          },
+        };
+      },
+    }));
+    const getDirectoryHandle = vi.fn(async () => ({ getFileHandle }));
+    const getDirectory = vi.fn(async () => ({ getDirectoryHandle }));
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory } });
+    const store = new OpfsBlobStore();
+    const put = vi.spyOn(store, 'put');
+    const openWrite = vi.spyOn(store, 'openWriteStream');
+    const bulkPut = vi.spyOn(db.pdfFiles, 'bulkPut');
+    const metadataRead = vi.spyOn(db.pdfFiles, 'toArray');
+    const late = scenario === 'late-open' || scenario === 'late-read';
+    if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const result = importBundle(source, { db, blobStore: store });
+    const succeeds = ['success', 'recording-off', 'not-readable'].includes(scenario);
+    if (succeeds) {
+      await expect(result).resolves.toMatchObject({
+        writtenPdfCount: 0,
+        skippedPdfCount: 2,
+        missingPdfCount: 0,
+      });
+      expect(boundedReads).toEqual([
+        [1, 0],
+        [1, cap],
+        [2, 0],
+        [2, cap],
+      ]);
+      expect(bulkPut).toHaveBeenCalledTimes(1);
+      expect(metadataRead).toHaveBeenCalledTimes(1);
+    } else {
+      const rejects = expect(result).rejects.toBe(original);
+      if (late) {
+        await Promise.race([pending, result]);
+        await vi.advanceTimersByTimeAsync(15_001);
+      }
+      await rejects;
+      expect(bulkPut).not.toHaveBeenCalled();
+      expect(metadataRead).not.toHaveBeenCalled();
+    }
+    expect(firstRead).toHaveBeenCalledTimes(1);
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(put).not.toHaveBeenCalled();
+    expect(openWrite).not.toHaveBeenCalled();
+    expect(getDirectoryHandle.mock.calls).toEqual(getDirectory.mock.calls.map(() => ['blobs']));
+    expect(getFileHandle.mock.calls.every((call) => call.length === 1)).toBe(true);
+    const nonRetry = ['permission', 'quota', 'generic', 'lookup'].includes(scenario);
+    expect(candidateSnapshots).toBe(nonRetry ? 1 : 2);
+    expect(getDirectory).toHaveBeenCalledTimes(nonRetry ? 1 : 2);
+    if (scenario === 'recording-off') {
+      expect(readReport().report.events).toEqual([]);
+      expect(localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY)).toBe(beforeImportCheckpoint);
+      return;
+    }
+    const { report, raw } = readReport();
+    expectNoSecrets(raw, [
+      hash,
+      firstHash,
+      privateFilename,
+      privateError,
+      original.message,
+      'SECRET_BUNDLE_LABEL',
+    ]);
+    const steps = report.events.filter((event) => event.extractStep && event.outcome === 'error');
+    const failedRead = {
+      stage: 'candidate-read',
+      entryOrdinal: 3,
+      offset: cap,
+      attempt: 1,
+      result: nonRetry ? 'failed' : 'retrying',
+    };
+    if (scenario === 'lookup') {
+      expect(steps[0]?.extractStep).toMatchObject({
+        stage: 'candidate-lookup',
+        result: 'failed',
+        entryOrdinal: 3,
+      });
+    } else {
+      expect(steps[0]).toMatchObject({
+        extractStep: failedRead,
+        backend: 'opfs',
+        bytes: cap,
+        count: 1,
+        durationMs: expect.any(Number),
+      });
+    }
+    if (scenario === 'not-readable')
+      expect(steps[0]?.extractStep?.readSignature).toBe('not-readable');
+    if (scenario === 'permission' || scenario === 'lookup')
+      expect(steps[0]?.errorKind).toBe('not-allowed');
+    if (scenario === 'quota') expect(steps[0]?.code).toBe('quota-exceeded');
+    if (!nonRetry && scenario !== 'not-readable')
+      expect(steps[0]?.extractStep?.readSignature).toBe('connection-lost');
+    if (succeeds) {
+      expect(report.events).toContainEqual(
+        expect.objectContaining({
+          extractStep: {
+            stage: 'candidate-read',
+            result: 'match',
+            entryOrdinal: 3,
+            offset: pdf.byteLength,
+            attempt: 2,
+          },
+        }),
+      );
+    } else {
+      expect(steps).toHaveLength(nonRetry ? 1 : 2);
+      const latest = steps.at(-1);
+      if (late) expect(latest?.extractStep?.result).toBe('timeout');
+      if (['missing', 'changed-metadata', 'changed-bytes'].includes(scenario))
+        expect(latest?.extractStep?.result).toBe('changed');
+      if (scenario === 'late-open') {
+        await expect(store.readBlob(hash)).rejects.toThrow('snapshot open is pending');
+        expect(candidateSnapshots).toBe(2);
+      }
+      if (late) {
+        const readsBeforeRelease = boundedReads.slice();
+        releaseLate?.();
+        await vi.advanceTimersByTimeAsync(1_000);
+        vi.useRealTimers();
+        expect(boundedReads).toEqual(readsBeforeRelease);
+        expect(bulkPut).not.toHaveBeenCalled();
+        expect(readReport().report.events).toEqual(report.events);
+      }
+      await vi.waitFor(() => {
+        const encoded = localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+        const saved = CheckpointReportSchema.parse(JSON.parse(encoded));
+        expect(saved.version).toBe(1);
+        expect(saved.events).toEqual([latest]);
+        expect(new TextEncoder().encode(encoded).byteLength).toBeLessThanOrEqual(
+          MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+        );
+        expectNoSecrets(encoded, [
+          hash,
+          firstHash,
+          privateFilename,
+          privateError,
+          original.message,
+        ]);
+      });
+    }
+  });
+
+  it.each(['archive-read', 'zip-parser', 'zip-decoder', 'local-progress'] as const)(
+    'attributes %s at its own boundary',
+    async (stage) => {
+      const db = makeDb();
+      await db.open();
+      const { zip } = await archive();
+      const source = new Blob([zip as BlobPart]);
+      const original = new Error(privateError);
+      const firstReadSize = 7;
+      if (stage === 'archive-read') {
+        let sent = false;
+        vi.spyOn(source, 'stream').mockImplementation(
+          () =>
+            new ReadableStream({
+              pull(controller) {
+                if (sent) controller.error(original);
+                else controller.enqueue(zip.subarray(0, firstReadSize));
+                sent = true;
+              },
+            }),
+        );
+      }
+      if (stage === 'zip-parser')
+        vi.spyOn(Unzip.prototype, 'push').mockImplementation(() => {
+          throw original;
+        });
+      if (stage === 'zip-decoder') {
+        // Invalid raw DEFLATE BTYPE in the first (manifest) entry.
+        const local = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+        expect(local.getUint16(8, true)).toBe(8);
+        zip[30 + local.getUint16(26, true) + local.getUint16(28, true)] = 0xff;
+      }
+      const run = importBundle(stage === 'zip-decoder' ? zip : source, {
+        db,
+        blobStore: new IdbBlobStore(db),
+        onProgress() {
+          if (stage === 'local-progress') throw original;
+        },
+      });
+      if (stage === 'zip-decoder') await expect(run).rejects.toThrow();
+      else await expect(run).rejects.toBe(original);
+      const { report, raw } = readReport();
+      const failures = report.events.filter(
+        (event) => event.extractStep && event.outcome === 'error',
+      );
+      if (stage === 'local-progress') expect(failures).toEqual([]);
+      else
+        expect(failures).toEqual([
+          expect.objectContaining({
+            extractStep: expect.objectContaining({
+              stage,
+              result: 'failed',
+              offset: stage === 'archive-read' ? firstReadSize : 0,
+              ...(stage === 'zip-decoder' ? { entryOrdinal: 1 } : {}),
+            }),
+            durationMs: expect.any(Number),
+          }),
+        ]);
+      expectNoSecrets(raw, [privateError, privateFilename]);
+      expect(await db.pdfFiles.count()).toBe(0);
+    },
+  );
+});
+
 describe('bundle transfer trace', () => {
   it.each(['reject', 'null', 'empty', 'oversized', 'past EOF'] as const)(
     'does not overwrite a candidate when its bounded proof fails (%s)',
@@ -447,6 +803,16 @@ describe('bundle transfer trace', () => {
       expect(putBlob).not.toHaveBeenCalled();
       expect(await store.get(hash)).toEqual(pdf);
       expect(await db.pdfFiles.count()).toBe(0);
+      const stage = fault === 'reject' ? 'candidate-lookup' : 'candidate-read';
+      const { report } = readReport();
+      expect(
+        report.events.filter((event) => event.extractStep && event.outcome === 'error'),
+      ).toEqual([
+        expect.objectContaining({
+          extractStep: expect.objectContaining({ stage, result: 'failed', entryOrdinal: 2 }),
+          durationMs: expect.any(Number),
+        }),
+      ]);
     },
   );
 

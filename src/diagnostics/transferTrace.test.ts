@@ -126,6 +126,74 @@ afterEach(() => {
 });
 
 describe('transfer trace diagnostics', () => {
+  it('retains a private, specific extraction failure under burst and wrapper errors', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'onboarding');
+    trace.event('extract-verify', 'started');
+    for (let ordinal = 1; ordinal <= 80; ordinal++) {
+      trace.event(
+        'extract-verify',
+        'ok',
+        {
+          extractStep: { stage: 'candidate-lookup', result: 'present', entryOrdinal: ordinal },
+        },
+        false,
+      );
+    }
+    // Unknown keys cannot be serialized into the typed extract evidence.
+    trace.event(
+      'extract-verify',
+      'ok',
+      {
+        extractStep: { stage: 'candidate-lookup', result: 'present', path: 'SECRET_PATH' },
+      } as unknown as TransferFields,
+      false,
+    );
+    const fields = {
+      irreversible: 'not-committed',
+      durationMs: 12,
+      count: 3,
+      bytes: 1536,
+      extractStep: {
+        stage: 'candidate-read',
+        result: 'timeout',
+        attempt: 2,
+        entryOrdinal: 81,
+        offset: 1536,
+      },
+    } as const;
+    const readStack = vi.fn(() => ['SECRET_STACK']);
+    trace.event(
+      'extract-verify',
+      'error',
+      Object.defineProperty(fields, 'stackFrames', { get: readStack }),
+    );
+    trace.event('extract-verify', 'error', { code: 'extract-verify-failed' });
+    await advance(1_000);
+
+    expect(readStack).not.toHaveBeenCalled();
+    const raw = storedRaw();
+    expect(raw).not.toContain('SECRET');
+    const checkpoint = CheckpointReportSchema.parse(JSON.parse(raw));
+    expect(checkpoint.version).toBe(1);
+    expect(checkpoint.events).toEqual([
+      expect.objectContaining({ phase: 'extract-verify', outcome: 'error', ...fields }),
+    ]);
+    const [event] = checkpoint.events;
+    expect(
+      CheckpointReportSchema.safeParse({
+        ...checkpoint,
+        events: [{ ...event, extractStep: { ...event?.extractStep, path: 'SECRET_PATH' } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      CheckpointReportSchema.safeParse({
+        ...checkpoint,
+        events: [{ ...event, extractStep: undefined }],
+      }).success,
+    ).toBe(true);
+  });
   it('does not touch storage or sample storage estimates while recording is disabled', async () => {
     const estimate = vi.fn(async () => ({ usage: 1024, quota: 2048 }));
     defineValue(navigator, 'storage', { estimate });

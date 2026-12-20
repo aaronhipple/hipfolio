@@ -206,6 +206,11 @@ function copyFields(
     const irreversibleStatus = readTrustedField(source, 'irreversibleStatus');
     if (irreversibleStatus !== undefined)
       output.irreversibleStatus = irreversibleStatus as TransferFields['irreversibleStatus'];
+    const durationMs = readTrustedField(source, 'durationMs');
+    if (durationMs !== undefined) output.durationMs = durationMs as number;
+    const extractStep = readTrustedField(source, 'extractStep');
+    if (extractStep !== undefined)
+      output.extractStep = extractStep as TransferFields['extractStep'];
     const bytes = readTrustedField(source, 'bytes');
     if (bytes !== undefined) output.bytes = bytes as number;
     const count = readTrustedField(source, 'count');
@@ -227,7 +232,7 @@ function copyFields(
     const idbRecovery = readTrustedField(source, 'idbRecovery');
     if (idbRecovery !== undefined)
       output.idbRecovery = idbRecovery as TransferFields['idbRecovery'];
-    if (allowSensitiveFields) {
+    if (allowSensitiveFields && extractStep === undefined) {
       const stackFrames = readTrustedField(source, 'stackFrames');
       if (stackFrames !== undefined) {
         output.stackFrames = stackFrames as string[];

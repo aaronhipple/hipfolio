@@ -308,6 +308,33 @@ export const OpfsRestoreFailureSchema = z
       'empty-opfs-restore',
     ),
   );
+export const ExtractStepSchema = z.strictObject({
+  stage: z.enum([
+    'archive-read',
+    'zip-parser',
+    'zip-decoder',
+    'candidate-lookup',
+    'candidate-read',
+  ]),
+  result: z.enum([
+    'complete',
+    'partial',
+    'present',
+    'missing',
+    'match',
+    'mismatch',
+    'failed',
+    'retrying',
+    'timeout',
+    'changed',
+  ]),
+  attempt: z.optional(z.union([z.literal(1), z.literal(2)])),
+  entryOrdinal: z.optional(PositiveMetricSchema),
+  offset: z.optional(OperationSchema),
+  readSignature: z.optional(z.enum(['connection-lost', 'not-readable'])),
+});
+export type ExtractStep = z.infer<typeof ExtractStepSchema>;
+
 const BuildSchema = z.string().check(z.regex(/^(?:[0-9a-f]{7,12}|dev)$/));
 const ReportIdSchema = z.string().check(z.regex(/^report-[0-9a-f]{24}$/));
 export const DiagnosticEnvironmentSchema = z.strictObject({
@@ -335,6 +362,7 @@ export const DiagnosticEventSchema = z
     opfsRestore: z.optional(OpfsRestoreFailureSchema),
     opfsRecovery: z.optional(OpfsRecoverySchema),
     idbRecovery: z.optional(IdbRecoverySchema),
+    extractStep: z.optional(ExtractStepSchema),
     at: z.optional(RelativeTimeSchema),
     durationMs: z.optional(RelativeTimeSchema),
     bytes: z.optional(MetricSchema),
@@ -361,6 +389,17 @@ export const DiagnosticEventSchema = z
       (event) =>
         !event.idbRecovery || (event.subsystem === 'transfer' && event.direction === 'import'),
       'invalid-idb-recovery-event',
+    ),
+    z.refine(
+      (event) =>
+        !event.extractStep ||
+        (event.subsystem === 'transfer' &&
+          event.direction === 'import' &&
+          event.phase === 'extract-verify' &&
+          event.stackFrames === undefined &&
+          event.stackAtFailureSite === undefined &&
+          event.opfsRestore === undefined),
+      'invalid-extract-step-event',
     ),
   );
 export const EventSchema = DiagnosticEventSchema;
@@ -451,8 +490,10 @@ export interface TransferFields {
   code?: DiagnosticCode;
   irreversible?: IrreversibleStatus;
   irreversibleStatus?: IrreversibleStatus;
+  durationMs?: number;
   bytes?: number;
   count?: number;
+  extractStep?: ExtractStep;
   writtenPdfCount?: number;
   skippedPdfCount?: number;
   backend?: TransferBackend;

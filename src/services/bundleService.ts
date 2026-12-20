@@ -1,5 +1,10 @@
 import { strFromU8, Unzip, type UnzipFile, UnzipInflate, UnzipPassThrough } from 'fflate';
-import { DIAGNOSTIC_TTL_MS, type IdbRecovery } from '../diagnostics/reportSchema';
+import {
+  DIAGNOSTIC_TTL_MS,
+  type ExtractStep,
+  type IdbRecovery,
+  type TransferFields,
+} from '../diagnostics/reportSchema';
 import {
   isNoopTransferTrace,
   startTransferTrace,
@@ -40,16 +45,23 @@ import { runWithWriteActivity } from '../state/writeActivity';
 import {
   type BlobStore,
   type BlobStoreOperationOptions,
+  type BlobStoreReader,
   type BlobStreamWriter,
   blobStore as defaultBlobStore,
   IdbBlobStore,
   OpfsBlobStore,
+  opfsSnapshotReadSignature,
   traceRestoreBlobs,
 } from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
 import { runWithIdbReconnect, withImportMetadata } from '../storage/idbRecovery';
-import { OPFS_STREAM_BATCH_CAP_BYTES, type OpfsRestoreImportContext } from '../storage/opfsFailure';
+import {
+  classifyOpfsErrorKind,
+  OPFS_STREAM_BATCH_CAP_BYTES,
+  type OpfsRestoreImportContext,
+} from '../storage/opfsFailure';
+import { StorageDeadlineError, withStorageDeadline } from '../storage/storageRecovery';
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import { FooterlessZipStreamError, readBundleZipPreview } from './bundleZipPreview';
@@ -60,6 +72,7 @@ import {
 } from './setlistExportService';
 
 const STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB
+const PDF_PROOF_RESTART_MS = 15_000;
 /**
  * Maximum compressed bytes handed to fflate in one push. This is an input-feed
  * bound only: DEFLATE can expand a small compressed feed into a much larger
@@ -96,22 +109,42 @@ function concatChunks(chunks: Uint8Array[]): Uint8Array {
   return combined;
 }
 
+type ExtractObserver = (outcome: 'ok' | 'error', step: ExtractStep, fields: TransferFields) => void;
+
+interface ByteReadObserver {
+  read(durationMs: number, bytes: number): void;
+  failed(durationMs: number, error: unknown): void;
+}
+
 async function forEachBlobChunk(
   blob: Blob,
   onChunk: (chunk: Uint8Array) => Promise<void> | void,
   chunkSize = STREAM_CHUNK_SIZE,
+  observer?: ByteReadObserver,
 ): Promise<void> {
+  const read = async <T>(load: () => T | Promise<T>, size?: (value: T) => number): Promise<T> => {
+    if (!observer) return load();
+    const started = performance.now();
+    let value: T;
+    try {
+      value = await load();
+    } catch (error) {
+      observer.failed(performance.now() - started, error);
+      throw error;
+    }
+    observer.read(performance.now() - started, size?.(value) ?? 0);
+    return value;
+  };
   if (typeof blob.stream === 'function') {
-    const reader = blob.stream().getReader();
+    const reader = await read(() => blob.stream().getReader());
     try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        if (value && value.byteLength > 0) {
-          await onChunk(value);
-        }
+        const { done, value } = await read(
+          () => reader.read(),
+          (chunk) => chunk.value?.byteLength ?? 0,
+        );
+        if (done) break;
+        if (value && value.byteLength > 0) await onChunk(value);
       }
       return;
     } finally {
@@ -119,13 +152,13 @@ async function forEachBlobChunk(
     }
   }
 
-  // Fallback for environments where Blob.prototype.stream is unavailable
+  // Fallback for environments where Blob.prototype.stream is unavailable.
   for (let offset = 0; offset < blob.size; offset += chunkSize) {
-    const slice = blob.slice(offset, Math.min(offset + chunkSize, blob.size));
-    const buffer = await slice.arrayBuffer();
-    if (buffer.byteLength > 0) {
-      await onChunk(new Uint8Array(buffer));
-    }
+    const buffer = await read(
+      () => blob.slice(offset, Math.min(offset + chunkSize, blob.size)).arrayBuffer(),
+      (data) => data.byteLength,
+    );
+    if (buffer.byteLength > 0) await onChunk(new Uint8Array(buffer));
   }
 }
 
@@ -141,67 +174,154 @@ async function proveExistingBlob(
   store: BlobStore,
   hash: string,
   expectedBytes?: number,
-  failOnReadError = false,
+  restore?: { ordinal: number; takeRestart?: () => boolean; observe?: ExtractObserver },
 ): Promise<number | null> {
-  try {
-    const reader = typeof store.readBlob === 'function' ? await store.readBlob(hash) : null;
-    if (reader) {
-      const size = reader.size;
-      if (!Number.isSafeInteger(size) || size <= 0) return null;
-      if (expectedBytes !== undefined && size !== expectedBytes) return null;
-      const hasher = new StreamingSha256();
-      let offset = 0;
+  const observe = restore?.observe;
+  let backend: TransferBackend | undefined;
+  const options: BlobStoreOperationOptions | undefined = observe
+    ? {
+        onBackend: (selected) => {
+          backend = selected;
+        },
+      }
+    : undefined;
+  let attempt: 1 | 2 = 1;
+  let stage: 'candidate-lookup' | 'candidate-read' = 'candidate-lookup';
+  let stageStart = observe ? performance.now() : 0;
+  let offset = 0;
+  let chunks = 0;
+  let restart: ReturnType<NonNullable<BlobStoreReader['restartAfterReadFailure']>>;
+  const report = (result: ExtractStep['result'], failure?: { error: unknown }) => {
+    // Healthy proof progress is already counted by extract-verify completion.
+    // Don't fill the bounded report with two events for each of hundreds of PDFs.
+    if (!failure && attempt === 1) return;
+    observe?.(
+      failure ? 'error' : 'ok',
+      {
+        stage,
+        result,
+        attempt,
+        entryOrdinal: restore?.ordinal,
+        ...(stage === 'candidate-read'
+          ? { offset, readSignature: opfsSnapshotReadSignature(failure?.error) }
+          : {}),
+      },
+      {
+        backend,
+        durationMs: performance.now() - stageStart,
+        ...(stage === 'candidate-read' ? { bytes: offset, count: chunks } : {}),
+        ...(failure
+          ? {
+              code: transferErrorCodeOr(failure.error, 'blob-read-failed'),
+              errorKind: result === 'timeout' ? 'timeout' : classifyOpfsErrorKind(failure.error),
+            }
+          : {}),
+      },
+    );
+  };
+  const prove = async (candidate: BlobStoreReader | Blob, check?: () => void) => {
+    stage = 'candidate-read';
+    if (observe) stageStart = performance.now();
+    offset = 0;
+    chunks = 0;
+    const size = candidate.size;
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid existing blob size');
+    if (size === 0 || (expectedBytes !== undefined && size !== expectedBytes)) return null;
+    const hasher = new StreamingSha256();
+    const consume = (chunk: Uint8Array) => {
+      if (chunk.byteLength > size - offset) throw new Error('Existing blob exceeded its size');
+      hasher.update(chunk);
+      offset += chunk.byteLength;
+      chunks++;
+    };
+    if ('read' in candidate) {
       while (offset < size) {
-        const chunk = await reader.read(offset, OPFS_STREAM_BATCH_CAP_BYTES);
+        check?.();
+        let chunk: Uint8Array | null;
+        try {
+          chunk = await candidate.read(offset, OPFS_STREAM_BATCH_CAP_BYTES);
+        } catch (error) {
+          if (
+            attempt === 1 &&
+            restore?.takeRestart &&
+            opfsSnapshotReadSignature(error) !== undefined
+          ) {
+            const eligible = candidate.restartAfterReadFailure?.(error);
+            if (eligible && restore.takeRestart()) restart = eligible;
+          }
+          throw error;
+        }
+        check?.();
         if (
-          !chunk ||
-          chunk.byteLength === 0 ||
+          !chunk?.byteLength ||
           chunk.byteLength > OPFS_STREAM_BATCH_CAP_BYTES ||
           chunk.byteLength > size - offset
         ) {
           throw new Error('Bounded read did not prove the existing blob');
         }
-        hasher.update(chunk);
-        offset += chunk.byteLength;
+        consume(chunk);
       }
-      return hasher.digestHex() === hash ? size : null;
-    }
-
-    // Compatibility fallback for custom stores without a bounded reader.
-    const blob = await store.getBlob(hash);
-    if (!blob) return null;
-    const size = blob.size;
-    if (!Number.isSafeInteger(size) || size <= 0) return null;
-    if (expectedBytes !== undefined && size !== expectedBytes) return null;
-
-    const hasher = new StreamingSha256();
-    let totalBytes = 0;
-    await forEachBlobChunk(
-      blob,
-      (chunk) => {
-        // A custom Blob stream may return an oversize chunk. Hash bounded
-        // subarrays rather than retaining or copying that complete chunk.
-        for (let offset = 0; offset < chunk.byteLength; offset += OPFS_STREAM_BATCH_CAP_BYTES) {
-          const part = chunk.subarray(
-            offset,
-            Math.min(offset + OPFS_STREAM_BATCH_CAP_BYTES, chunk.byteLength),
-          );
-          totalBytes += part.byteLength;
-          if (!Number.isSafeInteger(totalBytes) || totalBytes > size) {
-            throw new Error('Existing blob exceeded its declared size');
+    } else {
+      // Custom Blob streams may return oversize chunks; hash bounded views.
+      await forEachBlobChunk(
+        candidate,
+        (chunk) => {
+          for (let i = 0; i < chunk.byteLength; i += OPFS_STREAM_BATCH_CAP_BYTES) {
+            consume(chunk.subarray(i, i + OPFS_STREAM_BATCH_CAP_BYTES));
           }
-          hasher.update(part);
-        }
-      },
-      OPFS_STREAM_BATCH_CAP_BYTES,
-    );
-    if (totalBytes !== size || hasher.digestHex() !== hash) return null;
-    return size;
-  } catch (error) {
-    // Before writing, an unavailable candidate is not a proven mismatch.
-    // Keep post-commit availability reporting best-effort as before.
-    if (failOnReadError) throw error;
-    return null;
+        },
+        OPFS_STREAM_BATCH_CAP_BYTES,
+      );
+    }
+    if (offset !== size) throw new Error('Existing blob ended before its declared size');
+    const matched = hasher.digestHex() === hash;
+    check?.();
+    return matched ? size : null;
+  };
+  try {
+    // A bounded lookup returning null is authoritative for this store. Do not
+    // fall back to getBlob(), which may hide an error or create a directory.
+    const candidate = store.readBlob
+      ? await store.readBlob(hash, options)
+      : await store.getBlob(hash, options);
+    report(candidate ? 'present' : 'missing');
+    if (!candidate) return null;
+    const proven = await prove(candidate);
+    report(proven === null ? 'mismatch' : 'match');
+    return proven;
+  } catch (original) {
+    // Keep post-commit availability reporting best-effort, without restart.
+    if (!restore) return null;
+    const reopen = restart;
+    if (!reopen) {
+      report('failed', { error: original });
+      throw original;
+    }
+    report('retrying', { error: original });
+    // Separate read-only proof, from zero with a new hasher. No ZIP replay,
+    // writes, or publication of a late open/read result after the deadline.
+    attempt = 2;
+    stage = 'candidate-lookup';
+    if (observe) stageStart = performance.now();
+    try {
+      const proven = await withStorageDeadline(PDF_PROOF_RESTART_MS, async (check) => {
+        const fresh = await reopen(check);
+        check();
+        if (!fresh) return null;
+        report('present');
+        return prove(fresh, check);
+      });
+      if (proven !== null) {
+        report('match');
+        return proven;
+      }
+      // Missing, changed metadata or a different digest on the new snapshot
+      // all fail closed. None is permission to replace a formerly present file.
+      report('changed', { error: undefined });
+    } catch (error) {
+      report(error instanceof StorageDeadlineError ? 'timeout' : 'failed', { error });
+    }
+    throw original;
   }
 }
 
@@ -274,6 +394,7 @@ async function streamUnzipBundle(
   onProgress?: (message: string) => void,
   diagnostics?: RestoreDiagnosticContext,
   bufferingHint?: PortableBundleV1,
+  observe?: ExtractObserver,
 ): Promise<StreamUnzipResult> {
   let manifestBytes: Uint8Array | null = null;
   // A central-directory hint may choose a buffering strategy, but only a
@@ -292,6 +413,7 @@ async function streamUnzipBundle(
   const attemptedBlobHashes = new Set<string>();
   let hasBinaryEntries = false;
   const verificationCache = new Map<string, Promise<number | null>>();
+  const restartedProofs = new Set<string>();
   let totalBlobs = 0;
   let processedBlobs = 0;
   let importedBlobs = 0;
@@ -413,30 +535,67 @@ async function streamUnzipBundle(
     indexBufferingManifest(bufferingHint);
   }
 
-  // List names only. Proof is deferred until the matching archive entry is
-  // encountered, avoiding an eager hash of every blob in a large library.
-  let candidateHashes = new Set<string>();
-  let hasPreindexedHashes = false;
-  try {
-    const listedHashes = await targetBlobStore.listHashes();
-    candidateHashes = new Set(listedHashes.map((hash) => hash.toLowerCase()));
-    hasPreindexedHashes = true;
-  } catch {
-    candidateHashes = new Set();
-    hasPreindexedHashes = false;
-  }
-
-  const proveCandidate = (hash: string, expectedBytes?: number): Promise<number | null> => {
+  // Look up only encountered hashes. Listing/has() can omit unreadable files.
+  const proveCandidate = (
+    hash: string,
+    expectedBytes: number | undefined,
+    ordinal: number,
+    allowRestart: boolean,
+  ): Promise<number | null> => {
     const key = `${hash}:${expectedBytes === undefined ? 'any' : expectedBytes}`;
     const cached = verificationCache.get(key);
     if (cached) return cached;
-    const proof = proveExistingBlob(targetBlobStore, hash, expectedBytes, true);
+    const proof = proveExistingBlob(targetBlobStore, hash, expectedBytes, {
+      ordinal,
+      takeRestart: allowRestart
+        ? () => {
+            if (restartedProofs.has(hash)) return false;
+            restartedProofs.add(hash);
+            return true;
+          }
+        : undefined,
+      observe,
+    });
     verificationCache.set(key, proof);
     return proof;
   };
 
   const unzipper = new Unzip();
   let discardNextInflate = false;
+  let entryOrdinal = 0;
+  let feedOffset = 0;
+  let fedBytes = 0;
+  let feedCount = 0;
+  let parserMs = 0;
+  let decoderMs = 0;
+  let decodedEntries = 0;
+  let zipCallStarted = 0;
+  const zipFailure = (stage: 'zip-parser' | 'zip-decoder', error: unknown, ordinal?: number) => {
+    if (failed) return;
+    observe?.(
+      'error',
+      { stage, result: 'failed', offset: feedOffset, entryOrdinal: ordinal },
+      {
+        code: transferErrorCodeOr(error, 'extract-verify-failed'),
+        durationMs: performance.now() - zipCallStarted,
+        bytes: fedBytes,
+        count: stage === 'zip-parser' ? feedCount : decodedEntries,
+      },
+    );
+    rememberError(error);
+  };
+  // fflate invokes our callbacks inside push/start. Local allocation or
+  // queue failures must not be reclassified as ZIP failures.
+  const guardZipCallback =
+    <T extends unknown[]>(callback: (...args: T) => void) =>
+    (...args: T) => {
+      if (failed) return;
+      try {
+        callback(...args);
+      } catch (error) {
+        rememberError(error);
+      }
+    };
   class RestoreInflate extends UnzipInflate {
     static compression = 8;
     private readonly discard = discardNextInflate;
@@ -449,41 +608,60 @@ async function streamUnzipBundle(
         this.ondata(null, new Uint8Array(0), final);
         return;
       }
-      super.push(chunk, final);
+      if (!observe) {
+        super.push(chunk, final);
+        return;
+      }
+      const start = performance.now();
+      try {
+        super.push(chunk, final);
+      } finally {
+        decoderMs += performance.now() - start;
+      }
     }
   }
   unzipper.register(RestoreInflate);
   unzipper.register(UnzipPassThrough);
 
-  const startDecoder = (file: UnzipFile, discard: boolean): void => {
+  const startDecoder = (file: UnzipFile, discard: boolean, ordinal: number): void => {
+    if (observe) zipCallStarted = performance.now();
     discardNextInflate = discard;
     try {
       file.start();
     } catch (error) {
       // A discarded unknown/malformed entry is intentionally irrelevant once
       // its local hash proof (or irrelevant name) makes its bytes unnecessary.
-      if (!discard) throw error;
+      if (!discard) zipFailure('zip-decoder', error, ordinal);
     } finally {
       discardNextInflate = false;
     }
   };
 
-  const pushCompressed = async (chunk: Uint8Array, final: boolean): Promise<void> => {
-    if (chunk.byteLength === 0) {
+  const pushFeed = async (chunk: Uint8Array, final: boolean): Promise<void> => {
+    feedOffset = fedBytes;
+    feedCount++;
+    if (observe) zipCallStarted = performance.now();
+    try {
       unzipper.push(chunk, final);
-      await settleTasks();
-      throwIfFailed();
-      return;
+      fedBytes += chunk.byteLength;
+    } catch (error) {
+      zipFailure('zip-parser', error);
+    } finally {
+      if (observe) parserMs += performance.now() - zipCallStarted;
     }
+    await settleTasks();
+    throwIfFailed();
+  };
+  const pushCompressed = async (chunk: Uint8Array, final: boolean): Promise<void> => {
+    if (chunk.byteLength === 0) return pushFeed(chunk, final);
     for (let offset = 0; offset < chunk.byteLength; offset += ZIP_COMPRESSED_FEED_CAP_BYTES) {
       const end = Math.min(offset + ZIP_COMPRESSED_FEED_CAP_BYTES, chunk.byteLength);
-      unzipper.push(chunk.subarray(offset, end), final && end === chunk.byteLength);
-      await settleTasks();
-      throwIfFailed();
+      await pushFeed(chunk.subarray(offset, end), final && end === chunk.byteLength);
     }
   };
 
-  unzipper.onfile = (file) => {
+  unzipper.onfile = guardZipCallback((file: UnzipFile) => {
+    const ordinal = ++entryOrdinal;
     const isManifest = file.name === 'manifest.json' || file.name.endsWith('/manifest.json');
     const blobMatch = file.name.match(/(?:^|\/)blobs\/([a-f0-9]{64})(?:\.bin)?$/i);
 
@@ -492,7 +670,7 @@ async function streamUnzipBundle(
       // large skipped compressed entry while looking for the next header.
       file.ondata = () => {};
       startTasks.push(async () => {
-        startDecoder(file, true);
+        startDecoder(file, true, ordinal);
       });
       return;
     }
@@ -506,15 +684,16 @@ async function streamUnzipBundle(
 
     if (isManifest) {
       let manifestChunks: Uint8Array[] = [];
-      file.ondata = (err, chunk, final) => {
+      file.ondata = guardZipCallback<Parameters<UnzipFile['ondata']>>((err, chunk, final) => {
         if (err) {
-          rememberError(err);
+          zipFailure('zip-decoder', err, ordinal);
           return;
         }
         if (chunk && chunk.byteLength > 0) {
           manifestChunks.push(chunk);
         }
         if (final) {
+          decodedEntries++;
           const completedChunks = manifestChunks;
           manifestChunks = [];
           manifestBytes = concatChunks(completedChunks);
@@ -527,9 +706,9 @@ async function streamUnzipBundle(
             // Defer validation error until after unzip finishes
           }
         }
-      };
+      });
       startTasks.push(async () => {
-        startDecoder(file, false);
+        startDecoder(file, false, ordinal);
       });
       return;
     }
@@ -630,31 +809,22 @@ async function streamUnzipBundle(
         const completedMatches =
           completedSize !== undefined &&
           (expectedExistingBytes === undefined || completedSize === expectedExistingBytes);
-        const preindexed = candidateHashes.has(hash);
-        const targetPresent =
-          completedMatches ||
-          preindexed ||
-          (!hasPreindexedHashes && (await targetBlobStore.has(hash)));
+        const provenSize = completedMatches
+          ? completedSize
+          : await proveCandidate(hash, expectedExistingBytes, ordinal, knownPdf);
         throwIfFailed();
-        if (targetPresent) {
-          const provenSize = completedMatches
-            ? completedSize
-            : await proveCandidate(hash, expectedExistingBytes);
-          throwIfFailed();
-          if (provenSize !== null && provenSize !== undefined) {
-            streamSkipped = true;
-            verifiedBlobSizes.set(hash, provenSize);
-            skippedBlobs++;
-            skippedBlobHashes.push(hash);
-            bufferedChunks = null;
-            bufferedHasher = null;
-            fallbackChunks = null;
-            const progressMsg = `Skipping existing file ${processedBlobs}${
-              totalBlobs >= processedBlobs ? ` of ${totalBlobs}` : ''
-            }...`;
-            onProgress?.(progressMsg);
-            return;
-          }
+        if (provenSize !== null && provenSize !== undefined) {
+          streamSkipped = true;
+          verifiedBlobSizes.set(hash, provenSize);
+          skippedBlobs++;
+          skippedBlobHashes.push(hash);
+          bufferedChunks = null;
+          bufferedHasher = null;
+          fallbackChunks = null;
+          const progressMsg = `Skipping existing file ${processedBlobs}${
+            totalBlobs >= processedBlobs ? ` of ${totalBlobs}` : ''
+          }...`;
+          onProgress?.(progressMsg);
         }
       };
 
@@ -665,9 +835,9 @@ async function streamUnzipBundle(
         streamedBytes += chunk.byteLength;
       };
 
-      file.ondata = (err, chunk, final) => {
+      file.ondata = guardZipCallback<Parameters<UnzipFile['ondata']>>((err, chunk, final) => {
         if (err) {
-          rememberError(err);
+          zipFailure('zip-decoder', err, ordinal);
           bufferedChunks = null;
           bufferedHasher = null;
           fallbackChunks = null;
@@ -675,6 +845,7 @@ async function streamUnzipBundle(
           return;
         }
 
+        if (final) decodedEntries++;
         // Snapshot this inflated chunk before fflate reuses its buffer. The
         // compressed-feed cap deliberately does not promise an output cap.
         const chunkCopy = chunk && chunk.byteLength > 0 ? chunk.slice() : null;
@@ -782,31 +953,81 @@ async function streamUnzipBundle(
             }
           }
         });
-      };
+      });
 
       startTasks.push(async () => {
         await prepareEntry();
         if (failed) return;
         if (streamSkipped) {
           file.ondata = () => {};
-          startDecoder(file, true);
+          startDecoder(file, true, ordinal);
           return;
         }
-        startDecoder(file, false);
+        startDecoder(file, false, ordinal);
       });
     }
-  };
+  });
 
   try {
     if (source instanceof Blob) {
-      await forEachBlobChunk(source, async (chunk) => {
-        await pushCompressed(chunk, false);
-      });
+      let bytes = 0;
+      let count = 0;
+      let durationMs = 0;
+      let readFailed = false;
+      const readObserver: ByteReadObserver | undefined = observe && {
+        read(elapsed, size) {
+          durationMs += elapsed;
+          bytes += size;
+          if (size > 0) count++;
+        },
+        failed(elapsed, error) {
+          readFailed = true;
+          observe(
+            'error',
+            { stage: 'archive-read', result: 'failed', offset: bytes },
+            {
+              code: transferErrorCodeOr(error, 'file-access-failed'),
+              errorKind: classifyOpfsErrorKind(error),
+              durationMs: durationMs + elapsed,
+              bytes,
+              count,
+            },
+          );
+        },
+      };
+      let complete = false;
+      try {
+        await forEachBlobChunk(
+          source,
+          (chunk) => pushCompressed(chunk, false),
+          STREAM_CHUNK_SIZE,
+          readObserver,
+        );
+        complete = true;
+      } finally {
+        if (!readFailed) {
+          observe?.(
+            'ok',
+            { stage: 'archive-read', result: complete ? 'complete' : 'partial' },
+            { durationMs, bytes, count },
+          );
+        }
+      }
       await pushCompressed(new Uint8Array(0), true);
     } else {
       await pushCompressed(source, true);
     }
     throwIfFailed();
+    observe?.(
+      'ok',
+      { stage: 'zip-parser', result: 'complete' },
+      { durationMs: parserMs, bytes: fedBytes, count: feedCount },
+    );
+    observe?.(
+      'ok',
+      { stage: 'zip-decoder', result: 'complete' },
+      { durationMs: decoderMs, count: decodedEntries },
+    );
 
     if (!manifestSeen) {
       throw new Error('Invalid .gigbundle: missing manifest.json');
@@ -2103,6 +2324,21 @@ async function importBundleInner(
         onProgress,
         diagnosticContext,
         bufferingHint,
+        isNoopTransferTrace(trace)
+          ? undefined
+          : (outcome, extractStep, fields) => {
+              const failedStep = outcome === 'error';
+              trace.event(
+                'extract-verify',
+                outcome,
+                {
+                  ...fields,
+                  extractStep,
+                  ...(failedStep ? { irreversible: metadataFailureIrreversible() } : {}),
+                },
+                failedStep,
+              );
+            },
       );
       streamingRestore = unzipped;
       trace.event(
