@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { strToU8, Unzip, zipSync } from 'fflate';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APP_SETTINGS } from '../model/schemas';
@@ -1033,54 +1034,281 @@ describe('bundleService', () => {
     expect(booksBundle.charts[0].projectIds).toEqual([]);
   });
 
-  it('recovers automatically when WebKit throws "Connection to Indexed Database server lost" during merge', async () => {
+  it('keeps the verified PDF, spends a failed reopen attempt, then merges one fresh snapshot once', async () => {
     const now = Date.now();
-    await testDb.songs.put({
+    const pdf = strToU8('%PDF-1.7\nfixture');
+    const hash = await sha256Hex(pdf);
+    const song = {
       id: 'song-idb-recover',
       title: 'Blue in Green',
       normalizedTitle: 'blue in green',
-      composer: 'Miles Davis',
       aliases: [],
       tags: [],
       updatedAt: now,
+    };
+    const manifest = { ...singlePdfManifest(hash, pdf.length, now, 'recovery.pdf'), songs: [song] };
+    const input = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${hash}.bin`]: pdf,
+    });
+    const disconnect = new DOMException(
+      'Connection to Indexed Database server lost. Refresh the page to try again.',
+      'UnknownError',
+    );
+    await testDb.songs.put({ ...song, title: 'Local newer title', updatedAt: now + 1 });
+    const songRead = vi.spyOn(testDb.songs, 'toArray').mockResolvedValueOnce([]);
+    const pdfRead = vi.spyOn(testDb.pdfFiles, 'toArray').mockRejectedValueOnce(disconnect);
+    const open = vi
+      .spyOn(testDb, 'open')
+      .mockRejectedValueOnce(new Dexie.OpenFailedError(disconnect));
+    const writePdf = vi.spyOn(blobStore, 'put');
+    const putMetadata = vi.spyOn(testDb.pdfFiles, 'bulkPut');
+    const putSong = vi.spyOn(testDb.songs, 'bulkPut');
+    const event = vi.fn();
+
+    const result = await importBundle(input, { db: testDb, blobStore, trace: { event } });
+
+    expect(writePdf).toHaveBeenCalledTimes(1);
+    expect(await blobStore.get(hash)).toEqual(pdf);
+    expect(result).toMatchObject({ writtenPdfCount: 1, missingPdfCount: 0, mergedEntities: 1 });
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(pdfRead).toHaveBeenCalledTimes(2);
+    expect(songRead).toHaveBeenCalledTimes(2);
+    expect(putMetadata).toHaveBeenCalledTimes(1);
+    expect(putSong).not.toHaveBeenCalled();
+    expect((await testDb.songs.get(song.id))?.title).toBe('Local newer title');
+    expect(
+      event.mock.calls.filter(([phase, outcome]) => phase === 'extract-verify' && outcome === 'ok'),
+    ).toHaveLength(1);
+    expect(
+      event.mock.calls.filter(([phase, outcome]) => phase === 'commit' && outcome === 'ok'),
+    ).toEqual([
+      [
+        'commit',
+        'ok',
+        expect.objectContaining({
+          idbRecovery: expect.objectContaining({
+            initialRead: 'disconnect',
+            reopen: 'ok',
+            reopens: [
+              { attempt: 1, outcome: 'disconnect', elapsedMs: expect.any(Number) },
+              { attempt: 2, outcome: 'ok', elapsedMs: expect.any(Number) },
+            ],
+            retryRead: 'ok',
+            attempt: 2,
+            writesStarted: true,
+            batchesConfirmed: 1,
+            batchOutcomeUnknown: false,
+          }),
+        }),
+      ],
+    ]);
+  });
+
+  describe('metadata-only reconnect boundaries', () => {
+    const lost = () =>
+      new DOMException('Connection to Indexed Database server lost', 'UnknownError');
+    const input = JSON.stringify({
+      ...singlePdfManifest('0'.repeat(64), 10, 1, 'unused.pdf'),
+      pdfFiles: [],
+      projects: [{ id: 'recovery-project', name: 'Local', color: '#333', updatedAt: 1 }],
+    });
+    const settle = (promise: Promise<unknown>) =>
+      promise.then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    it('does not impose the recovery deadline on a healthy initial snapshot', async () => {
+      vi.useFakeTimers();
+      try {
+        let finish!: () => void;
+        const read = vi.spyOn(testDb.projects, 'toArray').mockReturnValueOnce(
+          new Dexie.Promise((resolve) => {
+            finish = () => resolve([]);
+          }),
+        );
+        const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery');
+        const put = vi.spyOn(testDb.projects, 'bulkPut');
+        const done = importBundle(input, { db: testDb, blobStore });
+        const result = expect(done).resolves.toMatchObject({ mergedEntities: 1 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(read).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(put).not.toHaveBeenCalled();
+        finish();
+        vi.useRealTimers();
+        await result;
+        expect(reopen).not.toHaveBeenCalled();
+        expect(put).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
-    const exported = await exportBundle({
-      scope: 'full',
-      includeBlobs: false,
-      db: testDb,
-      blobStore,
+    it('shares the three attempts across failed opens and repeated snapshot disconnects', async () => {
+      vi.useFakeTimers();
+      try {
+        const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(lost());
+        const reopen = vi
+          .spyOn(testDb, 'reopenForMetadataRecovery')
+          .mockRejectedValueOnce(lost())
+          .mockResolvedValueOnce(testDb)
+          .mockRejectedValueOnce(lost());
+        const put = vi.spyOn(testDb.projects, 'bulkPut');
+        const event = vi.fn();
+        const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+        await vi.advanceTimersByTimeAsync(249);
+        expect(reopen).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(reopen).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(reopen).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(reopen).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(reopen).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await done).toMatchObject({ name: 'UnknownError' });
+        expect(reopen).toHaveBeenCalledTimes(3);
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(put).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
-    const targetDb = createDb(`test-idb-recover-${crypto.randomUUID()}`);
-    await targetDb.open();
-    try {
-      // Simulate iPadOS Safari killing WebKit's IDBServer on the first write batch
-      const origBulkPut = targetDb.songs.bulkPut.bind(targetDb.songs);
-      let failedOnce = false;
-      targetDb.songs.bulkPut = ((...args: Parameters<typeof origBulkPut>) => {
-        if (!failedOnce) {
-          failedOnce = true;
-          return Promise.reject(new Error('Connection to Indexed Database server lost'));
+    it.each([
+      new DOMException('Generic Indexed Database error', 'UnknownError'),
+      new DOMException('Generic Indexed Database error', 'InvalidStateError'),
+      new Dexie.DatabaseClosedError(
+        new Dexie.OpenFailedError(new DOMException('Denied', 'SecurityError')),
+      ),
+      new Dexie.DatabaseClosedError(new DOMException('Full', 'QuotaExceededError')),
+      new Dexie.OpenFailedError(new Dexie.SchemaError('Missing index')),
+    ])('does not reopen for an unrelated read failure: $name', async (error) => {
+      vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(error);
+      const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery');
+      const put = vi.spyOn(testDb.projects, 'bulkPut');
+      await expect(importBundle(input, { db: testDb, blobStore })).rejects.toBe(error);
+      expect(reopen).not.toHaveBeenCalled();
+      expect(put).not.toHaveBeenCalled();
+    });
+
+    it('stops after the first non-retryable reopen error', async () => {
+      vi.useFakeTimers();
+      try {
+        const denied = new Dexie.OpenFailedError(new DOMException('Denied', 'NotAllowedError'));
+        const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(lost());
+        const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery').mockRejectedValue(denied);
+        const done = settle(importBundle(input, { db: testDb, blobStore }));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await done).toBe(denied);
+        expect(reopen).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(['blocked', 'timeout'] as const)(
+      'does not cancel or overlap an open on %s',
+      async (fault) => {
+        vi.useFakeTimers();
+        let finish!: (db: Dexie) => void;
+        const pending = new Dexie.Promise<Dexie>((resolve) => {
+          finish = resolve;
+        });
+        const open = vi.spyOn(Dexie.prototype, 'open').mockReturnValueOnce(pending);
+        const close = vi.spyOn(Dexie.prototype, 'close');
+        try {
+          const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValueOnce(lost());
+          const put = vi.spyOn(testDb.projects, 'bulkPut');
+          const event = vi.fn();
+          const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+          await vi.advanceTimersByTimeAsync(250);
+          expect(open).toHaveBeenCalledTimes(1);
+          await expect(importBundle(input, { db: testDb, blobStore })).rejects.toThrow('busy');
+          if (fault === 'blocked') testDb.on.blocked.fire(new Event('blocked'));
+          await vi.advanceTimersByTimeAsync(9750);
+          expect(await done).toMatchObject({ message: expect.stringMatching(/blocked|timed out/) });
+          expect(event).toHaveBeenCalledWith(
+            'idb-reconnect',
+            'error',
+            expect.objectContaining({
+              idbRecovery: expect.objectContaining({
+                reopen: fault,
+                attempt: 1,
+                writesStarted: false,
+              }),
+            }),
+            true,
+          );
+          await expect(importBundle(input, { db: testDb, blobStore })).rejects.toThrow('busy');
+          testDb.close(); // e.g. hydration's own close/open while this recovery is stalled
+          expect(testDb.open()).toBe(pending);
+          expect(open).toHaveBeenCalledTimes(1);
+          expect(close).toHaveBeenCalledTimes(1);
+          finish(testDb);
+          await vi.advanceTimersByTimeAsync(0);
+          expect(read).toHaveBeenCalledTimes(1);
+          expect(put).not.toHaveBeenCalled();
+          open.mockRestore();
+          vi.useRealTimers();
+          await expect(importBundle(input, { db: testDb, blobStore })).resolves.toMatchObject({
+            mergedEntities: 1,
+          });
+          expect(put).toHaveBeenCalledTimes(1);
+        } finally {
+          finish(testDb);
+          open.mockRestore();
+          close.mockRestore();
+          vi.useRealTimers();
         }
-        return origBulkPut(...args);
-      }) as typeof targetDb.songs.bulkPut;
+      },
+    );
 
-      const progressMessages: string[] = [];
-      const result = await importBundle(exported.data, {
-        db: targetDb,
-        blobStore,
-        onProgress: (m) => progressMessages.push(m),
-      });
-
-      expect(failedOnce).toBe(true);
-      expect(progressMessages).toContain('Reconnecting to local database...');
-      expect(result.mergedEntities).toBeGreaterThanOrEqual(1);
-      const importedSong = await targetDb.songs.get('song-idb-recover');
-      expect(importedSong?.title).toBe('Blue in Green');
-    } finally {
-      await targetDb.delete();
-    }
+    it('uses the same hard deadline for a stalled read after reopening, and ignores a late snapshot', async () => {
+      vi.useFakeTimers();
+      try {
+        let finish!: (rows: []) => void;
+        const stalled = new Dexie.Promise<[]>((resolve) => {
+          finish = resolve;
+        });
+        const read = vi
+          .spyOn(testDb.projects, 'toArray')
+          .mockRejectedValueOnce(lost())
+          .mockReturnValueOnce(stalled);
+        const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery').mockResolvedValue(testDb);
+        const put = vi.spyOn(testDb.projects, 'bulkPut');
+        const event = vi.fn();
+        const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+        await vi.advanceTimersByTimeAsync(9999);
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(put).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await done).toMatchObject({ message: expect.stringContaining('timed out') });
+        expect(event).toHaveBeenCalledWith(
+          'metadata-read',
+          'error',
+          expect.objectContaining({
+            idbRecovery: expect.objectContaining({
+              initialRead: 'disconnect',
+              reopen: 'ok',
+              retryRead: 'timeout',
+              elapsedMs: 10_000,
+            }),
+          }),
+          true,
+        );
+        finish([]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reopen).toHaveBeenCalledTimes(1);
+        expect(put).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('skips already-installed blobs before buffering via listHashes() on re-import', async () => {

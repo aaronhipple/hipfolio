@@ -5,6 +5,7 @@ import {
   CheckpointReportSchema,
   type DiagnosticReport,
   DiagnosticReportSchema,
+  type IdbRecovery,
   MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
 } from '../diagnostics/reportSchema';
 import { startTransferTrace } from '../diagnostics/transferTrace';
@@ -94,6 +95,7 @@ async function runImportWithFailingSongs(error: unknown) {
       },
     ],
   });
+  const reopen = vi.spyOn(db, 'reopenForMetadataRecovery');
   const failBulkPut = vi.fn(async () => {
     throw error;
   });
@@ -110,7 +112,7 @@ async function runImportWithFailingSongs(error: unknown) {
   } catch (err) {
     caught = err;
   }
-  return { db, store, failBulkPut, caught };
+  return { db, store, failBulkPut, caught, reopen };
 }
 
 beforeEach(async () => {
@@ -286,6 +288,94 @@ describe('guarded OPFS recovery report and checkpoint', () => {
     expect(window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '').not.toContain(
       'opfsRecovery',
     );
+  });
+});
+
+describe('IndexedDB metadata checkpoints', () => {
+  it('retains extraction counts and allowlisted read/reopen evidence in the single checkpoint', async () => {
+    installFakeOpfsLocks();
+    await recorder.clearDiagnostics();
+    await recorder.enableDiagnostics();
+    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
+    const trace = startTransferTrace('import', 'onboarding');
+    trace.event('extract-verify', 'ok', { writtenPdfCount: 474, skippedPdfCount: 0 }, true);
+    const checkpoint = () => {
+      const raw = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+      expect(raw).not.toContain('PRIVATE_IDB_TEXT');
+      expect(new TextEncoder().encode(raw).byteLength).toBeLessThanOrEqual(
+        MAX_DIAGNOSTIC_CHECKPOINT_BYTES,
+      );
+      return CheckpointReportSchema.parse(JSON.parse(raw));
+    };
+    await vi.waitFor(() =>
+      expect(checkpoint().events[0]).toMatchObject({
+        phase: 'extract-verify',
+        writtenPdfCount: 474,
+      }),
+    );
+
+    const idbRecovery = {
+      initialRead: 'disconnect',
+      initialReadElapsedMs: 1,
+      reopen: 'disconnect',
+      reopens: [{ attempt: 1, outcome: 'disconnect', elapsedMs: 251 }],
+      attempt: 1,
+      elapsedMs: 251,
+      writesStarted: false,
+      batchesConfirmed: 0,
+      batchOutcomeUnknown: false,
+    } satisfies IdbRecovery;
+    const recovered = {
+      ...idbRecovery,
+      reopen: 'ok',
+      reopens: [...idbRecovery.reopens, { attempt: 2, outcome: 'ok', elapsedMs: 1252 }],
+      attempt: 2,
+      elapsedMs: 1252,
+    } satisfies IdbRecovery;
+    const invalid = { ...idbRecovery, error: 'PRIVATE_IDB_TEXT' };
+    trace.event('metadata-read', 'error', { idbRecovery: invalid });
+    trace.event('idb-reconnect', 'error', { idbRecovery }, true);
+    trace.event('idb-reconnect', 'ok', { idbRecovery: recovered }, true);
+    trace.event('result', 'error', { irreversible: 'partial' });
+    const { raw, report } = readReport();
+    expectNoSecrets(raw, ['PRIVATE_IDB_TEXT']);
+    expect(
+      report.events.find((event) => event.phase === 'metadata-read')?.idbRecovery,
+    ).toBeUndefined();
+    expect(report.events.find((event) => event.phase === 'idb-reconnect')?.idbRecovery).toEqual(
+      idbRecovery,
+    );
+    const persisted = await vi.waitFor(() => {
+      const snapshot = checkpoint();
+      expect(snapshot.events).toEqual([
+        expect.objectContaining({
+          phase: 'result',
+          writtenPdfCount: 474,
+          skippedPdfCount: 0,
+          idbRecovery: recovered,
+        }),
+      ]);
+      return snapshot;
+    });
+    const [event] = persisted.events;
+    for (const replacement of [
+      invalid,
+      { ...idbRecovery, attempt: 4 },
+      { ...idbRecovery, reopen: 'raw error' },
+    ]) {
+      expect(
+        CheckpointReportSchema.safeParse({
+          ...persisted,
+          events: [{ ...event, idbRecovery: replacement }],
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      CheckpointReportSchema.safeParse({
+        ...persisted,
+        events: [{ ...event, idbRecovery: undefined }],
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -660,6 +750,50 @@ describe('bundle transfer trace', () => {
       'SECRET_TITLE',
       'SECRET_SONG_ID',
     ]);
+  });
+
+  it('does not replay a disconnected batch; records the confirmed prior batch and unknown current one', async () => {
+    installFakeOpfsLocks();
+    await recorder.clearDiagnostics();
+    await recorder.enableDiagnostics();
+    expect(recorder.diagnosticStatus.value.persisted).toBe(true);
+    const disconnect = new DOMException(
+      'Connection to Indexed Database server lost',
+      'UnknownError',
+    );
+    const { db, failBulkPut, caught, reopen } = await runImportWithFailingSongs(disconnect);
+    expect(caught).toBe(disconnect);
+    expect(reopen).not.toHaveBeenCalled();
+    expect(failBulkPut).toHaveBeenCalledTimes(1);
+    expect(await db.projects.count()).toBe(1);
+    const { report } = readReport();
+    const confirmed = { writesStarted: true, batchesConfirmed: 1, batchOutcomeUnknown: false };
+    const unknown = { ...confirmed, batchOutcomeUnknown: true };
+    expect(report.events.filter(({ phase }) => phase === 'metadata-batch')).toMatchObject([
+      {
+        outcome: 'started',
+        idbRecovery: { writesStarted: true, batchesConfirmed: 0, batchOutcomeUnknown: true },
+      },
+      { outcome: 'ok', idbRecovery: confirmed },
+      { outcome: 'started', idbRecovery: unknown },
+      { outcome: 'error', irreversible: 'partial', idbRecovery: unknown },
+    ]);
+    expect(report.events.filter(({ phase }) => phase === 'commit').at(-1)).toMatchObject({
+      outcome: 'error',
+      irreversible: 'partial',
+      idbRecovery: unknown,
+    });
+    expect(
+      report.events.some(({ phase }) => phase === 'idb-reconnect' || phase === 'post-commit'),
+    ).toBe(false);
+    await vi.waitFor(() => {
+      const raw = window.localStorage.getItem(recorder.DIAGNOSTIC_STORAGE_KEY) ?? '';
+      expect(CheckpointReportSchema.parse(JSON.parse(raw)).events[0]).toMatchObject({
+        phase: 'commit',
+        outcome: 'error',
+        idbRecovery: unknown,
+      });
+    });
   });
 
   it('does not trust a self-named quota error during metadata writes', async () => {

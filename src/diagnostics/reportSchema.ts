@@ -192,6 +192,32 @@ export const MetricSchema = z.number().check(z.nonnegative(), z.maximum(Number.M
 export const OperationSchema = z.int().check(z.nonnegative(), z.maximum(Number.MAX_SAFE_INTEGER));
 const RelativeTimeSchema = MetricSchema.check(z.maximum(DIAGNOSTIC_TTL_MS));
 const PositiveMetricSchema = OperationSchema.check(z.refine((value) => value > 0, 'not-positive'));
+const IdbStepResultSchema = z.enum(['ok', 'disconnect', 'failed', 'timeout', 'blocked']);
+const IdbStepOutcomeSchema = z.union([z.literal('started'), IdbStepResultSchema]);
+const IdbElapsedSchema = z.int().check(z.minimum(0), z.maximum(DIAGNOSTIC_TTL_MS));
+export const IdbRecoverySchema = z.strictObject({
+  initialRead: IdbStepOutcomeSchema,
+  initialReadElapsedMs: z.optional(IdbElapsedSchema),
+  reopen: z.optional(IdbStepOutcomeSchema),
+  reopens: z.optional(
+    z
+      .array(
+        z.strictObject({
+          attempt: z.int().check(z.minimum(1), z.maximum(3)),
+          outcome: IdbStepResultSchema,
+          elapsedMs: IdbElapsedSchema,
+        }),
+      )
+      .check(z.maxLength(3)),
+  ),
+  retryRead: z.optional(IdbStepOutcomeSchema),
+  attempt: z.int().check(z.minimum(0), z.maximum(3)),
+  elapsedMs: IdbElapsedSchema,
+  writesStarted: z.boolean(),
+  batchesConfirmed: OperationSchema,
+  batchOutcomeUnknown: z.boolean(),
+});
+export type IdbRecovery = z.infer<typeof IdbRecoverySchema>;
 const OpfsRelativeTimeSchema = OperationSchema.check(z.maximum(DIAGNOSTIC_TTL_MS));
 const BoundedStringSchema = (maxBytes: number) =>
   z
@@ -308,6 +334,7 @@ export const DiagnosticEventSchema = z
     stackAtFailureSite: z.optional(z.literal(true)),
     opfsRestore: z.optional(OpfsRestoreFailureSchema),
     opfsRecovery: z.optional(OpfsRecoverySchema),
+    idbRecovery: z.optional(IdbRecoverySchema),
     at: z.optional(RelativeTimeSchema),
     durationMs: z.optional(RelativeTimeSchema),
     bytes: z.optional(MetricSchema),
@@ -329,6 +356,11 @@ export const DiagnosticEventSchema = z
             ? event.outcome === 'ok'
             : event.outcome === 'error')),
       'invalid-opfs-recovery-event',
+    ),
+    z.refine(
+      (event) =>
+        !event.idbRecovery || (event.subsystem === 'transfer' && event.direction === 'import'),
+      'invalid-idb-recovery-event',
     ),
   );
 export const EventSchema = DiagnosticEventSchema;
@@ -432,6 +464,7 @@ export interface TransferFields {
   stackAtFailureSite?: true;
   opfsRestore?: OpfsRestoreFailureDetails;
   opfsRecovery?: OpfsRecoveryEvidence;
+  idbRecovery?: IdbRecovery;
   usageBytes?: number;
   quotaBytes?: number;
 }

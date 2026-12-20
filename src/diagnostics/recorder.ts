@@ -1049,6 +1049,7 @@ function sanitizeEvent(event: Event, elapsed: number, allowRecovery: boolean): E
       site: site.success ? site.data : undefined,
       errorKind: errorKind.success ? errorKind.data : undefined,
       opfsRecovery: allowRecovery ? event.opfsRecovery : undefined,
+      idbRecovery: allowRecovery ? event.idbRecovery : undefined,
       at: Math.min(TTL, Math.max(0, Math.round(elapsed))),
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
@@ -1171,6 +1172,10 @@ export function emitTransferDiagnostic(
       captureActive(capture)
         ? sanitizeOpfsRecovery(readField(source, 'opfsRecovery'))
         : undefined;
+    const idbRecovery =
+      direction === 'import'
+        ? S.IdbRecoverySchema.safeParse(readField(source, 'idbRecovery'))
+        : undefined;
     const event = {
       subsystem: 'transfer',
       phase,
@@ -1192,6 +1197,7 @@ export function emitTransferDiagnostic(
       errorKind: sourceErrorKind,
       opfsRecovery:
         recovery && (recovery.stored === 'pass') === (outcome === 'ok') ? recovery : undefined,
+      idbRecovery: idbRecovery?.success ? idbRecovery.data : undefined,
       usageBytes: source?.usageBytes,
       quotaBytes: source?.quotaBytes,
     } as Event;
@@ -1262,6 +1268,15 @@ function reserveBurstSlot(event: Event): boolean {
     state.rateReserved.add(key);
     return true;
   };
+  if (event.phase === 'extract-verify' && event.outcome === 'ok' && tryReserve('extracted'))
+    return true;
+  if (
+    event.idbRecovery &&
+    event.idbRecovery.attempt > 0 &&
+    (event.phase === 'idb-reconnect' || event.phase === 'metadata-read') &&
+    tryReserve(`${event.phase}:${event.idbRecovery.attempt}:${event.outcome}`)
+  )
+    return true;
   if (isCommitConfirmation(event) && tryReserve('confirmation')) return true;
   if (isConfirmedCommit(event) && tryReserve('committed')) return true;
   if (event.phase === 'post-commit' && tryReserve('post-commit')) return true;
@@ -1360,7 +1375,16 @@ function appendDiagnostic(
       isRedundantExtractError(stored, [state.checkpointEvent, stored]);
     if (shouldCheckpoint(stored, mode) && !redundantExtractError) {
       const confirmed = state.confirmedOperations.get(operation);
-      const nextCheckpoint = checkpointEvent(stored);
+      let nextCheckpoint = checkpointEvent(stored);
+      const previous = state.checkpointEvent;
+      if (previous && stored.operation !== undefined && previous.operation === stored.operation) {
+        nextCheckpoint = {
+          ...nextCheckpoint,
+          writtenPdfCount: nextCheckpoint.writtenPdfCount ?? previous.writtenPdfCount,
+          skippedPdfCount: nextCheckpoint.skippedPdfCount ?? previous.skippedPdfCount,
+          idbRecovery: nextCheckpoint.idbRecovery ?? previous.idbRecovery,
+        };
+      }
       state.checkpointEvent = confirmed
         ? preserveCommittedCheckpoint(confirmed, nextCheckpoint)
         : nextCheckpoint;

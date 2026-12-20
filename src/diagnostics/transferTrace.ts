@@ -51,8 +51,6 @@ const taggedErrors = new WeakMap<object, DiagnosticCode>();
 const VALID_CODES: ReadonlySet<string> = new Set<string>(DIAGNOSTIC_CODES);
 const DEXIE_NAME_CODES = new Map<string, DiagnosticCode>([
   ['DatabaseClosedError', 'idb-reconnect'],
-  ['TransactionInactiveError', 'idb-reconnect'],
-  ['InvalidStateError', 'idb-reconnect'],
   ['QuotaExceededError', 'quota-exceeded'],
 ]);
 
@@ -119,12 +117,20 @@ export function transferErrorCode(error: unknown): DiagnosticCode {
     const tagged = taggedErrors.get(error);
     if (tagged && VALID_CODES.has(tagged)) return tagged;
 
-    if (isDomException(error) && error.name === 'QuotaExceededError') {
-      return 'quota-exceeded';
+    let candidate: object = error;
+    for (let depth = 0; depth < 6; depth++) {
+      if (isDomException(candidate) && candidate.name === 'QuotaExceededError')
+        return 'quota-exceeded';
+      if (!isOfficialDexieError(candidate)) break;
+      const name = readTrustedField(candidate, 'name');
+      const inner = readTrustedField(candidate, 'inner');
+      if ((name === 'DatabaseClosedError' || name === 'OpenFailedError') && inner != null) {
+        if (!isObject(inner)) break;
+        candidate = inner;
+        continue;
+      }
+      return dexieErrorCode(candidate) ?? 'unknown';
     }
-
-    const dexieCode = dexieErrorCode(error);
-    if (dexieCode) return dexieCode;
   } catch {
     /* unknown causes stay unknown */
   }
@@ -218,6 +224,9 @@ function copyFields(
     if (site !== undefined) output.site = site as OpfsFailureSite;
     const errorKind = readTrustedField(source, 'errorKind');
     if (errorKind !== undefined) output.errorKind = errorKind as OpfsErrorKind;
+    const idbRecovery = readTrustedField(source, 'idbRecovery');
+    if (idbRecovery !== undefined)
+      output.idbRecovery = idbRecovery as TransferFields['idbRecovery'];
     if (allowSensitiveFields) {
       const stackFrames = readTrustedField(source, 'stackFrames');
       if (stackFrames !== undefined) {

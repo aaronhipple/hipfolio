@@ -83,6 +83,44 @@ function createDbWriteActivityMiddleware(): Middleware<DBCore> {
 }
 
 export class HipFolioDb extends Dexie {
+  private opening?: ReturnType<Dexie['open']>;
+  private metadataReopen?: ReturnType<Dexie['open']>;
+
+  // Track explicit and Dexie auto-opens alike. Recovery must not close a handle
+  // while an earlier open is pending (even if isOpen() is true during upgrade).
+  override open(): ReturnType<Dexie['open']> {
+    if (this.opening) return this.opening;
+    const opening = super.open();
+    this.opening = opening;
+    const clear = () => {
+      if (this.opening === opening) this.opening = undefined;
+    };
+    void opening.then(clear, clear);
+    return opening;
+  }
+
+  override close(options?: Parameters<Dexie['close']>[0]): void {
+    // Hydration's own close/open can race recovery. While this request is
+    // pending, a cancelling close would hide it from subsequent open callers.
+    // Still allow Dexie's non-cancelling versionchange/onclose handling.
+    if (this.metadataReopen && (options === undefined || options.disableAutoOpen)) return;
+    super.close(options);
+  }
+
+  reopenForMetadataRecovery(): ReturnType<Dexie['open']> {
+    if (this.metadataReopen) return this.metadataReopen;
+    // Join an auto-open if one is already running. Otherwise there is no
+    // await between close and open; preserve normal auto-open policy.
+    if (!this.opening) this.close({ disableAutoOpen: false });
+    const opening = this.opening ?? this.open();
+    this.metadataReopen = opening;
+    const clear = () => {
+      if (this.metadataReopen === opening) this.metadataReopen = undefined;
+    };
+    void opening.then(clear, clear);
+    return opening;
+  }
+
   books!: Table<Book, string>;
   pdfFiles!: Table<PdfFile, string>;
   songs!: Table<Song, string>;

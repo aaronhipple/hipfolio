@@ -383,6 +383,19 @@ describe('transfer trace diagnostics', () => {
     Object.defineProperty(dexieQuota, 'name', { value: 'QuotaExceededError', configurable: true });
     dexieQuota.message = 'SECRET_DEXIE_QUOTA';
     expect(traceModule.transferErrorCode(dexieQuota)).toBe('quota-exceeded');
+    const wrapClosed = (inner: DOMException) =>
+      new Dexie.DatabaseClosedError(new Dexie.OpenFailedError(inner));
+    expect(
+      traceModule.transferErrorCode(
+        wrapClosed(new DOMException('SECRET_QUOTA', 'QuotaExceededError')),
+      ),
+    ).toBe('quota-exceeded');
+    expect(
+      traceModule.transferErrorCode(wrapClosed(new DOMException('SECRET_UNKNOWN', 'UnknownError'))),
+    ).toBe('unknown');
+    expect(traceModule.transferErrorCode(new Dexie.InvalidStateError('SECRET_STATE'))).toBe(
+      'unknown',
+    );
 
     const dexieClosed = Object.create(Dexie.DexieError.prototype) as Error;
     Object.defineProperty(dexieClosed, 'name', {
