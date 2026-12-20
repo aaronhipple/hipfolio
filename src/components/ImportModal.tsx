@@ -36,6 +36,7 @@ import {
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
+import { createLazyComponent } from '../utils/lazyComponent';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
@@ -46,6 +47,17 @@ import {
   hasValidBookmarks,
   type LoadedFile,
 } from './import/importUtils';
+
+const RestoreLab =
+  import.meta.env.DEV && !import.meta.env.PROD
+    ? createLazyComponent(
+        () => import('./ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
+        {
+          registerForTestPreload: false,
+          errorFallback: <p role="status">Experimental restore panel is unavailable.</p>,
+        },
+      )
+    : null;
 
 export interface ImportModalProps {
   open: boolean;
@@ -926,6 +938,12 @@ export function ImportModal({
               </p>
             </div>
           )}
+
+          {import.meta.env.DEV &&
+            !import.meta.env.PROD &&
+            RestoreLab &&
+            mode === 'idle' &&
+            new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
 
           {mode === 'ireal' && irealResult && (
             <div className={styles.summaryCard} data-testid="ireal-import-summary">

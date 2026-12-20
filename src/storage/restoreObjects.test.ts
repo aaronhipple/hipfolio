@@ -4,6 +4,7 @@ import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { blobStorageTables, createDb, type HipFolioDb, type RestoreObjectRecord } from './db';
 import { sha256Hex } from './hash';
+import { isOpfsConnectionLost } from './opfsFailure';
 import {
   clearPrivateOpfsObjectsForReset,
   listSelectedHashes,
@@ -12,7 +13,7 @@ import {
   withBlobMutationLock,
 } from './restoreObjectCatalog';
 import { PRIVATE_OPFS_DIRECTORY } from './restoreObjectPhysical';
-import type { PrivateOpfsWorkerPort } from './restoreObjectSync';
+import { openPrivateOpfsSyncWriter, type PrivateOpfsWorkerPort } from './restoreObjectSync';
 import { createPrivateOpfsHandler } from './restoreObjectSync.worker';
 import type { PrivateOpfsAck, PrivateOpfsCommand } from './restoreObjectSyncProtocol';
 import {
@@ -153,6 +154,7 @@ function fakeSyncWorker(
 ) {
   const handle = createPrivateOpfsHandler({ getDirectory });
   const commands: PrivateOpfsCommand[] = [];
+  const acks: PrivateOpfsAck[] = [];
   const active = { count: 0, max: 0 };
   const port: PrivateOpfsWorkerPort = {
     onmessage: null,
@@ -164,13 +166,14 @@ function fakeSyncWorker(
       commands.push(message);
       active.max = Math.max(active.max, ++active.count);
       void handle(message).then(async (ack) => {
+        acks.push(ack);
         await deliver?.(ack, port);
         active.count--;
         port.onmessage?.call(port as Worker, { data: ack } as MessageEvent<PrivateOpfsAck>);
       });
     },
   };
-  return { port, commands, active };
+  return { port, commands, acks, active };
 }
 
 const databases: HipFolioDb[] = [];
@@ -206,7 +209,7 @@ describe('restore object storage', () => {
     legacy.close();
     expect((await db.books.get('old-book'))?.title).toBe('Old Book');
     expect((await db.blobs.get(hash))?.bytes).toEqual(bytes);
-    expect(db.verno).toBe(2);
+    expect(db.verno).toBe(3);
     for (const name of blobStorageTables) expect(await db.table(name).count()).toBe(0);
     expect(await readSelectedBlob(hash, { db })).toBeUndefined();
   });
@@ -507,6 +510,52 @@ describe('restore object storage', () => {
     expect(await options.db.restoreObjects.count()).toBe(0);
     expect(options.dirs.get(PRIVATE_OPFS_DIRECTORY)?.size).toBe(0);
     expect(options.dirs.get('blobs')?.size).toBe(1);
+  });
+
+  it('reports settled Safari connection loss with a fixed reason and reconstructs retry classification', async () => {
+    const options = fixture();
+    options.faults.noAsync = true;
+    const { port, acks } = fakeSyncWorker(options.getOpfsRoot);
+    const hash = await sha256Hex(bytes);
+    let id = '';
+    let failure: unknown;
+    await withRestoreObjects(
+      async (scope) => {
+        const target = await scope.openTarget(hash, bytes.length);
+        id = target.objectId;
+        options.faults.syncFlush = new DOMException('Connection is lost', 'UnknownError');
+        await target.writeAt(0, bytes).catch((error) => {
+          failure = error;
+        });
+        expect(failure).toBeInstanceOf(DOMException);
+        expect(failure).toMatchObject({ name: 'UnknownError', message: 'Connection is lost' });
+        expect(isOpfsConnectionLost(failure)).toBe(true);
+      },
+      { ...options, createPrivateOpfsWorker: () => port },
+    );
+    const failed = acks.at(-1);
+    expect(failed).toEqual({ id, seq: 2, result: 'failed', reason: 'connection-lost' });
+    expect(failed).not.toHaveProperty('name');
+    expect(failed).not.toHaveProperty('message');
+    expect(JSON.stringify(acks)).not.toContain('Connection is lost');
+    expect(await options.db.restoreObjects.count()).toBe(0);
+    expect(options.dirs.get(PRIVATE_OPFS_DIRECTORY)?.size).toBe(0);
+  });
+
+  it('keeps connection loss with an uncertain close ambiguous and unsettled', async () => {
+    const options = fixture();
+    const id = crypto.randomUUID();
+    options.dirs.set(PRIVATE_OPFS_DIRECTORY, new Map([[id, new Blob()]]));
+    const { port, acks } = fakeSyncWorker(options.getOpfsRoot);
+    const markUnsettled = vi.fn();
+    const writer = await openPrivateOpfsSyncWriter(id, markUnsettled, () => port);
+    if (!writer) throw new Error('Expected sync writer');
+    options.faults.syncFlush = new DOMException('Connection is lost', 'UnknownError');
+    options.faults.syncClose = new DOMException('Connection is lost', 'UnknownError');
+    await expect(writer.writeAt(0, bytes)).rejects.toThrow('outcome is unknown');
+    expect(markUnsettled).toHaveBeenCalledOnce();
+    expect(acks.at(-1)).toEqual({ id, seq: 2, result: 'unsettled' });
+    expect(acks.at(-1)).not.toHaveProperty('reason');
   });
 
   it('rejects non-opaque ids and oversized worker commands before touching OPFS', async () => {
@@ -845,6 +894,37 @@ describe('restore object storage', () => {
       expect(await scope.reproveOwnedObject(unfinished.objectId)).toBeNull();
     }, options);
     expect(await listSelectedHashes(options)).toEqual([]);
+  });
+
+  it('does not garbage-collect an unowned private object referenced by a live receipt until receipt removal', async () => {
+    const options = fixture();
+    const hash = await sha256Hex(bytes);
+    let id = '';
+    await withRestoreObjects(async (scope) => {
+      const target = await scope.openTarget(hash, bytes.length);
+      id = target.objectId;
+      await target.writeAt(0, bytes);
+      await target.seal();
+      await scope.selectObjectForTesting(id);
+      await scope.releaseOwnedObject(id);
+      await options.db.restoreReceipts.add({
+        schemaVersion: 1,
+        ownerId: 'session-b',
+        hash,
+        expectedSize: bytes.length,
+        disposition: 'reused',
+        provenSize: bytes.length,
+        locator: { hash, kind: 'private', objectId: id },
+      });
+      await removeSelectedBlob(hash, options);
+      expect(await scope.collectGarbage()).toEqual({ removed: 0, deferred: 0 });
+      expect(await options.db.restoreObjects.get(id)).toBeDefined();
+      expect(options.dirs.get(PRIVATE_OPFS_DIRECTORY)?.has(id)).toBe(true);
+      await options.db.restoreReceipts.delete(['session-b', hash]);
+      expect(await scope.collectGarbage()).toEqual({ removed: 1, deferred: 0 });
+    }, options);
+    expect(await options.db.restoreObjects.get(id)).toBeUndefined();
+    expect(options.dirs.get(PRIVATE_OPFS_DIRECTORY)?.has(id)).toBe(false);
   });
 
   it('defers cleanup denied by OPFS and honors both owner and selection references', async () => {

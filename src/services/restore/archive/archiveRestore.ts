@@ -5,6 +5,7 @@ import {
   startTransferTrace,
 } from '../../../diagnostics/transferTrace';
 import type { PortableBundleV1 } from '../../../model/types';
+import type { RestoreBackupIdentity } from '../../../storage/db';
 import { StreamingSha256 } from '../../../storage/hash';
 import { readRestoreZipIndex } from '../../bundleZipPreview';
 import { inflateRestoreEntry, RestoreDecodeError } from './boundedInflate';
@@ -34,6 +35,7 @@ export interface RestoreArchivePreview {
 interface AcceptedArchive {
   source: RestoreRangeSource;
   manifestBytes: Uint8Array;
+  entries: readonly RestoreZipEntry[];
   manifest: PortableBundleV1;
   blobs: ReadonlyMap<string, readonly RestoreZipEntry[]>;
   preview: RestoreArchivePreview;
@@ -239,7 +241,7 @@ async function validateArchive(
     embeddedBlobBytes,
     embeddedBlobCount: blobs.size,
   });
-  return { source, manifestBytes, manifest, blobs, preview };
+  return { source, manifestBytes, entries, manifest, blobs, preview };
 }
 
 async function runTraced<T>(
@@ -266,6 +268,107 @@ export function previewRestoreArchive(
     acceptedPreviews.set(archive.preview, archive);
     return archive.preview;
   });
+}
+
+/** Derive the journal plan and identity from the same capability used to read payloads. */
+export function describeRestoreArchive(preview: RestoreArchivePreview): {
+  identity: RestoreBackupIdentity;
+  manifest: PortableBundleV1;
+  embedded: Array<{ hash: string; size: number }>;
+} {
+  const archive = acceptedPreviews.get(preview);
+  if (!archive) throw new Error('Unrecognized restore preview');
+  const manifestSha = new StreamingSha256();
+  manifestSha.update(archive.manifestBytes);
+  const descriptorsSha = new StreamingSha256();
+  const encoder = new TextEncoder();
+  // Version 1 is ordered by physical header location, not by central directory
+  // iteration. Includes physical repeats, exact decoded paths and range semantics.
+  for (const entry of [...archive.entries].sort(
+    (a, b) => a.localHeaderOffset - b.localHeaderOffset,
+  )) {
+    descriptorsSha.update(
+      encoder.encode(
+        `${JSON.stringify([
+          entry.localHeaderOffset,
+          entry.dataOffset,
+          entry.name,
+          entry.flags,
+          entry.method,
+          entry.crc32,
+          entry.compressedSize,
+          entry.uncompressedSize,
+        ])}\n`,
+      ),
+    );
+  }
+  return {
+    identity: {
+      version: 1,
+      size: archive.source.size,
+      manifestSha256: manifestSha.digestHex(),
+      descriptorsSha256: descriptorsSha.digestHex(),
+    },
+    manifest: structuredClone(archive.manifest),
+    embedded: Array.from(archive.blobs, ([hash, [entry]]) => ({
+      hash,
+      size: entry.uncompressedSize,
+    })),
+  };
+}
+
+type WriteArchiveObject = (
+  hash: string,
+  openTarget: (size: number) => Promise<UnpublishedRestoreTarget>,
+) => Promise<void>;
+
+/** One phase trace for a whole execution, not one event per object or retry. */
+export async function withArchiveExtraction<T>(
+  preview: RestoreArchivePreview,
+  run: (write: WriteArchiveObject) => Promise<T>,
+): Promise<T> {
+  return await runTraced('extract-verify', async (trace) => {
+    const archive = acceptedPreviews.get(preview);
+    if (!archive) fail(trace, 'index', 'Unrecognized restore preview');
+    const source = traceSource(archive.source, trace);
+    return await run(async (hash, target) => {
+      const entries = archive.blobs.get(hash);
+      if (!entries) fail(trace, 'index', 'Unrecognized restore object');
+      await writeArchiveObject(source, hash, entries, target, trace);
+    });
+  });
+}
+
+async function writeArchiveObject(
+  source: RestoreRangeSource,
+  hash: string,
+  [entry, ...repeats]: readonly RestoreZipEntry[],
+  openTarget: (size: number) => Promise<UnpublishedRestoreTarget>,
+  trace?: RestoreArchiveTrace,
+): Promise<void> {
+  const target = await step(trace, 'sink-open', () => openTarget(entry.uncompressedSize));
+  try {
+    await consumeEntry(
+      source,
+      entry,
+      async (offset, bytes) => {
+        trace?.pending(bytes.byteLength);
+        await step(trace, 'sink-write', () => target.writeAt(offset, bytes));
+      },
+      trace,
+      hash,
+    );
+    // Every physical repeat must pass SHA, not just the declaration checks at preview.
+    for (const repeat of repeats) await consumeEntry(source, repeat, async () => {}, trace, hash);
+    await step(trace, 'sink-seal', () => target.seal());
+  } catch (error) {
+    try {
+      await target.discard();
+    } catch {
+      // Preserve the first failure. A revoked scope tears down its own target.
+    }
+    throw error;
+  }
 }
 
 async function proveLocal(
@@ -346,36 +449,14 @@ export async function runRestoreArchive(
           reusedLocalBlobCount++;
           continue;
         }
-        const target = await step(trace, 'sink-open', () =>
-          deps.openTarget(hash, entry.uncompressedSize),
+        await writeArchiveObject(
+          source,
+          hash,
+          [entry, ...repeats],
+          (size) => deps.openTarget(hash, size),
+          trace,
         );
-        try {
-          await consumeEntry(
-            source,
-            entry,
-            async (offset, bytes) => {
-              trace?.pending(bytes.byteLength);
-              await step(trace, 'sink-write', () => target.writeAt(offset, bytes));
-            },
-            trace,
-            hash,
-          );
-          // CRC and length only screen for contradictory declarations at preview. Every
-          // physical repeat needs a content proof before we can seal an archive-backed target.
-          for (const repeat of repeats) {
-            await consumeEntry(source, repeat, async () => {}, trace, hash);
-          }
-          await step(trace, 'sink-seal', () => target.seal());
-          verifiedArchiveBlobCount++;
-        } catch (error) {
-          // Preserve the first failure; cleanup is best-effort and only affects this target.
-          try {
-            await target.discard();
-          } catch {
-            /* non-publishing target */
-          }
-          throw error;
-        }
+        verifiedArchiveBlobCount++;
       }
       let missingReferencedPdfCount = 0;
       let presentUnverifiedPdfCount = 0;

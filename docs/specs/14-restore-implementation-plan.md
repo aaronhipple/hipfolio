@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Parts 1–2 implemented behind a test/dev service seam. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
+- **Status:** Parts 1–3 implemented behind a test/dev boundary. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -54,6 +54,12 @@ Each PR must be independently reviewable. Keep the new restore route test/dev-on
 - Private writes try async OPFS, then a dedicated sync OPFS worker, then bounded IndexedDB only for unsupported capability. The experimental scope requires Web Locks and holds ownership through actual settlement. If the worker's mutation outcome cannot be settled safely, the page must reopen before another operation can acquire ownership.
 - An allocated target is never a canonical path. A fresh stored-byte proof is required after sealing; ordinary readers and exports only see explicitly selected locators, not staged objects. The default experimental run reclaims its temporary objects rather than publishing them. Legacy single-row reads and normal whole-PDF consumers are not covered by the new bounded proof budget.
 
+### Part 3 implementation notes
+
+- Dexie v3 adds a versioned private journal and per-PDF receipts. The accepted manifest and archive identity are durable, but the source file is not. The execution reconciles owned attempts and receipts before rewriting, processes unfinished PDFs first, and re-proves completed binaries before reporting readiness. Metadata-only references still use presence checks, not stored-byte proofs.
+- In the Vite dev app, add `?restoreLab=1` and open Onboarding, Library Import, or Transfer. Prepare a backup, confirm continuation, and reselect it after reopening only if prompted. Start Over abandons the private session, not the library. PDFs ready is an experimental binary result, **not** a library import or publication.
+- A paused or timed-out operation cannot issue further writes. An unsettled native mutation retains origin ownership; when it cannot settle safely in-page, the dev UI offers an explicit reopen. This does not guarantee that a persistently failing storage stack can recover. The journal is independent of diagnostic consent and is not part of diagnostic exports.
+
 ### Contracts to settle before subsequent PRs
 
 - **Object and ownership:** Allocate a uniquely owned opaque target before physical writes. Seal, verify stored bytes, then checkpoint the locator; no shared OPFS/IDB transaction is assumed. Release origin mutation ownership on pause. Fence stale execution/attempt IDs, keep one unresolved mutating command at a time, and reclaim only unreferenced objects after checking active, staged and resumable state. Reset must clear and verify both legacy and new namespaces, both metadata banks, chunks and journal state.
@@ -80,4 +86,4 @@ For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `np
 
 **Physical release gate:** installed Safari 18.7.5 Home Screen PWA, same origin and same 1,411,630,515-byte/474-PDF backup. Verify storage is empty after reset, complete import, fully close, reopen offline, and open `Ambulance.pdf`, `realbook-5th-bb.pdf` and representative other PDFs through the normal reader. Separately verify no-reset local reuse and force-quit/resume during binary and metadata work, including offline reader checks after publication. A Safari tab, Playwright WebKit or a successful import return value cannot substitute for that evidence.
 
-**Next implementation handoff:** Part 3 only. Keep the production restore route on the legacy implementation and do not start library publication.
+**Next implementation handoff:** Part 4 when approved. Keep production routing on the legacy path until Parts 4–5 and the physical release gate are complete.

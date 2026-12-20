@@ -1,6 +1,8 @@
 import {
+  PRIVATE_OPFS_FAILURE_REASONS,
   type PrivateOpfsAck,
   type PrivateOpfsCommand,
+  type PrivateOpfsFailureReason,
   type PrivateOpfsOperation,
   RESTORE_OBJECT_CHUNK_BYTES,
 } from './restoreObjectSyncProtocol';
@@ -16,9 +18,38 @@ export interface PrivateOpfsWriter {
   abort(): Promise<void>;
 }
 
+const FAILURE_REASONS: ReadonlySet<string> = new Set(PRIVATE_OPFS_FAILURE_REASONS);
+
+const FAILURE_NAME_BY_REASON: Record<PrivateOpfsFailureReason, string> = {
+  'connection-lost': 'UnknownError',
+  'access-handle-closed': 'InvalidStateError',
+  'invalid-state': 'InvalidStateError',
+  'quota-exceeded': 'QuotaExceededError',
+  'security-error': 'SecurityError',
+  'not-found': 'NotFoundError',
+  'type-mismatch': 'TypeMismatchError',
+  'not-allowed': 'NotAllowedError',
+  'no-modification-allowed': 'NoModificationAllowedError',
+  abort: 'AbortError',
+  'data-clone': 'DataCloneError',
+  'data-error': 'DataError',
+  'syntax-error': 'SyntaxError',
+  'network-error': 'NetworkError',
+  'encoding-error': 'EncodingError',
+  'operation-error': 'OperationError',
+  timeout: 'TimeoutError',
+  'not-supported': 'NotSupportedError',
+  unknown: 'Error',
+};
+
 function isAck(value: unknown, seq: number, id: string): value is PrivateOpfsAck {
   if (!value || typeof value !== 'object') return false;
-  const ack = value as Partial<PrivateOpfsAck>;
+  const ack = value as {
+    seq?: unknown;
+    id?: unknown;
+    result?: unknown;
+    reason?: unknown;
+  };
   return (
     ack.seq === seq &&
     ack.id === id &&
@@ -26,9 +57,22 @@ function isAck(value: unknown, seq: number, id: string): value is PrivateOpfsAck
       ack.result === 'unsupported' ||
       ack.result === 'unsettled' ||
       (ack.result === 'failed' &&
-        typeof ack.name === 'string' &&
-        /^[A-Za-z]{1,40}$/.test(ack.name)))
+        typeof ack.reason === 'string' &&
+        FAILURE_REASONS.has(ack.reason)))
   );
+}
+
+function failureError(
+  op: PrivateOpfsOperation['op'],
+  reason: PrivateOpfsFailureReason,
+): DOMException {
+  const message =
+    reason === 'connection-lost'
+      ? 'Connection is lost'
+      : reason === 'access-handle-closed'
+        ? 'AccessHandle is closed.'
+        : `Private OPFS sync ${op} failed`;
+  return new DOMException(message, FAILURE_NAME_BY_REASON[reason]);
 }
 
 /** Null denotes explicit lack of support, not a failed or unacknowledged write. */
@@ -84,7 +128,7 @@ export async function openPrivateOpfsSyncWriter(
     pending = undefined;
     if (data.result === 'failed') {
       stop();
-      replyTo.reject(new DOMException(`Private OPFS sync ${replyTo.op} failed`, data.name));
+      replyTo.reject(failureError(replyTo.op, data.reason));
     } else {
       replyTo.resolve(data.result === 'ok');
     }

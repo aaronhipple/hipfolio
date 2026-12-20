@@ -26,7 +26,20 @@ import {
 } from '../state/appState';
 import { isWriteActive, runWithWriteActivity } from '../state/writeActivity';
 import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
+import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './TransferView.module.css';
+
+const RestoreLab =
+  import.meta.env.DEV && !import.meta.env.PROD
+    ? createLazyComponent(
+        () =>
+          import('../components/ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
+        {
+          registerForTestPreload: false,
+          errorFallback: <p role="status">Experimental restore panel is unavailable.</p>,
+        },
+      )
+    : null;
 
 export interface TransferViewProps {
   onBack?: () => void;
@@ -759,6 +772,11 @@ export function TransferView({ onBack }: TransferViewProps) {
               </div>
             )}
           </section>
+
+          {import.meta.env.DEV &&
+            !import.meta.env.PROD &&
+            RestoreLab &&
+            new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
 
           {/* Section 3 — Storage & Library Summary */}
           <section className={styles.section} aria-labelledby="section-storage-library">

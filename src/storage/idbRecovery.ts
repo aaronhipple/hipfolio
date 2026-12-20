@@ -13,7 +13,7 @@ const WRAPPER_NAMES = new Set([
 ]);
 
 /** Dexie maps native exceptions to DexieErrors with the original in `inner`. */
-function isIdbDisconnect(error: unknown): boolean {
+export function isIdbDisconnect(error: unknown): boolean {
   try {
     for (let depth = 0; depth < 6; depth++) {
       const current = error;

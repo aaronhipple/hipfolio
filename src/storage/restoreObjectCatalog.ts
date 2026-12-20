@@ -16,10 +16,15 @@ export async function withBlobMutationLock<T>(
   callback: () => Promise<T>,
   required = false,
   locks: RestoreStorageOptions['locks'] = globalThis.navigator?.locks,
+  waitingSignal?: AbortSignal,
 ): Promise<T> {
   if (typeof locks?.request === 'function') {
     // A failed request is not permission to switch to a process-local lock.
-    return await locks.request(BLOB_MUTATION_LOCK, { mode: 'exclusive' }, callback);
+    return await locks.request(
+      BLOB_MUTATION_LOCK,
+      { mode: 'exclusive', signal: waitingSignal },
+      callback,
+    );
   }
   if (required) throw new Error('Restore requires cross-context Web Locks');
   const result = localTail.then(callback);

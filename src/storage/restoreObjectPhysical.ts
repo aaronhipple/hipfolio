@@ -37,11 +37,15 @@ export async function readOpfsFile(
   dir: string,
   name: string,
   check?: () => void,
+  requireRoot = false,
 ): Promise<File | null> {
   check?.();
   const root = await opfsRoot(options);
   check?.();
-  if (!root) return null;
+  if (!root) {
+    if (requireRoot) throw new Error('Cannot read recorded private OPFS object');
+    return null;
+  }
   try {
     const directory = await root.getDirectoryHandle(dir);
     check?.();
@@ -130,7 +134,12 @@ export async function removePrivateBytes(
   }
 }
 
-export async function proveBlob(blob: Blob, hash: string, check: () => void): Promise<boolean> {
+export async function proveBlob(
+  blob: Blob,
+  hash: string,
+  check: () => void,
+  onProgress?: () => void,
+): Promise<boolean> {
   const sha = new StreamingSha256();
   for (let offset = 0; offset < blob.size; ) {
     check();
@@ -139,6 +148,7 @@ export async function proveBlob(blob: Blob, hash: string, check: () => void): Pr
     check();
     if (bytes.byteLength !== end - offset) throw new Error('Inexact OPFS proof read');
     sha.update(bytes);
+    onProgress?.();
     offset = end;
   }
   check();
@@ -191,12 +201,15 @@ export async function provePrivateBytes(
   options: RestoreStorageOptions,
   record: RestoreObjectRecord,
   check: () => void,
+  onProgress?: () => void,
 ): Promise<boolean> {
   if (record.backend === 'opfs') {
-    const file = await readOpfsFile(options, PRIVATE_OPFS_DIRECTORY, record.id, check);
+    const file = await readOpfsFile(options, PRIVATE_OPFS_DIRECTORY, record.id, check, true);
     check();
     return (
-      file !== null && file.size === record.size && (await proveBlob(file, record.hash, check))
+      file !== null &&
+      file.size === record.size &&
+      (await proveBlob(file, record.hash, check, onProgress))
     );
   }
   const sha = new StreamingSha256();
@@ -205,8 +218,10 @@ export async function provePrivateBytes(
     record,
     async (data) => {
       const bytes = new Uint8Array(await data.arrayBuffer());
+      check();
       if (bytes.byteLength !== data.size) throw new Error('Inexact IDB proof read');
       sha.update(bytes);
+      onProgress?.();
     },
     check,
   );

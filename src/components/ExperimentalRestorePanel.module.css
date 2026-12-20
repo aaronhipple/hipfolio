@@ -1,0 +1,39 @@
+.panel {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--border-subtle);
+
+  & h3,
+  & p {
+    margin: 0;
+  }
+}
+
+.status {
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+
+  & button {
+    min-block-size: var(--touch-min);
+    min-inline-size: var(--touch-min);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-elevated);
+    color: var(--text-primary);
+
+    &:hover:not(:disabled) {
+      background: var(--bg-surface-hover);
+    }
+
+    &:disabled {
+      opacity: 0.6;
+    }
+  }
+}

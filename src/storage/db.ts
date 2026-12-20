@@ -1,5 +1,5 @@
 import Dexie, { type DBCore, type Middleware, type Table } from 'dexie';
-import type * as z from 'zod/mini';
+import * as z from 'zod/mini';
 import {
   AppSettingsSchema,
   AudioTrackSchema,
@@ -7,6 +7,7 @@ import {
   ChartSchema,
   PageAnnotationSchema,
   PdfFileSchema,
+  PortableBundleV1Schema,
   ProjectSchema,
   SetlistSchema,
   SongSchema,
@@ -19,6 +20,7 @@ import type {
   InstrumentTransposition,
   PageAnnotation,
   PdfFile,
+  PortableBundleV1,
   Project,
   Setlist,
   Song,
@@ -30,8 +32,14 @@ export interface IdbBlobRecord {
   bytes: Uint8Array;
 }
 
-/** v2 storage infrastructure, separate from library metadata and legacy `blobs`. */
-export const blobStorageTables = ['blobCatalog', 'restoreObjects', 'blobChunks'] as const;
+/** Internal storage infrastructure; cleared on reset, never exported. */
+export const blobStorageTables = [
+  'blobCatalog',
+  'restoreObjects',
+  'blobChunks',
+  'restoreJournal',
+  'restoreReceipts',
+] as const;
 
 /**
  * Singleton control table holding only reset fencing metadata. It is
@@ -103,6 +111,158 @@ export interface RestoreObjectRecord {
   state: 'allocated' | 'source-validated' | 'sealed' | 'verified';
   chunkCount?: number;
 }
+
+export interface RestoreBackupIdentity {
+  version: 1;
+  size: number;
+  manifestSha256: string;
+  descriptorsSha256: string;
+}
+
+export const RESTORE_JOURNAL_KEY = 'active';
+export const RESTORE_JOURNAL_STATE_KEY = 'state';
+export const RESTORE_JOURNAL_SCHEMA_VERSION = 1 as const;
+export const RESTORE_RECEIPT_SCHEMA_VERSION = 1 as const;
+
+interface RestoreJournalPayload {
+  /** Schema version is optional on inputs and always persisted by RestoreJournal. */
+  schemaVersion?: typeof RESTORE_JOURNAL_SCHEMA_VERSION;
+  key: typeof RESTORE_JOURNAL_KEY;
+  ownerId: string;
+  identity: RestoreBackupIdentity;
+  manifest: PortableBundleV1;
+  embedded: Array<{ hash: string; size: number }>;
+}
+
+export interface RestoreJournalRecord extends RestoreJournalPayload {
+  phase: 'prepared' | 'paused' | 'needs-source' | 'objects-ready';
+}
+
+interface RestoreJournalState {
+  schemaVersion: typeof RESTORE_JOURNAL_SCHEMA_VERSION;
+  key: typeof RESTORE_JOURNAL_STATE_KEY;
+  ownerId: string;
+  fence: string;
+  phase: RestoreJournalRecord['phase'];
+}
+
+export type RestoreReceipt = {
+  /** Schema version is optional on inputs and always persisted by RestoreJournal. */
+  schemaVersion?: typeof RESTORE_RECEIPT_SCHEMA_VERSION;
+  ownerId: string;
+  hash: string;
+  expectedSize: number | null;
+} & (
+  | { disposition: 'written' | 'reused'; locator: BlobSelection; provenSize: number }
+  | { disposition: 'present' | 'missing' }
+);
+
+const RestoreHashSchema = z.string().check(z.regex(/^[a-f0-9]{64}$/));
+const RestoreOwnerIdSchema = z.string().check(z.minLength(1), z.maxLength(512));
+const RestoreObjectIdSchema = z
+  .string()
+  .check(z.regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/));
+const RestoreSizeSchema = z.int().check(z.positive());
+
+const RestoreBlobSelectionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    hash: RestoreHashSchema,
+    kind: z.literal('private'),
+    objectId: RestoreObjectIdSchema,
+  }),
+  z.strictObject({ hash: RestoreHashSchema, kind: z.literal('legacy-opfs') }),
+  z.strictObject({ hash: RestoreHashSchema, kind: z.literal('legacy-idb') }),
+]);
+
+const RestoreReceiptBaseShape = {
+  schemaVersion: z.literal(RESTORE_RECEIPT_SCHEMA_VERSION),
+  ownerId: RestoreOwnerIdSchema,
+  hash: RestoreHashSchema,
+  expectedSize: z.union([z.null(), RestoreSizeSchema]),
+};
+
+export const RestoreReceiptSchema = z
+  .discriminatedUnion('disposition', [
+    z.strictObject({ ...RestoreReceiptBaseShape, disposition: z.literal('present') }),
+    // Legacy manifest PDF IDs are valid only as missing, never as blob hashes.
+    z.strictObject({
+      ...RestoreReceiptBaseShape,
+      hash: z.string(),
+      disposition: z.literal('missing'),
+    }),
+    z.strictObject({
+      ...RestoreReceiptBaseShape,
+      disposition: z.literal('written'),
+      locator: RestoreBlobSelectionSchema,
+      provenSize: RestoreSizeSchema,
+    }),
+    z.strictObject({
+      ...RestoreReceiptBaseShape,
+      disposition: z.literal('reused'),
+      locator: RestoreBlobSelectionSchema,
+      provenSize: RestoreSizeSchema,
+    }),
+  ])
+  .check(
+    z.refine((receipt) => {
+      if (receipt.disposition === 'present' || receipt.disposition === 'missing') {
+        return receipt.expectedSize === null;
+      }
+      return (
+        (receipt.expectedSize === receipt.provenSize ||
+          (receipt.disposition === 'reused' && receipt.expectedSize === null)) &&
+        receipt.locator.hash === receipt.hash &&
+        (receipt.disposition !== 'written' || receipt.locator.kind === 'private')
+      );
+    }, 'invalid-restore-receipt'),
+  );
+
+const RestoreBackupIdentitySchema = z.strictObject({
+  version: z.literal(1),
+  size: RestoreSizeSchema,
+  manifestSha256: RestoreHashSchema,
+  descriptorsSha256: RestoreHashSchema,
+});
+
+const RestoreEmbeddedSchema = z.strictObject({
+  hash: RestoreHashSchema,
+  size: RestoreSizeSchema,
+});
+
+export const RestoreJournalPhaseSchema = z.enum([
+  'prepared',
+  'paused',
+  'needs-source',
+  'objects-ready',
+]);
+
+const RestoreJournalPayloadShape = {
+  schemaVersion: z.literal(RESTORE_JOURNAL_SCHEMA_VERSION),
+  key: z.literal(RESTORE_JOURNAL_KEY),
+  ownerId: RestoreOwnerIdSchema,
+  identity: RestoreBackupIdentitySchema,
+  manifest: PortableBundleV1Schema,
+  embedded: z.array(RestoreEmbeddedSchema),
+};
+
+export const RestoreJournalPayloadSchema = z.strictObject(RestoreJournalPayloadShape).check(
+  z.refine((row) => {
+    const hashes = new Set<string>();
+    for (const { hash } of row.embedded) {
+      if (hashes.has(hash)) return false;
+      hashes.add(hash);
+    }
+    return true;
+  }, 'invalid-restore-journal'),
+);
+
+export const RestoreJournalStateSchema = z.strictObject({
+  schemaVersion: z.literal(RESTORE_JOURNAL_SCHEMA_VERSION),
+  key: z.literal(RESTORE_JOURNAL_STATE_KEY),
+  ownerId: RestoreOwnerIdSchema,
+  fence: RestoreObjectIdSchema,
+  phase: RestoreJournalPhaseSchema,
+});
 
 export interface RestoreBlobChunk {
   objectId: string;
@@ -216,6 +376,11 @@ export class HipFolioDb extends Dexie {
   restoreObjects!: Table<RestoreObjectRecord, string>;
   blobChunks!: Table<RestoreBlobChunk, [string, number]>;
   control!: Table<ControlRecord, string>;
+  restoreJournal!: Table<
+    RestoreJournalPayload | RestoreJournalState,
+    typeof RESTORE_JOURNAL_KEY | typeof RESTORE_JOURNAL_STATE_KEY
+  >;
+  restoreReceipts!: Table<RestoreReceipt, [string, string]>;
 
   constructor(dbName = 'HipFolioDb') {
     super(dbName);
@@ -239,6 +404,13 @@ export class HipFolioDb extends Dexie {
       restoreObjects: 'id, ownerId',
       blobChunks: '[objectId+index], objectId',
       control: 'id',
+    });
+    this.version(3).stores({
+      restoreObjects: 'id, ownerId, [ownerId+hash]',
+      // Immutable payload and small owner/phase state share a reset/transaction boundary.
+      restoreJournal: 'key',
+      // Garbage collection can check private receipt locators without scanning receipts.
+      restoreReceipts: '[ownerId+hash], ownerId, locator.objectId',
     });
   }
 }

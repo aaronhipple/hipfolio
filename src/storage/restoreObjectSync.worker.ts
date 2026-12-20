@@ -1,12 +1,61 @@
+import { isOpfsConnectionLost } from './opfsFailure';
 import {
   PRIVATE_OPFS_DIRECTORY,
   type PrivateOpfsAck,
   type PrivateOpfsCommand,
+  type PrivateOpfsFailureReason,
   RESTORE_OBJECT_CHUNK_BYTES,
 } from './restoreObjectSyncProtocol';
 
 function unsupported(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'NotSupportedError';
+}
+
+/** Map native failures to a fixed enum; raw messages/errors never cross the worker boundary. */
+function failureReason(error: unknown): PrivateOpfsFailureReason {
+  if (isOpfsConnectionLost(error)) return 'connection-lost';
+  if (!(error instanceof DOMException)) return 'unknown';
+  if (error.name === 'InvalidStateError') {
+    const message = error.message;
+    if (message === 'AccessHandle is closed.' || message === 'AccessHandle is closed') {
+      return 'access-handle-closed';
+    }
+    return 'invalid-state';
+  }
+  switch (error.name) {
+    case 'QuotaExceededError':
+      return 'quota-exceeded';
+    case 'SecurityError':
+      return 'security-error';
+    case 'NotFoundError':
+      return 'not-found';
+    case 'TypeMismatchError':
+      return 'type-mismatch';
+    case 'NotAllowedError':
+      return 'not-allowed';
+    case 'NoModificationAllowedError':
+      return 'no-modification-allowed';
+    case 'AbortError':
+      return 'abort';
+    case 'DataCloneError':
+      return 'data-clone';
+    case 'DataError':
+      return 'data-error';
+    case 'SyntaxError':
+      return 'syntax-error';
+    case 'NetworkError':
+      return 'network-error';
+    case 'EncodingError':
+      return 'encoding-error';
+    case 'OperationError':
+      return 'operation-error';
+    case 'TimeoutError':
+      return 'timeout';
+    case 'NotSupportedError':
+      return 'not-supported';
+    default:
+      return 'unknown';
+  }
 }
 
 /** One worker per object. Native handles never survive an acknowledged command. */
@@ -29,7 +78,7 @@ export function createPrivateOpfsHandler(
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
       (op === 'open' ? seq !== 0 : !writable || id !== objectId)
     ) {
-      return { ...reply, result: 'failed', name: 'InvalidStateError' };
+      return { ...reply, result: 'failed', reason: 'invalid-state' };
     }
     seq = requestSeq;
     writable = false;
@@ -102,7 +151,7 @@ export function createPrivateOpfsHandler(
       return {
         ...reply,
         result: 'failed',
-        name: error instanceof DOMException ? error.name : 'Error',
+        reason: failureReason(error),
       };
     } finally {
       busy = false;

@@ -9,10 +9,22 @@ import {
   settingsSignal,
   updateSettings,
 } from '../state/appState';
+import { createLazyComponent } from '../utils/lazyComponent';
 import { detectPwaEnvironment } from '../utils/pwaEnvironment';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
 import styles from './OnboardingGuide.module.css';
+
+const RestoreLab =
+  import.meta.env.DEV && !import.meta.env.PROD
+    ? createLazyComponent(
+        () => import('./ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
+        {
+          registerForTestPreload: false,
+          errorFallback: <p role="status">Experimental restore panel is unavailable.</p>,
+        },
+      )
+    : null;
 
 export const ONBOARDING_DISMISSED_KEY = 'hipfolio.onboarding.dismissed';
 
@@ -358,6 +370,11 @@ export function OnboardingGuide({
             </span>
           </button>
         </section>
+
+        {import.meta.env.DEV &&
+          !import.meta.env.PROD &&
+          RestoreLab &&
+          new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
 
         {/* Section 2 — Device Readiness */}
         <section className={styles.section} aria-label="Device Readiness">
