@@ -65,6 +65,12 @@ import { StorageDeadlineError, withStorageDeadline } from '../storage/storageRec
 import { buildZipOffThread, extractGigPagesOffThread } from '../workers/exportWorkerClient';
 import type { PdfPageExtractRequest, ZipBlobEntry } from '../workers/pdfPackerCore';
 import { FooterlessZipStreamError, readBundleZipPreview } from './bundleZipPreview';
+import type {
+  RestoreArchiveDependencies,
+  RestoreArchiveInput,
+  RestoreArchivePreview,
+  RestoreArchiveResult,
+} from './restore/archive/archiveRestore';
 import {
   previewSetlistExportPlan,
   sanitizeExportSlug,
@@ -1086,6 +1092,29 @@ export function migrateBundle(raw: unknown): PortableBundleV1 {
   }
 
   throw new Error(`Unsupported bundle schemaVersion: ${String(schemaVersion)}`);
+}
+
+/** Experimental service seam only; no UI or production import route selects it. */
+export async function previewExperimentalBundleRestore(
+  input: RestoreArchiveInput,
+): Promise<RestoreArchivePreview> {
+  if (import.meta.env.DEV && !import.meta.env.PROD) {
+    const { previewRestoreArchive } = await import('./restore/archive/archiveRestore');
+    return previewRestoreArchive(input, migrateBundle);
+  }
+  throw new Error('Experimental bundle restore is disabled in production');
+}
+
+/** A preview confirms its original source; direct entry runs the same validation. */
+export async function runExperimentalBundleRestore(
+  input: RestoreArchiveInput | RestoreArchivePreview,
+  deps: RestoreArchiveDependencies,
+): Promise<RestoreArchiveResult> {
+  if (import.meta.env.DEV && !import.meta.env.PROD) {
+    const { runRestoreArchive } = await import('./restore/archive/archiveRestore');
+    return runRestoreArchive(input, deps, migrateBundle);
+  }
+  throw new Error('Experimental bundle restore is disabled in production');
 }
 
 export interface ExportBundleParams {

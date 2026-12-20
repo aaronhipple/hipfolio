@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Implementation handoff for review. This plan does not enable or qualify a new restore route.
+- **Status:** Part 1 implemented behind a test/dev service seam. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -40,6 +40,13 @@ Each PR must be independently reviewable. Keep the new restore route test/dev-on
 3. Cap STORE read/write/proof chunks initially at **512 KiB**, with one active PDF, one decoder, one outstanding source read and one unacknowledged storage operation. Test end-to-end pending bytes, not just compressed feed size. For DEFLATE, qualify high-expansion and malformed inputs with an explicit output allocation bound; the prior 256-byte fflate feed experiment is not proof of that bound. Do not silently ship an unbounded compatibility path.
 4. Add targeted cases to `bundleZipPreview.test.ts`, `bundleService.test.ts`, `bundleCompatibility.test.ts`, and `bundleTransferTrace.test.ts` or focused tests beside the extracted reader. Cover contradictory headers, ZIP64/descriptor bounds, footerless known-size compatibility, manifest disagreement, equivalent repeats, local reuse, payload corruption, and a read failure after successful preview. Record bounded summaries of ranges, decoder output and pending bytes, plus precise first-failure classification, through existing diagnostics rather than per-chunk persistence.
 5. Verify production builds cannot select the experimental writer. Reviewer checks format compatibility, allocation claims, and non-destructive behavior before approving the next PR.
+
+### Part 1 implementation notes
+
+- `previewExperimentalBundleRestore()` returns a capability bound to the accepted source, manifest and index. `runExperimentalBundleRestore()` accepts that capability or validates a direct ZIP input in the same way. Neither function is connected to a UI route. Metadata-only ZIPs check local presence without treating it as SHA-proven reuse; JSON still takes its existing path.
+- The experimental reader uses exact STORE ranges of at most 512 KiB. Raw DEFLATE uses the pinned low-level pako API with one caller-owned 64 KiB output buffer, at most one 64 KiB compressed range and a 32 KiB decoder history window plus fixed tables. The caller awaits each sink acknowledgement before proceeding. High-expansion, malformed, truncated and trailing bytes are covered by synthetic tests. The 32 MiB decoded manifest and 20,000-entry guards are provisional; this is not a browser-wide memory bound or real-library scale qualification.
+- Only bytes consumed from the archive are verified. Reusing SHA-proven local content skips its archived payload, including repeats. An archive-backed target may seal only after all physical repeats validate. The injected sink is intentionally non-publishing; a seal here is not a stored-byte proof, durable receipt, or metadata commit.
+- The opt-in archive trace reports aggregate requested source ranges, emitted decoder bytes and buffer peaks, peak pending sink bytes, and the first failing operation at phase completion or error. It does not persist a per-range log or survive a kill as a restore receipt.
 
 ### Contracts to settle before subsequent PRs
 

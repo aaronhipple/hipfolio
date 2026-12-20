@@ -14,6 +14,9 @@ import {
   DIAGNOSTIC_CODES,
   type DiagnosticCode,
   type DiagnosticOutcome,
+  RESTORE_ARCHIVE_FAILURES,
+  type RestoreArchiveFailure,
+  type RestoreArchiveSummary,
   type TransferBackend,
   type TransferDelivery,
   type TransferDirection,
@@ -26,6 +29,8 @@ import {
 export type {
   OpfsErrorKind,
   OpfsFailureSite,
+  RestoreArchiveFailure,
+  RestoreArchiveSummary,
   TransferBackend,
   TransferDelivery,
   TransferDirection,
@@ -34,7 +39,7 @@ export type {
   TransferHandoff,
   TransferPhase,
 };
-export { OPFS_ERROR_KINDS, OPFS_FAILURE_SITES };
+export { OPFS_ERROR_KINDS, OPFS_FAILURE_SITES, RESTORE_ARCHIVE_FAILURES };
 
 export interface TransferTrace {
   event(
@@ -232,6 +237,9 @@ function copyFields(
     const idbRecovery = readTrustedField(source, 'idbRecovery');
     if (idbRecovery !== undefined)
       output.idbRecovery = idbRecovery as TransferFields['idbRecovery'];
+    const restoreArchive = readTrustedField(source, 'restoreArchive');
+    if (restoreArchive !== undefined)
+      output.restoreArchive = restoreArchive as TransferFields['restoreArchive'];
     if (allowSensitiveFields && extractStep === undefined) {
       const stackFrames = readTrustedField(source, 'stackFrames');
       if (stackFrames !== undefined) {
@@ -268,6 +276,100 @@ function explicitCheckpoint(
     if (typeof flag === 'boolean') return flag;
   }
   return undefined;
+}
+
+export interface RestoreArchiveTrace {
+  /** Record one exact source range request. */
+  range(bytes: number): void;
+  /** Record a decoder observation; outputBytes is the incremental decoded delta. */
+  decoder(outputBytes: number, allocatedOutputBytes: number, retainedInputBytes: number): void;
+  /** Record outstanding bytes, retaining the peak. */
+  pending(bytes: number): void;
+  /** Record the first archive failure operation. */
+  fail(operation: RestoreArchiveFailure): void;
+  /** Emit the bounded archive summary once. */
+  finish(outcome: 'ok' | 'failed'): void;
+}
+
+const VALID_RESTORE_ARCHIVE_FAILURES: ReadonlySet<string> = new Set<string>(
+  RESTORE_ARCHIVE_FAILURES,
+);
+const MAX_METRIC = Number.MAX_SAFE_INTEGER;
+
+function boundedMetric(value: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.min(Math.floor(value), MAX_METRIC);
+}
+
+function addMetric(current: number, value: number): number {
+  return value >= MAX_METRIC - current ? MAX_METRIC : current + value;
+}
+
+export function createRestoreArchiveTrace(
+  trace: TransferTrace,
+  phase: 'preview' | 'extract-verify',
+): RestoreArchiveTrace | undefined {
+  if (isNoopTransferTrace(trace)) return undefined;
+
+  let rangeCount = 0;
+  let rangeBytes = 0;
+  let maxRangeBytes = 0;
+  let decoderOutputBytes = 0;
+  let maxDecoderAllocationBytes = 0;
+  let maxDecoderRetainedInputBytes = 0;
+  let peakPendingBytes = 0;
+  let failure: RestoreArchiveFailure | undefined;
+  let finished = false;
+
+  return {
+    range(bytes) {
+      const bounded = boundedMetric(bytes);
+      if (bounded === undefined) return;
+      rangeCount = addMetric(rangeCount, 1);
+      rangeBytes = addMetric(rangeBytes, bounded);
+      if (bounded > maxRangeBytes) maxRangeBytes = bounded;
+    },
+    decoder(outputBytes, allocatedOutputBytes, retainedInputBytes) {
+      const output = boundedMetric(outputBytes);
+      const allocated = boundedMetric(allocatedOutputBytes);
+      const retained = boundedMetric(retainedInputBytes);
+      if (output === undefined || allocated === undefined || retained === undefined) return;
+      decoderOutputBytes = addMetric(decoderOutputBytes, output);
+      if (allocated > maxDecoderAllocationBytes) maxDecoderAllocationBytes = allocated;
+      if (retained > maxDecoderRetainedInputBytes) maxDecoderRetainedInputBytes = retained;
+    },
+    pending(bytes) {
+      const bounded = boundedMetric(bytes);
+      if (bounded === undefined) return;
+      if (bounded > peakPendingBytes) peakPendingBytes = bounded;
+    },
+    fail(operation) {
+      if (failure !== undefined) return;
+      if (typeof operation === 'string' && VALID_RESTORE_ARCHIVE_FAILURES.has(operation)) {
+        failure = operation as RestoreArchiveFailure;
+      }
+    },
+    finish(outcome) {
+      if (finished) return;
+      if (outcome !== 'ok' && outcome !== 'failed') return;
+      finished = true;
+      const summary: RestoreArchiveSummary = {
+        rangeCount,
+        rangeBytes,
+        maxRangeBytes,
+        decoderOutputBytes,
+        maxDecoderAllocationBytes,
+        maxDecoderRetainedInputBytes,
+        peakPendingBytes,
+        ...(failure === undefined ? {} : { failure }),
+      };
+      try {
+        trace.event(phase, outcome === 'ok' ? 'ok' : 'error', { restoreArchive: summary }, true);
+      } catch {
+        /* diagnostics never disrupt application behavior */
+      }
+    },
+  };
 }
 
 export function startTransferTrace(

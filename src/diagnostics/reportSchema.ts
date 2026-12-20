@@ -118,6 +118,19 @@ export const TRANSFER_DIRECTIONS = ['import', 'export'] as const;
 export const TRANSFER_BACKENDS = ['opfs', 'opfs-worker', 'idb', 'unknown'] as const;
 export const TRANSFER_DELIVERIES = ['download', 'share', 'deferred'] as const;
 export const TRANSFER_HANDOFFS = ['requested', 'returned', 'unconfirmed', 'unavailable'] as const;
+export const RESTORE_ARCHIVE_FAILURES = [
+  'index',
+  'source-read',
+  'manifest',
+  'local-resolve',
+  'sink-open',
+  'sink-write',
+  'sink-seal',
+  'decode',
+  'length',
+  'crc',
+  'sha256',
+] as const;
 export const IRREVERSIBLE_STATUSES = [
   'none',
   'not-started',
@@ -174,6 +187,7 @@ export const TransferDeliverySchema = z.enum(TRANSFER_DELIVERIES),
   DeliverySchema = TransferDeliverySchema;
 export const TransferHandoffSchema = z.enum(TRANSFER_HANDOFFS),
   HandoffSchema = TransferHandoffSchema;
+export const RestoreArchiveFailureSchema = z.enum(RESTORE_ARCHIVE_FAILURES);
 export const TransferPhaseSchema = z.enum(TRANSFER_PHASES);
 export const OpfsFailureSiteSchema = z.enum(
   OPFS_FAILURE_SITES as unknown as readonly [OpfsFailureSite, ...OpfsFailureSite[]],
@@ -334,6 +348,19 @@ export const ExtractStepSchema = z.strictObject({
   readSignature: z.optional(z.enum(['connection-lost', 'not-readable'])),
 });
 export type ExtractStep = z.infer<typeof ExtractStepSchema>;
+export const RestoreArchiveSummarySchema = z.strictObject({
+  rangeCount: MetricSchema,
+  rangeBytes: MetricSchema,
+  maxRangeBytes: MetricSchema,
+  decoderOutputBytes: MetricSchema,
+  maxDecoderAllocationBytes: MetricSchema,
+  maxDecoderRetainedInputBytes: MetricSchema,
+  peakPendingBytes: MetricSchema,
+  failure: z.optional(RestoreArchiveFailureSchema),
+});
+export const RestoreArchiveSchema = RestoreArchiveSummarySchema;
+export type RestoreArchiveSummary = z.infer<typeof RestoreArchiveSummarySchema>;
+export type RestoreArchiveFailure = z.infer<typeof RestoreArchiveFailureSchema>;
 
 const BuildSchema = z.string().check(z.regex(/^(?:[0-9a-f]{7,12}|dev)$/));
 const ReportIdSchema = z.string().check(z.regex(/^report-[0-9a-f]{24}$/));
@@ -363,6 +390,7 @@ export const DiagnosticEventSchema = z
     opfsRecovery: z.optional(OpfsRecoverySchema),
     idbRecovery: z.optional(IdbRecoverySchema),
     extractStep: z.optional(ExtractStepSchema),
+    restoreArchive: z.optional(RestoreArchiveSummarySchema),
     at: z.optional(RelativeTimeSchema),
     durationMs: z.optional(RelativeTimeSchema),
     bytes: z.optional(MetricSchema),
@@ -400,6 +428,14 @@ export const DiagnosticEventSchema = z
           event.stackAtFailureSite === undefined &&
           event.opfsRestore === undefined),
       'invalid-extract-step-event',
+    ),
+    z.refine(
+      (event) =>
+        !event.restoreArchive ||
+        (event.subsystem === 'transfer' &&
+          event.direction === 'import' &&
+          (event.phase === 'preview' || event.phase === 'extract-verify')),
+      'invalid-restore-archive-event',
     ),
   );
 export const EventSchema = DiagnosticEventSchema;
@@ -494,6 +530,7 @@ export interface TransferFields {
   bytes?: number;
   count?: number;
   extractStep?: ExtractStep;
+  restoreArchive?: RestoreArchiveSummary;
   writtenPdfCount?: number;
   skippedPdfCount?: number;
   backend?: TransferBackend;

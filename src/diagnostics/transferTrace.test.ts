@@ -494,4 +494,112 @@ describe('transfer trace diagnostics', () => {
     traceModule.tagTransferError(invalidTag, 'not-a-code' as never);
     expect(traceModule.transferErrorCode(invalidTag)).toBe('unknown');
   });
+
+  it('returns undefined for disabled traces and records one bounded archive summary checkpoint', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    const disabled = traceModule.startTransferTrace('import', 'service');
+    expect(traceModule.createRestoreArchiveTrace(disabled, 'preview')).toBeUndefined();
+
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    const archive = traceModule.createRestoreArchiveTrace(trace, 'extract-verify');
+    expect(archive).toBeDefined();
+    if (!archive) return;
+
+    archive.range(512);
+    archive.range(64);
+    archive.range(Number.NaN);
+    archive.range(-1);
+    archive.decoder(0, 65536, 0);
+    archive.decoder(100, 65536, 16);
+    archive.decoder(50, 131072, 32);
+    archive.pending(100);
+    archive.pending(20);
+    archive.pending(4096);
+    archive.fail('decode');
+    archive.fail('crc');
+
+    // Per-chunk observations remain in memory only.
+    expect(parseReport(recorder.getDiagnosticReport()).events).toEqual([]);
+
+    archive.finish('failed');
+    archive.finish('ok');
+    const report = parseReport(recorder.getDiagnosticReport());
+    expect(report.events).toHaveLength(1);
+    const summary = {
+      rangeCount: 2,
+      rangeBytes: 576,
+      maxRangeBytes: 512,
+      decoderOutputBytes: 150,
+      maxDecoderAllocationBytes: 131072,
+      maxDecoderRetainedInputBytes: 32,
+      peakPendingBytes: 4096,
+      failure: 'decode',
+    };
+    expect(report.events[0]).toMatchObject({
+      phase: 'extract-verify',
+      outcome: 'error',
+      direction: 'import',
+      restoreArchive: summary,
+    });
+
+    await advance(250);
+    const checkpoint = CheckpointReportSchema.parse(JSON.parse(storedRaw()));
+    expect(checkpoint.events).toHaveLength(1);
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'extract-verify',
+      outcome: 'error',
+      restoreArchive: summary,
+    });
+    expect(
+      CheckpointReportSchema.safeParse({
+        ...checkpoint,
+        events: [
+          {
+            ...checkpoint.events[0],
+            restoreArchive: { ...summary, privateKey: 'SECRET_PRIVATE' },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('bounds archive summary counters and checkpoints a successful preview summary', async () => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'service');
+    const archive = traceModule.createRestoreArchiveTrace(trace, 'preview');
+    expect(archive).toBeDefined();
+    if (!archive) return;
+
+    archive.range(Number.MAX_SAFE_INTEGER);
+    archive.range(Number.MAX_SAFE_INTEGER);
+    archive.decoder(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+    archive.decoder(Number.MAX_SAFE_INTEGER, 1, 1);
+    archive.pending(Number.MAX_SAFE_INTEGER);
+    archive.fail('index');
+    archive.finish('ok');
+
+    const report = parseReport(recorder.getDiagnosticReport());
+    expect(report.events).toHaveLength(1);
+    expect(report.events[0]).toMatchObject({
+      phase: 'preview',
+      outcome: 'ok',
+      restoreArchive: {
+        rangeCount: 2,
+        rangeBytes: Number.MAX_SAFE_INTEGER,
+        maxRangeBytes: Number.MAX_SAFE_INTEGER,
+        decoderOutputBytes: Number.MAX_SAFE_INTEGER,
+        maxDecoderAllocationBytes: Number.MAX_SAFE_INTEGER,
+        maxDecoderRetainedInputBytes: Number.MAX_SAFE_INTEGER,
+        peakPendingBytes: Number.MAX_SAFE_INTEGER,
+        failure: 'index',
+      },
+    });
+
+    await advance(250);
+    const checkpoint = CheckpointReportSchema.parse(JSON.parse(storedRaw()));
+    expect(checkpoint.events).toHaveLength(1);
+    expect(checkpoint.events[0]?.restoreArchive?.decoderOutputBytes).toBe(Number.MAX_SAFE_INTEGER);
+  });
 });

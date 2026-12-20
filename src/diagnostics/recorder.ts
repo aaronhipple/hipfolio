@@ -1042,6 +1042,9 @@ function sanitizeEvent(event: Event, elapsed: number, allowRecovery: boolean): E
     const direction = S.TransferDirectionSchema.safeParse(input.direction);
     const site = S.OpfsFailureSiteSchema.safeParse(input.site);
     const errorKind = S.OpfsErrorKindSchema.safeParse(input.errorKind);
+    const restoreArchive = S.RestoreArchiveSummarySchema.safeParse(
+      readField(input, 'restoreArchive'),
+    );
     const parsed = S.DiagnosticEventSchema.safeParse({
       subsystem: input.subsystem,
       phase: input.phase,
@@ -1060,6 +1063,7 @@ function sanitizeEvent(event: Event, elapsed: number, allowRecovery: boolean): E
       opfsRecovery: allowRecovery ? event.opfsRecovery : undefined,
       idbRecovery: allowRecovery ? event.idbRecovery : undefined,
       extractStep: allowRecovery ? event.extractStep : undefined,
+      restoreArchive: restoreArchive.success ? restoreArchive.data : undefined,
       at: Math.min(TTL, Math.max(0, Math.round(elapsed))),
       durationMs: numberValue(input.durationMs, TTL),
       bytes: numberValue(input.bytes),
@@ -1192,6 +1196,10 @@ export function emitTransferDiagnostic(
       phase === 'extract-verify' && direction === 'import'
         ? S.ExtractStepSchema.safeParse(rawExtractStep)
         : undefined;
+    const restoreArchive =
+      direction === 'import' && (phase === 'preview' || phase === 'extract-verify')
+        ? S.RestoreArchiveSummarySchema.safeParse(readField(source, 'restoreArchive'))
+        : undefined;
     const event = {
       subsystem: 'transfer',
       phase,
@@ -1204,6 +1212,7 @@ export function emitTransferDiagnostic(
       irreversibleStatus: source?.irreversibleStatus,
       durationMs: source?.durationMs,
       extractStep: extractStep?.success ? extractStep.data : undefined,
+      restoreArchive: restoreArchive?.success ? restoreArchive.data : undefined,
       bytes: source?.bytes,
       count: source?.count,
       writtenPdfCount: source?.writtenPdfCount,

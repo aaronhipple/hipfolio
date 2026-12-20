@@ -1,0 +1,372 @@
+import {
+  createRestoreArchiveTrace,
+  type RestoreArchiveFailure,
+  type RestoreArchiveTrace,
+  startTransferTrace,
+} from '../../../diagnostics/transferTrace';
+import type { PortableBundleV1 } from '../../../model/types';
+import { StreamingSha256 } from '../../../storage/hash';
+import { readRestoreZipIndex } from '../../bundleZipPreview';
+import { inflateRestoreEntry, RestoreDecodeError } from './boundedInflate';
+import {
+  RESTORE_CHUNK_BYTES,
+  type RestoreRangeSource,
+  type RestoreZipEntry,
+  readRestoreRange,
+  restoreRangeSource,
+} from './ranges';
+
+const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte;
+  for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  return crc;
+});
+
+export type RestoreArchiveInput = Blob | RestoreRangeSource;
+
+export interface RestoreArchivePreview {
+  readonly scope: PortableBundleV1['scope'];
+  readonly embeddedBlobCount: number;
+  readonly embeddedBlobBytes: number;
+}
+
+interface AcceptedArchive {
+  source: RestoreRangeSource;
+  manifestBytes: Uint8Array;
+  manifest: PortableBundleV1;
+  blobs: ReadonlyMap<string, readonly RestoreZipEntry[]>;
+  preview: RestoreArchivePreview;
+}
+
+// Confirmation is a capability tied to the exact source and index accepted at preview.
+// Neither a replacement source nor caller-edited offsets can be supplied with it.
+const acceptedPreviews = new WeakMap<RestoreArchivePreview, AcceptedArchive>();
+
+export interface UnpublishedRestoreTarget {
+  /** Borrowed bytes: do not mutate or retain after acknowledgement. */
+  writeAt(offset: number, bytes: Uint8Array): Promise<void>;
+  /** Called only after source length, CRC and SHA-256 pass. Must not publish. */
+  seal(): Promise<void>;
+  /** Discard this target only. Must not affect another object or canonical storage. */
+  discard(): Promise<void>;
+}
+
+export interface RestoreArchiveDependencies {
+  /** Read-only candidate lookup. The runner proves the actual bytes, not metadata or size. */
+  resolveLocal(hash: string): Promise<RestoreRangeSource | null>;
+  /** Must create a private, unpublished target; there is intentionally no publish API. */
+  openTarget(hash: string, size: number): Promise<UnpublishedRestoreTarget>;
+}
+
+export interface RestoreArchiveResult {
+  readonly verifiedArchiveBlobCount: number;
+  readonly reusedLocalBlobCount: number;
+  readonly missingReferencedPdfCount: number;
+  readonly presentUnverifiedPdfCount: number;
+}
+
+function fail(
+  trace: RestoreArchiveTrace | undefined,
+  operation: RestoreArchiveFailure,
+  message: string,
+): never {
+  trace?.fail(operation);
+  throw new Error(message);
+}
+
+async function step<T>(
+  trace: RestoreArchiveTrace | undefined,
+  operation: RestoreArchiveFailure,
+  work: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    trace?.fail(operation);
+    throw error;
+  }
+}
+
+function traceSource(source: RestoreRangeSource, trace?: RestoreArchiveTrace): RestoreRangeSource {
+  if (!trace) return source;
+  return {
+    size: source.size,
+    async read(offset, length) {
+      trace.range(length);
+      return step(trace, 'source-read', async () => {
+        const bytes = await source.read(offset, length);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== length) {
+          throw new Error('Invalid restore source: inexact range read');
+        }
+        return bytes;
+      });
+    },
+  };
+}
+
+async function consumeEntry(
+  source: RestoreRangeSource,
+  entry: RestoreZipEntry,
+  consume: (offset: number, bytes: Uint8Array) => Promise<void>,
+  trace?: RestoreArchiveTrace,
+  hash?: string,
+): Promise<void> {
+  const sha = hash === undefined ? undefined : new StreamingSha256();
+  let crc = 0xffffffff;
+  let decoded = 0;
+  const accept = async (bytes: Uint8Array) => {
+    if (bytes.byteLength > entry.uncompressedSize - decoded) {
+      fail(trace, 'length', 'Restore output exceeds declared size');
+    }
+    for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    sha?.update(bytes);
+    const offset = decoded;
+    decoded += bytes.byteLength;
+    await consume(offset, bytes);
+  };
+  if (entry.method === 8) {
+    let observed = 0;
+    try {
+      await inflateRestoreEntry(
+        entry.compressedSize,
+        entry.uncompressedSize,
+        (offset, length) => readRestoreRange(source, entry.dataOffset + offset, length),
+        accept,
+        trace &&
+          ((total, allocation, retainedInput) => {
+            trace.decoder(total - observed, allocation, retainedInput);
+            observed = total;
+          }),
+      );
+    } catch (error) {
+      if (error instanceof RestoreDecodeError) trace?.fail(error.reason);
+      throw error;
+    }
+  } else {
+    while (decoded < entry.compressedSize) {
+      const bytes = await readRestoreRange(
+        source,
+        entry.dataOffset + decoded,
+        Math.min(RESTORE_CHUNK_BYTES, entry.compressedSize - decoded),
+      );
+      await accept(bytes);
+    }
+  }
+  if (decoded !== entry.uncompressedSize) fail(trace, 'length', 'Restore output length mismatch');
+  if ((crc ^ 0xffffffff) >>> 0 !== entry.crc32) fail(trace, 'crc', 'Restore payload CRC mismatch');
+  if (sha && sha.digestHex() !== hash) fail(trace, 'sha256', 'Restore payload SHA-256 mismatch');
+}
+
+async function validateArchive(
+  input: RestoreArchiveInput,
+  parseManifest: (text: string) => PortableBundleV1,
+  trace?: RestoreArchiveTrace,
+): Promise<AcceptedArchive> {
+  const source = input instanceof Blob ? restoreRangeSource(input) : input;
+  const observed = traceSource(source, trace);
+  const entries = await step(trace, 'index', () => readRestoreZipIndex(observed));
+  const manifests: RestoreZipEntry[] = [];
+  const blobs = new Map<string, RestoreZipEntry[]>();
+  let embeddedBlobBytes = 0;
+  for (const entry of entries) {
+    if (entry.name === 'manifest.json') {
+      manifests.push(entry);
+      continue;
+    }
+    if (/(?:^|[/\\])manifest\.json$/i.test(entry.name)) {
+      fail(trace, 'manifest', 'Competing or non-root manifest.json');
+    }
+    // Retain the nested and extensionless legacy blob paths, with one normalized ID.
+    const hash = /(?:^|\/)blobs\/([a-f0-9]{64})(?:\.bin)?$/i.exec(entry.name)?.[1].toLowerCase();
+    if (!hash) continue;
+    const previous = blobs.get(hash);
+    if (previous) {
+      if (
+        previous[0].crc32 !== entry.crc32 ||
+        previous[0].uncompressedSize !== entry.uncompressedSize
+      ) {
+        fail(trace, 'index', 'Conflicting entries for the same restore blob');
+      }
+      previous.push(entry);
+      continue;
+    }
+    blobs.set(hash, [entry]);
+    embeddedBlobBytes += entry.uncompressedSize;
+    if (!Number.isSafeInteger(embeddedBlobBytes))
+      fail(trace, 'index', 'Restore byte count exceeds safe integer range');
+  }
+  const first = manifests[0];
+  if (!first) fail(trace, 'manifest', 'Missing root manifest.json');
+  if (first.uncompressedSize > MAX_MANIFEST_BYTES)
+    fail(trace, 'manifest', 'Restore manifest exceeds the 32 MiB limit');
+  const manifestBytes = new Uint8Array(first.uncompressedSize);
+  await consumeEntry(
+    observed,
+    first,
+    async (offset, bytes) => {
+      manifestBytes.set(bytes, offset);
+    },
+    trace,
+  );
+  for (const entry of manifests.slice(1)) {
+    if (entry.uncompressedSize !== first.uncompressedSize || entry.crc32 !== first.crc32) {
+      fail(trace, 'manifest', 'Conflicting root manifest.json entries');
+    }
+    await consumeEntry(
+      observed,
+      entry,
+      async (offset, bytes) => {
+        if (bytes.some((byte, index) => byte !== manifestBytes[offset + index])) {
+          fail(trace, 'manifest', 'Conflicting root manifest.json entries');
+        }
+      },
+      trace,
+    );
+  }
+  const manifest = await step(trace, 'manifest', async () =>
+    parseManifest(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes)),
+  );
+  const preview = Object.freeze({
+    scope: manifest.scope,
+    embeddedBlobBytes,
+    embeddedBlobCount: blobs.size,
+  });
+  return { source, manifestBytes, manifest, blobs, preview };
+}
+
+async function runTraced<T>(
+  phase: 'preview' | 'extract-verify',
+  run: (trace?: RestoreArchiveTrace) => Promise<T>,
+): Promise<T> {
+  const trace = createRestoreArchiveTrace(startTransferTrace('import'), phase);
+  try {
+    const result = await run(trace);
+    trace?.finish('ok');
+    return result;
+  } catch (error) {
+    trace?.finish('failed');
+    throw error;
+  }
+}
+
+export function previewRestoreArchive(
+  input: RestoreArchiveInput,
+  parseManifest: (text: string) => PortableBundleV1,
+): Promise<RestoreArchivePreview> {
+  return runTraced('preview', async (trace) => {
+    const archive = await validateArchive(input, parseManifest, trace);
+    acceptedPreviews.set(archive.preview, archive);
+    return archive.preview;
+  });
+}
+
+async function proveLocal(
+  deps: RestoreArchiveDependencies,
+  hash: string,
+  trace?: RestoreArchiveTrace,
+): Promise<boolean> {
+  return step(trace, 'local-resolve', async () => {
+    const local = await deps.resolveLocal(hash);
+    if (!local) return false;
+    const size = local.size;
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error('Invalid local restore source size');
+    const sha = new StreamingSha256();
+    for (let offset = 0; offset < size; ) {
+      const bytes = await readRestoreRange(
+        local,
+        offset,
+        Math.min(RESTORE_CHUNK_BYTES, size - offset),
+      );
+      sha.update(bytes);
+      offset += bytes.byteLength;
+    }
+    return sha.digestHex() === hash;
+  });
+}
+
+let running = false;
+
+export async function runRestoreArchive(
+  input: RestoreArchiveInput | RestoreArchivePreview,
+  deps: RestoreArchiveDependencies,
+  parseManifest: (text: string) => PortableBundleV1,
+): Promise<RestoreArchiveResult> {
+  if (running) throw new Error('An experimental archive restore is already running');
+  running = true;
+  try {
+    return await runTraced('extract-verify', async (trace) => {
+      const archive =
+        input instanceof Blob || 'read' in input
+          ? await validateArchive(input, parseManifest, trace)
+          : acceptedPreviews.get(input);
+      if (!archive) fail(trace, 'index', 'Unrecognized restore preview');
+      const source = traceSource(archive.source, trace);
+      let verifiedArchiveBlobCount = 0;
+      let reusedLocalBlobCount = 0;
+      for (const [hash, [entry, ...repeats]] of archive.blobs) {
+        if (await proveLocal(deps, hash, trace)) {
+          reusedLocalBlobCount++;
+          continue;
+        }
+        const target = await step(trace, 'sink-open', () =>
+          deps.openTarget(hash, entry.uncompressedSize),
+        );
+        try {
+          await consumeEntry(
+            source,
+            entry,
+            async (offset, bytes) => {
+              trace?.pending(bytes.byteLength);
+              await step(trace, 'sink-write', () => target.writeAt(offset, bytes));
+            },
+            trace,
+            hash,
+          );
+          // CRC and length only screen for contradictory declarations at preview. Every
+          // physical repeat needs a content proof before we can seal an archive-backed target.
+          for (const repeat of repeats) {
+            await consumeEntry(source, repeat, async () => {}, trace, hash);
+          }
+          await step(trace, 'sink-seal', () => target.seal());
+          verifiedArchiveBlobCount++;
+        } catch (error) {
+          // Preserve the first failure; cleanup is best-effort and only affects this target.
+          try {
+            await target.discard();
+          } catch {
+            /* non-publishing target */
+          }
+          throw error;
+        }
+      }
+      let missingReferencedPdfCount = 0;
+      let presentUnverifiedPdfCount = 0;
+      const pdfIds = new Set(archive.manifest.pdfFiles.map(({ id }) => id.toLowerCase()));
+      for (const hash of pdfIds) {
+        if (archive.blobs.has(hash)) continue;
+        if (!/^[a-f0-9]{64}$/.test(hash)) {
+          missingReferencedPdfCount++;
+        } else if (archive.blobs.size === 0) {
+          // Setlist Sync and other metadata-only bundles check availability, not content.
+          const local = await step(trace, 'local-resolve', () => deps.resolveLocal(hash));
+          if (local && local.size > 0) presentUnverifiedPdfCount++;
+          else missingReferencedPdfCount++;
+        } else if (await proveLocal(deps, hash, trace)) {
+          reusedLocalBlobCount++;
+        } else {
+          missingReferencedPdfCount++;
+        }
+      }
+      return {
+        verifiedArchiveBlobCount,
+        reusedLocalBlobCount,
+        missingReferencedPdfCount,
+        presentUnverifiedPdfCount,
+      };
+    });
+  } finally {
+    running = false;
+  }
+}
