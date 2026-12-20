@@ -3,6 +3,8 @@ node_modules/
 
 # Build output
 dist/
+dist-restore-qa/
+dist-restore-rollback/
 .vite/
 
 # Testing & Playwright

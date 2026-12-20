@@ -181,6 +181,8 @@ describe('resumable restore journal', () => {
       phase: 'prepared',
       verified: 0,
       total: 2,
+      written: 0,
+      reused: 0,
     });
     const row = await options.db.restoreJournal.get(RESTORE_JOURNAL_KEY);
     if (row?.key !== RESTORE_JOURNAL_KEY) throw new Error('Missing journal payload');
@@ -195,6 +197,8 @@ describe('resumable restore journal', () => {
       phase: 'objects-ready',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
     });
     const before = await journalSnapshot(options.db);
     expect((await options.db.blobChunks.toArray()).map(({ data }) => data.size)).toHaveLength(3);
@@ -242,7 +246,13 @@ describe('resumable restore journal', () => {
     ]);
     const restore = createExperimentalRestore(options);
     await restore.prepareExperimentalRestore(file);
-    const ready = { phase: 'objects-ready', verified: 2, total: 2 };
+    const ready = {
+      phase: 'objects-ready',
+      verified: 2,
+      total: 2,
+      written: 0,
+      reused: 2,
+    };
     expect(await restore.resumeExperimentalRestore()).toEqual(ready);
     expect(await db.restoreReceipts.toArray()).toEqual(
       expect.arrayContaining([
@@ -277,7 +287,13 @@ describe('resumable restore journal', () => {
       { hash: legacyPdfId, bytes: b },
     ]);
     await restore.prepareExperimentalRestore(file);
-    const ready = { phase: 'objects-ready', verified: Number(mixed), total: 2 };
+    const ready = {
+      phase: 'objects-ready',
+      verified: Number(mixed),
+      total: 2,
+      written: 0,
+      reused: Number(mixed),
+    };
     expect(await restore.resumeExperimentalRestore()).toEqual(ready);
     expect(await options.db.restoreReceipts.toArray()).toEqual(
       expect.arrayContaining([
@@ -456,6 +472,8 @@ describe('resumable restore journal', () => {
           phase: 'needs-source',
           verified: 2,
           total: 3,
+          written: 1,
+          reused: 1,
         }),
       );
       expect(read).not.toHaveBeenCalledWith(fs.writes[0]);
@@ -659,9 +677,51 @@ describe('resumable restore journal', () => {
       phase: 'objects-ready',
       verified: 0,
       total: 2,
+      written: 0,
+      reused: 0,
     });
     const receipts = await options.db.restoreReceipts.toArray();
     expect(receipts.map(({ disposition }) => disposition).sort()).toEqual(['missing', 'present']);
     expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  it('prevents new initiation in rollback mode while allowing an existing session to resume and be dismissed', async () => {
+    const options = storage();
+    const qa = createExperimentalRestore({ ...options, restoreLabMode: 'qa' });
+    const rollback = createExperimentalRestore({ ...options, restoreLabMode: 'rollback' });
+    const { file } = await backup();
+    await expect(rollback.prepareExperimentalRestore(file)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(await rollback.getExperimentalRestoreStatus()).toBeNull();
+
+    await qa.prepareExperimentalRestore(file);
+    expect(await rollback.getExperimentalRestoreStatus()).toMatchObject({
+      phase: 'prepared',
+      written: 0,
+      reused: 0,
+    });
+    expect(await rollback.resumeExperimentalRestore(file)).toEqual({
+      phase: 'objects-ready',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+    });
+    await rollback.startOverExperimentalRestore();
+    expect(await rollback.getExperimentalRestoreStatus()).toBeNull();
+    expect(await qa.getExperimentalRestoreStatus()).toBeNull();
+  });
+
+  it('disables all coordinator actions when the restore lab is not part of the build', async () => {
+    const options = storage();
+    const production = createExperimentalRestore({ ...options, restoreLabMode: null });
+    const { file } = await backup();
+    await expect(production.prepareExperimentalRestore(file)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await expect(production.getExperimentalRestoreStatus()).rejects.toMatchObject({
+      code: 'unavailable',
+    });
   });
 });

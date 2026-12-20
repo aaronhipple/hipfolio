@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import * as restoreService from '../services/restore/resumableRestore';
+import { canInitiateExperimentalRestore, getRestoreLabLabel } from '../utils/restoreLab';
 import styles from './ExperimentalRestorePanel.module.css';
 
 type ExperimentalRestoreStatus = restoreService.ExperimentalRestoreStatus;
@@ -105,7 +106,7 @@ const PHASE_LABEL: Record<ExperimentalRestoreStatus['phase'], string> = {
   'objects-ready': 'PDF binaries are ready. No library metadata has been published.',
   publishing: 'Publishing library metadata…',
   published: 'Restore complete. Library metadata has been published.',
-  'refresh-pending': 'Restore published, but the library refresh failed.',
+  'refresh-pending': 'Restore published. Refresh the library to finish loading it.',
 };
 
 const START_OVER_PHASES: ReadonlySet<ExperimentalRestoreStatus['phase']> = new Set([
@@ -118,12 +119,21 @@ const START_OVER_PHASES: ReadonlySet<ExperimentalRestoreStatus['phase']> = new S
 export function ExperimentalRestorePanel() {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const canInitiate = canInitiateExperimentalRestore();
+  const labLabel = getRestoreLabLabel();
   const [selection, setSelection] = useState<{ file: File; snapshot: Ready } | null>(null);
   const current = view.value;
   const ready = current.kind === 'ready' ? current : null;
   const error = 'error' in current ? current.error : undefined;
   const action = current.kind === 'working' ? current.action : null;
-  const status = ready?.status ?? (current.kind === 'working' ? current.previous.status : null);
+  const [live, setLive] = useState<{ action: Action; status: ExperimentalRestoreStatus }>();
+  const status =
+    ready?.status ??
+    (current.kind === 'working'
+      ? live?.action === action
+        ? live.status
+        : current.previous.status
+      : null);
   const file = ready && selection?.snapshot === ready ? selection.file : null;
   const needsFile = ready?.afterResume && status?.phase === 'needs-source';
   const terminal =
@@ -139,8 +149,18 @@ export function ExperimentalRestorePanel() {
   const canFinish = ready && status?.phase === 'objects-ready';
   const published = status?.phase === 'published';
   const refreshPending = status?.phase === 'refresh-pending';
+  const canChoose = ready && (needsFile || (canInitiate && !status));
 
   useEffect(refreshStatus, []);
+  useEffect(() => {
+    if (!action?.controller || action.pausing) return;
+    // An in-memory sample only: never add IDB traffic during an active restore.
+    const timer = window.setInterval(() => {
+      const latest = restoreService.peekExperimentalRestoreProgress();
+      if (latest) setLive({ action, status: latest });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [action]);
   useEffect(() => {
     if (selection && selection.snapshot !== current) setSelection(null);
   }, [current, selection]);
@@ -156,7 +176,7 @@ export function ExperimentalRestorePanel() {
     const run = restoreAction('finishExperimentalRestore');
     if (!run) return;
     const controller = new AbortController();
-    void runAction(snapshot, { label: 'Publishing library metadata…', controller }, () =>
+    void runAction(snapshot, { label: 'Checking saved PDFs before publication…', controller }, () =>
       run(controller.signal),
     );
   };
@@ -189,13 +209,15 @@ export function ExperimentalRestorePanel() {
 
   return (
     <section className={styles.panel} aria-labelledby={titleId}>
-      <h3 id={titleId}>Experimental Restore (DEV)</h3>
-      <p>This lab checks and stages PDFs. It does not restore your library.</p>
+      <h3 id={titleId}>Experimental Restore ({labLabel})</h3>
+      <p>Test the resumable restore. The current library stays active until you finish.</p>
       <p role="status" className={styles.status}>
         {action
           ? action.pausing
             ? 'Pausing…'
-            : action.label
+            : status?.phase === 'publishing'
+              ? PHASE_LABEL.publishing
+              : action.label
           : current.kind === 'unavailable'
             ? 'Restore status is unavailable.'
             : !ready
@@ -205,8 +227,19 @@ export function ExperimentalRestorePanel() {
                 : status
                   ? PHASE_LABEL[status.phase]
                   : 'No experimental restore is prepared.'}
-        {status && ` ${status.verified} of ${status.total} PDFs verified.`}
+        {status &&
+          ` ${status.verified} of ${status.total} PDFs verified. ${status.written} written, ${status.reused} reused.`}
+        {action &&
+          status?.progress?.phase === 'staging' &&
+          status.progress.next > 0 &&
+          ` ${status.progress.next} of ${status.progress.total} metadata changes staged.`}
       </p>
+      {ready && !status && !canInitiate && (
+        <p role="status" className={styles.warning}>
+          New restore sessions are disabled in this build. You can still resume or dismiss an
+          existing session.
+        </p>
+      )}
       {status && status.missing !== undefined && status.missing > 0 && (
         <p role="alert" className={styles.warning}>
           Note: {status.missing} referenced PDF{status.missing === 1 ? ' is' : 's are'} not stored
@@ -216,7 +249,7 @@ export function ExperimentalRestorePanel() {
       {error && <p role="alert">{error}</p>}
       {file && <p>Backup selected. Confirm to {needsFile ? 'continue' : 'prepare the restore'}.</p>}
       <div className={styles.actions}>
-        {ready && (!status || needsFile) && (
+        {canChoose && (
           <>
             <input
               ref={inputRef}

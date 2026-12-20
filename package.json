@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:restore-qa": "tsc --noEmit && vite build --mode restore-qa --outDir dist-restore-qa",
+    "build:restore-rollback": "tsc --noEmit && vite build --mode restore-rollback --outDir dist-restore-rollback",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

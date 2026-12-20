@@ -11,12 +11,15 @@ import {
 } from '../state/appState';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { detectPwaEnvironment } from '../utils/pwaEnvironment';
+import { isRestoreLabRequested } from '../utils/restoreLab';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
 import styles from './OnboardingGuide.module.css';
 
 const RestoreLab =
-  import.meta.env.DEV && !import.meta.env.PROD
+  import.meta.env.DEV ||
+  import.meta.env.MODE === 'restore-qa' ||
+  import.meta.env.MODE === 'restore-rollback'
     ? createLazyComponent(
         () => import('./ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
         {
@@ -371,10 +374,7 @@ export function OnboardingGuide({
           </button>
         </section>
 
-        {import.meta.env.DEV &&
-          !import.meta.env.PROD &&
-          RestoreLab &&
-          new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
+        {RestoreLab && isRestoreLabRequested() && <RestoreLab />}
 
         {/* Section 2 — Device Readiness */}
         <section className={styles.section} aria-label="Device Readiness">

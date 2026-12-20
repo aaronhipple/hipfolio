@@ -100,6 +100,8 @@ async function progress(db: HipFolioDb) {
     phase: 'objects-ready',
     verified: 1,
     total: 1,
+    written: 0,
+    reused: 1,
   });
   return { restore, hash, data };
 }

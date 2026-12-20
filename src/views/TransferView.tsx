@@ -27,10 +27,13 @@ import {
 import { isWriteActive, runWithWriteActivity } from '../state/writeActivity';
 import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
 import { createLazyComponent } from '../utils/lazyComponent';
+import { isRestoreLabRequested } from '../utils/restoreLab';
 import styles from './TransferView.module.css';
 
 const RestoreLab =
-  import.meta.env.DEV && !import.meta.env.PROD
+  import.meta.env.DEV ||
+  import.meta.env.MODE === 'restore-qa' ||
+  import.meta.env.MODE === 'restore-rollback'
     ? createLazyComponent(
         () =>
           import('../components/ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
@@ -773,10 +776,7 @@ export function TransferView({ onBack }: TransferViewProps) {
             )}
           </section>
 
-          {import.meta.env.DEV &&
-            !import.meta.env.PROD &&
-            RestoreLab &&
-            new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
+          {RestoreLab && isRestoreLabRequested() && <RestoreLab />}
 
           {/* Section 3 — Storage & Library Summary */}
           <section className={styles.section} aria-labelledby="section-storage-library">

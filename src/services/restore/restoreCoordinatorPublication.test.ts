@@ -180,6 +180,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(fs.proofs.length).toBeGreaterThan(proofsBefore);
@@ -211,6 +213,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(hashes).toHaveLength(2);
@@ -229,6 +233,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(await readRestoreCommit(options.db, id)).toMatchObject({ ownerId: id });
@@ -236,6 +242,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
 
@@ -245,6 +253,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(hydrateAppState).toHaveBeenCalledTimes(2);
@@ -254,6 +264,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
   });
@@ -312,6 +324,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 1,
       total: 1,
+      written: 0,
+      reused: 1,
       missing: 0,
     });
     expect(checkpoint).toHaveBeenCalled();
@@ -421,6 +435,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
 
@@ -429,6 +445,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(hydrateAppState).toHaveBeenCalledTimes(1);
@@ -438,12 +456,16 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(await fresh.refreshExperimentalRestore()).toEqual({
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(hydrateAppState).toHaveBeenCalledTimes(3);
@@ -453,6 +475,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
 
@@ -461,12 +485,16 @@ describe('experimental restore publication coordinator', () => {
       phase: 'refresh-pending',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(await another.resumeExperimentalRestore()).toEqual({
       phase: 'published',
       verified: 2,
       total: 2,
+      written: 2,
+      reused: 0,
       missing: 0,
     });
     expect(hydrateAppState).toHaveBeenCalledTimes(4);
@@ -488,6 +516,8 @@ describe('experimental restore publication coordinator', () => {
       phase: 'published',
       verified: 0,
       total: 1,
+      written: 0,
+      reused: 0,
       missing: 1,
     });
     const id = await ownerId(options.db);
@@ -589,5 +619,53 @@ describe('experimental restore publication coordinator', () => {
     expect(
       await withLibrary(options.db, 'r', ['projects'], ({ projects: rows }) => rows.count()),
     ).toBe(300);
+  });
+
+  it('allows rollback builds to resume, refresh and dismiss existing sessions but not initiate', async () => {
+    const fs = opfs();
+    const options = { ...storage(), ...fs };
+    const qa = createExperimentalRestore({ ...options, restoreLabMode: 'qa' });
+    const rollback = createExperimentalRestore({ ...options, restoreLabMode: 'rollback' });
+    const { file } = await backup();
+    await expect(rollback.prepareExperimentalRestore(file)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+
+    await qa.prepareExperimentalRestore(file);
+    expect(await rollback.resumeExperimentalRestore(file)).toEqual({
+      phase: 'objects-ready',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+    });
+    expect(await rollback.finishExperimentalRestore()).toEqual({
+      phase: 'published',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+      missing: 0,
+    });
+
+    const fresh = createExperimentalRestore({ ...options, restoreLabMode: 'rollback' });
+    expect(await fresh.getExperimentalRestoreStatus()).toEqual({
+      phase: 'refresh-pending',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+      missing: 0,
+    });
+    expect(await fresh.refreshExperimentalRestore()).toEqual({
+      phase: 'published',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+      missing: 0,
+    });
+    await fresh.dismissExperimentalRestore();
+    expect(await fresh.getExperimentalRestoreStatus()).toBeNull();
   });
 });

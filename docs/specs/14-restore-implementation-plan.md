@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Parts 1–4 implemented behind a test/dev boundary. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
+- **Status:** Parts 1–4 implemented behind a test/dev boundary. Part 5 host qualification and compatible rollback are documented in the [qualification handoff](../qa/resumable-restore-qualification.md); real browser scale and physical-device gates remain open. Production still uses the legacy preview and import paths.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -92,4 +92,4 @@ For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `np
 
 **Physical release gate:** installed Safari 18.7.5 Home Screen PWA, same origin and same 1,411,630,515-byte/474-PDF backup. Verify storage is empty after reset, complete import, fully close, reopen offline, and open `Ambulance.pdf`, `realbook-5th-bb.pdf` and representative other PDFs through the normal reader. Separately verify no-reset local reuse and force-quit/resume during binary and metadata work, including offline reader checks after publication. A Safari tab, Playwright WebKit or a successful import return value cannot substitute for that evidence.
 
-**Next implementation handoff:** Part 5 qualification. Keep production routing on the legacy path until Part 5 and the physical release gate are complete.
+**Next implementation handoff:** Finish Part 5 qualification on a higher-headroom host and the required physical devices before cutover. Keep production routing on the legacy path until the gates are complete.

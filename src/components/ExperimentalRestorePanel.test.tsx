@@ -13,17 +13,40 @@ import { OnboardingGuide } from './OnboardingGuide';
 
 vi.mock('../services/restore/resumableRestore', () => ({
   getExperimentalRestoreStatus: vi.fn(),
+  peekExperimentalRestoreProgress: vi.fn(),
   prepareExperimentalRestore: vi.fn(),
   resumeExperimentalRestore: vi.fn(),
   startOverExperimentalRestore: vi.fn(),
 }));
 
+const labModeState = vi.hoisted(() => ({ canInitiate: true, label: 'DEV' }));
+vi.mock('../utils/restoreLab', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/restoreLab')>();
+  return {
+    ...actual,
+    canInitiateExperimentalRestore: () => labModeState.canInitiate,
+    getRestoreLabLabel: () => labModeState.label,
+  };
+});
+
 const readStatus = vi.mocked(getExperimentalRestoreStatus);
 const prepare = vi.mocked(prepareExperimentalRestore);
 const resume = vi.mocked(resumeExperimentalRestore);
 const startOver = vi.mocked(startOverExperimentalRestore);
-const prepared = { phase: 'prepared', verified: 0, total: 2 } as const;
-const needsSource = { phase: 'needs-source', verified: 1, total: 2 } as const;
+const prepared = {
+  phase: 'prepared',
+  verified: 0,
+  total: 2,
+  written: 0,
+  reused: 0,
+} as const;
+const needsSource = {
+  phase: 'needs-source',
+  verified: 1,
+  total: 2,
+  written: 0,
+  reused: 1,
+} as const;
 
 let container: HTMLDivElement;
 
@@ -51,6 +74,8 @@ async function selectFile(file: File) {
 describe('ExperimentalRestorePanel', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    labModeState.canInitiate = true;
+    labModeState.label = 'DEV';
     container = document.createElement('div');
     document.body.append(container);
   });
@@ -94,7 +119,13 @@ describe('ExperimentalRestorePanel', () => {
     resume
       .mockResolvedValueOnce(needsSource)
       .mockRejectedValueOnce(Object.assign(new Error('private path'), { code: 'wrong-backup' }))
-      .mockResolvedValueOnce({ phase: 'objects-ready', verified: 2, total: 2 });
+      .mockResolvedValueOnce({
+        phase: 'objects-ready',
+        verified: 2,
+        total: 2,
+        written: 2,
+        reused: 0,
+      });
     await act(() => render(<ExperimentalRestorePanel />, container));
     await vi.waitFor(() =>
       expect(button('Continue Without File'), container.textContent).toBeDefined(),
@@ -183,5 +214,39 @@ describe('ExperimentalRestorePanel', () => {
     expect(button('Select Same Backup')).toBeUndefined();
     await click('Reopen App');
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables new initiation in rollback builds while allowing existing session continuation', async () => {
+    labModeState.canInitiate = false;
+    labModeState.label = 'Rollback';
+    readStatus.mockResolvedValue(null);
+    await act(() => render(<ExperimentalRestorePanel />, container));
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain('New restore sessions are disabled in this build'),
+    );
+    expect(container.textContent).toContain('Experimental Restore (Rollback)');
+    expect(button('Choose .gigbundle')).toBeUndefined();
+    expect(button('Prepare Restore')).toBeUndefined();
+
+    render(null, container);
+    readStatus.mockResolvedValue(prepared);
+    await act(() => render(<ExperimentalRestorePanel />, container));
+    await vi.waitFor(() => expect(button('Continue Without File')).toBeDefined());
+    expect(button('Choose .gigbundle')).toBeUndefined();
+    expect(button('Prepare Restore')).toBeUndefined();
+    expect(button('Start Over')).toBeDefined();
+
+    render(null, container);
+    readStatus.mockResolvedValue({
+      phase: 'published',
+      verified: 2,
+      total: 2,
+      written: 2,
+      reused: 0,
+      missing: 0,
+    });
+    await act(() => render(<ExperimentalRestorePanel />, container));
+    await vi.waitFor(() => expect(button('Dismiss')).toBeDefined());
+    expect(button('Choose .gigbundle')).toBeUndefined();
   });
 });

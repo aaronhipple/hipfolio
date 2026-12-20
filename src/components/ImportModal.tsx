@@ -38,6 +38,7 @@ import { db, putProject } from '../storage/db';
 import { withLibrary } from '../storage/libraryRepository';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { createLazyComponent } from '../utils/lazyComponent';
+import { isRestoreLabRequested } from '../utils/restoreLab';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
@@ -50,7 +51,9 @@ import {
 } from './import/importUtils';
 
 const RestoreLab =
-  import.meta.env.DEV && !import.meta.env.PROD
+  import.meta.env.DEV ||
+  import.meta.env.MODE === 'restore-qa' ||
+  import.meta.env.MODE === 'restore-rollback'
     ? createLazyComponent(
         () => import('./ExperimentalRestorePanel').then((m) => m.ExperimentalRestorePanel),
         {
@@ -940,11 +943,7 @@ export function ImportModal({
             </div>
           )}
 
-          {import.meta.env.DEV &&
-            !import.meta.env.PROD &&
-            RestoreLab &&
-            mode === 'idle' &&
-            new URLSearchParams(window.location.search).get('restoreLab') === '1' && <RestoreLab />}
+          {RestoreLab && mode === 'idle' && isRestoreLabRequested() && <RestoreLab />}
 
           {mode === 'ireal' && irealResult && (
             <div className={styles.summaryCard} data-testid="ireal-import-summary">

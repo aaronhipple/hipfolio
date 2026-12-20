@@ -17,7 +17,7 @@ function resolveGitSha(): string {
   }
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base,
   worker: { format: 'es' },
   define: {
@@ -42,7 +42,9 @@ export default defineConfig({
         short_name: 'HipFolio',
         description:
           'Offline-first finger-friendly sheet music and fakebook app for stage and desktop.',
-        start_url: base,
+        // Explicit lab builds must reopen at the lab after a Home Screen force-quit.
+        start_url:
+          mode === 'restore-qa' || mode === 'restore-rollback' ? `${base}?restoreLab=1` : base,
         scope: base,
         display: 'standalone',
         orientation: 'any',
@@ -112,4 +114,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));

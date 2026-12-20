@@ -11,6 +11,11 @@ import { isIdbDisconnect } from '../../storage/idbRecovery';
 import { withBlobMutationLock } from '../../storage/restoreObjectCatalog';
 import type { RestoreStorageOptions } from '../../storage/restoreObjectPhysical';
 import { withRestoreObjectsLocked } from '../../storage/restoreObjects';
+import {
+  type ActiveRestoreLabMode,
+  canInitiateExperimentalRestore,
+  RESTORE_LAB_MODE,
+} from '../../utils/restoreLab';
 import { migrateBundle } from '../bundleService';
 import {
   describeRestoreArchive,
@@ -54,8 +59,30 @@ export interface ExperimentalRestoreStatus {
   phase: ExperimentalRestorePhase;
   verified: number;
   total: number;
+  written: number;
+  reused: number;
   progress?: RestorePublicationProgress;
   missing?: number;
+}
+
+function countReceipts(receipts: readonly RestoreReceipt[]): {
+  verified: number;
+  written: number;
+  reused: number;
+} {
+  let verified = 0;
+  let written = 0;
+  let reused = 0;
+  for (const receipt of receipts) {
+    if (receipt.disposition === 'written') {
+      written += 1;
+      verified += 1;
+    } else if (receipt.disposition === 'reused') {
+      reused += 1;
+      verified += 1;
+    }
+  }
+  return { verified, written, reused };
 }
 
 function copyStatus(status: ExperimentalRestoreStatus): ExperimentalRestoreStatus {
@@ -85,15 +112,12 @@ export class ExperimentalRestoreError extends Error {
 
 type WriteObject = Parameters<Parameters<typeof withArchiveExtraction>[1]>[0];
 
-function requireDevelopment(): void {
-  if (!import.meta.env.DEV || import.meta.env.PROD)
-    throw new ExperimentalRestoreError('unavailable');
-}
+type ExperimentalRestoreOptions = RestoreStorageOptions &
+  RestoreRecoveryOptions & { restoreLabMode?: ActiveRestoreLabMode };
 
 /** Separate instances are useful for restart/fault tests; the UI uses the singleton below. */
-export function createExperimentalRestore(
-  options: RestoreStorageOptions & RestoreRecoveryOptions = {},
-) {
+export function createExperimentalRestore(options: ExperimentalRestoreOptions = {}) {
+  const labMode = options.restoreLabMode === undefined ? RESTORE_LAB_MODE : options.restoreLabMode;
   const db = options.db ?? defaultDb;
   let active: RestoreRecovery | undefined;
   let observedOwner: string | null | undefined;
@@ -102,16 +126,33 @@ export function createExperimentalRestore(
   // Hydration success is remembered only in this page/coordinator's memory.
   let hydratedOwner: string | null = null;
 
+  function requireRestoreLab(): void {
+    if (labMode === null) throw new ExperimentalRestoreError('unavailable');
+  }
+
+  function requireRestoreInitiation(): void {
+    if (!canInitiateExperimentalRestore(labMode)) {
+      throw new ExperimentalRestoreError('unavailable');
+    }
+  }
+
   function remember(
     phase: ExperimentalRestorePhase,
     total: number,
     verified: number,
-    extra?: { progress?: RestorePublicationProgress; missing?: number },
+    extra?: {
+      written?: number;
+      reused?: number;
+      progress?: RestorePublicationProgress;
+      missing?: number;
+    },
   ) {
     snapshot = {
       phase,
       total,
       verified,
+      written: extra?.written ?? 0,
+      reused: extra?.reused ?? 0,
       ...(extra?.progress ? { progress: { ...extra.progress } } : {}),
       ...(extra?.missing !== undefined ? { missing: extra.missing } : {}),
     };
@@ -162,6 +203,7 @@ export function createExperimentalRestore(
     ownerId: string,
     total: number,
     verified: number,
+    counts: { written: number; reused: number },
     missing: number,
   ): Promise<ExperimentalRestoreStatus> {
     try {
@@ -170,11 +212,11 @@ export function createExperimentalRestore(
       await hydrateAppState(db);
       execution.heartbeat();
       hydratedOwner = ownerId;
-      return remember('published', total, verified, { missing });
+      return remember('published', total, verified, { ...counts, missing });
     } catch {
       execution.check(); // Pause cancellation and timeout still own the action outcome.
       hydratedOwner = null;
-      return remember('refresh-pending', total, verified, { missing });
+      return remember('refresh-pending', total, verified, { ...counts, missing });
     }
   }
 
@@ -236,7 +278,7 @@ export function createExperimentalRestore(
     onStop?: (reason: RestoreStop) => T,
     mutates = true,
   ): Promise<T> {
-    requireDevelopment();
+    requireRestoreLab();
     if (active)
       throw new ExperimentalRestoreError(stopped === 'needs-reopen' ? 'needs-reopen' : 'busy');
     const execution = new RestoreRecovery(signal, options);
@@ -308,7 +350,7 @@ export function createExperimentalRestore(
   }
 
   async function getExperimentalRestoreStatus(): Promise<ExperimentalRestoreStatus | null> {
-    requireDevelopment();
+    requireRestoreLab();
     if (
       active &&
       snapshot &&
@@ -328,14 +370,21 @@ export function createExperimentalRestore(
           return null;
         }
         const work = journal.workItems(row.ownerId);
-        const verified = receipts.filter(isVerifiedReceipt).length;
+        const counts = countReceipts(receipts);
         const publication = await readPublicationState(execution, journal, row, receipts);
         if (publication.commit) {
           // Only an in-page hydration success may present a committed restore as done.
           const phase = hydratedOwner === row.ownerId ? 'published' : 'refresh-pending';
-          return remember(phase, work.length, verified, { missing: publication.commit.missing });
+          return remember(phase, work.length, counts.verified, {
+            written: counts.written,
+            reused: counts.reused,
+            missing: publication.commit.missing,
+          });
         }
-        return remember(publication.phase, work.length, verified);
+        return remember(publication.phase, work.length, counts.verified, {
+          written: counts.written,
+          reused: counts.reused,
+        });
       },
       undefined,
       false,
@@ -343,6 +392,7 @@ export function createExperimentalRestore(
   }
 
   async function prepareExperimentalRestore(file: File): Promise<ExperimentalRestoreStatus> {
+    requireRestoreInitiation();
     return await action(undefined, async (execution, journal) => {
       const current = await execution.retry(db, () => journal.read());
       assertObserved(current);
@@ -498,13 +548,18 @@ export function createExperimentalRestore(
         const work = journal.workItems(ownerId);
         const receipts = await execution.retry(db, () => journal.receipts(ownerId));
         const existing = new Map(receipts.map((receipt) => [receipt.hash, receipt]));
-        let verified = receipts.filter(isVerifiedReceipt).length;
+        const initialCounts = countReceipts(receipts);
+        let verified = initialCounts.verified;
+        let written = initialCounts.written;
+        let reused = initialCounts.reused;
         observedOwner = ownerId;
         const publication = await readPublicationState(execution, journal, row, receipts);
         if (publication.commit) {
           // A published session/receipt is terminal: never replay binary work.
           if (hydratedOwner === ownerId) {
             return remember('published', work.length, verified, {
+              written,
+              reused,
               missing: publication.commit.missing,
             });
           }
@@ -513,10 +568,11 @@ export function createExperimentalRestore(
             ownerId,
             work.length,
             verified,
+            { written, reused },
             publication.commit.missing,
           );
         }
-        remember(publication.phase, work.length, verified);
+        remember(publication.phase, work.length, verified, { written, reused });
         let archive: RestoreArchivePreview | undefined;
         if (file) {
           if (file.size !== row.identity.size) throw new ExperimentalRestoreError('wrong-backup');
@@ -525,7 +581,7 @@ export function createExperimentalRestore(
           } catch (error) {
             execution.check();
             if (isUnavailableRestoreSource(error))
-              return remember('needs-source', work.length, verified);
+              return remember('needs-source', work.length, verified, { written, reused });
             throw new ExperimentalRestoreError('invalid-backup');
           }
           if (!sameRestoreBackup(row.identity, describeRestoreArchive(archive).identity)) {
@@ -535,7 +591,7 @@ export function createExperimentalRestore(
 
         const finish = async (phase: RestoreJournalRecord['phase']) => {
           await execution.retry(db, () => journal.phase(ownerId, phase));
-          return remember(phase, work.length, verified);
+          return remember(phase, work.length, verified, { written, reused });
         };
         try {
           await finish('paused'); // A crash here leaves a resumable phase, never library publication.
@@ -545,12 +601,18 @@ export function createExperimentalRestore(
             let needsSource = false;
             for (const item of items) {
               const update = (receipt?: RestoreReceipt) => {
+                const previous = existing.get(item.hash);
                 verified +=
-                  Number(isVerifiedReceipt(receipt)) -
-                  Number(isVerifiedReceipt(existing.get(item.hash)));
+                  Number(isVerifiedReceipt(receipt)) - Number(isVerifiedReceipt(previous));
+                written +=
+                  Number(receipt?.disposition === 'written') -
+                  Number(previous?.disposition === 'written');
+                reused +=
+                  Number(receipt?.disposition === 'reused') -
+                  Number(previous?.disposition === 'reused');
                 if (receipt) existing.set(item.hash, receipt);
                 else existing.delete(item.hash);
-                remember('paused', work.length, verified);
+                remember('paused', work.length, verified, { written, reused });
               };
               const receipt = await execution.retry(db, () =>
                 resolveItem(execution, journal, row, item, update, write),
@@ -578,7 +640,7 @@ export function createExperimentalRestore(
             : isIdbDisconnect(error)
               ? 'needs-reopen'
               : 'paused';
-          return remember(phase, work.length, verified);
+          return remember(phase, work.length, verified, { written, reused });
         }
       },
       stopResult,
@@ -598,12 +660,17 @@ export function createExperimentalRestore(
         const work = journal.workItems(ownerId);
         const receipts = await execution.retry(db, () => journal.receipts(ownerId));
         const existing = new Map(receipts.map((receipt) => [receipt.hash, receipt]));
-        let verified = receipts.filter(isVerifiedReceipt).length;
+        const initialCounts = countReceipts(receipts);
+        let verified = initialCounts.verified;
+        let written = initialCounts.written;
+        let reused = initialCounts.reused;
         observedOwner = ownerId;
         const publication = await readPublicationState(execution, journal, row, receipts);
         if (publication.commit) {
           if (hydratedOwner === ownerId) {
             return remember('published', work.length, verified, {
+              written,
+              reused,
               missing: publication.commit.missing,
             });
           }
@@ -612,24 +679,30 @@ export function createExperimentalRestore(
             ownerId,
             work.length,
             verified,
+            { written, reused },
             publication.commit.missing,
           );
         }
-        remember(publication.phase, work.length, verified);
+        remember(publication.phase, work.length, verified, { written, reused });
         if (publication.phase !== 'objects-ready') {
-          return remember(publication.phase, work.length, verified);
+          return remember(publication.phase, work.length, verified, { written, reused });
         }
 
         // Re-prove every locally staged/reused binary before metadata can be published.
         let needsSource = false;
         for (const item of work) {
           const update = (receipt?: RestoreReceipt) => {
-            verified +=
-              Number(isVerifiedReceipt(receipt)) -
-              Number(isVerifiedReceipt(existing.get(item.hash)));
+            const previous = existing.get(item.hash);
+            verified += Number(isVerifiedReceipt(receipt)) - Number(isVerifiedReceipt(previous));
+            written +=
+              Number(receipt?.disposition === 'written') -
+              Number(previous?.disposition === 'written');
+            reused +=
+              Number(receipt?.disposition === 'reused') -
+              Number(previous?.disposition === 'reused');
             if (receipt) existing.set(item.hash, receipt);
             else existing.delete(item.hash);
-            remember('objects-ready', work.length, verified);
+            remember('objects-ready', work.length, verified, { written, reused });
           };
           const receipt = await execution.retry(db, () =>
             resolveItem(execution, journal, row, item, update),
@@ -639,10 +712,10 @@ export function createExperimentalRestore(
         }
         if (needsSource) {
           await execution.retry(db, () => journal.phase(ownerId, 'needs-source'));
-          return remember('needs-source', work.length, verified);
+          return remember('needs-source', work.length, verified, { written, reused });
         }
 
-        remember('publishing', work.length, verified);
+        remember('publishing', work.length, verified, { written, reused });
         const result = await publishRestore({
           db,
           row,
@@ -651,10 +724,17 @@ export function createExperimentalRestore(
           execution,
           onProgress: (progress) => {
             execution.heartbeat();
-            remember('publishing', work.length, verified, { progress });
+            remember('publishing', work.length, verified, { written, reused, progress });
           },
         });
-        return await hydrateCommitted(execution, ownerId, work.length, verified, result.missing);
+        return await hydrateCommitted(
+          execution,
+          ownerId,
+          work.length,
+          verified,
+          { written, reused },
+          result.missing,
+        );
       },
       stopResult,
     );
@@ -672,18 +752,21 @@ export function createExperimentalRestore(
         const { ownerId } = row;
         const work = journal.workItems(ownerId);
         const receipts = await execution.retry(db, () => journal.receipts(ownerId));
-        const verified = receipts.filter(isVerifiedReceipt).length;
+        const counts = countReceipts(receipts);
         observedOwner = ownerId;
         const publication = await readPublicationState(execution, journal, row, receipts);
         if (!publication.commit) throw new ExperimentalRestoreError('session-changed');
-        remember('refresh-pending', work.length, verified, {
+        remember('refresh-pending', work.length, counts.verified, {
+          written: counts.written,
+          reused: counts.reused,
           missing: publication.commit.missing,
         });
         return await hydrateCommitted(
           execution,
           ownerId,
           work.length,
-          verified,
+          counts.verified,
+          { written: counts.written, reused: counts.reused },
           publication.commit.missing,
         );
       },
@@ -700,8 +783,13 @@ export function createExperimentalRestore(
     });
   }
 
+  function peekExperimentalRestoreProgress(): ExperimentalRestoreStatus | null {
+    return active && snapshot ? copyStatus(snapshot) : null;
+  }
+
   return {
     getExperimentalRestoreStatus,
+    peekExperimentalRestoreProgress,
     prepareExperimentalRestore,
     resumeExperimentalRestore,
     finishExperimentalRestore,
@@ -714,6 +802,7 @@ export function createExperimentalRestore(
 
 export const {
   getExperimentalRestoreStatus,
+  peekExperimentalRestoreProgress,
   prepareExperimentalRestore,
   resumeExperimentalRestore,
   finishExperimentalRestore,
