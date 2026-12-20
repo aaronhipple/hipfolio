@@ -1,0 +1,70 @@
+# Spec 14 — Implementation plan: resumable `.gigbundle` restore
+
+- **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
+- **Baseline:** `c595888`.
+- **Status:** Implementation handoff for review. This plan does not enable or qualify a new restore route.
+- **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
+
+## Required outcomes
+
+- All `.gigbundle` entry points (onboarding, Library, Transfer, and file-share routing) use one validated archive interpretation. There is no requirement to regenerate a valid existing backup. Preserve supported metadata-only, compact, ZIP64, descriptor, and legacy cases, as well as existing merge and missing-reference semantics.
+- An interrupted restore never overwrites or deletes a known-good PDF. The existing library remains coherent until the new one is published. Reset, deletion, export, and ordinary Stage reads honor the same storage ownership and locator contracts.
+- Verified work survives page reload and process termination. Initially redo at most the interrupted payload's write, not prior completed writes; re-proof previously verified objects when needed. Reselect the same backup only when payload bytes are needed. Continuing after all binaries are ready must work from the local manifest and journal. Starting over is not a factory reset.
+- Bound application I/O and retry work. A timeout is not cancellation, a read error is not a hash mismatch, and missing acknowledgement is not proof of rollback. Reconcile actual state before replay. Do not promise recovery if the platform keeps failing on the same unit or storage was evicted.
+- Instrument the real execution path under existing opt-in, size, retention and manual-sharing controls. No raw journal, manifest, source names beyond existing disclosures, content hashes or durable IDs in diagnostic exports. The journal works with diagnostics off.
+
+## Storage recommendation
+
+Retain **Dexie/IndexedDB for metadata and restore receipts, and OPFS-first for content with bounded IndexedDB fallback**. Replacing Dexie with another IndexedDB wrapper would not bypass WebKit's connection layer. SQLite WASM is a viable database alternative, but an OPFS-backed VFS would still rely on WebKit storage and could encounter the handle failures observed on the test iPad. There is no evidence yet that it would make restore more reliable there.
+
+Extract a narrow repository boundary for consistent snapshots, library revisions, staged batches, and publication receipt reconciliation. Keep merge rules backend-independent. Keep receipt operations that must be atomic with data writes on the same transaction boundary; do not split them across persistence providers for the sake of abstraction. Dexie's two-bank publication is the default, not a requirement of the domain API.
+
+**Decision before the publication PR:** If time and device access permit, run one time-boxed feasibility spike comparing the default with an official SQLite WASM OPFS VFS on the **installed** iPad. Use an equivalent ~12,000-record merge under a representative ~1.41 GB restore workflow, compare commit/reopen behavior after injected I/O failure and force-quit, and verify offline startup, cross-context behavior and required PWA headers/assets. Record the exact VFS, results, migration implications and what code would actually be simpler. Reopen the backend decision only if SQLite shows a material reliability or publication-complexity benefit without regressing offline compatibility. No spike, inconclusive data or a failed check means continue with Dexie; this is not a blocker for earlier PRs. A native shell with native SQLite/filesystem is an escalation only if the installed PWA cannot meet the physical gate; it is not part of this plan.
+
+## Work sequence and merge boundaries
+
+Each PR must be independently reviewable. Keep the new restore route test/dev-only until **all** production-path safety requirements are in place; do not add a production switch that sends users through an incomplete route or silently falls back to unsafe writes after a new restore has started.
+
+| PR | Scope and dependencies | Exit criteria |
+| :--- | :--- | :--- |
+| **1. Archive index and bounded entry reader** | Start here; no schema changes. Extend `src/services/bundleZipPreview.ts` and extract an entry reader and sink boundary from `src/services/bundleService.ts`. Add generated compatibility/fault fixtures and real-path counters in `src/diagnostics/transferTrace.ts` and `reportSchema.ts`. | Preview and the test/dev runner accept the same manifest/index. Serial exact-range STORE reads are acknowledged before producing more. Proven local duplicates do not consume the archived PDF payload. Qualify DEFLATE allocation bounds or leave that adapter explicitly incomplete and the new route disabled. No new canonical writer or production entry-point change. |
+| **2. Isolated objects and locator resolution** | Requires PR 1's sink contract. In `src/storage/`, add owned staging, persisted byte proof, locator resolution, chunked fallback and locking/fencing. Integrate normal reader/export resolution, reset and reference-aware cleanup. Add only the schema needed for those contracts and test upgrade from v1. | Corrupt or misleading input, stale workers, concurrent publication, cleanup denial and reset races cannot destroy the old object or expose an incomplete new one. Reader/export resolve the selected verified location, even when a bad OPFS copy masks a good IDB copy. New IDB fallback objects use bounded rows; legacy objects remain readable. |
+| **3. Journal, recovery and resume** | Requires PR 2's object lifecycle. Add session identity, validated manifest persistence, per-object receipts, reconciler and one recovery coordinator. Wire pause, reopen, reselect, resume and start over in onboarding/Library/Transfer behind the test/dev route. | Repeated forced interruptions accumulate durable progress. A changed backup is rejected without altering saved progress. Reopen can proceed without the file when all objects are ready. Late operations cannot write or publish as the new execution; committed-but-unacknowledged work is discovered before replay. |
+| **4. Metadata staging and publication** | Requires durable session ownership. Extract existing merge rules in `bundleService.ts` into a deterministic planner. Route all metadata access through generation-aware repositories; add inactive-bank staging and transactional receipts in `src/storage/db.ts`, and coherent hydration in `src/state/appState.ts`. | Each batch and its receipt commit together. A small final transaction changes the active generation, revision, publication receipt and session state together. After any fault, readers see the complete old or complete new generation. An intervening edit invalidates the metadata plan, not verified PDFs. A committed restore with failed hydration retries refresh, not import. |
+| **5. Integration, qualification and release** | Requires PRs 1–4. Run scale/fault tests, migration and compatible rollback tests, then qualify an explicitly approved QA build on the physical iPad and run Spec 12 platform checks. | Evidence is recorded for clean reset/import/offline use, no-reset reuse, and termination/resume in both phases. Only then enable the production entry points. Roll back via a schema-compatible build with initiation disabled, not a schema-unaware binary. |
+
+### First PR: specific implementation and review checklist
+
+1. Extend `bundleZipPreview.ts` into a shared index for the test/dev restore path with offsets, lengths, methods, CRCs and validated manifest bytes. Use that exact result for preview-to-confirm; direct import invokes the same validation. Compare central/local headers and descriptor boundaries; reject conflicting manifests, ambiguous ranges and competing entries while retaining accepted equivalent duplicates and legitimate metadata-only bundles.
+2. Add a serial per-entry runner behind a test/dev-only seam in `bundleService.ts` (helpers may live under `src/services/restore/archive/`). Give it a source range reader, verified-local resolution, and a non-publishing sink supplied by tests or the development route. Expose completion only after exact length, CRC and content-hash checks for consumed payloads. On verified local reuse, assert that no range overlaps that PDF's archived payload. The sink does not write legacy canonical paths.
+3. Cap STORE read/write/proof chunks initially at **512 KiB**, with one active PDF, one decoder, one outstanding source read and one unacknowledged storage operation. Test end-to-end pending bytes, not just compressed feed size. For DEFLATE, qualify high-expansion and malformed inputs with an explicit output allocation bound; the prior 256-byte fflate feed experiment is not proof of that bound. Do not silently ship an unbounded compatibility path.
+4. Add targeted cases to `bundleZipPreview.test.ts`, `bundleService.test.ts`, `bundleCompatibility.test.ts`, and `bundleTransferTrace.test.ts` or focused tests beside the extracted reader. Cover contradictory headers, ZIP64/descriptor bounds, footerless known-size compatibility, manifest disagreement, equivalent repeats, local reuse, payload corruption, and a read failure after successful preview. Record bounded summaries of ranges, decoder output and pending bytes, plus precise first-failure classification, through existing diagnostics rather than per-chunk persistence.
+5. Verify production builds cannot select the experimental writer. Reviewer checks format compatibility, allocation claims, and non-destructive behavior before approving the next PR.
+
+### Contracts to settle before subsequent PRs
+
+- **Object and ownership:** Allocate a uniquely owned opaque target before physical writes. Seal, verify stored bytes, then checkpoint the locator; no shared OPFS/IDB transaction is assumed. Release origin mutation ownership on pause. Fence stale execution/attempt IDs, keep one unresolved mutating command at a time, and reclaim only unreferenced objects after checking active, staged and resumable state. Reset must clear and verify both legacy and new namespaces, both metadata banks, chunks and journal state.
+- **Recovery:** Use versioned backup identity (exact byte length, validated manifest digest, normalized descriptor digest); proof of identity does not substitute for verification of consumed bytes. Resume unfinished PDFs before re-proving completed ones after an unclean restart. Begin with three attempts per episode (500 ms / 1.5 s / 4 s, jittered), a shared 20-second deadline and a 15-second binary no-progress watchdog. Use the report's same-object and foreground caps; offer an explicit reopen if the page cannot recover. Treat these numbers as initial tuning, not correctness assumptions. No OPFS-to-IDB backend switch solely because a working OPFS connection failed.
+- **Publication:** Default to the existing tables as bank A and new inactive tables as bank B. Serialize writers with library revision and ownership checks. Start at ≤250 rows and a ~512 KiB target per batch, with explicit handling for permissibly oversized single rows. Build a bounded readiness record during staging; final publication checks the record, owner and base revision without scanning the library. Do not allow cross-context readers to combine banks or continue reading a reclaimed bank. No OPFS reads or other long external awaits inside IDB transactions.
+
+## Verification and release evidence
+
+Run from the implementation worktree for PR 1, adding new focused suites as they land:
+
+```bash
+node scripts/generate-e2e-fixtures.mjs --check
+npm run lint
+npm run typecheck
+npx vitest run --maxWorkers=2 \
+  src/services/bundleZipPreview.test.ts \
+  src/services/bundleService.test.ts \
+  src/services/bundleCompatibility.test.ts \
+  src/services/bundleTransferTrace.test.ts \
+  src/storage/opfsDiagnostics.test.ts
+```
+
+For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `npm run test:pwa`, using the repo's production and diagnostics-disabled paths and non-conflicting ports. Exercise a synthetic ~1.41 GB archive, repeated faults across binary and metadata phases, version-1 migration with a populated library, quota/cleanup failures and diagnostics-off execution. Archive fixtures and raw device reports stay outside Git where they contain user data; committed fixtures must be synthetic.
+
+**Physical release gate:** installed Safari 18.7.5 Home Screen PWA, same origin and same 1,411,630,515-byte/474-PDF backup. Verify storage is empty after reset, complete import, fully close, reopen offline, and open `Ambulance.pdf`, `realbook-5th-bb.pdf` and representative other PDFs through the normal reader. Separately verify no-reset local reuse and force-quit/resume during binary and metadata work, including offline reader checks after publication. A Safari tab, Playwright WebKit or a successful import return value cannot substitute for that evidence.
+
+**Next implementation handoff:** PR 1 only. Do not add a schema migration, change production routing, or start a backend migration in that PR.
