@@ -19,6 +19,7 @@ import {
   controlTables,
   createDb,
   type HipFolioDb,
+  libraryInfrastructureTables,
   readResetEpoch,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
@@ -55,13 +56,22 @@ describe('bundleService compatibility & completeness guardrails', () => {
     const blobStore = new IdbBlobStore(db);
 
     // Every non-internal Dexie table must exist on PortableBundleV1Schema.
-    // 'blobs' is serialized as blobs/<sha256>.bin; v2 restore tables and the
-    // singleton reset control table are private storage infrastructure
-    // explicitly excluded from the export model.
-    for (const internalTable of [...blobStorageTables, ...controlTables]) {
+    // 'blobs' is serialized as blobs/<sha256>.bin; restore tables, the inactive
+    // metadata bank and publication/control state are private storage
+    // infrastructure explicitly excluded from the export model.
+    for (const internalTable of [
+      ...blobStorageTables,
+      ...libraryInfrastructureTables,
+      ...controlTables,
+    ]) {
       expect(db.tables.some((table) => table.name === internalTable)).toBe(true);
     }
-    const excludedTables = new Set<string>(['blobs', ...blobStorageTables, ...controlTables]);
+    const excludedTables = new Set<string>([
+      'blobs',
+      ...blobStorageTables,
+      ...libraryInfrastructureTables,
+      ...controlTables,
+    ]);
     const dexieTableNames = db.tables
       .map((t) => t.name)
       .filter((name) => !excludedTables.has(name));
@@ -80,6 +90,10 @@ describe('bundleService compatibility & completeness guardrails', () => {
       expect(Array.isArray(parsed[tableName])).toBe(true);
     }
     expect(parsed).not.toHaveProperty('control');
+    expect(parsed).not.toHaveProperty('libraryControl');
+    for (const internalTable of libraryInfrastructureTables) {
+      expect(parsed).not.toHaveProperty(internalTable);
+    }
     expect(exported.data as string).not.toContain('"epoch"');
   });
 

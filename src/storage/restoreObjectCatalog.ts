@@ -1,4 +1,5 @@
 import { type BlobSelection, db } from './db';
+import { withLibrary } from './libraryRepository';
 import {
   isFsError,
   opfsRoot,
@@ -48,21 +49,21 @@ export async function readSelectedBlob(
   options: RestoreStorageOptions = {},
 ): Promise<Blob | null | undefined> {
   const targetDb = options.db ?? db;
-  const { blobCatalog, blobs, restoreObjects, blobChunks } = targetDb;
-  // Read the locator and any IDB payload in the same snapshot, so publication
-  // and cleanup can't strand a reader on the previous selection.
+  // Read the active bank's locator and any IDB payload in the same snapshot,
+  // so publication and cleanup can't strand a reader on the previous selection.
   const resolve = () =>
-    targetDb.transaction(
+    withLibrary(
+      targetDb,
       'r',
-      [blobCatalog, blobs, restoreObjects, blobChunks],
-      async (): Promise<SelectedRead> => {
+      ['blobCatalog'],
+      async ({ blobCatalog }): Promise<SelectedRead> => {
         const selection = await blobCatalog.get(hash);
         if (!selection) return { blob: undefined };
         switch (selection.kind) {
           case 'legacy-opfs':
             return { directory: 'blobs', name: hash };
           case 'legacy-idb': {
-            const record = await blobs.get(hash);
+            const record = await targetDb.blobs.get(hash);
             return {
               blob: record?.bytes.byteLength
                 ? new Blob([record.bytes as Uint8Array<ArrayBuffer>])
@@ -70,7 +71,7 @@ export async function readSelectedBlob(
             };
           }
           case 'private': {
-            const record = await restoreObjects.get(selection.objectId);
+            const record = await targetDb.restoreObjects.get(selection.objectId);
             if (
               record?.state !== 'verified' ||
               record.hash !== hash ||
@@ -86,6 +87,7 @@ export async function readSelectedBlob(
           }
         }
       },
+      [targetDb.blobs, targetDb.restoreObjects, targetDb.blobChunks],
     );
 
   let selected = await resolve();
@@ -108,7 +110,10 @@ export async function readSelectedBlob(
 }
 
 export async function listSelectedHashes(options: RestoreStorageOptions = {}): Promise<string[]> {
-  return await (options.db ?? db).blobCatalog.toCollection().primaryKeys();
+  const targetDb = options.db ?? db;
+  return await withLibrary(targetDb, 'r', ['blobCatalog'], async ({ blobCatalog }) => {
+    return (await blobCatalog.toCollection().primaryKeys()) as string[];
+  });
 }
 
 /** Caller holds the mutation lock. Dropping a selection is never physical cleanup. */
@@ -116,7 +121,10 @@ export async function removeSelectedBlob(
   hash: string,
   options: RestoreStorageOptions = {},
 ): Promise<void> {
-  await (options.db ?? db).blobCatalog.delete(hash);
+  const targetDb = options.db ?? db;
+  await withLibrary(targetDb, 'rw', ['blobCatalog'], async ({ blobCatalog }) => {
+    await blobCatalog.delete(hash);
+  });
 }
 
 /** Caller holds the mutation lock and also clears legacy OPFS and all v2 IDB tables. */

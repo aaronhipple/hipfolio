@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { IdbBlobStore } from '../storage/blobStore';
+import { AutoBlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import {
@@ -141,6 +141,42 @@ describe('importService', () => {
     await testDb.open();
     blobStore = new IdbBlobStore(testDb);
   });
+
+  it.each(['.igbset', 'Project Book'] as const)(
+    'does not publish %s metadata if storage resets during page extraction',
+    async (kind) => {
+      const file = { name: 'Tune.pdf', bytes: new Uint8Array([1, 2, 3]) };
+      const hash = await sha256Hex(file.bytes);
+      await blobStore.put(hash, file.bytes);
+      const getPageCount = async () => {
+        await new AutoBlobStore(testDb).clear();
+        return 1;
+      };
+      const options = { db: testDb, blobStore, projectId: 'proj-reset', getPageCount };
+      const plan = await analyzeProjectBookImport({
+        files: [file],
+        db: testDb,
+        projectId: options.projectId,
+        defaultTransposition: 'C',
+      });
+      const publication =
+        kind === '.igbset'
+          ? importIgbsetWithPdfs({
+              ...options,
+              igbsetText:
+                '<plist><array><string>1~1~Tune.pdf~1~0~0~1~Tune</string></array></plist>',
+              igbsetFilename: 'Tune.igbset',
+              pdfFiles: [file],
+            })
+          : applyProjectBookImport({ ...options, plan });
+
+      await expect(publication).rejects.toThrow('Local data was reset during the operation');
+      expect(await blobStore.has(hash)).toBe(false);
+      expect(await testDb.pdfFiles.count()).toBe(0);
+      expect(await testDb.charts.count()).toBe(0);
+      expect(await testDb.setlists.count()).toBe(0);
+    },
+  );
 
   it('imports synthetic .igbset with PDF normalization, song grouping, and deduplication', async () => {
     const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>

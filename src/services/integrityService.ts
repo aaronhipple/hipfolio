@@ -16,8 +16,61 @@ import type {
   SetlistPlaceholderItem,
   Song,
 } from '../model/types';
-import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import {
+  AutoBlobStore,
+  type BlobStore,
+  blobStore as defaultBlobStore,
+  IdbBlobStore,
+  isOpfsSupported,
+  OpfsBlobStore,
+} from '../storage/blobStore';
 import { db as defaultDb, type HipFolioDb } from '../storage/db';
+import { withLibrary } from '../storage/libraryRepository';
+import { removeSelectedBlob, withBlobMutationLock } from '../storage/restoreObjectCatalog';
+
+async function deleteOrphanBlobs(
+  hashes: string[],
+  db: HipFolioDb,
+  blobStore: BlobStore,
+): Promise<number> {
+  let deleted = 0;
+  const opfs = new OpfsBlobStore();
+  const idb = new IdbBlobStore(db);
+  for (const hash of hashes) {
+    try {
+      await withBlobMutationLock(async () => {
+        // Another import or restore may have published this hash after the
+        // deletion transaction committed, possibly into a different bank.
+        const referenced = await withLibrary(
+          db,
+          'r',
+          ['pdfFiles', 'charts'],
+          async (tables) =>
+            Boolean(await tables.pdfFiles.get(hash)) ||
+            (await tables.charts.where('pdfId').equals(hash).count()) > 0,
+        );
+        if (referenced) return;
+
+        const existed = await blobStore.has(hash);
+        if (blobStore instanceof AutoBlobStore) {
+          // Mirror AutoBlobStore.delete without reacquiring the mutation lock.
+          // Private payloads are reclaimed by catalog GC, not by logical delete.
+          await removeSelectedBlob(hash, { db });
+          if (await isOpfsSupported()) await opfs.deleteUnlocked(hash);
+          await idb.deleteUnlocked(hash);
+        } else if (blobStore instanceof IdbBlobStore || blobStore instanceof OpfsBlobStore) {
+          await blobStore.deleteUnlocked(hash);
+        } else {
+          await blobStore.delete(hash);
+        }
+        if (existed) deleted++;
+      });
+    } catch {
+      // Best effort: do not fail an already committed metadata deletion.
+    }
+  }
+  return deleted;
+}
 
 export interface DeleteChartsResult {
   deletedCharts: number;
@@ -59,14 +112,27 @@ export async function deleteChartsAtomically(
   targetDb: HipFolioDb = defaultDb,
   targetBlobStore: BlobStore = defaultBlobStore,
 ): Promise<DeleteChartsResult> {
-  const uniqueChartIds = Array.from(new Set(chartIds));
-  if (uniqueChartIds.length === 0) {
+  const { result } = await deleteChartsOrPacket(chartIds, targetDb, targetBlobStore);
+  return result;
+}
+
+async function deleteChartsOrPacket(
+  selection: string[] | { packetPdfId: string },
+  targetDb: HipFolioDb,
+  targetBlobStore: BlobStore,
+): Promise<{ result: DeleteChartsResult; deletedPdf: boolean }> {
+  const chartIds = Array.isArray(selection) ? Array.from(new Set(selection)) : undefined;
+  const packetPdfId = Array.isArray(selection) ? undefined : selection.packetPdfId;
+  if (chartIds?.length === 0) {
     return {
-      deletedCharts: 0,
-      convertedSetlistItems: 0,
-      deletedSongs: 0,
-      deletedAnnotations: 0,
-      deletedBlobs: 0,
+      result: {
+        deletedCharts: 0,
+        convertedSetlistItems: 0,
+        deletedSongs: 0,
+        deletedAnnotations: 0,
+        deletedBlobs: 0,
+      },
+      deletedPdf: false,
     };
   }
 
@@ -76,20 +142,34 @@ export async function deleteChartsAtomically(
   let deletedAnnotations = 0;
   const orphanBlobHashes: string[] = [];
 
-  await targetDb.transaction(
+  await withLibrary(
+    targetDb,
     'rw',
-    [
-      targetDb.charts,
-      targetDb.songs,
-      targetDb.setlists,
-      targetDb.annotations,
-      targetDb.audioTracks,
-      targetDb.pdfFiles,
-    ],
-    async () => {
-      const loadedCharts = await targetDb.charts.bulkGet(uniqueChartIds);
-      const targetCharts = loadedCharts.filter((c): c is Chart => Boolean(c));
+    ['charts', 'songs', 'setlists', 'annotations', 'audioTracks', 'pdfFiles'],
+    async (tables) => {
+      async function deleteOrphanPdf(pdfId: string): Promise<void> {
+        const pdf = await tables.pdfFiles.get(pdfId);
+        if (!pdf || pdf.bookId || (await tables.charts.where('pdfId').equals(pdfId).count()))
+          return;
+        await tables.pdfFiles.delete(pdfId);
+        orphanBlobHashes.push(pdfId);
+      }
+
+      let targetCharts: Chart[];
+      if (packetPdfId !== undefined) {
+        const packet = await tables.pdfFiles.get(packetPdfId);
+        if (packet?.kind !== 'flattened-setlist' || packet.bookId) return;
+        targetCharts = await tables.charts
+          .where('pdfId')
+          .equals(packetPdfId)
+          .filter((c) => !c.bookId)
+          .toArray();
+      } else {
+        const loadedCharts = await tables.charts.bulkGet(chartIds ?? []);
+        targetCharts = loadedCharts.filter((c): c is Chart => Boolean(c));
+      }
       if (targetCharts.length === 0) {
+        if (packetPdfId !== undefined) await deleteOrphanPdf(packetPdfId);
         return;
       }
 
@@ -99,7 +179,7 @@ export async function deleteChartsAtomically(
 
       const affectedSongIds = Array.from(new Set(targetCharts.map((c) => c.songId)));
       const loadedSongs =
-        affectedSongIds.length > 0 ? await targetDb.songs.bulkGet(affectedSongIds) : [];
+        affectedSongIds.length > 0 ? await tables.songs.bulkGet(affectedSongIds) : [];
       const songById = new Map<string, Song>();
       for (const song of loadedSongs) {
         if (song) {
@@ -110,13 +190,13 @@ export async function deleteChartsAtomically(
       // Determine which affected songs survive (either via another chart or an existing placeholder)
       const remainingChartsForSongs =
         affectedSongIds.length > 0
-          ? (await targetDb.charts.where('songId').anyOf(affectedSongIds).toArray()).filter(
+          ? (await tables.charts.where('songId').anyOf(affectedSongIds).toArray()).filter(
               (c) => !deletedChartIdSet.has(c.id),
             )
           : [];
       const survivingSongIds = new Set<string>(remainingChartsForSongs.map((c) => c.songId));
 
-      const allSetlists = await targetDb.setlists.toArray();
+      const allSetlists = await tables.setlists.toArray();
       for (const setlist of allSetlists) {
         for (const item of setlist.items) {
           if (item.kind === 'placeholder' && item.songId) {
@@ -163,16 +243,16 @@ export async function deleteChartsAtomically(
         }
       }
       if (setlistsToUpdate.length > 0) {
-        await targetDb.setlists.bulkPut(setlistsToUpdate);
+        await tables.setlists.bulkPut(setlistsToUpdate);
       }
 
       // Delete annotations tied to deleted charts
-      const chartAnnotations = await targetDb.annotations
+      const chartAnnotations = await tables.annotations
         .where('chartId')
         .anyOf(deletedChartIds)
         .toArray();
       if (chartAnnotations.length > 0) {
-        await targetDb.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
+        await tables.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
         deletedAnnotations = chartAnnotations.length;
       }
 
@@ -181,13 +261,13 @@ export async function deleteChartsAtomically(
       const orphanSongIdSet = new Set(orphanSongIds);
 
       // Update or delete audio tracks tied to deleted charts or orphaned songs
-      const chartTracks = await targetDb.audioTracks
+      const chartTracks = await tables.audioTracks
         .where('chartId')
         .anyOf(deletedChartIds)
         .toArray();
       const songTracks =
         orphanSongIds.length > 0
-          ? await targetDb.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
+          ? await tables.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
           : [];
 
       const trackIdsToDelete = new Set<string>();
@@ -211,19 +291,19 @@ export async function deleteChartsAtomically(
       }
 
       if (trackIdsToDelete.size > 0) {
-        await targetDb.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
+        await tables.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
       }
       if (tracksToUpdate.length > 0) {
-        await targetDb.audioTracks.bulkPut(tracksToUpdate);
+        await tables.audioTracks.bulkPut(tracksToUpdate);
       }
 
       // Delete the charts
-      await targetDb.charts.bulkDelete(deletedChartIds);
+      await tables.charts.bulkDelete(deletedChartIds);
       deletedCharts = deletedChartIds.length;
 
       // Delete orphaned songs
       if (orphanSongIds.length > 0) {
-        await targetDb.songs.bulkDelete(orphanSongIds);
+        await tables.songs.bulkDelete(orphanSongIds);
         deletedSongs = orphanSongIds.length;
       }
 
@@ -236,38 +316,21 @@ export async function deleteChartsAtomically(
         ),
       );
 
-      for (const pdfId of candidatePdfIds) {
-        const pdf = await targetDb.pdfFiles.get(pdfId);
-        if (!pdf || pdf.bookId) continue;
-        const remainingCount = await targetDb.charts.where('pdfId').equals(pdfId).count();
-        if (remainingCount === 0) {
-          await targetDb.pdfFiles.delete(pdfId);
-          orphanBlobHashes.push(pdfId);
-        }
-      }
+      for (const pdfId of candidatePdfIds) await deleteOrphanPdf(pdfId);
     },
   );
 
-  // Best-effort post-transaction blob cleanup
-  let deletedBlobs = 0;
-  for (const hash of orphanBlobHashes) {
-    try {
-      const existed = await targetBlobStore.has(hash);
-      await targetBlobStore.delete(hash);
-      if (existed) {
-        deletedBlobs++;
-      }
-    } catch {
-      // Ignore post-commit blob deletion errors
-    }
-  }
+  const deletedBlobs = await deleteOrphanBlobs(orphanBlobHashes, targetDb, targetBlobStore);
 
   return {
-    deletedCharts,
-    convertedSetlistItems,
-    deletedSongs,
-    deletedAnnotations,
-    deletedBlobs,
+    result: {
+      deletedCharts,
+      convertedSetlistItems,
+      deletedSongs,
+      deletedAnnotations,
+      deletedBlobs,
+    },
+    deletedPdf: packetPdfId !== undefined && orphanBlobHashes.includes(packetPdfId),
   };
 }
 
@@ -289,27 +352,21 @@ export async function deleteProjectAtomically(
   let updatedBooks = 0;
   let updatedSetlists = 0;
 
-  await targetDb.transaction(
+  await withLibrary(
+    targetDb,
     'rw',
-    [
-      targetDb.projects,
-      targetDb.charts,
-      targetDb.books,
-      targetDb.pdfFiles,
-      targetDb.setlists,
-      targetDb.audioTracks,
-    ],
-    async () => {
-      const existing = await targetDb.projects.get(projectId);
+    ['projects', 'charts', 'books', 'pdfFiles', 'setlists', 'audioTracks'],
+    async (tables) => {
+      const existing = await tables.projects.get(projectId);
       if (!existing) return;
 
       const now = Date.now();
       const [allCharts, allBooks, allPdfs, allSetlists, allTracks] = await Promise.all([
-        targetDb.charts.toArray(),
-        targetDb.books.toArray(),
-        targetDb.pdfFiles.toArray(),
-        targetDb.setlists.toArray(),
-        targetDb.audioTracks.toArray(),
+        tables.charts.toArray(),
+        tables.books.toArray(),
+        tables.pdfFiles.toArray(),
+        tables.setlists.toArray(),
+        tables.audioTracks.toArray(),
       ]);
 
       const chartsToUpdate: Chart[] = [];
@@ -325,7 +382,7 @@ export async function deleteProjectAtomically(
         }
       }
       if (chartsToUpdate.length > 0) {
-        await targetDb.charts.bulkPut(chartsToUpdate);
+        await tables.charts.bulkPut(chartsToUpdate);
         updatedCharts = chartsToUpdate.length;
       }
 
@@ -342,7 +399,7 @@ export async function deleteProjectAtomically(
         }
       }
       if (booksToUpdate.length > 0) {
-        await targetDb.books.bulkPut(booksToUpdate);
+        await tables.books.bulkPut(booksToUpdate);
         updatedBooks = booksToUpdate.length;
       }
 
@@ -358,7 +415,7 @@ export async function deleteProjectAtomically(
         }
       }
       if (pdfsToUpdate.length > 0) {
-        await targetDb.pdfFiles.bulkPut(pdfsToUpdate);
+        await tables.pdfFiles.bulkPut(pdfsToUpdate);
       }
 
       const setlistsToUpdate: Setlist[] = [];
@@ -369,7 +426,7 @@ export async function deleteProjectAtomically(
         }
       }
       if (setlistsToUpdate.length > 0) {
-        await targetDb.setlists.bulkPut(setlistsToUpdate);
+        await tables.setlists.bulkPut(setlistsToUpdate);
         updatedSetlists = setlistsToUpdate.length;
       }
 
@@ -385,10 +442,10 @@ export async function deleteProjectAtomically(
         }
       }
       if (tracksToUpdate.length > 0) {
-        await targetDb.audioTracks.bulkPut(tracksToUpdate);
+        await tables.audioTracks.bulkPut(tracksToUpdate);
       }
 
-      await targetDb.projects.delete(projectId);
+      await tables.projects.delete(projectId);
       deleted = true;
     },
   );
@@ -414,23 +471,17 @@ export async function deleteSetlistAtomically(
   let deletedAnnotations = 0;
   const orphanBlobHashes: string[] = [];
 
-  await targetDb.transaction(
+  await withLibrary(
+    targetDb,
     'rw',
-    [
-      targetDb.setlists,
-      targetDb.charts,
-      targetDb.pdfFiles,
-      targetDb.songs,
-      targetDb.annotations,
-      targetDb.audioTracks,
-    ],
-    async () => {
-      const setlist = await targetDb.setlists.get(setlistId);
+    ['setlists', 'charts', 'pdfFiles', 'songs', 'annotations', 'audioTracks'],
+    async (tables) => {
+      const setlist = await tables.setlists.get(setlistId);
       if (!setlist) {
         return;
       }
 
-      await targetDb.setlists.delete(setlistId);
+      await tables.setlists.delete(setlistId);
       deletedSetlist = true;
 
       if (!options?.deleteExclusiveFlattenedPdfs) {
@@ -445,9 +496,9 @@ export async function deleteSetlistAtomically(
       }
 
       const [otherSetlists, allCharts, allPdfFiles] = await Promise.all([
-        targetDb.setlists.toArray(),
-        targetDb.charts.toArray(),
-        targetDb.pdfFiles.toArray(),
+        tables.setlists.toArray(),
+        tables.charts.toArray(),
+        tables.pdfFiles.toArray(),
       ]);
 
       const chartById = new Map<string, Chart>(allCharts.map((c) => [c.id, c]));
@@ -484,7 +535,7 @@ export async function deleteSetlistAtomically(
         return;
       }
 
-      const candidatePdfs = await targetDb.pdfFiles.bulkGet(Array.from(candidatePdfIds));
+      const candidatePdfs = await tables.pdfFiles.bulkGet(Array.from(candidatePdfIds));
       const eligiblePdfIds = new Set<string>();
 
       for (const pdf of candidatePdfs) {
@@ -534,12 +585,12 @@ export async function deleteSetlistAtomically(
 
       // Delete annotations for deleted charts
       if (deletedChartIds.length > 0) {
-        const chartAnnotations = await targetDb.annotations
+        const chartAnnotations = await tables.annotations
           .where('chartId')
           .anyOf(deletedChartIds)
           .toArray();
         if (chartAnnotations.length > 0) {
-          await targetDb.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
+          await tables.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
           deletedAnnotations = chartAnnotations.length;
         }
       }
@@ -547,11 +598,11 @@ export async function deleteSetlistAtomically(
       // Clean up audioTracks
       const chartTracks =
         deletedChartIds.length > 0
-          ? await targetDb.audioTracks.where('chartId').anyOf(deletedChartIds).toArray()
+          ? await tables.audioTracks.where('chartId').anyOf(deletedChartIds).toArray()
           : [];
       const songTracks =
         orphanSongIds.length > 0
-          ? await targetDb.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
+          ? await tables.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
           : [];
 
       const trackIdsToDelete = new Set<string>(songTracks.map((t) => t.id));
@@ -572,43 +623,31 @@ export async function deleteSetlistAtomically(
       }
 
       if (trackIdsToDelete.size > 0) {
-        await targetDb.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
+        await tables.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
       }
       if (tracksToUpdate.length > 0) {
-        await targetDb.audioTracks.bulkPut(tracksToUpdate);
+        await tables.audioTracks.bulkPut(tracksToUpdate);
       }
 
       // Delete charts, pdfFiles, and orphan songs
       if (deletedChartIds.length > 0) {
-        await targetDb.charts.bulkDelete(deletedChartIds);
+        await tables.charts.bulkDelete(deletedChartIds);
         deletedCharts = deletedChartIds.length;
       }
 
       const eligiblePdfIdList = Array.from(eligiblePdfIds);
-      await targetDb.pdfFiles.bulkDelete(eligiblePdfIdList);
+      await tables.pdfFiles.bulkDelete(eligiblePdfIdList);
       deletedPdfs = eligiblePdfIdList.length;
       orphanBlobHashes.push(...eligiblePdfIdList);
 
       if (orphanSongIds.length > 0) {
-        await targetDb.songs.bulkDelete(orphanSongIds);
+        await tables.songs.bulkDelete(orphanSongIds);
         deletedSongs = orphanSongIds.length;
       }
     },
   );
 
-  // Best-effort post-transaction blob cleanup
-  let deletedBlobs = 0;
-  for (const hash of orphanBlobHashes) {
-    try {
-      const existed = await targetBlobStore.has(hash);
-      await targetBlobStore.delete(hash);
-      if (existed) {
-        deletedBlobs++;
-      }
-    } catch {
-      // Ignore post-commit blob deletion errors
-    }
-  }
+  const deletedBlobs = await deleteOrphanBlobs(orphanBlobHashes, targetDb, targetBlobStore);
 
   return {
     deletedSetlist,
@@ -629,44 +668,12 @@ export async function deleteFlattenedPacketAtomically(
   targetDb: HipFolioDb = defaultDb,
   targetBlobStore: BlobStore = defaultBlobStore,
 ): Promise<{ deletedCharts: number; deletedSongs: number; deletedPdf: boolean }> {
-  const pdf = await targetDb.pdfFiles.get(pdfId);
-  if (pdf?.kind !== 'flattened-setlist' || pdf.bookId) {
-    return { deletedCharts: 0, deletedSongs: 0, deletedPdf: false };
-  }
-
-  const packetCharts = await targetDb.charts
-    .filter((c) => !c.bookId && c.pdfId === pdfId)
-    .toArray();
-
-  if (packetCharts.length > 0) {
-    const res = await deleteChartsAtomically(
-      packetCharts.map((c) => c.id),
-      targetDb,
-      targetBlobStore,
-    );
-    const remaining = await targetDb.pdfFiles.get(pdfId);
-    if (remaining) {
-      await targetDb.pdfFiles.delete(pdfId);
-      try {
-        await targetBlobStore.delete(pdfId);
-      } catch {
-        // Best-effort blob cleanup
-      }
-    }
-    return {
-      deletedCharts: res.deletedCharts,
-      deletedSongs: res.deletedSongs,
-      deletedPdf: true,
-    };
-  }
-
-  await targetDb.pdfFiles.delete(pdfId);
-  try {
-    await targetBlobStore.delete(pdfId);
-  } catch {
-    // Best-effort blob cleanup
-  }
-  return { deletedCharts: 0, deletedSongs: 0, deletedPdf: true };
+  const { result, deletedPdf } = await deleteChartsOrPacket(
+    { packetPdfId: pdfId },
+    targetDb,
+    targetBlobStore,
+  );
+  return { deletedCharts: result.deletedCharts, deletedSongs: result.deletedSongs, deletedPdf };
 }
 
 /**
@@ -690,20 +697,21 @@ export async function repairDatabaseIntegrity(
     deletedOrphanSongs: 0,
   };
 
-  await targetDb.transaction(
+  await withLibrary(
+    targetDb,
     'rw',
     [
-      targetDb.books,
-      targetDb.pdfFiles,
-      targetDb.songs,
-      targetDb.charts,
-      targetDb.projects,
-      targetDb.setlists,
-      targetDb.annotations,
-      targetDb.audioTracks,
-      targetDb.settings,
+      'books',
+      'pdfFiles',
+      'songs',
+      'charts',
+      'projects',
+      'setlists',
+      'annotations',
+      'audioTracks',
+      'settings',
     ],
-    async () => {
+    async (tables) => {
       const [
         books,
         pdfFiles,
@@ -715,15 +723,15 @@ export async function repairDatabaseIntegrity(
         audioTracks,
         appSettings,
       ] = await Promise.all([
-        targetDb.books.toArray(),
-        targetDb.pdfFiles.toArray(),
-        targetDb.songs.toArray(),
-        targetDb.charts.toArray(),
-        targetDb.projects.toArray(),
-        targetDb.setlists.toArray(),
-        targetDb.annotations.toArray(),
-        targetDb.audioTracks.toArray(),
-        targetDb.settings.get('app'),
+        tables.books.toArray(),
+        tables.pdfFiles.toArray(),
+        tables.songs.toArray(),
+        tables.charts.toArray(),
+        tables.projects.toArray(),
+        tables.setlists.toArray(),
+        tables.annotations.toArray(),
+        tables.audioTracks.toArray(),
+        tables.settings.get('app'),
       ]);
 
       const validBookIds = new Set(books.map((b) => b.id));
@@ -738,7 +746,7 @@ export async function repairDatabaseIntegrity(
         const removed = appSettings.preferredBookIds.length - filtered.length;
         if (removed > 0) {
           report.prunedPreferredBooks += removed;
-          await targetDb.settings.put(
+          await tables.settings.put(
             AppSettingsSchema.parse({
               ...appSettings,
               id: 'app',
@@ -765,7 +773,7 @@ export async function repairDatabaseIntegrity(
         }
       }
       if (booksToUpdate.length > 0) {
-        await targetDb.books.bulkPut(booksToUpdate);
+        await tables.books.bulkPut(booksToUpdate);
       }
 
       // 3. Prune stale projectIds from charts
@@ -785,7 +793,7 @@ export async function repairDatabaseIntegrity(
         }
       }
       if (chartsToUpdate.length > 0) {
-        await targetDb.charts.bulkPut(chartsToUpdate);
+        await tables.charts.bulkPut(chartsToUpdate);
       }
 
       // 4. Prune stale projectIds and dangling bookId from pdfFiles
@@ -817,7 +825,7 @@ export async function repairDatabaseIntegrity(
         }
       }
       if (pdfsToUpdate.length > 0) {
-        await targetDb.pdfFiles.bulkPut(pdfsToUpdate);
+        await tables.pdfFiles.bulkPut(pdfsToUpdate);
       }
 
       // 5. Repair setlists: stale projectId, missing chartId -> placeholder, dangling placeholder.songId
@@ -873,7 +881,7 @@ export async function repairDatabaseIntegrity(
         }
       }
       if (setlistsToUpdate.length > 0) {
-        await targetDb.setlists.bulkPut(setlistsToUpdate);
+        await tables.setlists.bulkPut(setlistsToUpdate);
       }
 
       // 6. Clean up audioTracks stale projectIds and dangling chartId / songId
@@ -913,7 +921,7 @@ export async function repairDatabaseIntegrity(
         }
       }
       if (tracksToUpdate.length > 0) {
-        await targetDb.audioTracks.bulkPut(tracksToUpdate);
+        await tables.audioTracks.bulkPut(tracksToUpdate);
       }
 
       // 7. Delete orphaned PageAnnotation rows (missing chartId)
@@ -921,7 +929,7 @@ export async function repairDatabaseIntegrity(
         .filter((a) => !validChartIds.has(a.chartId))
         .map((a) => a.id);
       if (orphanAnnotationIds.length > 0) {
-        await targetDb.annotations.bulkDelete(orphanAnnotationIds);
+        await tables.annotations.bulkDelete(orphanAnnotationIds);
         report.deletedOrphanAnnotations = orphanAnnotationIds.length;
       }
 
@@ -931,7 +939,7 @@ export async function repairDatabaseIntegrity(
         .filter((s) => !chartSongIds.has(s.id) && !placeholderSongIds.has(s.id))
         .map((s) => s.id);
       if (orphanSongIds.length > 0) {
-        await targetDb.songs.bulkDelete(orphanSongIds);
+        await tables.songs.bulkDelete(orphanSongIds);
         report.deletedOrphanSongs = orphanSongIds.length;
       }
     },
@@ -950,10 +958,10 @@ export async function clearBookProjectAssignments(
   let updatedCharts = 0;
   const now = Date.now();
 
-  await db.transaction('rw', [db.books, db.charts], async () => {
-    const book = await db.books.get(bookId);
+  await withLibrary(db, 'rw', ['books', 'charts'], async (tables) => {
+    const book = await tables.books.get(bookId);
     if (book && book.projectIds.length > 0) {
-      await db.books.put(
+      await tables.books.put(
         BookSchema.parse({
           ...book,
           projectIds: [],
@@ -962,7 +970,7 @@ export async function clearBookProjectAssignments(
       );
     }
 
-    const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    const bookCharts = await tables.charts.where('bookId').equals(bookId).toArray();
     const chartsToUpdate: Chart[] = [];
     for (const chart of bookCharts) {
       if (chart.projectIds.length > 0) {
@@ -977,7 +985,7 @@ export async function clearBookProjectAssignments(
     }
 
     if (chartsToUpdate.length > 0) {
-      await db.charts.bulkPut(chartsToUpdate);
+      await tables.charts.bulkPut(chartsToUpdate);
     }
     updatedCharts = chartsToUpdate.length;
   });
@@ -1001,17 +1009,19 @@ export async function deleteChordBook(
   let deletedCharts = 0;
   let deletedOrphanSongs = 0;
 
-  await db.transaction(
+  await withLibrary(
+    db,
     'rw',
-    [db.books, db.charts, db.songs, db.setlists, db.annotations, db.audioTracks, db.settings],
-    async () => {
-      const bookCharts = await db.charts.where('bookId').equals(bookId).toArray();
+    ['books', 'charts', 'songs', 'setlists', 'annotations', 'audioTracks', 'settings'],
+    async (tables) => {
+      const bookCharts = await tables.charts.where('bookId').equals(bookId).toArray();
       const deletedChartIds = bookCharts.map((c) => c.id);
       const deletedChartIdSet = new Set(deletedChartIds);
       const chartById = new Map<string, Chart>(bookCharts.map((c) => [c.id, c]));
       const affectedSongIds = Array.from(new Set(bookCharts.map((c) => c.songId)));
 
-      const loadedSongs = affectedSongIds.length > 0 ? await db.songs.bulkGet(affectedSongIds) : [];
+      const loadedSongs =
+        affectedSongIds.length > 0 ? await tables.songs.bulkGet(affectedSongIds) : [];
       const songById = new Map<string, Song>();
       for (const song of loadedSongs) {
         if (song) songById.set(song.id, song);
@@ -1020,13 +1030,13 @@ export async function deleteChordBook(
       // Determine surviving songs (remaining charts or existing setlist placeholder references)
       const remainingCharts =
         affectedSongIds.length > 0
-          ? (await db.charts.where('songId').anyOf(affectedSongIds).toArray()).filter(
+          ? (await tables.charts.where('songId').anyOf(affectedSongIds).toArray()).filter(
               (c) => !deletedChartIdSet.has(c.id),
             )
           : [];
       const survivingSongIds = new Set<string>(remainingCharts.map((c) => c.songId));
 
-      const allSetlists = await db.setlists.toArray();
+      const allSetlists = await tables.setlists.toArray();
       for (const setlist of allSetlists) {
         for (const item of setlist.items) {
           if (item.kind === 'placeholder' && item.songId) {
@@ -1072,17 +1082,17 @@ export async function deleteChordBook(
         }
       }
       if (setlistsToUpdate.length > 0) {
-        await db.setlists.bulkPut(setlistsToUpdate);
+        await tables.setlists.bulkPut(setlistsToUpdate);
       }
 
       // Delete annotations tied to deleted charts
       if (deletedChartIds.length > 0) {
-        const chartAnnotations = await db.annotations
+        const chartAnnotations = await tables.annotations
           .where('chartId')
           .anyOf(deletedChartIds)
           .toArray();
         if (chartAnnotations.length > 0) {
-          await db.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
+          await tables.annotations.bulkDelete(chartAnnotations.map((a) => a.id));
         }
       }
 
@@ -1092,11 +1102,11 @@ export async function deleteChordBook(
       // Update or delete audio tracks tied to deleted charts or orphaned songs
       const chartTracks =
         deletedChartIds.length > 0
-          ? await db.audioTracks.where('chartId').anyOf(deletedChartIds).toArray()
+          ? await tables.audioTracks.where('chartId').anyOf(deletedChartIds).toArray()
           : [];
       const songTracks =
         orphanSongIds.length > 0
-          ? await db.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
+          ? await tables.audioTracks.where('songId').anyOf(orphanSongIds).toArray()
           : [];
 
       const trackIdsToDelete = new Set<string>(songTracks.map((t) => t.id));
@@ -1115,29 +1125,29 @@ export async function deleteChordBook(
         }
       }
       if (trackIdsToDelete.size > 0) {
-        await db.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
+        await tables.audioTracks.bulkDelete(Array.from(trackIdsToDelete));
       }
       if (tracksToUpdate.length > 0) {
-        await db.audioTracks.bulkPut(tracksToUpdate);
+        await tables.audioTracks.bulkPut(tracksToUpdate);
       }
 
       // Delete charts, book, and orphan songs
       if (deletedChartIds.length > 0) {
-        await db.charts.bulkDelete(deletedChartIds);
+        await tables.charts.bulkDelete(deletedChartIds);
       }
       deletedCharts = deletedChartIds.length;
 
-      await db.books.delete(bookId);
+      await tables.books.delete(bookId);
 
       if (orphanSongIds.length > 0) {
-        await db.songs.bulkDelete(orphanSongIds);
+        await tables.songs.bulkDelete(orphanSongIds);
       }
       deletedOrphanSongs = orphanSongIds.length;
 
       // Prune bookId from AppSettings.preferredBookIds
-      const appSettings = await db.settings.get('app');
+      const appSettings = await tables.settings.get('app');
       if (appSettings?.preferredBookIds.includes(bookId)) {
-        await db.settings.put(
+        await tables.settings.put(
           AppSettingsSchema.parse({
             ...appSettings,
             id: 'app',

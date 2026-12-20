@@ -3,6 +3,7 @@ import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
 import { deleteChordBook } from './importService';
 import {
   deleteChartsAtomically,
@@ -20,6 +21,71 @@ describe('integrityService', () => {
     await testDb.open();
     blobStore = new IdbBlobStore(testDb);
   });
+
+  it.each(['chart', 'setlist'] as const)(
+    'preserves a PDF republished under the lock after %s metadata deletion',
+    async (kind) => {
+      const bytes = new Uint8Array([21, 22]);
+      const hash = await sha256Hex(bytes);
+      const pdf = {
+        id: hash,
+        filename: 'packet.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: bytes.byteLength,
+        kind: 'flattened-setlist' as const,
+        writtenFor: 'C' as const,
+        ownerSetlistId: 'set',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      };
+      await blobStore.put(hash, bytes);
+      await testDb.pdfFiles.put(pdf);
+      await testDb.charts.put({
+        id: 'chart',
+        songId: 'song',
+        pdfId: hash,
+        pageCount: 1,
+        projectIds: [],
+        supersededPdfHashes: [],
+        tags: [],
+        updatedAt: 1,
+      });
+      await testDb.setlists.put({
+        id: 'set',
+        name: 'Set',
+        items: [{ kind: 'chart', id: 'item', chartId: 'chart' }],
+        updatedAt: 1,
+      });
+
+      const lockHeld = Promise.withResolvers<void>();
+      const pdfDeleting = Promise.withResolvers<void>();
+      testDb.pdfFiles.hook('deleting', () => pdfDeleting.resolve());
+      const publisher = withBlobMutationLock(async () => {
+        lockHeld.resolve();
+        await pdfDeleting.promise;
+        // This write waits for the deleting transaction to commit.
+        await testDb.pdfFiles.put(pdf);
+      });
+      await lockHeld.promise;
+      const cleanup =
+        kind === 'chart'
+          ? deleteChartsAtomically(['chart'], testDb, blobStore)
+          : deleteSetlistAtomically(
+              'set',
+              { deleteExclusiveFlattenedPdfs: true },
+              testDb,
+              blobStore,
+            );
+
+      const [, result] = await Promise.all([publisher, cleanup]);
+      expect(result.deletedCharts).toBe(1);
+      expect(result.deletedBlobs).toBe(0);
+      expect(await testDb.pdfFiles.get(hash)).toEqual(pdf);
+      expect(await blobStore.get(hash)).toEqual(bytes);
+    },
+  );
 
   describe('deleteChartsAtomically', () => {
     it('converts setlist chart items to placeholders, deletes annotations & orphan songs/PDFs/blobs, and preserves surviving songs', async () => {

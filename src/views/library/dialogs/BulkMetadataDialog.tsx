@@ -4,6 +4,7 @@ import { ChartSchema, SongSchema } from '../../../model/schemas';
 import type { Chart, InstrumentTransposition, Song } from '../../../model/types';
 import { chartsSignal, songsSignal } from '../../../state/appState';
 import { db } from '../../../storage/db';
+import { withLibrary } from '../../../storage/libraryRepository';
 import styles from '../../LibraryView.module.css';
 import { QUICK_BULK_TAGS } from '../libraryConstants';
 
@@ -96,9 +97,9 @@ export function BulkMetadataDialog({
       const updatedSongs: Song[] = [];
       const updatedCharts: Chart[] = [];
 
-      await db.transaction('rw', [db.songs, db.charts], async () => {
+      await withLibrary(db, 'rw', ['songs', 'charts'], async (tables) => {
         if (hasSongEdits && songIds.length > 0) {
-          const freshSongs = await db.songs.bulkGet(songIds);
+          const freshSongs = await tables.songs.bulkGet(songIds);
           for (const song of freshSongs) {
             if (!song) continue;
             const mergedTags =
@@ -113,12 +114,12 @@ export function BulkMetadataDialog({
             updatedSongs.push(nextSong);
           }
           if (updatedSongs.length > 0) {
-            await db.songs.bulkPut(updatedSongs);
+            await tables.songs.bulkPut(updatedSongs);
           }
         }
 
         if (hasChartEdits) {
-          const freshCharts = await db.charts.bulkGet(chartIds);
+          const freshCharts = await tables.charts.bulkGet(chartIds);
           for (const chart of freshCharts) {
             if (!chart || chart.chordChart) continue;
             const nextChart = ChartSchema.parse({
@@ -129,7 +130,7 @@ export function BulkMetadataDialog({
             updatedCharts.push(nextChart);
           }
           if (updatedCharts.length > 0) {
-            await db.charts.bulkPut(updatedCharts);
+            await tables.charts.bulkPut(updatedCharts);
           }
         }
       });

@@ -1,3 +1,4 @@
+import { batch } from '@preact/signals';
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { formatChordChartKeyLabels } from '../../components/ChordChartCanvas';
@@ -28,7 +29,8 @@ import {
   switchChartInReader,
   updateSettings,
 } from '../../state/appState';
-import { putChart, putPdfFile, putSetlist } from '../../storage/db';
+import { db, putChart, putPdfFile, putSetlist } from '../../storage/db';
+import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
 import { StageDrawer } from './StageDrawer';
 import { StageChordKeyPopover, StageEditionsModal } from './StageEditionsModal';
@@ -88,6 +90,63 @@ const getTouchMidpoint = (t1: Touch, t2: Touch): { x: number; y: number } => ({
   x: (t1.clientX + t2.clientX) / 2,
   y: (t1.clientY + t2.clientY) / 2,
 });
+
+type CalibrationRowsPatch = {
+  chart?: Chart;
+  pdfFile?: PdfFile;
+};
+
+class StaleCalibrationTargetError extends Error {
+  constructor() {
+    super('Viewed chart or scan changed before calibration could be saved');
+    this.name = 'StaleCalibrationTargetError';
+  }
+}
+
+const calibrationChartInputs = (chart: Chart) => ({
+  bookId: chart.bookId,
+  pdfId: chart.pdfId,
+  bookPage: chart.bookPage,
+  pdfStartPage: chart.pdfStartPage,
+  pdfPages: chart.pdfPages,
+  pageCount: chart.pageCount,
+  key: chart.key,
+  writtenFor: chart.writtenFor,
+  chordChart: chart.chordChart,
+});
+
+const calibrationPdfInputs = (pdf: PdfFile) => ({
+  bookId: pdf.bookId,
+  kind: pdf.kind,
+  pageCount: pdf.pageCount,
+  writtenFor: pdf.writtenFor,
+  pageAnchors: pdf.pageAnchors,
+  missingBookPages: pdf.missingBookPages,
+  twelveKeyLayout: pdf.twelveKeyLayout,
+});
+
+function calibrationValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => calibrationValuesEqual(item, b[index]))
+    );
+  }
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRecord).filter((key) => aRecord[key] !== undefined);
+  const bKeys = Object.keys(bRecord).filter((key) => bRecord[key] !== undefined);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every(
+      (key) => Object.hasOwn(bRecord, key) && calibrationValuesEqual(aRecord[key], bRecord[key]),
+    )
+  );
+}
 
 export function StageReaderV2(): JSX.Element {
   useWakeLock(true);
@@ -1372,101 +1431,218 @@ export function StageReaderV2(): JSX.Element {
     [currentPdfFile, fixPageMaxPdfPage, resolvedStartPage],
   );
 
+  const commitCalibration = useCallback(
+    async (
+      viewedChart: Chart,
+      viewedPdf: PdfFile | null,
+      buildPatch: (
+        current: { chart: Chart; pdf: PdfFile | null },
+        now: number,
+      ) => CalibrationRowsPatch,
+    ): Promise<CalibrationRowsPatch> => {
+      const committed = await withLibrary(db, 'rw', ['charts', 'pdfFiles'], async (tables) => {
+        const currentChart = await tables.charts.get(viewedChart.id);
+        if (
+          !currentChart ||
+          !calibrationValuesEqual(
+            calibrationChartInputs(viewedChart),
+            calibrationChartInputs(currentChart),
+          )
+        ) {
+          throw new StaleCalibrationTargetError();
+        }
+
+        let currentPdf: PdfFile | null = null;
+        if (viewedPdf) {
+          currentPdf = (await tables.pdfFiles.get(viewedPdf.id)) ?? null;
+          if (
+            !currentPdf ||
+            !calibrationValuesEqual(
+              calibrationPdfInputs(viewedPdf),
+              calibrationPdfInputs(currentPdf),
+            )
+          ) {
+            throw new StaleCalibrationTargetError();
+          }
+        }
+
+        const patch = buildPatch({ chart: currentChart, pdf: currentPdf }, Date.now());
+        if (patch.pdfFile) {
+          await putPdfFile(patch.pdfFile);
+        }
+        if (patch.chart) {
+          await putChart(patch.chart);
+        }
+        return patch;
+      });
+
+      batch(() => {
+        if (committed.pdfFile) {
+          const nextPdf = committed.pdfFile;
+          pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+            p.id === nextPdf.id ? nextPdf : p,
+          );
+        }
+        if (committed.chart) {
+          const nextChart = committed.chart;
+          chartsSignal.value = chartsSignal.value.map((c) =>
+            c.id === nextChart.id ? nextChart : c,
+          );
+        }
+      });
+
+      return committed;
+    },
+    [],
+  );
+
+  const runCalibrationSave = useCallback(
+    async (save: () => Promise<CalibrationRowsPatch>): Promise<CalibrationRowsPatch | null> => {
+      try {
+        return await save();
+      } catch (error) {
+        if (error instanceof StaleCalibrationTargetError) {
+          showToast('Calibration not saved', 'Chart or scan changed — reopen Fix Page');
+          return null;
+        }
+        throw error;
+      }
+    },
+    [showToast],
+  );
+
   const handleFixEntireBook = useCallback(async () => {
     if (!currentChart || !currentPdfFile) return;
-    const bookPage = currentChart.bookPage ?? 1;
+    const viewedChart = currentChart;
+    const viewedPdf = currentPdfFile;
+    const bookPage = viewedChart.bookPage ?? 1;
     const offset = previewStartPage - bookPage;
     const globalAnchor = {
       bookPage: Math.max(1, 1 - offset),
       pdfPage: Math.max(1, 1 + offset),
     };
-    const updatedPdf: PdfFile = {
-      ...currentPdfFile,
-      pageAnchors: [globalAnchor],
-      updatedAt: Date.now(),
-    };
-    await putPdfFile(updatedPdf);
-    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
-      p.id === updatedPdf.id ? updatedPdf : p,
+    const saved = await runCalibrationSave(() =>
+      commitCalibration(viewedChart, viewedPdf, ({ chart, pdf }, now) => {
+        if (!pdf) {
+          throw new StaleCalibrationTargetError();
+        }
+        const patch: CalibrationRowsPatch = {
+          pdfFile: {
+            ...pdf,
+            pageAnchors: [globalAnchor],
+            updatedAt: now,
+          },
+        };
+        if (chart.pdfStartPage !== undefined) {
+          const { pdfStartPage: _cleared, ...chartWithoutPin } = chart;
+          patch.chart = { ...chartWithoutPin, updatedAt: now };
+        }
+        return patch;
+      }),
     );
-
-    if (currentChart.pdfStartPage !== undefined) {
-      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
-      const updatedChart: Chart = { ...chartWithoutPin, updatedAt: Date.now() };
-      await putChart(updatedChart);
-      chartsSignal.value = chartsSignal.value.map((c) =>
-        c.id === updatedChart.id ? updatedChart : c,
-      );
-    }
+    if (!saved) return;
 
     const formattedOffset = `${offset >= 0 ? '+' : ''}${offset}`;
     showToast(`Entire book offset set to ${formattedOffset}`);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
-  }, [currentChart, currentPdfFile, previewStartPage, showToast]);
+  }, [
+    commitCalibration,
+    currentChart,
+    currentPdfFile,
+    previewStartPage,
+    runCalibrationSave,
+    showToast,
+  ]);
 
   const handleFixFromHere = useCallback(async () => {
     if (!currentChart || !currentPdfFile) return;
-    const bookPage = currentChart.bookPage ?? 1;
-    const updatedAnchors = upsertPageAnchor(
-      currentPdfFile.pageAnchors ?? [],
-      bookPage,
-      previewStartPage,
+    const viewedChart = currentChart;
+    const viewedPdf = currentPdfFile;
+    const bookPage = viewedChart.bookPage ?? 1;
+    const saved = await runCalibrationSave(() =>
+      commitCalibration(viewedChart, viewedPdf, ({ chart, pdf }, now) => {
+        if (!pdf) {
+          throw new StaleCalibrationTargetError();
+        }
+        const patch: CalibrationRowsPatch = {
+          pdfFile: {
+            ...pdf,
+            pageAnchors: upsertPageAnchor(pdf.pageAnchors ?? [], bookPage, previewStartPage),
+            updatedAt: now,
+          },
+        };
+        if (chart.pdfStartPage !== undefined) {
+          const { pdfStartPage: _cleared, ...chartWithoutPin } = chart;
+          patch.chart = { ...chartWithoutPin, updatedAt: now };
+        }
+        return patch;
+      }),
     );
-    const updatedPdf: PdfFile = {
-      ...currentPdfFile,
-      pageAnchors: updatedAnchors,
-      updatedAt: Date.now(),
-    };
-    await putPdfFile(updatedPdf);
-    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
-      p.id === updatedPdf.id ? updatedPdf : p,
-    );
-
-    if (currentChart.pdfStartPage !== undefined) {
-      const { pdfStartPage: _cleared, ...chartWithoutPin } = currentChart;
-      const updatedChart: Chart = { ...chartWithoutPin, updatedAt: Date.now() };
-      await putChart(updatedChart);
-      chartsSignal.value = chartsSignal.value.map((c) =>
-        c.id === updatedChart.id ? updatedChart : c,
-      );
-    }
+    if (!saved) return;
 
     showToast(`Book p. ${bookPage} & after → PDF p. ${previewStartPage}`);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
-  }, [currentChart, currentPdfFile, previewStartPage, showToast]);
+  }, [
+    commitCalibration,
+    currentChart,
+    currentPdfFile,
+    previewStartPage,
+    runCalibrationSave,
+    showToast,
+  ]);
 
   const handleFixSongOnly = useCallback(async () => {
     if (!currentChart) return;
-    const updatedChart: Chart = {
-      ...currentChart,
-      pdfStartPage: previewStartPage,
-      updatedAt: Date.now(),
-    };
-    await putChart(updatedChart);
-    chartsSignal.value = chartsSignal.value.map((c) =>
-      c.id === updatedChart.id ? updatedChart : c,
+    const viewedChart = currentChart;
+    const saved = await runCalibrationSave(() =>
+      commitCalibration(viewedChart, currentPdfFile, ({ chart }, now) => ({
+        chart: {
+          ...chart,
+          pdfStartPage: previewStartPage,
+          updatedAt: now,
+        },
+      })),
     );
+    if (!saved) return;
+
     showToast(`This song pinned to PDF p. ${previewStartPage}`);
     setIsFixPageOpen(false);
     setFixPageDelta(0);
-  }, [currentChart, previewStartPage, showToast]);
+  }, [
+    commitCalibration,
+    currentChart,
+    currentPdfFile,
+    previewStartPage,
+    runCalibrationSave,
+    showToast,
+  ]);
 
   const handleMarkCurrentPageMissing = useCallback(async () => {
     if (!currentChart || !currentPdfFile || currentChart.bookPage === undefined) return;
-    const bookPage = currentChart.bookPage;
-    const existing = currentPdfFile.missingBookPages ?? [];
-    const nextMissing = Array.from(new Set([...existing, bookPage])).sort((a, b) => a - b);
-    const updatedPdf: PdfFile = {
-      ...currentPdfFile,
-      missingBookPages: nextMissing,
-      updatedAt: Date.now(),
-    };
-    await putPdfFile(updatedPdf);
-    pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
-      p.id === updatedPdf.id ? updatedPdf : p,
+    const viewedChart = currentChart;
+    const viewedPdf = currentPdfFile;
+    const bookPage = viewedChart.bookPage;
+    if (bookPage === undefined) return;
+    const saved = await runCalibrationSave(() =>
+      commitCalibration(viewedChart, viewedPdf, ({ pdf }, now) => {
+        if (!pdf) {
+          throw new StaleCalibrationTargetError();
+        }
+        const existing = pdf.missingBookPages ?? [];
+        const nextMissing = Array.from(new Set([...existing, bookPage])).sort((a, b) => a - b);
+        return {
+          pdfFile: {
+            ...pdf,
+            missingBookPages: nextMissing,
+            updatedAt: now,
+          },
+        };
+      }),
     );
+    const updatedPdf = saved?.pdfFile;
+    if (!updatedPdf) return;
 
     setFixPageDelta(0);
     setIsFixPageOpen(false);
@@ -1493,11 +1669,13 @@ export function StageReaderV2(): JSX.Element {
       showToast(`Marked book p. ${bookPage} missing in ${updatedPdf.filename}`);
     }
   }, [
+    commitCalibration,
     currentChart,
     currentPdfFile,
     isBookMode,
     bookCharts,
     currentBookChartIdx,
+    runCalibrationSave,
     switchToBookChart,
     showToast,
   ]);

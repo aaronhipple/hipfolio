@@ -1,3 +1,4 @@
+import type { Table } from 'dexie';
 import { clearDiagnostics, DIAGNOSTIC_STORAGE_KEY } from '../diagnostics/recorder';
 import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import {
@@ -13,6 +14,8 @@ import {
   blobStorageTables,
   db as defaultDb,
   type HipFolioDb,
+  libraryBank,
+  libraryInfrastructureTables,
 } from '../storage/db';
 import {
   clearPrivateOpfsObjectsForReset,
@@ -84,7 +87,6 @@ export async function resetLocalAppData(
       // re-reads the epoch under the same shared lock before writing metadata.
       await advanceResetEpoch(targetDb);
       fenceAdvanced = true;
-      const blobTables = blobStorageTables.map((name) => targetDb.table(name));
       if (targetBlobStore instanceof AutoBlobStore) {
         // AutoBlobStore's unlocked helper clears and verifies legacy OPFS and
         // IndexedDB regardless of which backend would currently be selected.
@@ -126,56 +128,64 @@ export async function resetLocalAppData(
         failures.push({ step: 'private OPFS', error });
       }
 
-      // Preserve private restore evidence when OPFS cleanup could not be
-      // verified. Clearing restoreObjects here would let a retry with OPFS
-      // inaccessible certify success while private files may still exist.
-      const storageTablesToClear = privateOpfsCleared ? blobTables : [];
+      // Preserve physical private restore evidence (objects, chunks and any
+      // catalog references) when OPFS cleanup could not be verified. Clearing
+      // those rows would let a retry with OPFS inaccessible certify success
+      // while private files may still exist. Session/journal coordination is
+      // not physical evidence: always invalidate it in the same metadata
+      // transaction so a reset control change cannot leave a matchable stale
+      // stage, journal, commit or receipt behind.
+      const bankA = libraryBank(targetDb, 'A');
+      const bankB = libraryBank(targetDb, 'B');
+      const bankAEntities = Object.values(bankA).filter(
+        (table) => table.name !== bankA.blobCatalog.name,
+      );
+      const bankBEntities = Object.values(bankB).filter(
+        (table) => table.name !== bankB.blobCatalog.name,
+      );
+      const tableMap = new Map<string, Table>();
+      for (const table of Object.values(bankA)) tableMap.set(table.name, table);
+      for (const table of Object.values(bankB)) tableMap.set(table.name, table);
+      tableMap.set(targetDb.blobs.name, targetDb.blobs);
+      tableMap.set(targetDb.restoreObjects.name, targetDb.restoreObjects);
+      tableMap.set(targetDb.blobChunks.name, targetDb.blobChunks);
+      tableMap.set(targetDb.restoreJournal.name, targetDb.restoreJournal);
+      tableMap.set(targetDb.restoreReceipts.name, targetDb.restoreReceipts);
+      tableMap.set(targetDb.libraryControl.name, targetDb.libraryControl);
+      tableMap.set(targetDb.restoreStage.name, targetDb.restoreStage);
+      tableMap.set(targetDb.restoreCommits.name, targetDb.restoreCommits);
+      const allResetNames = new Set<string>([
+        ...bankAEntities.map((table) => table.name),
+        ...bankBEntities.map((table) => table.name),
+        ...libraryInfrastructureTables,
+        ...blobStorageTables,
+        'blobs',
+      ]);
+      const alwaysClearNames = new Set<string>([
+        ...bankAEntities.map((table) => table.name),
+        ...bankBEntities.map((table) => table.name),
+        'blobs',
+        'libraryControl',
+        targetDb.restoreJournal.name,
+        targetDb.restoreReceipts.name,
+        targetDb.restoreStage.name,
+        targetDb.restoreCommits.name,
+      ]);
+      const clearNames = privateOpfsCleared
+        ? [...allResetNames]
+        : [...alwaysClearNames].filter((name) => allResetNames.has(name));
+      const clearTables = clearNames.map((name) => tableMap.get(name) ?? targetDb.table(name));
       try {
-        await targetDb.transaction(
-          'rw',
-          [
-            targetDb.projects,
-            targetDb.books,
-            targetDb.pdfFiles,
-            targetDb.songs,
-            targetDb.charts,
-            targetDb.setlists,
-            targetDb.audioTracks,
-            targetDb.annotations,
-            targetDb.settings,
-            targetDb.blobs,
-            ...storageTablesToClear,
-          ],
-          async () => {
-            await Promise.all([
-              targetDb.projects.clear(),
-              targetDb.books.clear(),
-              targetDb.pdfFiles.clear(),
-              targetDb.songs.clear(),
-              targetDb.charts.clear(),
-              targetDb.setlists.clear(),
-              targetDb.audioTracks.clear(),
-              targetDb.annotations.clear(),
-              targetDb.settings.clear(),
-              targetDb.blobs.clear(),
-              ...storageTablesToClear.map((table) => table.clear()),
-            ]);
-          },
-        );
-        const remainingBlobs = await targetDb.blobs.toCollection().primaryKeys();
-        if (remainingBlobs.length > 0) {
-          throw new Error(
-            `IndexedDB blob reset verification failed: ${remainingBlobs.length} entries still present`,
-          );
-        }
-        if (privateOpfsCleared) {
-          for (const name of blobStorageTables) {
-            const remaining = await targetDb.table(name).toCollection().primaryKeys();
-            if (remaining.length > 0) {
-              throw new Error(
-                `IndexedDB ${name} reset verification failed: ${remaining.length} entries still present`,
-              );
-            }
+        await targetDb.transaction('rw', clearTables, async () => {
+          await Promise.all(clearTables.map((table) => table.clear()));
+        });
+        for (const table of clearTables) {
+          const remaining = await table.toCollection().primaryKeys();
+          if (remaining.length > 0) {
+            const label = table.name === 'blobs' ? 'blob' : table.name;
+            throw new Error(
+              `IndexedDB ${label} reset verification failed: ${remaining.length} entries still present`,
+            );
           }
         }
       } catch (error) {

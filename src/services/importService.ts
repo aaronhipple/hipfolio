@@ -25,16 +25,64 @@ import type {
 } from '../model/types';
 import { loadPdfJs } from '../pdf/pdfJsLoader';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
-import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
 import {
+  AutoBlobStore,
+  type BlobStore,
+  blobStore as defaultBlobStore,
+  IdbBlobStore,
+  OpfsBlobStore,
+} from '../storage/blobStore';
+import {
+  assertResetEpoch,
   db as defaultDb,
   type HipFolioDb,
+  type LibraryTables,
   putChart,
   putPdfFile,
   putSetlist,
   putSong,
+  readResetEpoch,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { withLibrary } from '../storage/libraryRepository';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
+
+const pdfImportTables = ['pdfFiles', 'songs', 'charts', 'setlists'] as const;
+
+/** Keep blob reuse/writes and their metadata publication in the same lock scope. */
+async function publishPdfImport(
+  db: HipFolioDb,
+  blobStore: BlobStore,
+  epoch: number,
+  blobs: ReadonlyMap<string, Uint8Array>,
+  publish: (tables: Pick<LibraryTables, (typeof pdfImportTables)[number]>) => Promise<void>,
+): Promise<void> {
+  await withBlobMutationLock(async () => {
+    await assertResetEpoch(epoch, db);
+    for (const [hash, bytes] of blobs) {
+      if (await blobStore.has(hash)) continue;
+      if (blobStore instanceof AutoBlobStore) {
+        const { opfsAvailable } = await blobStore.prepareForRelink(hash);
+        if (opfsAvailable) await blobStore.putInOpfs(hash, bytes);
+        else await blobStore.putInIdb(hash, bytes);
+      } else if (blobStore instanceof OpfsBlobStore || blobStore instanceof IdbBlobStore) {
+        await blobStore.putUnlocked(hash, bytes);
+      } else {
+        await blobStore.put(hash, bytes);
+      }
+    }
+    await withLibrary(
+      db,
+      'rw',
+      pdfImportTables,
+      async (tables) => {
+        await assertResetEpoch(epoch, db);
+        await publish(tables);
+      },
+      [db.control],
+    );
+  });
+}
 
 /**
  * Extracts text from page 1 of a PDF byte array.
@@ -139,6 +187,7 @@ export async function importIgbsetWithPdfs({
   blobStore = defaultBlobStore,
   getPageCount,
 }: ImportIgbsetParams): Promise<ImportIgbsetResult> {
+  const epoch = await readResetEpoch(db);
   const parsedEntries = parseIgbset(igbsetText);
 
   let importedPdfs = 0;
@@ -147,28 +196,26 @@ export async function importIgbsetWithPdfs({
   let createdSongs = 0;
   const unmatchedEntries: string[] = [];
 
-  // 1. Process provided PDF files outside transaction: hash, extract page counts, and store blobs
+  // Hash and inspect input outside the lock and metadata transaction.
   const pdfMetadata = new Map<string, { hash: string; pageCount: number }>();
+  const blobs = new Map<string, Uint8Array>();
   for (const file of pdfFiles) {
     const hash = await sha256Hex(file.bytes);
-    if (!(await blobStore.has(hash))) {
-      await blobStore.put(hash, file.bytes);
-    }
     const pageCount = await extractPdfPageCount(file.bytes, getPageCount);
     pdfMetadata.set(file.name, { hash, pageCount });
+    blobs.set(hash, file.bytes);
   }
 
   let setlist!: Setlist;
   const newSetlistId = crypto.randomUUID();
   const touchedPdfFiles = new Map<string, PdfFile>();
 
-  // 2. Wrap all Dexie metadata reads and writes inside a single transaction
-  await db.transaction('rw', [db.pdfFiles, db.songs, db.charts, db.setlists], async () => {
+  await publishPdfImport(db, blobStore, epoch, blobs, async (tables) => {
     for (const file of pdfFiles) {
       const meta = pdfMetadata.get(file.name);
       if (!meta) continue;
       const { hash, pageCount } = meta;
-      let existingPdf = await db.pdfFiles.get(hash);
+      let existingPdf = await tables.pdfFiles.get(hash);
 
       if (existingPdf) {
         reusedPdfs++;
@@ -213,7 +260,7 @@ export async function importIgbsetWithPdfs({
     }
 
     // Cache all available PDFs for filename matching
-    const allPdfFiles = await db.pdfFiles.toArray();
+    const allPdfFiles = await tables.pdfFiles.toArray();
 
     function findMatchedPdf(pdfFilename: string): PdfFile | undefined {
       const targetKey = normalizeFilenameKey(pdfFilename);
@@ -235,13 +282,13 @@ export async function importIgbsetWithPdfs({
     }
 
     // Cache existing songs and charts
-    const existingSongs = await db.songs.toArray();
+    const existingSongs = await tables.songs.toArray();
     const songCache = new Map<string, Song>();
     for (const song of existingSongs) {
       songCache.set(song.normalizedTitle, song);
     }
 
-    const existingCharts = await db.charts.toArray();
+    const existingCharts = await tables.charts.toArray();
 
     const setlistItems: SetlistItem[] = [];
 
@@ -341,12 +388,12 @@ export async function importIgbsetWithPdfs({
       updatedAt: Date.now(),
     };
     await putSetlist(setlist, db);
-  });
 
-  // Auto-heal any placeholders in previously imported setlists that match the newly imported/reused PDFs
-  for (const pdfFile of touchedPdfFiles.values()) {
-    await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
-  }
+    // Heal placeholders before committing, while the referenced PDFs are still in scope.
+    for (const pdfFile of touchedPdfFiles.values()) {
+      await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
+    }
+  });
 
   return {
     setlist,
@@ -382,119 +429,115 @@ export async function resolvePlaceholdersForPdf(
 
   let resolvedCount = 0;
 
-  await targetDb.transaction(
-    'rw',
-    [targetDb.songs, targetDb.charts, targetDb.setlists],
-    async () => {
-      const setlists = await targetDb.setlists.toArray();
-      const matchingSetlists = setlists.filter((sl) =>
-        sl.items.some(
-          (item) =>
-            item.kind === 'placeholder' &&
-            item.sourceHint?.pdfFilename &&
-            pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename)),
-        ),
-      );
-      if (matchingSetlists.length === 0) return;
+  await withLibrary(targetDb, 'rw', ['songs', 'charts', 'setlists'], async (tables) => {
+    const setlists = await tables.setlists.toArray();
+    const matchingSetlists = setlists.filter((sl) =>
+      sl.items.some(
+        (item) =>
+          item.kind === 'placeholder' &&
+          item.sourceHint?.pdfFilename &&
+          pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename)),
+      ),
+    );
+    if (matchingSetlists.length === 0) return;
 
-      const existingSongs = await targetDb.songs.toArray();
-      const songCache = new Map<string, Song>();
-      for (const song of existingSongs) {
-        songCache.set(song.normalizedTitle, song);
-      }
-      const existingCharts = await targetDb.charts.toArray();
+    const existingSongs = await tables.songs.toArray();
+    const songCache = new Map<string, Song>();
+    for (const song of existingSongs) {
+      songCache.set(song.normalizedTitle, song);
+    }
+    const existingCharts = await tables.charts.toArray();
 
-      for (const setlist of matchingSetlists) {
-        let setlistModified = false;
-        const updatedItems: SetlistItem[] = [];
+    for (const setlist of matchingSetlists) {
+      let setlistModified = false;
+      const updatedItems: SetlistItem[] = [];
 
-        for (const item of setlist.items) {
-          if (
-            item.kind !== 'placeholder' ||
-            !item.sourceHint?.pdfFilename ||
-            !pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename))
-          ) {
-            updatedItems.push(item);
-            continue;
-          }
+      for (const item of setlist.items) {
+        if (
+          item.kind !== 'placeholder' ||
+          !item.sourceHint?.pdfFilename ||
+          !pdfKeys.has(normalizeFilenameKey(item.sourceHint.pdfFilename))
+        ) {
+          updatedItems.push(item);
+          continue;
+        }
 
-          const { startPage, pageCount } = item.sourceHint;
-          const normTitle = normalizeTitle(item.title);
-          let song = songCache.get(normTitle);
-          if (!song) {
-            song = {
-              id: crypto.randomUUID(),
-              title: item.title,
-              normalizedTitle: normTitle,
-              aliases: [],
-              tags: [],
-              updatedAt: Date.now(),
-            };
-            await putSong(song, targetDb);
-            songCache.set(normTitle, song);
-          }
+        const { startPage, pageCount } = item.sourceHint;
+        const normTitle = normalizeTitle(item.title);
+        let song = songCache.get(normTitle);
+        if (!song) {
+          song = {
+            id: crypto.randomUUID(),
+            title: item.title,
+            normalizedTitle: normTitle,
+            aliases: [],
+            tags: [],
+            updatedAt: Date.now(),
+          };
+          await putSong(song, targetDb);
+          songCache.set(normTitle, song);
+        }
 
-          const chartIdx = existingCharts.findIndex(
-            (c) =>
-              c.songId === song.id &&
-              c.pdfId === pdfFile.id &&
-              (c.pdfStartPage ?? 1) === startPage &&
-              c.pageCount === pageCount,
-          );
-          let chart = chartIdx >= 0 ? existingCharts[chartIdx] : undefined;
+        const chartIdx = existingCharts.findIndex(
+          (c) =>
+            c.songId === song.id &&
+            c.pdfId === pdfFile.id &&
+            (c.pdfStartPage ?? 1) === startPage &&
+            c.pageCount === pageCount,
+        );
+        let chart = chartIdx >= 0 ? existingCharts[chartIdx] : undefined;
 
-          if (chart) {
-            if (projectId && !chart.projectIds.includes(projectId)) {
-              chart = {
-                ...chart,
-                projectIds: [...chart.projectIds, projectId],
-                updatedAt: Date.now(),
-              };
-              await putChart(chart, targetDb);
-              existingCharts[chartIdx] = chart;
-            }
-          } else {
+        if (chart) {
+          if (projectId && !chart.projectIds.includes(projectId)) {
             chart = {
-              id: crypto.randomUUID(),
-              songId: song.id,
-              pdfId: pdfFile.id,
-              ...(item.note ? { label: item.note } : {}),
-              pdfStartPage: startPage,
-              pageCount,
-              supersededPdfHashes: [],
-              projectIds: projectId ? [projectId] : [],
-              tags: [],
+              ...chart,
+              projectIds: [...chart.projectIds, projectId],
               updatedAt: Date.now(),
             };
             await putChart(chart, targetDb);
-            existingCharts.push(chart);
+            existingCharts[chartIdx] = chart;
           }
-
-          updatedItems.push({
-            id: item.id,
-            kind: 'chart',
-            chartId: chart.id,
-            ...(item.key ? { targetKey: item.key } : {}),
-            ...(item.tempo ? { tempo: item.tempo } : {}),
-            ...(item.note ? { note: item.note } : {}),
-          });
-          setlistModified = true;
-          resolvedCount++;
+        } else {
+          chart = {
+            id: crypto.randomUUID(),
+            songId: song.id,
+            pdfId: pdfFile.id,
+            ...(item.note ? { label: item.note } : {}),
+            pdfStartPage: startPage,
+            pageCount,
+            supersededPdfHashes: [],
+            projectIds: projectId ? [projectId] : [],
+            tags: [],
+            updatedAt: Date.now(),
+          };
+          await putChart(chart, targetDb);
+          existingCharts.push(chart);
         }
 
-        if (setlistModified) {
-          await putSetlist(
-            {
-              ...setlist,
-              items: updatedItems,
-              updatedAt: Date.now(),
-            },
-            targetDb,
-          );
-        }
+        updatedItems.push({
+          id: item.id,
+          kind: 'chart',
+          chartId: chart.id,
+          ...(item.key ? { targetKey: item.key } : {}),
+          ...(item.tempo ? { tempo: item.tempo } : {}),
+          ...(item.note ? { note: item.note } : {}),
+        });
+        setlistModified = true;
+        resolvedCount++;
       }
-    },
-  );
+
+      if (setlistModified) {
+        await putSetlist(
+          {
+            ...setlist,
+            items: updatedItems,
+            updatedAt: Date.now(),
+          },
+          targetDb,
+        );
+      }
+    }
+  });
 
   return resolvedCount;
 }
@@ -558,9 +601,16 @@ export async function analyzeProjectBookImport({
 }: AnalyzeProjectBookImportParams): Promise<ProjectBookDiffPlan> {
   const entries: ProjectBookDiffEntry[] = [];
   const summary = { unchanged: 0, stale: 0, updated: 0, new: 0 };
+  const hashes: string[] = [];
+  for (const file of files) hashes.push(await sha256Hex(file.bytes));
 
-  const allCharts = await db.charts.toArray();
-  const allSongs = await db.songs.toArray();
+  const [allCharts, allSongs, existingPdfs] = await withLibrary(
+    db,
+    'r',
+    ['charts', 'songs', 'pdfFiles'],
+    ({ charts, songs, pdfFiles }) =>
+      Promise.all([charts.toArray(), songs.toArray(), pdfFiles.bulkGet(hashes)]),
+  );
   const songMap = new Map(allSongs.map((s) => [s.id, s]));
 
   const projectStandaloneCharts = allCharts.filter(
@@ -577,8 +627,8 @@ export async function analyzeProjectBookImport({
     }
   }
 
-  for (const file of files) {
-    const hash = await sha256Hex(file.bytes);
+  for (const [index, file] of files.entries()) {
+    const hash = hashes[index];
 
     // Multi-signal transposition detection
     const pathResult = detectTranspositionFromPath(file.relativePath || file.name);
@@ -692,8 +742,7 @@ export async function analyzeProjectBookImport({
     // leaves `PdfFile` records behind with their original `projectIds`. Only mark
     // `unchanged` if an active `Chart` in the target project actually references
     // this PDF hash via c.pdfId.
-    const existingPdf = await db.pdfFiles.get(hash);
-    if (existingPdf) {
+    if (existingPdfs[index]) {
       const hasChartInProject = allCharts.some((c) => {
         const matchesScope = projectId ? c.projectIds.includes(projectId) : true;
         if (!matchesScope) return false;
@@ -777,12 +826,14 @@ export async function applyProjectBookImport({
   blobStore = defaultBlobStore,
   getPageCount,
 }: ApplyProjectBookImportParams): Promise<{ added: number; replaced: number; skipped: number }> {
+  const epoch = await readResetEpoch(db);
   let added = 0;
   let replaced = 0;
   let skipped = 0;
 
-  // 1. Write blobs to blobStore and extract page counts outside transaction
+  // Inspect input outside the lock and metadata transaction.
   const pageCounts = new Map<string, number>();
+  const blobs = new Map<string, Uint8Array>();
   for (const entry of plan.entries) {
     const decision =
       decisions[entry.hash] ??
@@ -797,16 +848,13 @@ export async function applyProjectBookImport({
       continue;
     }
 
-    if (!(await blobStore.has(entry.hash))) {
-      await blobStore.put(entry.hash, entry.file.bytes);
-    }
     const pc = await extractPdfPageCount(entry.file.bytes, getPageCount);
     pageCounts.set(entry.hash, pc);
+    blobs.set(entry.hash, entry.file.bytes);
   }
 
-  // 2. Wrap all Dexie metadata writes inside a single transaction
   const touchedPdfFiles = new Map<string, PdfFile>();
-  await db.transaction('rw', [db.pdfFiles, db.songs, db.charts], async () => {
+  await publishPdfImport(db, blobStore, epoch, blobs, async (tables) => {
     const batchSongsByNormTitle = new Map<string, Song>();
 
     for (const entry of plan.entries) {
@@ -831,9 +879,9 @@ export async function applyProjectBookImport({
         entry.transposition && entry.transposition !== 'edition' ? entry.transposition : 'C';
 
       if (decision === 'replace' && candidateChartId) {
-        const existingChart = await db.charts.get(candidateChartId);
+        const existingChart = await tables.charts.get(candidateChartId);
         if (existingChart) {
-          let pdfFile = await db.pdfFiles.get(entry.hash);
+          let pdfFile = await tables.pdfFiles.get(entry.hash);
           if (!pdfFile) {
             pdfFile = {
               id: entry.hash,
@@ -890,9 +938,9 @@ export async function applyProjectBookImport({
       }
 
       if (decision === 'separate' && candidateChartId) {
-        const existingChart = await db.charts.get(candidateChartId);
+        const existingChart = await tables.charts.get(candidateChartId);
         if (existingChart) {
-          let pdfFile = await db.pdfFiles.get(entry.hash);
+          let pdfFile = await tables.pdfFiles.get(entry.hash);
           if (!pdfFile) {
             pdfFile = {
               id: entry.hash,
@@ -942,7 +990,7 @@ export async function applyProjectBookImport({
       }
 
       // Default 'new' handling
-      let pdfFile = await db.pdfFiles.get(entry.hash);
+      let pdfFile = await tables.pdfFiles.get(entry.hash);
       if (!pdfFile) {
         pdfFile = {
           id: entry.hash,
@@ -978,13 +1026,13 @@ export async function applyProjectBookImport({
 
       let song: Song | undefined;
       if (entry.matchedExistingSongId) {
-        song = await db.songs.get(entry.matchedExistingSongId);
+        song = await tables.songs.get(entry.matchedExistingSongId);
       }
       if (!song) {
         song = batchSongsByNormTitle.get(normTitle);
       }
       if (!song) {
-        song = await db.songs.where('normalizedTitle').equals(normTitle).first();
+        song = await tables.songs.where('normalizedTitle').equals(normTitle).first();
       }
       if (!song) {
         song = {
@@ -1035,12 +1083,12 @@ export async function applyProjectBookImport({
       await putChart(newChart, db);
       added++;
     }
-  });
 
-  // Auto-heal any setlist placeholders referencing the imported/reused PDFs
-  for (const pdfFile of touchedPdfFiles.values()) {
-    await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
-  }
+    // Heal placeholders in the same transaction as the imported PDF rows.
+    for (const pdfFile of touchedPdfFiles.values()) {
+      await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
+    }
+  });
 
   return { added, replaced, skipped };
 }
@@ -1069,95 +1117,96 @@ export async function createSetlistFromText({
   sectionCount: number;
 }> {
   const parsed = parseTextSetlist(text);
-  let matchedCount = 0;
-  let placeholderCount = 0;
-  let sectionCount = 0;
+  return await withLibrary(db, 'rw', ['charts', 'songs', 'setlists'], async ({ charts, songs }) => {
+    let matchedCount = 0;
+    let placeholderCount = 0;
+    let sectionCount = 0;
 
-  const allCharts = await db.charts.toArray();
-  const allSongs = await db.songs.toArray();
-  const songMap = new Map(allSongs.map((s) => [s.id, s]));
+    const [allCharts, allSongs] = await Promise.all([charts.toArray(), songs.toArray()]);
+    const songMap = new Map(allSongs.map((s) => [s.id, s]));
 
-  const projectCharts = projectId
-    ? allCharts.filter((c) => c.projectIds.includes(projectId))
-    : allCharts;
-  const otherCharts = projectId ? allCharts.filter((c) => !c.projectIds.includes(projectId)) : [];
+    const projectCharts = projectId
+      ? allCharts.filter((c) => c.projectIds.includes(projectId))
+      : allCharts;
+    const otherCharts = projectId ? allCharts.filter((c) => !c.projectIds.includes(projectId)) : [];
 
-  function matchInCharts(title: string, candidates: Chart[]): Chart | null {
-    const norm = normalizeTitle(title);
+    function matchInCharts(title: string, candidates: Chart[]): Chart | null {
+      const norm = normalizeTitle(title);
 
-    // 1. Exact normalized title match
-    for (const c of candidates) {
-      const s = songMap.get(c.songId);
-      if (s && (s.normalizedTitle === norm || normalizeTitle(s.title) === norm)) {
-        return c;
+      // 1. Exact normalized title match
+      for (const c of candidates) {
+        const s = songMap.get(c.songId);
+        if (s && (s.normalizedTitle === norm || normalizeTitle(s.title) === norm)) {
+          return c;
+        }
+      }
+
+      // 2. Fuzzy title similarity >= 0.72
+      let bestChart: Chart | null = null;
+      let bestSim = 0;
+      for (const c of candidates) {
+        const s = songMap.get(c.songId);
+        if (!s) continue;
+        const sim = titleSimilarity(title, s.title);
+        if (sim >= 0.72 && sim > bestSim) {
+          bestSim = sim;
+          bestChart = c;
+        }
+      }
+      return bestChart;
+    }
+
+    const items: SetlistItem[] = [];
+
+    for (const line of parsed) {
+      if (line.type === 'section') {
+        sectionCount++;
+        items.push({
+          id: crypto.randomUUID(),
+          kind: 'section',
+          title: line.title,
+        });
+        continue;
+      }
+
+      let matched = matchInCharts(line.title, projectCharts);
+      if (!matched && otherCharts.length > 0) {
+        matched = matchInCharts(line.title, otherCharts);
+      }
+
+      if (matched) {
+        matchedCount++;
+        items.push({
+          id: crypto.randomUUID(),
+          kind: 'chart',
+          chartId: matched.id,
+          ...(line.key ? { targetKey: line.key as MusicalKey } : {}),
+          ...(line.note ? { note: line.note } : {}),
+        });
+      } else {
+        placeholderCount++;
+        items.push({
+          id: crypto.randomUUID(),
+          kind: 'placeholder',
+          title: line.title,
+          ...(line.key ? { key: line.key as MusicalKey } : {}),
+          ...(line.note ? { note: line.note } : {}),
+        });
       }
     }
 
-    // 2. Fuzzy title similarity >= 0.72
-    let bestChart: Chart | null = null;
-    let bestSim = 0;
-    for (const c of candidates) {
-      const s = songMap.get(c.songId);
-      if (!s) continue;
-      const sim = titleSimilarity(title, s.title);
-      if (sim >= 0.72 && sim > bestSim) {
-        bestSim = sim;
-        bestChart = c;
-      }
-    }
-    return bestChart;
-  }
+    const setlist: Setlist = {
+      id: crypto.randomUUID(),
+      name,
+      projectId,
+      items,
+      updatedAt: Date.now(),
+    };
 
-  const items: SetlistItem[] = [];
+    await putSetlist(setlist, db);
 
-  for (const line of parsed) {
-    if (line.type === 'section') {
-      sectionCount++;
-      items.push({
-        id: crypto.randomUUID(),
-        kind: 'section',
-        title: line.title,
-      });
-      continue;
-    }
-
-    let matched = matchInCharts(line.title, projectCharts);
-    if (!matched && otherCharts.length > 0) {
-      matched = matchInCharts(line.title, otherCharts);
-    }
-
-    if (matched) {
-      matchedCount++;
-      items.push({
-        id: crypto.randomUUID(),
-        kind: 'chart',
-        chartId: matched.id,
-        ...(line.key ? { targetKey: line.key as MusicalKey } : {}),
-        ...(line.note ? { note: line.note } : {}),
-      });
-    } else {
-      placeholderCount++;
-      items.push({
-        id: crypto.randomUUID(),
-        kind: 'placeholder',
-        title: line.title,
-        ...(line.key ? { key: line.key as MusicalKey } : {}),
-        ...(line.note ? { note: line.note } : {}),
-      });
-    }
-  }
-
-  const setlist: Setlist = {
-    id: crypto.randomUUID(),
-    name,
-    projectId,
-    items,
-    updatedAt: Date.now(),
-  };
-
-  await putSetlist(setlist, db);
-
-  return { setlist, matchedCount, placeholderCount, sectionCount };
+    return { setlist, matchedCount, placeholderCount, sectionCount };
+  });
 }
 
 export interface ImportIrealOptions {
@@ -1213,11 +1262,11 @@ export async function importIrealPlaylist(
 
   const now = Date.now();
 
-  await db.transaction('rw', [db.books, db.songs, db.charts], async () => {
+  await withLibrary(db, 'rw', ['books', 'songs', 'charts'], async (tables) => {
     const [existingBooks, existingSongs, existingCharts] = await Promise.all([
-      db.books.toArray(),
-      db.songs.toArray(),
-      db.charts.toArray(),
+      tables.books.toArray(),
+      tables.songs.toArray(),
+      tables.charts.toArray(),
     ]);
 
     const booksById = new Map<string, Book>(existingBooks.map((b) => [b.id, b]));
@@ -1378,13 +1427,13 @@ export async function importIrealPlaylist(
     }
 
     if (booksToPut.size > 0) {
-      await db.books.bulkPut(Array.from(booksToPut.values(), (b) => BookSchema.parse(b)));
+      await tables.books.bulkPut(Array.from(booksToPut.values(), (b) => BookSchema.parse(b)));
     }
     if (songsToPut.size > 0) {
-      await db.songs.bulkPut(Array.from(songsToPut.values(), (s) => SongSchema.parse(s)));
+      await tables.songs.bulkPut(Array.from(songsToPut.values(), (s) => SongSchema.parse(s)));
     }
     if (chartsToPut.size > 0) {
-      await db.charts.bulkPut(Array.from(chartsToPut.values(), (c) => ChartSchema.parse(c)));
+      await tables.charts.bulkPut(Array.from(chartsToPut.values(), (c) => ChartSchema.parse(c)));
     }
   });
 

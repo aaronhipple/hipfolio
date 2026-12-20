@@ -20,7 +20,16 @@ import {
   songsSignal,
 } from '../state/appState';
 import * as dbModule from '../storage/db';
+import * as libraryRepository from '../storage/libraryRepository';
 import { LibraryView } from './LibraryView';
+
+function mockLibraryTransaction() {
+  return vi
+    .spyOn(libraryRepository, 'withLibrary')
+    .mockImplementation((db, _mode, _names, callback) =>
+      callback(dbModule.libraryBank(db, 'A'), { id: 'library', bank: 'A', revision: 0 }),
+    );
+}
 
 describe('LibraryView - Phase 2 Wave 2C features', () => {
   let container: HTMLDivElement;
@@ -1495,10 +1504,7 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     const bulkGetChartsSpy = vi
       .spyOn(dbModule.db.charts, 'bulkGet')
       .mockResolvedValue([chart1, chart2]);
-    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
-      const fn = args[args.length - 1] as () => Promise<unknown>;
-      return fn();
-    }) as never);
+    mockLibraryTransaction();
 
     render(<LibraryView />, container);
 
@@ -1623,10 +1629,7 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     const bulkGetChartsSpy = vi
       .spyOn(dbModule.db.charts, 'bulkGet')
       .mockResolvedValue([chart1, chart2]);
-    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
-      const fn = args[args.length - 1] as () => Promise<unknown>;
-      return fn();
-    }) as never);
+    mockLibraryTransaction();
 
     render(<LibraryView />, container);
 
@@ -2180,14 +2183,14 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
 
   it('auto-focuses bulk-new-project-input, guards against double-submit, and runs project creation in an atomic transaction', async () => {
     let resolveTx!: () => void;
-    const txSpy = vi.spyOn(dbModule.db, 'transaction').mockImplementation((...args: unknown[]) => {
-      const cb = args[args.length - 1] as () => Promise<unknown>;
-      return new Promise<void>((resolve) => {
-        resolveTx = () => {
-          void cb().then(() => resolve());
-        };
-      }) as unknown as ReturnType<typeof dbModule.db.transaction>;
-    });
+    const txSpy = vi
+      .spyOn(libraryRepository, 'withLibrary')
+      .mockImplementation(async (db, _mode, _names, callback) => {
+        await new Promise<void>((resolve) => {
+          resolveTx = resolve;
+        });
+        return callback(dbModule.libraryBank(db, 'A'), { id: 'library', bank: 'A', revision: 0 });
+      });
     const putProjectSpy = vi.spyOn(dbModule, 'putProject').mockResolvedValue('proj-atomic');
     vi.spyOn(dbModule.db.charts, 'bulkGet').mockResolvedValue([chartSingle]);
     vi.spyOn(dbModule.db.charts, 'bulkPut').mockResolvedValue('chart-single');
@@ -2229,9 +2232,9 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
     expect(createBtn.disabled).toBe(true);
     expect(txSpy).toHaveBeenCalledTimes(1);
     expect(txSpy).toHaveBeenCalledWith(
+      dbModule.db,
       'rw',
-      dbModule.db.projects,
-      dbModule.db.charts,
+      ['projects', 'charts'],
       expect.any(Function),
     );
 
@@ -3929,10 +3932,7 @@ describe('LibraryView - Spec 10 dialog async lifecycle regressions', () => {
     const putProjectSpy = vi.spyOn(dbModule, 'putProject').mockReturnValue(projectWrite.promise);
     const bulkGetSpy = vi.spyOn(dbModule.db.charts, 'bulkGet').mockResolvedValue([chart]);
     const bulkPutSpy = vi.spyOn(dbModule.db.charts, 'bulkPut').mockResolvedValue(chart.id);
-    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
-      const callback = args[args.length - 1] as () => Promise<unknown>;
-      return callback();
-    }) as never);
+    mockLibraryTransaction();
 
     await renderLibrary();
     const checkbox = await selectOnlyChart();
@@ -3985,10 +3985,7 @@ describe('LibraryView - Spec 10 dialog async lifecycle regressions', () => {
         songsRead.promise as unknown as ReturnType<typeof dbModule.db.songs.bulkGet>,
       );
     const bulkPutSpy = vi.spyOn(dbModule.db.songs, 'bulkPut').mockResolvedValue(song.id);
-    vi.spyOn(dbModule.db, 'transaction').mockImplementation((async (...args: unknown[]) => {
-      const callback = args[args.length - 1] as () => Promise<unknown>;
-      return callback();
-    }) as never);
+    mockLibraryTransaction();
 
     await renderLibrary();
     const checkbox = await selectOnlyChart();

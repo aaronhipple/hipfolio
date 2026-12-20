@@ -1,13 +1,9 @@
 import { signal } from '@preact/signals';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import {
-  type ExperimentalRestoreStatus,
-  getExperimentalRestoreStatus,
-  prepareExperimentalRestore,
-  resumeExperimentalRestore,
-  startOverExperimentalRestore,
-} from '../services/restore/resumableRestore';
+import * as restoreService from '../services/restore/resumableRestore';
 import styles from './ExperimentalRestorePanel.module.css';
+
+type ExperimentalRestoreStatus = restoreService.ExperimentalRestoreStatus;
 
 type Ready = {
   kind: 'ready';
@@ -22,6 +18,28 @@ type View =
   | { kind: 'unavailable'; error?: string }
   | { kind: 'working'; previous: Ready; action: Action };
 
+type SignalAction = (signal?: AbortSignal) => Promise<ExperimentalRestoreStatus | null>;
+type NoArgAction = () => Promise<unknown>;
+
+function optionalAction(name: string): ((...args: never[]) => Promise<unknown>) | undefined {
+  try {
+    const candidate = (restoreService as unknown as Record<string, unknown>)[name];
+    return typeof candidate === 'function'
+      ? (candidate as (...args: never[]) => Promise<unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function restoreAction(name: string): SignalAction | undefined {
+  return optionalAction(name) as SignalAction | undefined;
+}
+
+function noArgAction(name: string): NoArgAction | undefined {
+  return optionalAction(name) as NoArgAction | undefined;
+}
+
 // Onboarding, Library and Transfer can overlap. Share one status and action slot
 // in this page; journal ownership across browser contexts belongs to the service.
 const view = signal<View>({ kind: 'initial' });
@@ -29,7 +47,7 @@ const view = signal<View>({ kind: 'initial' });
 async function readStatus(previous?: Ready, error?: string) {
   view.value = { kind: 'loading' };
   try {
-    const status = await getExperimentalRestoreStatus();
+    const status = await restoreService.getExperimentalRestoreStatus();
     const before = previous?.status;
     const sameProgress =
       status?.phase === before?.phase &&
@@ -85,7 +103,17 @@ const PHASE_LABEL: Record<ExperimentalRestoreStatus['phase'], string> = {
   paused: 'Restore paused.',
   'needs-reopen': 'Reopen the app to continue safely.',
   'objects-ready': 'PDF binaries are ready. No library metadata has been published.',
+  publishing: 'Publishing library metadata…',
+  published: 'Restore complete. Library metadata has been published.',
+  'refresh-pending': 'Restore published, but the library refresh failed.',
 };
+
+const START_OVER_PHASES: ReadonlySet<ExperimentalRestoreStatus['phase']> = new Set([
+  'prepared',
+  'needs-source',
+  'paused',
+  'objects-ready',
+]);
 
 export function ExperimentalRestorePanel() {
   const titleId = useId();
@@ -98,11 +126,19 @@ export function ExperimentalRestorePanel() {
   const status = ready?.status ?? (current.kind === 'working' ? current.previous.status : null);
   const file = ready && selection?.snapshot === ready ? selection.file : null;
   const needsFile = ready?.afterResume && status?.phase === 'needs-source';
+  const terminal =
+    status?.phase === 'publishing' ||
+    status?.phase === 'published' ||
+    status?.phase === 'refresh-pending';
   const canContinue =
     ready &&
     status &&
+    !terminal &&
     status.phase !== 'needs-reopen' &&
     !(status.phase === 'objects-ready' && ready.afterResume);
+  const canFinish = ready && status?.phase === 'objects-ready';
+  const published = status?.phase === 'published';
+  const refreshPending = status?.phase === 'refresh-pending';
 
   useEffect(refreshStatus, []);
   useEffect(() => {
@@ -112,8 +148,39 @@ export function ExperimentalRestorePanel() {
   const resume = (snapshot: Ready, source?: File) => {
     const controller = new AbortController();
     void runAction(snapshot, { label: 'Checking PDFs…', controller }, () =>
-      resumeExperimentalRestore(source, controller.signal),
+      restoreService.resumeExperimentalRestore(source, controller.signal),
     );
+  };
+
+  const finish = (snapshot: Ready) => {
+    const run = restoreAction('finishExperimentalRestore');
+    if (!run) return;
+    const controller = new AbortController();
+    void runAction(snapshot, { label: 'Publishing library metadata…', controller }, () =>
+      run(controller.signal),
+    );
+  };
+
+  const refresh = (snapshot: Ready) => {
+    const run =
+      restoreAction('refreshExperimentalRestore') ??
+      restoreAction('retryExperimentalRestoreRefresh') ??
+      restoreAction('finishExperimentalRestore');
+    if (!run) return;
+    const controller = new AbortController();
+    void runAction(snapshot, { label: 'Refreshing library…', controller }, () =>
+      run(controller.signal),
+    );
+  };
+
+  const dismiss = (snapshot: Ready) => {
+    const run =
+      noArgAction('dismissExperimentalRestore') ?? noArgAction('startOverExperimentalRestore');
+    if (!run) return;
+    void runAction(snapshot, { label: 'Dismissing restore session…' }, async () => {
+      await run();
+      return null;
+    });
   };
 
   const reopen = () => {
@@ -140,6 +207,12 @@ export function ExperimentalRestorePanel() {
                   : 'No experimental restore is prepared.'}
         {status && ` ${status.verified} of ${status.total} PDFs verified.`}
       </p>
+      {status && status.missing !== undefined && status.missing > 0 && (
+        <p role="alert" className={styles.warning}>
+          Note: {status.missing} referenced PDF{status.missing === 1 ? ' is' : 's are'} not stored
+          on this device.
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {file && <p>Backup selected. Confirm to {needsFile ? 'continue' : 'prepare the restore'}.</p>}
       <div className={styles.actions}>
@@ -170,7 +243,7 @@ export function ExperimentalRestorePanel() {
                   if (needsFile) resume(ready, file);
                   else {
                     void runAction(ready, { label: 'Preparing restore…' }, () =>
-                      prepareExperimentalRestore(file),
+                      restoreService.prepareExperimentalRestore(file),
                     );
                   }
                 }}
@@ -183,6 +256,16 @@ export function ExperimentalRestorePanel() {
         {canContinue && !needsFile && (
           <button type="button" onClick={() => resume(ready)}>
             Continue Without File
+          </button>
+        )}
+        {canFinish && (
+          <button type="button" onClick={() => finish(ready)}>
+            Finish Restore
+          </button>
+        )}
+        {ready && refreshPending && (
+          <button type="button" onClick={() => refresh(ready)}>
+            Refresh Library
           </button>
         )}
         {action?.controller && (
@@ -208,7 +291,7 @@ export function ExperimentalRestorePanel() {
             Check Status Again
           </button>
         )}
-        {ready && status && status.phase !== 'needs-reopen' && (
+        {ready && status && START_OVER_PHASES.has(status.phase) && (
           <button
             type="button"
             onClick={() => {
@@ -218,13 +301,22 @@ export function ExperimentalRestorePanel() {
               ) {
                 return;
               }
+              const run =
+                noArgAction('startOverExperimentalRestore') ??
+                noArgAction('dismissExperimentalRestore');
+              if (!run) return;
               void runAction(ready, { label: 'Discarding restore progress…' }, async () => {
-                await startOverExperimentalRestore();
+                await run();
                 return null;
               });
             }}
           >
             Start Over
+          </button>
+        )}
+        {ready && published && (
+          <button type="button" onClick={() => dismiss(ready)}>
+            Dismiss
           </button>
         )}
       </div>

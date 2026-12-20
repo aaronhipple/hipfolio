@@ -1019,6 +1019,8 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
     document.body.appendChild(container);
     await db.pdfFiles.clear();
     await db.charts.clear();
+    await db.pdfFiles.put({ ...mockFakebookPdf, pageAnchors: [] });
+    await db.charts.put({ ...mockBookChart });
 
     songsSignal.value = [mockSong];
     pdfFilesSignal.value = [{ ...mockFakebookPdf, pageAnchors: [] }];
@@ -1179,10 +1181,11 @@ describe('StageReaderView - Fix Page Offset Floating Dock', () => {
       expect(container.querySelector('[data-testid="fix-page-dock"]')).toBeNull();
       expect(renderPageSpy).toHaveBeenCalledWith(12, expect.anything(), expect.anything());
     });
-    expect(await db.pdfFiles.get('pdf-fakebook-1')).toBeUndefined();
+    expect((await db.pdfFiles.get('pdf-fakebook-1'))?.pageAnchors).toEqual([]);
 
     // 2. This Song & After preserves earlier anchors and adds anchor at bookPage 12
     pdfFilesSignal.value = [{ ...mockFakebookPdf, pageAnchors: [{ bookPage: 1, pdfPage: 3 }] }];
+    await db.pdfFiles.put(pdfFilesSignal.value[0]);
     await openDock();
     // With anchor (1 -> 3), bookPage 12 resolves to PDF page 14
     expect(container.querySelector('[data-testid="fix-page-status"]')?.textContent).toBe(
@@ -1488,6 +1491,12 @@ describe('StageReaderView - Seamless Fakebook Book Mode Navigation', () => {
   });
 
   it('persists missingBookPages from Fix Page dock and skips missing pages in Book Mode', async () => {
+    await db.charts.clear();
+    await db.pdfFiles.clear();
+    await db.pdfFiles.put(mockFakebookPdf);
+    await db.charts.put(chartAfroBlue);
+    await db.charts.put(chartAfternoonInParis);
+    await db.charts.put(chartAiregin);
     const putPdfSpy = vi.spyOn(db.pdfFiles, 'put').mockResolvedValue('pdf-realbook-1');
 
     // Start on middle chart: Afternoon in Paris (bookPage: 12)

@@ -1,3 +1,4 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -8,7 +9,7 @@ import type {
   KnownPdfScan,
 } from '../model/types';
 import { AutoBlobStore, IdbBlobStore } from '../storage/blobStore';
-import { createDb, type HipFolioDb } from '../storage/db';
+import { createDb, type HipFolioDb, libraryBank } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import {
   findMatchingKnownScan,
@@ -1279,6 +1280,52 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       }
     });
 
+    it('reuses the active bank’s selected private blob without a legacy write', async () => {
+      const bookId = 'book:private-scan';
+      const pdfBytes = new Uint8Array([120, 121]);
+      const hash = await sha256Hex(pdfBytes);
+      const objectId = 'private-scan';
+      const bank = libraryBank(db, 'B');
+      await bank.books.put({ id: bookId, title: 'Private Scan', projectIds: [], updatedAt: 1 });
+      await db.restoreObjects.put({
+        id: objectId,
+        hash,
+        size: pdfBytes.byteLength,
+        backend: 'idb',
+        state: 'verified',
+        chunkCount: 1,
+      });
+      // fake-indexeddb's structured clone preserves native Blobs, not happy-dom Blobs.
+      vi.stubGlobal('Blob', NativeBlob);
+      try {
+        await db.blobChunks.put({ objectId, index: 0, offset: 0, data: new Blob([pdfBytes]) });
+        await bank.blobCatalog.put({ hash, kind: 'private', objectId });
+        await db.libraryControl.put({ id: 'library', bank: 'B', revision: 1 });
+
+        const autoStore = new AutoBlobStore(db);
+        const prepare = vi.spyOn(autoStore, 'prepareForRelink').mockResolvedValue({
+          opfsAvailable: false,
+          opfsHas: false,
+        });
+        await linkPdfToBook({
+          bookId,
+          pdfBytes,
+          pdfFilename: 'scan.pdf',
+          writtenFor: 'C',
+          db,
+          blobStore: autoStore,
+          getPageCount: async () => 2,
+        });
+
+        expect(prepare).not.toHaveBeenCalled();
+        expect(await db.blobs.get(hash)).toBeUndefined();
+        expect(await autoStore.get(hash)).toEqual(pdfBytes);
+        expect((await bank.pdfFiles.get(hash))?.bookId).toBe(bookId);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('does not duplicate an IDB blob into OPFS after an OPFS lookup miss', async () => {
       const bookId = 'book:opfs-idb-lookup';
       const pdfBytes = new Uint8Array([126, 127, 128]);
@@ -1850,10 +1897,15 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
         updatedAt: Date.now(),
       });
 
-      vi.useFakeTimers();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       let capturedSignal: AbortSignal | undefined;
+      let onFetch!: () => void;
+      const fetchStarted = new Promise<void>((resolve) => {
+        onFetch = resolve;
+      });
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
         capturedSignal = init?.signal ?? undefined;
+        onFetch();
         return new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => {
             reject(new DOMException('The operation was aborted.', 'AbortError'));
@@ -1863,6 +1915,7 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
 
       try {
         const syncPromise = syncInstalledCuratedIndexes({ db });
+        await fetchStarted;
         await vi.advanceTimersByTimeAsync(3500);
         const result = await syncPromise;
 

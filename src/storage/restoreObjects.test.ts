@@ -209,7 +209,7 @@ describe('restore object storage', () => {
     legacy.close();
     expect((await db.books.get('old-book'))?.title).toBe('Old Book');
     expect((await db.blobs.get(hash))?.bytes).toEqual(bytes);
-    expect(db.verno).toBe(3);
+    expect(db.verno).toBe(4);
     for (const name of blobStorageTables) expect(await db.table(name).count()).toBe(0);
     expect(await readSelectedBlob(hash, { db })).toBeUndefined();
   });

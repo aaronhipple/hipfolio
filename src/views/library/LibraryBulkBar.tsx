@@ -3,6 +3,7 @@ import type { Chart, Setlist } from '../../model/types';
 import { deleteChartsAtomically } from '../../services/integrityService';
 import { projectsSignal, setlistsSignal } from '../../state/appState';
 import { db, putSetlist } from '../../storage/db';
+import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../LibraryView.module.css';
 
 export interface LibraryBulkBarProps {
@@ -72,8 +73,8 @@ export function LibraryBulkBar({
       return;
     }
     const ids = Array.from(selectedChartIds);
-    await db.transaction('rw', db.charts, async () => {
-      const freshCharts = await db.charts.bulkGet(ids);
+    await withLibrary(db, 'rw', ['charts'], async (tables) => {
+      const freshCharts = await tables.charts.bulkGet(ids);
       const now = Date.now();
       const chartsToUpdate: Chart[] = [];
       for (const chart of freshCharts) {
@@ -88,7 +89,7 @@ export function LibraryBulkBar({
         }
       }
       if (chartsToUpdate.length > 0) {
-        await db.charts.bulkPut(chartsToUpdate);
+        await tables.charts.bulkPut(chartsToUpdate);
       }
     });
     onCompleted();

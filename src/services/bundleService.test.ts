@@ -3,8 +3,10 @@ import { strToU8, Unzip, zipSync } from 'fflate';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import { type BlobStore, IdbBlobStore } from '../storage/blobStore';
-import { createDb, type HipFolioDb } from '../storage/db';
+import { createDb, type HipFolioDb, libraryBank, readLibraryControl } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { withLibrary } from '../storage/libraryRepository';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
 import {
   exportBundle,
   importBundle,
@@ -123,6 +125,257 @@ describe('bundleService', () => {
         annotations: [],
       }),
     ).toThrow();
+  });
+
+  it('exports and merges metadata only in the active bank after publication', async () => {
+    const original = { id: 'project-a', name: 'Retired', color: '#333', updatedAt: 1 };
+    const active = { id: 'project-b', name: 'Published', color: '#333', updatedAt: 1 };
+    await libraryBank(testDb, 'A').projects.put(original);
+    await libraryBank(testDb, 'B').projects.put(active);
+    await testDb.libraryControl.put({ id: 'library', bank: 'B', revision: 1 });
+    const result = await exportBundle({
+      scope: 'full',
+      includeBlobs: false,
+      db: testDb,
+      blobStore,
+    });
+    const manifest = migrateBundle(result.data);
+    expect(manifest.projects).toEqual([active]);
+
+    const edit = { ...active, name: 'Edited', updatedAt: 2 };
+    await importBundle(JSON.stringify({ ...manifest, projects: [edit] }), {
+      db: testDb,
+      blobStore,
+    });
+    expect(await libraryBank(testDb, 'A').projects.toArray()).toEqual([original]);
+    expect(await libraryBank(testDb, 'B').projects.toArray()).toEqual([edit]);
+    expect(await readLibraryControl(testDb)).toEqual({ id: 'library', bank: 'B', revision: 2 });
+  });
+
+  it('completes later metadata batches when an ordinary edit interleaves between them', async () => {
+    const now = Date.now();
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      projects: [
+        {
+          id: 'interleave-project',
+          name: 'Incoming Project',
+          color: '#123456',
+          updatedAt: now,
+        },
+      ],
+      books: [
+        {
+          id: 'interleave-book',
+          title: 'Incoming Book',
+          projectIds: ['interleave-project'],
+          updatedAt: now,
+        },
+      ],
+      pdfFiles: [],
+      songs: [],
+      charts: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+    };
+    const localEdit = {
+      id: 'local-edit-project',
+      name: 'Local Edit',
+      color: '#abcdef',
+      updatedAt: now,
+    };
+    const originalTransaction = testDb.transaction;
+    let interleaved = false;
+    testDb.transaction = ((...args: unknown[]) => {
+      const [mode, tables] = args;
+      if (
+        !interleaved &&
+        mode === 'rw' &&
+        Array.isArray(tables) &&
+        tables.some((table) => (table as { name?: string }).name === 'books')
+      ) {
+        interleaved = true;
+        return (async () => {
+          await withLibrary(testDb, 'rw', ['projects'], async ({ projects }) => {
+            await projects.put(localEdit);
+          });
+          return await (originalTransaction as (...a: unknown[]) => unknown).apply(testDb, args);
+        })();
+      }
+      return (originalTransaction as (...a: unknown[]) => unknown).apply(testDb, args);
+    }) as typeof testDb.transaction;
+
+    try {
+      const result = await importBundle(JSON.stringify(manifest), {
+        db: testDb,
+        blobStore,
+      });
+
+      expect(interleaved).toBe(true);
+      expect(result.mergedEntities).toBe(2);
+    } finally {
+      testDb.transaction = originalTransaction;
+    }
+
+    expect(await testDb.projects.get('interleave-project')).toMatchObject({
+      name: 'Incoming Project',
+    });
+    expect(await testDb.projects.get(localEdit.id)).toEqual(localEdit);
+    expect(await testDb.books.get('interleave-book')).toMatchObject({
+      title: 'Incoming Book',
+    });
+    expect(await readLibraryControl(testDb)).toEqual({ id: 'library', bank: 'A', revision: 3 });
+  });
+
+  it('rejects before the first write if an ordinary edit wins the race to the first batch', async () => {
+    const now = Date.now();
+    const manifest = {
+      schemaVersion: 1,
+      exportedAt: now,
+      scope: 'full',
+      projects: [
+        {
+          id: 'rejected-project',
+          name: 'Rejected Incoming',
+          color: '#123456',
+          updatedAt: now,
+        },
+      ],
+      books: [],
+      pdfFiles: [],
+      songs: [],
+      charts: [],
+      setlists: [],
+      audioTracks: [],
+      annotations: [],
+    };
+    const localEdit = {
+      id: 'race-local-project',
+      name: 'Local Race Winner',
+      color: '#abcdef',
+      updatedAt: now,
+    };
+    const originalTransaction = testDb.transaction;
+    let interleaved = false;
+    testDb.transaction = ((...args: unknown[]) => {
+      const [mode, tables] = args;
+      if (
+        !interleaved &&
+        mode === 'rw' &&
+        Array.isArray(tables) &&
+        tables.some((table) => (table as { name?: string }).name === 'projects')
+      ) {
+        interleaved = true;
+        return (async () => {
+          await withLibrary(testDb, 'rw', ['projects'], async ({ projects }) => {
+            await projects.put(localEdit);
+          });
+          return await (originalTransaction as (...a: unknown[]) => unknown).apply(testDb, args);
+        })();
+      }
+      return (originalTransaction as (...a: unknown[]) => unknown).apply(testDb, args);
+    }) as typeof testDb.transaction;
+
+    try {
+      await expect(
+        importBundle(JSON.stringify(manifest), { db: testDb, blobStore }),
+      ).rejects.toThrow('Library changed while importing the bundle');
+      expect(interleaved).toBe(true);
+    } finally {
+      testDb.transaction = originalTransaction;
+    }
+
+    expect(await testDb.projects.get('rejected-project')).toBeUndefined();
+    expect(await testDb.projects.get(localEdit.id)).toEqual(localEdit);
+    expect(await readLibraryControl(testDb)).toEqual({ id: 'library', bank: 'A', revision: 1 });
+  });
+
+  it('replans before the first write when a revision changes while awaiting the publication lock', async () => {
+    const now = Date.now();
+    const pdfBytes = Uint8Array.of(5, 6, 7, 8);
+    const pdfHash = await sha256Hex(pdfBytes);
+    const manifest = {
+      ...singlePdfManifest(pdfHash, pdfBytes.length, now, 'replan.pdf'),
+      projects: [
+        {
+          id: 'replan-project',
+          name: 'Incoming Older',
+          color: '#111111',
+          updatedAt: now,
+        },
+      ],
+      books: [
+        {
+          id: 'replan-book',
+          title: 'Fresh Book',
+          projectIds: ['replan-project'],
+          updatedAt: now,
+        },
+      ],
+    };
+    const zip = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      [`blobs/${pdfHash}.bin`]: pdfBytes,
+    });
+
+    const blobWritten = Promise.withResolvers<void>();
+    const releaseBlob = Promise.withResolvers<void>();
+    const pacingStore: BlobStore = {
+      put: async (hash, bytes, options) => {
+        await blobStore.put(hash, bytes, options);
+        blobWritten.resolve();
+        await releaseBlob.promise;
+      },
+      putBlob: (hash, blob, options) => blobStore.putBlob(hash, blob, options),
+      get: (hash, options) => blobStore.get(hash, options),
+      getBlob: (hash, options) => blobStore.getBlob(hash, options),
+      has: (hash, options) => blobStore.has(hash, options),
+      delete: (hash, options) => blobStore.delete(hash, options),
+      listHashes: (options) => blobStore.listHashes(options),
+      clear: (options) => blobStore.clear(options),
+    };
+    const metadataRead = Promise.withResolvers<void>();
+    const event = vi.fn((phase: string, outcome: string) => {
+      if (phase === 'metadata-read' && outcome === 'ok') metadataRead.resolve();
+    });
+
+    const importPromise = importBundle(zip, {
+      db: testDb,
+      blobStore: pacingStore,
+      trace: { event },
+    });
+    await blobWritten.promise;
+
+    const lockHeld = Promise.withResolvers<void>();
+    const releaseLock = Promise.withResolvers<void>();
+    const heldLock = withBlobMutationLock(async () => {
+      lockHeld.resolve();
+      await releaseLock.promise;
+    });
+    await lockHeld.promise;
+    releaseBlob.resolve();
+    await metadataRead.promise;
+
+    const localNewer = {
+      id: 'replan-project',
+      name: 'Local Newer',
+      color: '#222222',
+      updatedAt: now + 1,
+    };
+    await withLibrary(testDb, 'rw', ['projects'], async ({ projects }) => {
+      await projects.put(localNewer);
+    });
+    releaseLock.resolve();
+    await heldLock;
+
+    const result = await importPromise;
+    expect(result).toMatchObject({ mergedEntities: 2, writtenPdfCount: 1 });
+    expect(await testDb.projects.get('replan-project')).toEqual(localNewer);
+    expect(await testDb.books.get('replan-book')).toMatchObject({ title: 'Fresh Book' });
+    expect(await testDb.pdfFiles.get(pdfHash)).toBeDefined();
   });
 
   it('exports and imports bundles across scopes (full, project, setlist, books) with and without blobs', async () => {
@@ -1173,24 +1426,49 @@ describe('bundleService', () => {
         (error: unknown) => error,
       );
 
+    const fakeRecoveryClock = () =>
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+
+    function gate() {
+      let open!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { reached, open };
+    }
+
+    function observeFirstReopen() {
+      const started = gate();
+      const event = vi.fn((phase: string, outcome: string) => {
+        if (phase === 'idb-reconnect' && outcome === 'started') started.open();
+      });
+      return { event, started: started.reached };
+    }
+
     it('does not impose the recovery deadline on a healthy initial snapshot', async () => {
-      vi.useFakeTimers();
+      fakeRecoveryClock();
       try {
-        let finish!: () => void;
-        const read = vi.spyOn(testDb.projects, 'toArray').mockReturnValueOnce(
-          new Dexie.Promise((resolve) => {
-            finish = () => resolve([]);
-          }),
-        );
+        const started = gate();
+        const finish = gate();
+        const read = vi.spyOn(testDb.projects, 'toArray').mockImplementationOnce(() => {
+          started.open();
+          // Model a pending IndexedDB request instead of auto-committing an idle transaction.
+          return Dexie.Promise.resolve(
+            Dexie.waitFor(
+              finish.reached.then(() => []),
+              60_000,
+            ),
+          );
+        });
         const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery');
         const put = vi.spyOn(testDb.projects, 'bulkPut');
         const done = importBundle(input, { db: testDb, blobStore });
         const result = expect(done).resolves.toMatchObject({ mergedEntities: 1 });
-        await vi.advanceTimersByTimeAsync(0);
+        await started.reached;
         expect(read).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(12_000);
         expect(put).not.toHaveBeenCalled();
-        finish();
+        finish.open();
         vi.useRealTimers();
         await result;
         expect(reopen).not.toHaveBeenCalled();
@@ -1201,8 +1479,9 @@ describe('bundleService', () => {
     });
 
     it('shares the three attempts across failed opens and repeated snapshot disconnects', async () => {
-      vi.useFakeTimers();
+      fakeRecoveryClock();
       try {
+        const retryDisconnected = gate();
         const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(lost());
         const reopen = vi
           .spyOn(testDb, 'reopenForMetadataRecovery')
@@ -1210,8 +1489,15 @@ describe('bundleService', () => {
           .mockResolvedValueOnce(testDb)
           .mockRejectedValueOnce(lost());
         const put = vi.spyOn(testDb.projects, 'bulkPut');
-        const event = vi.fn();
+        const started = gate();
+        const event = vi.fn((phase: string, outcome: string) => {
+          if (phase === 'idb-reconnect' && outcome === 'started') {
+            started.open();
+            if (read.mock.calls.length === 2) retryDisconnected.open();
+          }
+        });
         const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+        await started.reached;
         await vi.advanceTimersByTimeAsync(249);
         expect(reopen).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
@@ -1220,6 +1506,7 @@ describe('bundleService', () => {
         expect(reopen).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
         expect(reopen).toHaveBeenCalledTimes(2);
+        await retryDisconnected.reached;
         await vi.advanceTimersByTimeAsync(2999);
         expect(reopen).toHaveBeenCalledTimes(2);
         await vi.advanceTimersByTimeAsync(1);
@@ -1244,19 +1531,24 @@ describe('bundleService', () => {
       vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(error);
       const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery');
       const put = vi.spyOn(testDb.projects, 'bulkPut');
-      await expect(importBundle(input, { db: testDb, blobStore })).rejects.toBe(error);
+      const failure = await settle(importBundle(input, { db: testDb, blobStore }));
+      expect(
+        failure instanceof Dexie.DexieError && failure.inner === error ? failure.inner : failure,
+      ).toBe(error);
       expect(reopen).not.toHaveBeenCalled();
       expect(put).not.toHaveBeenCalled();
     });
 
     it('stops after the first non-retryable reopen error', async () => {
-      vi.useFakeTimers();
+      fakeRecoveryClock();
       try {
         const denied = new Dexie.OpenFailedError(new DOMException('Denied', 'NotAllowedError'));
         const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValue(lost());
         const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery').mockRejectedValue(denied);
-        const done = settle(importBundle(input, { db: testDb, blobStore }));
-        await vi.advanceTimersByTimeAsync(10_000);
+        const { event, started } = observeFirstReopen();
+        const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+        await started;
+        await vi.advanceTimersByTimeAsync(250);
         expect(await done).toBe(denied);
         expect(reopen).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledTimes(1);
@@ -1268,7 +1560,7 @@ describe('bundleService', () => {
     it.each(['blocked', 'timeout'] as const)(
       'does not cancel or overlap an open on %s',
       async (fault) => {
-        vi.useFakeTimers();
+        fakeRecoveryClock();
         let finish!: (db: Dexie) => void;
         const pending = new Dexie.Promise<Dexie>((resolve) => {
           finish = resolve;
@@ -1278,8 +1570,9 @@ describe('bundleService', () => {
         try {
           const read = vi.spyOn(testDb.projects, 'toArray').mockRejectedValueOnce(lost());
           const put = vi.spyOn(testDb.projects, 'bulkPut');
-          const event = vi.fn();
+          const { event, started } = observeFirstReopen();
           const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
+          await started;
           await vi.advanceTimersByTimeAsync(250);
           expect(open).toHaveBeenCalledTimes(1);
           await expect(importBundle(input, { db: testDb, blobStore })).rejects.toThrow('busy');
@@ -1323,21 +1616,30 @@ describe('bundleService', () => {
     );
 
     it('uses the same hard deadline for a stalled read after reopening, and ignores a late snapshot', async () => {
-      vi.useFakeTimers();
+      fakeRecoveryClock();
       try {
-        let finish!: (rows: []) => void;
-        const stalled = new Dexie.Promise<[]>((resolve) => {
-          finish = resolve;
-        });
+        const retryStarted = gate();
+        const finish = gate();
         const read = vi
           .spyOn(testDb.projects, 'toArray')
           .mockRejectedValueOnce(lost())
-          .mockReturnValueOnce(stalled);
+          .mockImplementationOnce(() => {
+            retryStarted.open();
+            return Dexie.Promise.resolve(
+              Dexie.waitFor(
+                finish.reached.then(() => []),
+                60_000,
+              ),
+            );
+          });
         const reopen = vi.spyOn(testDb, 'reopenForMetadataRecovery').mockResolvedValue(testDb);
         const put = vi.spyOn(testDb.projects, 'bulkPut');
-        const event = vi.fn();
+        const { event, started } = observeFirstReopen();
         const done = settle(importBundle(input, { db: testDb, blobStore, trace: { event } }));
-        await vi.advanceTimersByTimeAsync(9999);
+        await started;
+        await vi.advanceTimersByTimeAsync(250);
+        await retryStarted.reached;
+        await vi.advanceTimersByTimeAsync(9749);
         expect(read).toHaveBeenCalledTimes(2);
         expect(put).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
@@ -1355,7 +1657,7 @@ describe('bundleService', () => {
           }),
           true,
         );
-        finish([]);
+        finish.open();
         await vi.advanceTimersByTimeAsync(0);
         expect(reopen).toHaveBeenCalledTimes(1);
         expect(put).not.toHaveBeenCalled();

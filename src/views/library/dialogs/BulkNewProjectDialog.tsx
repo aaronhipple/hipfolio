@@ -5,6 +5,7 @@ import { ChartSchema } from '../../../model/schemas';
 import type { Chart, Project } from '../../../model/types';
 import { projectsSignal } from '../../../state/appState';
 import { db, putProject } from '../../../storage/db';
+import { withLibrary } from '../../../storage/libraryRepository';
 import styles from '../../LibraryView.module.css';
 import { PALETTE } from '../libraryConstants';
 
@@ -55,9 +56,9 @@ export function BulkNewProjectDialog({
       };
       const ids = Array.from(selectedChartIds);
       let updatedCount = 0;
-      await db.transaction('rw', db.projects, db.charts, async () => {
+      await withLibrary(db, 'rw', ['projects', 'charts'], async (tables) => {
         await putProject(newProj);
-        const freshCharts = await db.charts.bulkGet(ids);
+        const freshCharts = await tables.charts.bulkGet(ids);
         const now = Date.now();
         const chartsToUpdate: Chart[] = [];
         for (const chart of freshCharts) {
@@ -72,7 +73,7 @@ export function BulkNewProjectDialog({
           }
         }
         if (chartsToUpdate.length > 0) {
-          await db.charts.bulkPut(chartsToUpdate);
+          await tables.charts.bulkPut(chartsToUpdate);
         }
         updatedCount = chartsToUpdate.length;
       });

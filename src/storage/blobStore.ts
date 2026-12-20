@@ -1,13 +1,15 @@
+import type { Table } from 'dexie';
 import { captureStackFrames, validateStackFrames } from '../diagnostics/stackFrames';
 import { tagTransferError } from '../diagnostics/transferTrace';
 import { beginWriteActivity } from '../state/writeActivity';
 import {
   advanceResetEpoch,
-  type BlobSelection,
   blobStorageTables,
   db as defaultDb,
   type HipFolioDb,
+  libraryBank,
 } from './db';
+import { withLibrary } from './libraryRepository';
 import {
   classifyOpfsErrorKind,
   isOpfsConnectionLost,
@@ -1482,54 +1484,71 @@ export class IdbBlobStore implements BlobStore {
   }
 }
 
-async function selectedObjectIsMissing(
+type SelectedMissingState =
+  | { kind: 'legacy-idb'; missing: boolean }
+  | { kind: 'legacy-opfs'; missing: true }
+  | { kind: 'private-idb'; missing: boolean }
+  | { kind: 'private-opfs'; missing: true; objectId: string }
+  | { kind: 'none' };
+
+/**
+ * Reads the selected locator and its IDB payload state in one coherent active
+ * bank snapshot. OPFS existence is checked only after the snapshot ends.
+ */
+async function readSelectedMissingState(
   targetDb: HipFolioDb,
-  selection: BlobSelection,
-): Promise<boolean> {
-  switch (selection.kind) {
-    case 'private': {
-      const record = await targetDb.restoreObjects.get(selection.objectId);
-      if (!record || record.hash !== selection.hash) return true;
-      if (record.state !== 'verified') return false;
-      if (record.backend === 'idb') {
-        if (
-          record.chunkCount === undefined ||
-          !Number.isSafeInteger(record.chunkCount) ||
-          record.chunkCount < 1
-        ) {
-          return false;
+  hash: string,
+): Promise<SelectedMissingState> {
+  return await withLibrary(
+    targetDb,
+    'r',
+    ['blobCatalog'],
+    async ({ blobCatalog }): Promise<SelectedMissingState> => {
+      const selection = await blobCatalog.get(hash);
+      if (!selection) return { kind: 'none' };
+      switch (selection.kind) {
+        case 'legacy-opfs':
+          return { kind: 'legacy-opfs', missing: true };
+        case 'legacy-idb': {
+          const record = await targetDb.blobs.get(selection.hash);
+          return { kind: 'legacy-idb', missing: !record || record.bytes.byteLength === 0 };
         }
-        const count = await targetDb.blobChunks.where('objectId').equals(record.id).count();
-        return count < record.chunkCount;
+        case 'private': {
+          const record = await targetDb.restoreObjects.get(selection.objectId);
+          if (!record || record.hash !== selection.hash) {
+            return { kind: 'private-idb', missing: true };
+          }
+          if (record.state !== 'verified') return { kind: 'private-idb', missing: false };
+          if (record.backend === 'idb') {
+            if (
+              record.chunkCount === undefined ||
+              !Number.isSafeInteger(record.chunkCount) ||
+              record.chunkCount < 1
+            ) {
+              return { kind: 'private-idb', missing: false };
+            }
+            const count = await targetDb.blobChunks.where('objectId').equals(record.id).count();
+            return { kind: 'private-idb', missing: count < record.chunkCount };
+          }
+          return { kind: 'private-opfs', missing: true, objectId: record.id };
+        }
       }
-      try {
-        const storage = globalThis.navigator?.storage;
-        if (typeof storage?.getDirectory !== 'function') return false;
-        const root = await storage.getDirectory();
-        const dir = await root.getDirectoryHandle(PRIVATE_OPFS_DIRECTORY);
-        await dir.getFileHandle(record.id);
-        return false;
-      } catch (error) {
-        return isFsError(error, 'NotFoundError');
-      }
-    }
-    case 'legacy-opfs': {
-      try {
-        const storage = globalThis.navigator?.storage;
-        if (typeof storage?.getDirectory !== 'function') return false;
-        const root = await storage.getDirectory();
-        const dir = await root.getDirectoryHandle('blobs');
-        const handle = await dir.getFileHandle(selection.hash);
-        const file = await handle.getFile();
-        return file.size === 0;
-      } catch (error) {
-        return isFsError(error, 'NotFoundError');
-      }
-    }
-    case 'legacy-idb': {
-      const record = await targetDb.blobs.get(selection.hash);
-      return !record || record.bytes.byteLength === 0;
-    }
+    },
+    [targetDb.blobs, targetDb.restoreObjects, targetDb.blobChunks],
+  );
+}
+
+async function selectedOpfsMissing(state: { directory: string; name: string }): Promise<boolean> {
+  try {
+    const storage = globalThis.navigator?.storage;
+    if (typeof storage?.getDirectory !== 'function') return false;
+    const root = await storage.getDirectory();
+    const dir = await root.getDirectoryHandle(state.directory);
+    const handle = await dir.getFileHandle(state.name);
+    const file = await handle.getFile();
+    return file.size === 0;
+  } catch (error) {
+    return isFsError(error, 'NotFoundError');
   }
 }
 
@@ -1589,8 +1608,28 @@ export class AutoBlobStore implements BlobStore {
     hash: string,
     options?: BlobStoreOperationOptions,
   ): Promise<Blob | null> {
-    const selection = await this.db.blobCatalog.get(hash);
-    if (!selection || !(await selectedObjectIsMissing(this.db, selection))) return null;
+    const state = await readSelectedMissingState(this.db, hash);
+    switch (state.kind) {
+      case 'none':
+        return null;
+      case 'legacy-idb':
+      case 'private-idb':
+        if (!state.missing) return null;
+        break;
+      case 'legacy-opfs':
+        if (!(await selectedOpfsMissing({ directory: 'blobs', name: hash }))) return null;
+        break;
+      case 'private-opfs':
+        if (
+          !(await selectedOpfsMissing({
+            directory: PRIVATE_OPFS_DIRECTORY,
+            name: state.objectId,
+          }))
+        ) {
+          return null;
+        }
+        break;
+    }
     return await this.readProvenLegacyBlob(hash, options);
   }
 
@@ -1784,13 +1823,27 @@ export class AutoBlobStore implements BlobStore {
     // inaccessible cannot certify success while private files may remain.
     if (privateOpfsCleared) {
       try {
-        const tables = blobStorageTables.map((name) => this.db.table(name));
+        const tableMap = new Map<string, Table>();
+        const bankACatalog = libraryBank(this.db, 'A').blobCatalog;
+        tableMap.set(bankACatalog.name, bankACatalog);
+        tableMap.set(this.db.restoreObjects.name, this.db.restoreObjects);
+        tableMap.set(this.db.blobChunks.name, this.db.blobChunks);
+        tableMap.set(this.db.restoreJournal.name, this.db.restoreJournal);
+        tableMap.set(this.db.restoreReceipts.name, this.db.restoreReceipts);
+        for (const name of blobStorageTables) {
+          if (!tableMap.has(name)) tableMap.set(name, this.db.table(name));
+        }
+        const bankBCatalog = libraryBank(this.db, 'B').blobCatalog;
+        tableMap.set(bankBCatalog.name, bankBCatalog);
+        tableMap.set(this.db.restoreStage.name, this.db.restoreStage);
+        tableMap.set(this.db.restoreCommits.name, this.db.restoreCommits);
+        const tables = [...tableMap.values()];
         await this.db.transaction('rw', tables, async () => {
           await Promise.all(tables.map((table) => table.clear()));
         });
-        for (const name of blobStorageTables) {
-          if ((await this.db.table(name).count()) > 0) {
-            throw new Error(`${name} entries still present`);
+        for (const table of tables) {
+          if ((await table.count()) > 0) {
+            throw new Error(`${table.name} entries still present`);
           }
         }
       } catch (error) {

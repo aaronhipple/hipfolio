@@ -14,6 +14,7 @@ import {
   songsSignal,
 } from '../../state/appState';
 import * as dbModule from '../../storage/db';
+import { db } from '../../storage/db';
 import { StageReaderV2 } from './StageReaderV2';
 import { buildVerticalRows, computeHystereticSlideIndex } from './StageRibbonViewport';
 
@@ -1108,8 +1109,15 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
     });
 
     it('calibrates fakebook offset in Fix Page dock (nudge, persist, cancel, mark missing)', async () => {
-      const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile').mockResolvedValue('pdf-rb1-c');
-      const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue('chart-1');
+      await db.charts.clear();
+      await db.pdfFiles.clear();
+      const fixtureChart = chartsSignal.value.find((c) => c.id === 'chart-1');
+      const fixturePdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
+      if (!fixtureChart || !fixturePdf) throw new Error('Fixtures required');
+      await db.charts.put(fixtureChart);
+      await db.pdfFiles.put(fixturePdf);
+      const putPdfSpy = vi.spyOn(dbModule, 'putPdfFile');
+      const putChartSpy = vi.spyOn(dbModule, 'putChart');
 
       readerState.value = {
         setlistId: null,
@@ -1173,6 +1181,179 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(putPdfSpy).toHaveBeenCalledTimes(2);
       const updatedPdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
       expect(updatedPdf?.missingBookPages).toContain(10);
+    });
+
+    it('patches freshly read calibration rows in one transaction while preserving concurrent unrelated fields', async () => {
+      const basePdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
+      const baseChart = chartsSignal.value.find((c) => c.id === 'chart-1');
+      if (!basePdf || !baseChart) throw new Error('Fixtures required');
+      const seededPdf: PdfFile = {
+        ...basePdf,
+        filename: 'RealBook_C.pdf',
+        aliases: ['old-alias'],
+        projectIds: ['proj-old'],
+        missingBookPages: [5],
+      };
+      const seededChart: Chart = {
+        ...baseChart,
+        label: 'Original label',
+        tags: ['old'],
+        projectIds: ['proj-old'],
+        pdfStartPage: 10,
+      };
+      pdfFilesSignal.value = pdfFilesSignal.value.map((p) =>
+        p.id === seededPdf.id ? seededPdf : p,
+      );
+      chartsSignal.value = chartsSignal.value.map((c) =>
+        c.id === seededChart.id ? seededChart : c,
+      );
+      await db.charts.clear();
+      await db.pdfFiles.clear();
+      await db.pdfFiles.put(seededPdf);
+      await db.charts.put(seededChart);
+
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      (container.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      await db.pdfFiles.put({
+        ...seededPdf,
+        filename: 'Renamed Concurrent.pdf',
+        aliases: ['old-alias', 'new-alias'],
+        projectIds: ['proj-new'],
+      });
+      await db.charts.put({
+        ...seededChart,
+        label: 'Concurrent label',
+        tags: ['old', 'new'],
+        projectIds: ['proj-new'],
+      });
+
+      (
+        container.querySelector('[data-testid="fix-page-entire-book"]') as HTMLButtonElement
+      ).click();
+      await flushMicrotasks();
+
+      const savedPdf = await db.pdfFiles.get('pdf-rb1-c');
+      expect(savedPdf?.pageAnchors).toEqual([{ bookPage: 1, pdfPage: 3 }]);
+      expect(savedPdf?.filename).toBe('Renamed Concurrent.pdf');
+      expect(savedPdf?.aliases).toEqual(['old-alias', 'new-alias']);
+      expect(savedPdf?.projectIds).toEqual(['proj-new']);
+      expect(savedPdf?.missingBookPages).toEqual([5]);
+
+      const savedChart = await db.charts.get('chart-1');
+      expect(savedChart?.pdfStartPage).toBeUndefined();
+      expect(savedChart?.label).toBe('Concurrent label');
+      expect(savedChart?.tags).toEqual(['old', 'new']);
+      expect(savedChart?.projectIds).toEqual(['proj-new']);
+      expect(savedChart?.updatedAt).not.toBe(seededChart.updatedAt);
+      expect(savedPdf?.updatedAt).toBe(savedChart?.updatedAt);
+      expect(chartsSignal.value.find((c) => c.id === 'chart-1')).toEqual(savedChart);
+      expect(pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c')).toEqual(savedPdf);
+    });
+
+    it('rejects calibration without writes when the viewed scan inputs changed', async () => {
+      await db.charts.clear();
+      await db.pdfFiles.clear();
+      const fixtureChart = chartsSignal.value.find((c) => c.id === 'chart-1');
+      const fixturePdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
+      if (!fixtureChart || !fixturePdf) throw new Error('Fixtures required');
+      await db.charts.put(fixtureChart);
+      await db.pdfFiles.put(fixturePdf);
+
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      await db.pdfFiles.put({ ...fixturePdf, pageCount: 120 });
+
+      (
+        container.querySelector('[data-testid="fix-page-entire-book"]') as HTMLButtonElement
+      ).click();
+      await flushMicrotasks();
+
+      const savedPdf = await db.pdfFiles.get('pdf-rb1-c');
+      expect(savedPdf?.pageCount).toBe(120);
+      expect(savedPdf?.pageAnchors).toEqual([]);
+      expect(savedPdf?.updatedAt).toBe(fixturePdf.updatedAt);
+      const savedChart = await db.charts.get('chart-1');
+      expect(savedChart).toEqual(fixtureChart);
+      expect(pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c')?.pageAnchors).toEqual([]);
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).not.toBeNull();
+    });
+
+    it('rejects stale chart inputs for song-only calibration without writes', async () => {
+      await db.charts.clear();
+      await db.pdfFiles.clear();
+      const fixtureChart = chartsSignal.value.find((c) => c.id === 'chart-1');
+      const fixturePdf = pdfFilesSignal.value.find((p) => p.id === 'pdf-rb1-c');
+      if (!fixtureChart || !fixturePdf) throw new Error('Fixtures required');
+      await db.charts.put(fixtureChart);
+      await db.pdfFiles.put(fixturePdf);
+
+      readerState.value = {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+        fromBook: true,
+      };
+      render(<StageReaderV2 />, container);
+      const scroller = container.querySelector(
+        '[data-testid="horizontal-scroll-container"]',
+      ) as HTMLElement;
+      scroller.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }),
+      );
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-button"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+      (container.querySelector('[data-testid="fix-page-plus-1"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      await db.charts.put({ ...fixtureChart, bookPage: 11 });
+
+      (container.querySelector('[data-testid="fix-page-song-only"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+
+      const savedChart = await db.charts.get('chart-1');
+      expect(savedChart).toEqual({ ...fixtureChart, bookPage: 11 });
+      expect(savedChart?.pdfStartPage).toBeUndefined();
+      expect(chartsSignal.value.find((c) => c.id === 'chart-1')?.pdfStartPage).toBeUndefined();
+      expect(container.querySelector('[data-testid="fix-page-dock"]')).not.toBeNull();
     });
 
     it('mounts Setlist/Audible Drawer only when open, searches Setlist vs Library, and opens/returns from Audible', async () => {

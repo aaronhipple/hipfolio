@@ -13,12 +13,17 @@ import type {
   Setlist,
   Song,
 } from '../model/types';
+import { sharedDocCache, sharedPageCache } from '../pdf/docCache';
 import {
   db,
   type HipFolioDb,
+  libraryEntityNames,
   migrateInstrumentTranspositionsToSiblingCharts,
   putAppSettings,
+  readResetEpoch,
 } from '../storage/db';
+import type { LibraryControl } from '../storage/libraryPublicationSchema';
+import { withLibrary } from '../storage/libraryRepository';
 
 const THEME_STORAGE_KEY = 'hipfolio.theme';
 
@@ -45,7 +50,7 @@ export function cacheThemePreference(theme: AppSettings['theme']): void {
 
 function normalizeAppSettings(raw: unknown): AppSettings {
   const parsed = AppSettingsSchema.safeParse(raw);
-  return parsed.success ? parsed.data : { ...DEFAULT_APP_SETTINGS };
+  return parsed.success ? parsed.data : { ...DEFAULT_APP_SETTINGS, theme: readCachedTheme() };
 }
 
 export const projectsSignal = signal<Project[]>([]);
@@ -451,28 +456,144 @@ export function getChartEffectiveProjectIds(
   return Array.from(projectIds);
 }
 
-export async function hydrateAppState(targetDb: HipFolioDb = activeDb): Promise<void> {
-  const [projects, books, pdfFiles, songs, charts, setlists, appSettings] = await Promise.all([
-    targetDb.projects.toArray(),
-    targetDb.books.toArray(),
-    targetDb.pdfFiles.toArray(),
-    targetDb.songs.toArray(),
-    targetDb.charts.toArray(),
-    targetDb.setlists.toArray(),
-    targetDb.settings.get('app'),
-  ]);
+interface LibrarySnapshot {
+  readonly requestId: number;
+  readonly control: Readonly<LibraryControl>;
+  readonly resetEpoch: number;
+  readonly projects: Project[];
+  readonly books: Book[];
+  readonly pdfFiles: PdfFile[];
+  readonly songs: Song[];
+  readonly charts: Chart[];
+  readonly setlists: Setlist[];
+  readonly appSettings: AppSettings | undefined;
+}
+
+interface AppliedLibrarySnapshot {
+  readonly db: HipFolioDb;
+  readonly resetEpoch: number;
+  readonly bank: LibraryControl['bank'];
+  readonly revision: number;
+  readonly requestId: number;
+}
+
+let snapshotRequestSequence = 0;
+let lastAppliedLibrarySnapshot: AppliedLibrarySnapshot | undefined;
+
+function isNewerLibrarySnapshot(snapshot: LibrarySnapshot, targetDb: HipFolioDb): boolean {
+  const previous = lastAppliedLibrarySnapshot;
+  if (!previous || previous.db !== targetDb) return true;
+  if (snapshot.resetEpoch !== previous.resetEpoch) {
+    return snapshot.resetEpoch > previous.resetEpoch;
+  }
+  // Same durable reset epoch: the later-started coherent read observes a state
+  // at least as new as an earlier one. Ordering by request start also prevents a
+  // late older result from overwriting a newer hydration, including a control
+  // row reset to a lower revision inside the same epoch.
+  return snapshot.requestId > previous.requestId;
+}
+
+function isNewLibraryGeneration(snapshot: LibrarySnapshot, targetDb: HipFolioDb): boolean {
+  const previous = lastAppliedLibrarySnapshot;
+  return (
+    !previous ||
+    previous.db !== targetDb ||
+    previous.resetEpoch !== snapshot.resetEpoch ||
+    previous.bank !== snapshot.control.bank ||
+    snapshot.control.revision < previous.revision
+  );
+}
+
+function invalidatePdfCaches(): void {
+  try {
+    sharedPageCache.clear();
+  } catch {
+    // Cache invalidation is best effort; metadata hydration must still commit.
+  }
+  try {
+    void sharedDocCache.clear().catch(() => {});
+  } catch {
+    // Ignore synchronous cache teardown failures.
+  }
+}
+
+async function readLibrarySnapshot(targetDb: HipFolioDb): Promise<LibrarySnapshot> {
+  const requestId = ++snapshotRequestSequence;
+  return await withLibrary(
+    targetDb,
+    'r',
+    libraryEntityNames,
+    async (tables, control) => {
+      const [projects, books, pdfFiles, songs, charts, setlists, appSettings, resetEpoch] =
+        await Promise.all([
+          tables.projects.toArray(),
+          tables.books.toArray(),
+          tables.pdfFiles.toArray(),
+          tables.songs.toArray(),
+          tables.charts.toArray(),
+          tables.setlists.toArray(),
+          tables.settings.get('app'),
+          readResetEpoch(targetDb),
+        ]);
+      return {
+        requestId,
+        control,
+        resetEpoch,
+        projects,
+        books,
+        pdfFiles,
+        songs,
+        charts,
+        setlists,
+        appSettings,
+      };
+    },
+    [targetDb.control],
+  );
+}
+
+function applyLibrarySnapshot(snapshot: LibrarySnapshot, targetDb: HipFolioDb): boolean {
+  if (!isNewerLibrarySnapshot(snapshot, targetDb)) return false;
+
+  const generationChanged = isNewLibraryGeneration(snapshot, targetDb);
+  const normalizedSettings = normalizeAppSettings(snapshot.appSettings);
 
   batch(() => {
-    projectsSignal.value = projects;
-    booksSignal.value = books;
-    pdfFilesSignal.value = pdfFiles;
-    songsSignal.value = songs;
-    chartsSignal.value = charts;
-    setlistsSignal.value = setlists;
-    if (appSettings) {
-      settingsSignal.value = normalizeAppSettings(appSettings);
+    projectsSignal.value = snapshot.projects;
+    booksSignal.value = snapshot.books;
+    pdfFilesSignal.value = snapshot.pdfFiles;
+    songsSignal.value = snapshot.songs;
+    chartsSignal.value = snapshot.charts;
+    setlistsSignal.value = snapshot.setlists;
+    settingsSignal.value = normalizedSettings;
+    if (snapshot.appSettings) {
+      cacheThemePreference(normalizedSettings.theme);
     }
+    isHydratedSignal.value = true;
+    hydrationFailedSignal.value = false;
   });
+
+  lastAppliedLibrarySnapshot = {
+    db: targetDb,
+    resetEpoch: snapshot.resetEpoch,
+    bank: snapshot.control.bank,
+    revision: snapshot.control.revision,
+    requestId: snapshot.requestId,
+  };
+
+  if (generationChanged) {
+    invalidatePdfCaches();
+  }
+  return true;
+}
+
+/**
+ * Reads one coherent active-generation snapshot and updates all library signals
+ * in one batch. On failure the previous signals and PDF caches remain intact.
+ */
+export async function hydrateAppState(targetDb: HipFolioDb = activeDb): Promise<void> {
+  const snapshot = await readLibrarySnapshot(targetDb);
+  applyLibrarySnapshot(snapshot, targetDb);
 }
 
 const MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID = 'migration_instrument_transpositions_v1';
@@ -483,132 +604,50 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
   let disposed = false;
   let subscriptions: Array<{ unsubscribe(): void }> = [];
 
-  void (async () => {
+  const runStartupMigration = async () => {
     try {
-      const migrationDone = await targetDb.settings.get(MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID);
+      const migrationDone = await withLibrary(targetDb, 'r', ['settings'], ({ settings }) =>
+        settings.get(MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID),
+      );
       if (migrationDone || disposed) return;
       await migrateInstrumentTranspositionsToSiblingCharts(targetDb);
       if (disposed) return;
-      await targetDb
-        .table<Record<string, unknown>, string>('settings')
-        .put({ id: MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID, completedAt: Date.now() });
+      await withLibrary(targetDb, 'rw', ['settings'], async ({ settings }) => {
+        await settings.put({
+          id: MIGRATION_INSTRUMENT_TRANSPOSITIONS_ID,
+          completedAt: Date.now(),
+        } as unknown as AppSettings);
+      });
     } catch (err) {
       console.error('Failed to migrate instrumentTranspositions:', err);
     }
-  })();
+  };
 
-  const attachSubscriptions = () => {
+  const subscribeToLibrary = () => {
     if (disposed) return;
-    subscriptions = [
-      liveQuery(() => targetDb.projects.toArray()).subscribe({
-        next: (val) => {
-          projectsSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (projects):', err);
-        },
-      }),
-      liveQuery(() => targetDb.books.toArray()).subscribe({
-        next: (val) => {
-          booksSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (books):', err);
-        },
-      }),
-      liveQuery(() => targetDb.pdfFiles.toArray()).subscribe({
-        next: (val) => {
-          pdfFilesSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (pdfFiles):', err);
-        },
-      }),
-      liveQuery(() => targetDb.songs.toArray()).subscribe({
-        next: (val) => {
-          songsSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (songs):', err);
-        },
-      }),
-      liveQuery(() => targetDb.charts.toArray()).subscribe({
-        next: (val) => {
-          chartsSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (charts):', err);
-        },
-      }),
-      liveQuery(() => targetDb.setlists.toArray()).subscribe({
-        next: (val) => {
-          setlistsSignal.value = val;
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (setlists):', err);
-        },
-      }),
-      liveQuery(async () => {
-        return await targetDb.settings.get('app');
-      }).subscribe({
-        next: (val) => {
-          if (val) {
-            settingsSignal.value = normalizeAppSettings(val);
-          }
-        },
-        error: (err) => {
-          console.error('Dexie liveQuery error (settings):', err);
-        },
-      }),
-    ];
+    const subscription = liveQuery(() => readLibrarySnapshot(targetDb)).subscribe({
+      next: (snapshot) => {
+        if (disposed) return;
+        applyLibrarySnapshot(snapshot, targetDb);
+      },
+      error: (err) => {
+        if (disposed) return;
+        console.error('Dexie liveQuery error (library):', err);
+      },
+    });
+    subscriptions = [subscription];
   };
 
   const hydrateWithReconnect = async () => {
-    hydrationFailedSignal.value = false;
     recordDiagnostic({ subsystem: 'hydration', phase: 'hydrate', outcome: 'started' }, true);
     const maxRetries = 3;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (disposed) return;
       try {
-        const [projects, books, pdfFiles, songs, charts, setlists, appSettings] =
-          await targetDb.transaction(
-            'r',
-            [
-              targetDb.projects,
-              targetDb.books,
-              targetDb.pdfFiles,
-              targetDb.songs,
-              targetDb.charts,
-              targetDb.setlists,
-              targetDb.settings,
-            ],
-            () =>
-              Promise.all([
-                targetDb.projects.toArray(),
-                targetDb.books.toArray(),
-                targetDb.pdfFiles.toArray(),
-                targetDb.songs.toArray(),
-                targetDb.charts.toArray(),
-                targetDb.setlists.toArray(),
-                targetDb.settings.get('app'),
-              ]),
-          );
+        const snapshot = await readLibrarySnapshot(targetDb);
         if (disposed) return;
-        batch(() => {
-          projectsSignal.value = projects;
-          booksSignal.value = books;
-          pdfFilesSignal.value = pdfFiles;
-          songsSignal.value = songs;
-          chartsSignal.value = charts;
-          setlistsSignal.value = setlists;
-          if (appSettings) {
-            const normalized = normalizeAppSettings(appSettings);
-            settingsSignal.value = normalized;
-            cacheThemePreference(normalized.theme);
-          }
-          isHydratedSignal.value = true;
-        });
-        attachSubscriptions();
+        applyLibrarySnapshot(snapshot, targetDb);
+        subscribeToLibrary();
         recordDiagnostic({ subsystem: 'hydration', phase: 'hydrate', outcome: 'ok' }, true);
         return;
       } catch (err) {
@@ -629,8 +668,9 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
           continue;
         }
         if (!disposed) {
-          isHydratedSignal.value = false;
-          hydrationFailedSignal.value = true;
+          if (!isHydratedSignal.value) {
+            hydrationFailedSignal.value = true;
+          }
           recordDiagnostic(
             {
               subsystem: 'hydration',
@@ -646,7 +686,12 @@ export function startAppStateSync(targetDb: HipFolioDb = db): () => void {
     }
   };
 
-  void hydrateWithReconnect();
+  hydrationFailedSignal.value = false;
+  void (async () => {
+    await runStartupMigration();
+    if (disposed) return;
+    await hydrateWithReconnect();
+  })();
 
   dbReadySignal.value = true;
 

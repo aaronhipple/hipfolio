@@ -1,9 +1,11 @@
+import { hydrateAppState } from '../../state/appState';
 import { runWithWriteActivity } from '../../state/writeActivity';
 import {
   db as defaultDb,
   RESTORE_JOURNAL_KEY,
   type RestoreJournalRecord,
   type RestoreReceipt,
+  readLibraryControl,
 } from '../../storage/db';
 import { isIdbDisconnect } from '../../storage/idbRecovery';
 import { withBlobMutationLock } from '../../storage/restoreObjectCatalog';
@@ -17,6 +19,12 @@ import {
   withArchiveExtraction,
 } from './archive/archiveRestore';
 import { restoreRangeSource } from './archive/ranges';
+import {
+  publishRestore,
+  type RestoreCommit,
+  type RestorePublicationProgress,
+  readRestoreCommit,
+} from './metadata/restorePublication';
 import {
   isRestoreHash,
   isVerifiedReceipt,
@@ -32,10 +40,29 @@ import {
   type RestoreStop,
 } from './restoreRecovery';
 
+export type ExperimentalRestorePhase =
+  | 'prepared'
+  | 'needs-source'
+  | 'paused'
+  | 'needs-reopen'
+  | 'objects-ready'
+  | 'publishing'
+  | 'published'
+  | 'refresh-pending';
+
 export interface ExperimentalRestoreStatus {
-  phase: 'prepared' | 'needs-source' | 'paused' | 'needs-reopen' | 'objects-ready';
+  phase: ExperimentalRestorePhase;
   verified: number;
   total: number;
+  progress?: RestorePublicationProgress;
+  missing?: number;
+}
+
+function copyStatus(status: ExperimentalRestoreStatus): ExperimentalRestoreStatus {
+  return {
+    ...status,
+    ...(status.progress ? { progress: { ...status.progress } } : {}),
+  };
 }
 
 type ErrorCode =
@@ -72,10 +99,135 @@ export function createExperimentalRestore(
   let observedOwner: string | null | undefined;
   let snapshot: ExperimentalRestoreStatus | null = null;
   let stopped: RestoreStop | undefined;
+  // Hydration success is remembered only in this page/coordinator's memory.
+  let hydratedOwner: string | null = null;
 
-  function remember(phase: ExperimentalRestoreStatus['phase'], total: number, verified: number) {
-    snapshot = { phase, total, verified };
-    return { ...snapshot };
+  function remember(
+    phase: ExperimentalRestorePhase,
+    total: number,
+    verified: number,
+    extra?: { progress?: RestorePublicationProgress; missing?: number },
+  ) {
+    snapshot = {
+      phase,
+      total,
+      verified,
+      ...(extra?.progress ? { progress: { ...extra.progress } } : {}),
+      ...(extra?.missing !== undefined ? { missing: extra.missing } : {}),
+    };
+    return copyStatus(snapshot);
+  }
+
+  function stopResult(phase: RestoreStop): ExperimentalRestoreStatus {
+    if (snapshot) return copyStatus({ ...snapshot, phase });
+    throw new ExperimentalRestoreError(phase === 'needs-reopen' ? phase : 'unavailable');
+  }
+
+  async function abandonSession(
+    execution: RestoreRecovery,
+    journal: RestoreJournal,
+    row: RestoreJournalRecord,
+  ): Promise<void> {
+    await withRestoreObjectsLocked(
+      async (objects) => {
+        const owned = await execution.retry(db, () => objects.listOwnedObjects());
+        await execution.retry(db, () => journal.abandon(row.ownerId));
+        observedOwner = null;
+        snapshot = null;
+        if (hydratedOwner === row.ownerId) hydratedOwner = null;
+        execution.heartbeat();
+        // Only these formerly owned objects are eligible. Selected and other
+        // owners' blobs, legacy bytes and all library metadata are left alone.
+        for (const { id } of owned) {
+          try {
+            await objects.cleanReleasedObject(id);
+            execution.heartbeat();
+          } catch {
+            execution.check(); // Best effort; the released row is sweepable later.
+          }
+        }
+      },
+      {
+        ...options,
+        db,
+        ownerId: row.ownerId,
+        retainAmbiguous: true,
+        checkCurrent: execution.check,
+      },
+    );
+  }
+
+  async function hydrateCommitted(
+    execution: RestoreRecovery,
+    ownerId: string,
+    total: number,
+    verified: number,
+    missing: number,
+  ): Promise<ExperimentalRestoreStatus> {
+    try {
+      execution.check();
+      hydratedOwner = null;
+      await hydrateAppState(db);
+      execution.heartbeat();
+      hydratedOwner = ownerId;
+      return remember('published', total, verified, { missing });
+    } catch {
+      execution.check(); // Pause cancellation and timeout still own the action outcome.
+      hydratedOwner = null;
+      return remember('refresh-pending', total, verified, { missing });
+    }
+  }
+
+  type PublicationState =
+    | { commit: RestoreCommit }
+    | { commit: undefined; phase: Exclude<RestoreJournalRecord['phase'], 'published'> };
+
+  async function readPublicationState(
+    execution: RestoreRecovery,
+    journal: RestoreJournal,
+    row: RestoreJournalRecord,
+    receipts: readonly RestoreReceipt[],
+  ): Promise<PublicationState> {
+    const { ownerId } = row;
+    const state = await execution.retry(db, () => journal.assertPublicationOwner(ownerId));
+    const commit = await execution.retry(db, () => readRestoreCommit(db, ownerId));
+    if (!commit && state.phase !== 'published') {
+      return { commit: undefined, phase: state.phase };
+    }
+    if (!commit || state.phase !== 'published') {
+      throw new Error('Restore commit does not match journal state');
+    }
+    if (commit.ownerId !== ownerId) throw new Error('Restore commit owner mismatch');
+    if (commit.fence !== state.fence) {
+      throw new Error('Restore commit does not match published session');
+    }
+    const control = await execution.retry(db, () => readLibraryControl(db));
+    execution.check();
+    if (control.bank !== commit.bank || control.revision < commit.revision) {
+      throw new Error('Restore commit does not match library control');
+    }
+    const work = new Set(journal.workItems(ownerId).map(({ hash }) => hash));
+    const byHash = new Map<string, RestoreReceipt>();
+    for (const receipt of receipts) {
+      if (receipt.ownerId !== ownerId || !work.has(receipt.hash) || byHash.has(receipt.hash)) {
+        throw new Error('Restore receipt does not match published session');
+      }
+      byHash.set(receipt.hash, receipt);
+    }
+    if (byHash.size !== work.size) {
+      throw new Error('Restore publication receipts are incomplete');
+    }
+    let missing = 0;
+    for (const { id } of row.manifest.pdfFiles) {
+      const lower = id.toLowerCase();
+      const receipt = byHash.get(isRestoreHash(lower) ? lower : id);
+      if (!receipt) throw new Error('Restore receipt does not match publication work');
+      if (receipt.disposition === 'missing') missing++;
+    }
+    if (missing !== commit.missing) {
+      throw new Error('Restore commit does not match published receipts');
+    }
+    return { commit };
   }
 
   async function action<T>(
@@ -157,7 +309,13 @@ export function createExperimentalRestore(
 
   async function getExperimentalRestoreStatus(): Promise<ExperimentalRestoreStatus | null> {
     requireDevelopment();
-    if (active && stopped && snapshot) return { ...snapshot };
+    if (
+      active &&
+      snapshot &&
+      (stopped || snapshot.phase === 'publishing' || snapshot.phase === 'refresh-pending')
+    ) {
+      return copyStatus(snapshot);
+    }
     return await action(
       undefined,
       async (execution, journal) => {
@@ -165,14 +323,19 @@ export function createExperimentalRestore(
         const receipts = row ? await execution.retry(db, () => journal.receipts(row.ownerId)) : [];
         observedOwner = row?.ownerId ?? null;
         if (!row) {
+          hydratedOwner = null;
           snapshot = null;
           return null;
         }
-        return remember(
-          row.phase,
-          journal.workItems(row.ownerId).length,
-          receipts.filter(isVerifiedReceipt).length,
-        );
+        const work = journal.workItems(row.ownerId);
+        const verified = receipts.filter(isVerifiedReceipt).length;
+        const publication = await readPublicationState(execution, journal, row, receipts);
+        if (publication.commit) {
+          // Only an in-page hydration success may present a committed restore as done.
+          const phase = hydratedOwner === row.ownerId ? 'published' : 'refresh-pending';
+          return remember(phase, work.length, verified, { missing: publication.commit.missing });
+        }
+        return remember(publication.phase, work.length, verified);
       },
       undefined,
       false,
@@ -183,7 +346,15 @@ export function createExperimentalRestore(
     return await action(undefined, async (execution, journal) => {
       const current = await execution.retry(db, () => journal.read());
       assertObserved(current);
-      if (current) throw new ExperimentalRestoreError('session-changed');
+      if (current) {
+        const receipts = await execution.retry(db, () => journal.receipts(current.ownerId));
+        const publication = await readPublicationState(execution, journal, current, receipts);
+        if (!publication.commit) {
+          throw new ExperimentalRestoreError('session-changed');
+        }
+        // A terminal lab session can be dismissed implicitly by starting a new one.
+        await abandonSession(execution, journal, current);
+      }
       let archive: RestoreArchivePreview;
       try {
         archive = await execution.retry(db, () => preview(execution, file));
@@ -199,6 +370,7 @@ export function createExperimentalRestore(
       };
       await execution.retry(db, () => journal.prepare(row));
       observedOwner = row.ownerId;
+      hydratedOwner = null;
       return remember(row.phase, journal.workItems(row.ownerId).length, 0);
     });
   }
@@ -328,7 +500,23 @@ export function createExperimentalRestore(
         const existing = new Map(receipts.map((receipt) => [receipt.hash, receipt]));
         let verified = receipts.filter(isVerifiedReceipt).length;
         observedOwner = ownerId;
-        remember(row.phase, work.length, verified);
+        const publication = await readPublicationState(execution, journal, row, receipts);
+        if (publication.commit) {
+          // A published session/receipt is terminal: never replay binary work.
+          if (hydratedOwner === ownerId) {
+            return remember('published', work.length, verified, {
+              missing: publication.commit.missing,
+            });
+          }
+          return await hydrateCommitted(
+            execution,
+            ownerId,
+            work.length,
+            verified,
+            publication.commit.missing,
+          );
+        }
+        remember(publication.phase, work.length, verified);
         let archive: RestoreArchivePreview | undefined;
         if (file) {
           if (file.size !== row.identity.size) throw new ExperimentalRestoreError('wrong-backup');
@@ -393,10 +581,113 @@ export function createExperimentalRestore(
           return remember(phase, work.length, verified);
         }
       },
-      (phase) => {
-        if (snapshot) return { ...snapshot, phase };
-        throw new ExperimentalRestoreError(phase === 'needs-reopen' ? phase : 'unavailable');
+      stopResult,
+    );
+  }
+
+  async function finishExperimentalRestore(
+    signal?: AbortSignal,
+  ): Promise<ExperimentalRestoreStatus> {
+    return await action(
+      signal,
+      async (execution, journal) => {
+        const row = await execution.retry(db, () => journal.read());
+        assertObserved(row);
+        if (!row) throw new ExperimentalRestoreError('session-changed');
+        const { ownerId } = row;
+        const work = journal.workItems(ownerId);
+        const receipts = await execution.retry(db, () => journal.receipts(ownerId));
+        const existing = new Map(receipts.map((receipt) => [receipt.hash, receipt]));
+        let verified = receipts.filter(isVerifiedReceipt).length;
+        observedOwner = ownerId;
+        const publication = await readPublicationState(execution, journal, row, receipts);
+        if (publication.commit) {
+          if (hydratedOwner === ownerId) {
+            return remember('published', work.length, verified, {
+              missing: publication.commit.missing,
+            });
+          }
+          return await hydrateCommitted(
+            execution,
+            ownerId,
+            work.length,
+            verified,
+            publication.commit.missing,
+          );
+        }
+        remember(publication.phase, work.length, verified);
+        if (publication.phase !== 'objects-ready') {
+          return remember(publication.phase, work.length, verified);
+        }
+
+        // Re-prove every locally staged/reused binary before metadata can be published.
+        let needsSource = false;
+        for (const item of work) {
+          const update = (receipt?: RestoreReceipt) => {
+            verified +=
+              Number(isVerifiedReceipt(receipt)) -
+              Number(isVerifiedReceipt(existing.get(item.hash)));
+            if (receipt) existing.set(item.hash, receipt);
+            else existing.delete(item.hash);
+            remember('objects-ready', work.length, verified);
+          };
+          const receipt = await execution.retry(db, () =>
+            resolveItem(execution, journal, row, item, update),
+          );
+          update(receipt);
+          if (!receipt) needsSource = true;
+        }
+        if (needsSource) {
+          await execution.retry(db, () => journal.phase(ownerId, 'needs-source'));
+          return remember('needs-source', work.length, verified);
+        }
+
+        remember('publishing', work.length, verified);
+        const result = await publishRestore({
+          db,
+          row,
+          receipts: Array.from(existing.values()),
+          journal,
+          execution,
+          onProgress: (progress) => {
+            execution.heartbeat();
+            remember('publishing', work.length, verified, { progress });
+          },
+        });
+        return await hydrateCommitted(execution, ownerId, work.length, verified, result.missing);
       },
+      stopResult,
+    );
+  }
+
+  async function refreshExperimentalRestore(
+    signal?: AbortSignal,
+  ): Promise<ExperimentalRestoreStatus> {
+    return await action(
+      signal,
+      async (execution, journal) => {
+        const row = await execution.retry(db, () => journal.read());
+        assertObserved(row);
+        if (!row) throw new ExperimentalRestoreError('session-changed');
+        const { ownerId } = row;
+        const work = journal.workItems(ownerId);
+        const receipts = await execution.retry(db, () => journal.receipts(ownerId));
+        const verified = receipts.filter(isVerifiedReceipt).length;
+        observedOwner = ownerId;
+        const publication = await readPublicationState(execution, journal, row, receipts);
+        if (!publication.commit) throw new ExperimentalRestoreError('session-changed');
+        remember('refresh-pending', work.length, verified, {
+          missing: publication.commit.missing,
+        });
+        return await hydrateCommitted(
+          execution,
+          ownerId,
+          work.length,
+          verified,
+          publication.commit.missing,
+        );
+      },
+      stopResult,
     );
   }
 
@@ -405,32 +696,7 @@ export function createExperimentalRestore(
       const row = await execution.retry(db, () => journal.read());
       assertObserved(row);
       if (!row) return;
-      await withRestoreObjectsLocked(
-        async (objects) => {
-          const owned = await execution.retry(db, () => objects.listOwnedObjects());
-          await execution.retry(db, () => journal.abandon(row.ownerId));
-          observedOwner = null;
-          snapshot = null;
-          execution.heartbeat();
-          // Only these formerly owned objects are eligible. Selected and other
-          // owners' blobs, legacy bytes and all library metadata are left alone.
-          for (const { id } of owned) {
-            try {
-              await objects.cleanReleasedObject(id);
-              execution.heartbeat();
-            } catch {
-              execution.check(); // Best effort; the released row is sweepable later.
-            }
-          }
-        },
-        {
-          ...options,
-          db,
-          ownerId: row.ownerId,
-          retainAmbiguous: true,
-          checkCurrent: execution.check,
-        },
-      );
+      await abandonSession(execution, journal, row);
     });
   }
 
@@ -438,7 +704,11 @@ export function createExperimentalRestore(
     getExperimentalRestoreStatus,
     prepareExperimentalRestore,
     resumeExperimentalRestore,
+    finishExperimentalRestore,
+    refreshExperimentalRestore,
+    retryExperimentalRestoreRefresh: refreshExperimentalRestore,
     startOverExperimentalRestore,
+    dismissExperimentalRestore: startOverExperimentalRestore,
   };
 }
 
@@ -446,5 +716,9 @@ export const {
   getExperimentalRestoreStatus,
   prepareExperimentalRestore,
   resumeExperimentalRestore,
+  finishExperimentalRestore,
+  refreshExperimentalRestore,
+  retryExperimentalRestoreRefresh,
   startOverExperimentalRestore,
+  dismissExperimentalRestore,
 } = createExperimentalRestore();

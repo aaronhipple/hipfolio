@@ -1,5 +1,7 @@
 import {
+  type BlobSelection,
   type HipFolioDb,
+  libraryBank,
   RESTORE_JOURNAL_KEY,
   RESTORE_JOURNAL_SCHEMA_VERSION,
   RESTORE_JOURNAL_STATE_KEY,
@@ -11,11 +13,20 @@ import {
   RestoreJournalStateSchema,
   type RestoreReceipt,
   RestoreReceiptSchema,
+  readLibraryControl,
 } from '../../storage/db';
 
 export interface RestoreWorkItem {
   hash: string;
   size: number | null;
+}
+
+export interface RestoreJournalState {
+  schemaVersion: typeof RESTORE_JOURNAL_SCHEMA_VERSION;
+  key: typeof RESTORE_JOURNAL_STATE_KEY;
+  ownerId: string;
+  fence: string;
+  phase: RestoreJournalRecord['phase'];
 }
 
 const RESTORE_HASH = /^[a-f0-9]{64}$/;
@@ -56,6 +67,28 @@ function parseStoredReceipt(value: unknown): RestoreReceipt {
   } catch (error) {
     throw new Error('Invalid restore receipt record', { cause: error });
   }
+}
+
+function sameLocator(a: BlobSelection, b: BlobSelection): boolean {
+  if (a.kind !== b.kind || a.hash !== b.hash) return false;
+  return a.kind !== 'private' || (b.kind === 'private' && a.objectId === b.objectId);
+}
+
+function sameReceipt(a: RestoreReceipt, b: RestoreReceipt): boolean {
+  if (
+    a.schemaVersion !== b.schemaVersion ||
+    a.ownerId !== b.ownerId ||
+    a.hash !== b.hash ||
+    a.expectedSize !== b.expectedSize ||
+    a.disposition !== b.disposition
+  ) {
+    return false;
+  }
+  if (a.disposition === 'written' || a.disposition === 'reused') {
+    if (b.disposition !== a.disposition) return false;
+    return a.provenSize === b.provenSize && sameLocator(a.locator, b.locator);
+  }
+  return true;
 }
 
 interface JournalSession {
@@ -228,11 +261,18 @@ export class RestoreJournal {
     };
   }
 
+  /** Owner/fence/payload validation for publication transactions (no nested transaction). */
+  async assertPublicationOwner(ownerId: string): Promise<RestoreJournalState> {
+    const session = this.requireSession(ownerId);
+    return await this.assertOwner(session);
+  }
+
   async phase(ownerId: string, phase: RestoreJournalRecord['phase']): Promise<void> {
     const session = this.requireSession(ownerId);
     RestoreJournalPhaseSchema.parse(phase);
     await this.db.transaction('rw', this.db.restoreJournal, async () => {
       const state = await this.assertOwner(session);
+      if (state.phase === 'published') throw new Error('Restore journal already published');
       if (state.phase !== phase) await this.db.restoreJournal.put({ ...state, phase });
       this.check();
     });
@@ -241,42 +281,137 @@ export class RestoreJournal {
 
   async checkpoint(ownerId: string, hash: string, receipt?: RestoreReceipt): Promise<void> {
     const session = this.requireSession(ownerId);
-    await this.db.transaction('rw', [this.db.restoreJournal, this.db.restoreReceipts], async () => {
-      await this.assertOwner(session);
-      // Never silently overwrite/delete a malformed stored receipt.
-      await this.readReceipt(session, hash);
-      if (receipt) {
-        const parsed = parseStoredReceipt({
-          ...receipt,
-          schemaVersion: receipt.schemaVersion ?? RESTORE_RECEIPT_SCHEMA_VERSION,
-        });
-        assertReceiptMatches(parsed, session, hash);
-        await this.db.restoreReceipts.put(parsed);
-      } else {
-        await this.db.restoreReceipts.delete([ownerId, hash]);
-      }
-      this.check();
-    });
+    await this.db.transaction(
+      'rw',
+      [this.db.restoreJournal, this.db.restoreReceipts, this.db.restoreStage],
+      async () => {
+        const state = await this.assertOwner(session);
+        if (state.phase === 'published') throw new Error('Restore journal already published');
+        // Never silently overwrite/delete a malformed stored receipt.
+        const existing = await this.readReceipt(session, hash);
+        const next = receipt
+          ? parseStoredReceipt({
+              ...receipt,
+              schemaVersion: receipt.schemaVersion ?? RESTORE_RECEIPT_SCHEMA_VERSION,
+            })
+          : undefined;
+        if (next) assertReceiptMatches(next, session, hash);
+        if (
+          (existing === undefined && next === undefined) ||
+          (existing !== undefined && next !== undefined && sameReceipt(existing, next))
+        ) {
+          this.check();
+          return;
+        }
+        if (next) {
+          await this.db.restoreReceipts.put(next);
+        } else {
+          await this.db.restoreReceipts.delete([ownerId, hash]);
+        }
+        // Receipt mutations can change the planned catalog/missing rows. Invalidate
+        // any matching staged prefix in the same transaction so publication replans.
+        const stage = await this.db.restoreStage.get('stage');
+        this.check();
+        if (stage?.ownerId === ownerId && stage.fence === session.fence) {
+          await this.db.restoreStage.delete('stage');
+          this.check();
+        }
+        this.check();
+      },
+    );
     this.check();
   }
 
   async abandon(ownerId: string): Promise<void> {
     const session = this.requireSession(ownerId);
-    const { restoreJournal, restoreReceipts, restoreObjects } = this.db;
-    await this.db.transaction('rw', [restoreJournal, restoreReceipts, restoreObjects], async () => {
-      const current = await this.load();
-      if (!current) return; // Lost delete acknowledgement.
-      if (current.state.ownerId !== ownerId || current.state.fence !== session.fence) {
-        throw new Error('Restore owner changed');
-      }
-      await this.readReceipts(session);
-      await restoreObjects.where('ownerId').equals(ownerId).modify({ ownerId: undefined });
-      this.check();
-      await restoreReceipts.where('ownerId').equals(ownerId).delete();
-      this.check();
-      await restoreJournal.bulkDelete([RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY]);
-      this.check();
-    });
+    const { restoreJournal, restoreReceipts, restoreObjects, restoreStage, restoreCommits } =
+      this.db;
+    const bankA = libraryBank(this.db, 'A');
+    const bankB = libraryBank(this.db, 'B');
+    await this.db.transaction(
+      'rw',
+      [
+        restoreJournal,
+        restoreReceipts,
+        restoreObjects,
+        restoreStage,
+        restoreCommits,
+        this.db.libraryControl,
+        bankA.blobCatalog,
+        bankB.blobCatalog,
+      ],
+      async () => {
+        const current = await this.load();
+        if (!current) return; // Lost delete acknowledgement.
+        if (current.state.ownerId !== ownerId || current.state.fence !== session.fence) {
+          throw new Error('Restore owner changed');
+        }
+        const receipts = await this.readReceipts(session);
+        const owned = await restoreObjects.where('ownerId').equals(ownerId).toArray();
+        this.check();
+
+        // Publication stages private locators into the inactive bank. If Start
+        // Over happens mid-stage (including after receipt invalidation already
+        // removed the stage row), those locators would otherwise pin the
+        // abandoned private object and block physical cleanup. Match only
+        // locators of objects owned or referenced by this session, and only in
+        // the inactive bank; the active published selection is never touched.
+        const locatorHashes = new Map<string, Set<string>>();
+        const rememberLocator = (objectId: string, hash: string) => {
+          let hashes = locatorHashes.get(objectId);
+          if (!hashes) {
+            hashes = new Set<string>();
+            locatorHashes.set(objectId, hashes);
+          }
+          hashes.add(hash);
+        };
+        for (const row of owned) rememberLocator(row.id, row.hash);
+        for (const receipt of receipts) {
+          if (
+            (receipt.disposition === 'written' || receipt.disposition === 'reused') &&
+            receipt.locator.kind === 'private'
+          ) {
+            rememberLocator(receipt.locator.objectId, receipt.locator.hash);
+          }
+        }
+        const control = await readLibraryControl(this.db);
+        this.check();
+        const inactiveCatalog = control.bank === 'A' ? bankB.blobCatalog : bankA.blobCatalog;
+        if (locatorHashes.size > 0) {
+          const staged = await inactiveCatalog
+            .where('objectId')
+            .anyOf([...locatorHashes.keys()])
+            .toArray();
+          this.check();
+          const staleKeys: string[] = [];
+          for (const selection of staged) {
+            if (selection.kind !== 'private') continue;
+            if (locatorHashes.get(selection.objectId)?.has(selection.hash)) {
+              staleKeys.push(selection.hash);
+            }
+          }
+          if (staleKeys.length > 0) {
+            await inactiveCatalog.bulkDelete(staleKeys);
+            this.check();
+          }
+        }
+
+        await restoreObjects.where('ownerId').equals(ownerId).modify({ ownerId: undefined });
+        this.check();
+        const stage = await restoreStage.get('stage');
+        this.check();
+        if (stage?.ownerId === ownerId && stage.fence === session.fence) {
+          await restoreStage.delete('stage');
+          this.check();
+        }
+        await restoreCommits.delete(ownerId);
+        this.check();
+        await restoreReceipts.where('ownerId').equals(ownerId).delete();
+        this.check();
+        await restoreJournal.bulkDelete([RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY]);
+        this.check();
+      },
+    );
     this.check();
   }
 }

@@ -1,4 +1,11 @@
-import { type BlobSelection, db, type HipFolioDb, type RestoreObjectRecord } from './db';
+import {
+  type BlobSelection,
+  db,
+  type HipFolioDb,
+  libraryBank,
+  type RestoreObjectRecord,
+} from './db';
+import { withLibrary } from './libraryRepository';
 import { withBlobMutationLock } from './restoreObjectCatalog';
 import {
   openOpfsWriter,
@@ -149,13 +156,23 @@ export async function withRestoreObjectsLocked<T>(
   }
 
   async function cleanup(record: RestoreObjectRecord, guard?: () => void): Promise<boolean> {
-    if (
-      record.ownerId !== undefined ||
-      (await targetDb.blobCatalog.where('objectId').equals(record.id).first()) ||
-      (await targetDb.restoreReceipts.where('locator.objectId').equals(record.id).first())
-    ) {
-      return false;
-    }
+    const bankA = libraryBank(targetDb, 'A');
+    const bankB = libraryBank(targetDb, 'B');
+    const defer = await targetDb.transaction(
+      'r',
+      [targetDb.restoreObjects, targetDb.restoreReceipts, bankA.blobCatalog, bankB.blobCatalog],
+      async () => {
+        const current = await targetDb.restoreObjects.get(record.id);
+        if (current?.ownerId !== undefined || record.ownerId !== undefined) return true;
+        if (await bankA.blobCatalog.where('objectId').equals(record.id).first()) return true;
+        if (await bankB.blobCatalog.where('objectId').equals(record.id).first()) return true;
+        if (await targetDb.restoreReceipts.where('locator.objectId').equals(record.id).first()) {
+          return true;
+        }
+        return false;
+      },
+    );
+    if (defer) return false;
     await removePrivateBytes(targetDb, options, record, guard);
     guard?.();
     // Drop the durable identity last. If cleanup was denied or its outcome is
@@ -245,7 +262,9 @@ export async function withRestoreObjectsLocked<T>(
 
   async function findLocal(hash: string): Promise<ProvenLocalCandidate | null> {
     assertHash(hash);
-    const selected = await targetDb.blobCatalog.get(hash);
+    const selected = await withLibrary(targetDb, 'r', ['blobCatalog'], ({ blobCatalog }) =>
+      blobCatalog.get(hash),
+    );
     check();
     if (selected) {
       const proven = await proveCandidate(selected);
@@ -359,20 +378,34 @@ export async function withRestoreObjectsLocked<T>(
     hasLocal: (hash) =>
       run(async () => {
         assertHash(hash);
-        const selected = await targetDb.blobCatalog.get(hash);
+        const selected = await withLibrary(
+          targetDb,
+          'r',
+          ['blobCatalog'],
+          async ({ blobCatalog }) => {
+            const selection = await blobCatalog.get(hash);
+            if (selection?.kind !== 'private')
+              return { selection, row: undefined, chunksOk: false };
+            const row = await targetDb.restoreObjects.get(selection.objectId);
+            let chunksOk = false;
+            if (row?.state === 'verified' && row.hash === hash && row.backend === 'idb') {
+              const count = await targetDb.blobChunks.where('objectId').equals(row.id).count();
+              chunksOk = count > 0 && count === row.chunkCount;
+            }
+            return { selection, row, chunksOk };
+          },
+          [targetDb.restoreObjects, targetDb.blobChunks],
+        );
         check();
-        if (selected?.kind === 'private') {
-          const row = await targetDb.restoreObjects.get(selected.objectId);
-          check();
+        if (selected.selection?.kind === 'private') {
+          const row = selected.row;
           if (row?.state === 'verified' && row.hash === hash) {
             if (row.backend === 'opfs') {
               const file = await readOpfsFile(options, PRIVATE_OPFS_DIRECTORY, row.id, check, true);
               check();
               if (file?.size && file.size === row.size) return true;
-            } else {
-              const count = await targetDb.blobChunks.where('objectId').equals(row.id).count();
-              check();
-              if (count > 0 && count === row.chunkCount) return true;
+            } else if (selected.chunksOk) {
+              return true;
             }
           }
         }
@@ -426,7 +459,9 @@ export async function withRestoreObjectsLocked<T>(
         check();
         if (!record || !(await verify(record))) return false;
         check();
-        await targetDb.blobCatalog.put({ hash: record.hash, kind: 'private', objectId: id });
+        await withLibrary(targetDb, 'rw', ['blobCatalog'], async ({ blobCatalog }) => {
+          await blobCatalog.put({ hash: record.hash, kind: 'private', objectId: id });
+        });
         return true;
       }),
     selectProvenLocalForTesting: (hash) =>
@@ -434,7 +469,9 @@ export async function withRestoreObjectsLocked<T>(
         const candidate = await findLocal(hash);
         check();
         if (!candidate) return false;
-        await targetDb.blobCatalog.put(candidate.selection);
+        await withLibrary(targetDb, 'rw', ['blobCatalog'], async ({ blobCatalog }) => {
+          await blobCatalog.put(candidate.selection);
+        });
         return true;
       }),
   };

@@ -18,6 +18,7 @@ import {
 } from '../services/bookIndexService';
 import { booksSignal, chartsSignal, pdfFilesSignal } from '../state/appState';
 import { db, putPdfFile } from '../storage/db';
+import { withLibrary } from '../storage/libraryRepository';
 import styles from './BookManagerModal.module.css';
 import { linkBookScan } from './bookManager/bookScanLinking';
 import { MyBooks } from './bookManager/MyBooks';
@@ -189,7 +190,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
             knownScans: indexFile?.knownScans,
           });
 
-          const totalCharts = await db.charts.where('bookId').equals(matchedBook.id).count();
+          const totalCharts = await withLibrary(db, 'r', ['charts'], ({ charts }) =>
+            charts.where('bookId').equals(matchedBook.id).count(),
+          );
           const tag = formatAutoMatchTag(
             match.writtenFor,
             match.transpositionDetected,
@@ -272,7 +275,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
         knownScans: indexFile?.knownScans,
       });
 
-      const totalCharts = await db.charts.where('bookId').equals(targetBook.id).count();
+      const totalCharts = await withLibrary(db, 'r', ['charts'], ({ charts }) =>
+        charts.where('bookId').equals(targetBook.id).count(),
+      );
 
       setAutoMatchSummaries((prev) => [
         ...prev,

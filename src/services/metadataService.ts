@@ -4,6 +4,7 @@ import { AudioTrackSchema, ChartSchema, SetlistSchema, SongSchema } from '../mod
 import type { AudioTrack, Chart, MusicalKey, Setlist, Song } from '../model/types';
 import { chartsSignal, setlistsSignal, songsSignal } from '../state/appState';
 import { db, type HipFolioDb, putChart, putSetlist, putSong } from '../storage/db';
+import { withLibrary } from '../storage/libraryRepository';
 
 /**
  * Checks whether a song is in the US public domain.
@@ -42,8 +43,8 @@ export async function updateSongMetadata(
   },
   targetDb: HipFolioDb = db,
 ): Promise<Song> {
-  return await targetDb.transaction('rw', [targetDb.songs], async () => {
-    const existing = await targetDb.songs.get(songId);
+  return await withLibrary(targetDb, 'rw', ['songs'], async (tables) => {
+    const existing = await tables.songs.get(songId);
     if (!existing) {
       throw new Error(`Song not found: ${songId}`);
     }
@@ -78,8 +79,8 @@ export async function updateChartMetadata(
   },
   targetDb: HipFolioDb = db,
 ): Promise<Chart> {
-  return await targetDb.transaction('rw', [targetDb.charts], async () => {
-    const existing = await targetDb.charts.get(chartId);
+  return await withLibrary(targetDb, 'rw', ['charts'], async (tables) => {
+    const existing = await tables.charts.get(chartId);
     if (!existing) {
       throw new Error(`Chart not found: ${chartId}`);
     }
@@ -131,11 +132,12 @@ export async function mergeSongs(
   options?: { canonicalTitle?: string },
   targetDb: HipFolioDb = db,
 ): Promise<{ survivingSong: Song; movedChartsCount: number; deletedSongsCount: number }> {
-  const result = await targetDb.transaction(
+  const result = await withLibrary(
+    targetDb,
     'rw',
-    [targetDb.songs, targetDb.charts, targetDb.setlists, targetDb.audioTracks],
-    async () => {
-      const targetSong = await targetDb.songs.get(targetSongId);
+    ['songs', 'charts', 'setlists', 'audioTracks'],
+    async (tables) => {
+      const targetSong = await tables.songs.get(targetSongId);
       if (!targetSong) {
         throw new Error(`Target song not found: ${targetSongId}`);
       }
@@ -147,7 +149,7 @@ export async function mergeSongs(
       const sourceSongs: Song[] = [];
       const sourceSongMap = new Map<string, Song>();
       for (const id of uniqueSourceIds) {
-        const song = await targetDb.songs.get(id);
+        const song = await tables.songs.get(id);
         if (song) {
           sourceSongs.push(song);
           sourceSongMap.set(song.id, song);
@@ -252,7 +254,7 @@ export async function mergeSongs(
       // 2. Move all charts belonging to sourceSongIds to targetSongId
       const chartsToMove =
         uniqueSourceIds.length > 0
-          ? await targetDb.charts.where('songId').anyOf(uniqueSourceIds).toArray()
+          ? await tables.charts.where('songId').anyOf(uniqueSourceIds).toArray()
           : [];
 
       const updatedChartsMap = new Map<string, Chart>();
@@ -286,7 +288,7 @@ export async function mergeSongs(
       const updatedSetlistsMap = new Map<string, Setlist>();
       if (uniqueSourceIds.length > 0) {
         const sourceIdSet = new Set(uniqueSourceIds);
-        const setlists = await targetDb.setlists.toArray();
+        const setlists = await tables.setlists.toArray();
         for (const setlist of setlists) {
           let setlistModified = false;
           const updatedItems = setlist.items.map((item) => {
@@ -315,7 +317,7 @@ export async function mergeSongs(
 
       // 3b. Re-point any AudioTrack whose songId was in sourceSongIds
       if (uniqueSourceIds.length > 0) {
-        const tracksToMove = await targetDb.audioTracks
+        const tracksToMove = await tables.audioTracks
           .where('songId')
           .anyOf(uniqueSourceIds)
           .toArray();
@@ -326,16 +328,16 @@ export async function mergeSongs(
               songId: targetSongId,
             }),
           );
-          await targetDb.audioTracks.bulkPut(updatedTracks);
+          await tables.audioTracks.bulkPut(updatedTracks);
         }
       }
 
       // 4. Delete all sourceSongIds from targetDb.songs
       const deletedIds = new Set<string>();
       for (const id of uniqueSourceIds) {
-        const exists = await targetDb.songs.get(id);
+        const exists = await tables.songs.get(id);
         if (exists) {
-          await targetDb.songs.delete(id);
+          await tables.songs.delete(id);
           deletedIds.add(id);
         }
       }
@@ -388,8 +390,8 @@ export async function splitChartToNewSong(
   newSongTitle: string,
   targetDb: HipFolioDb = db,
 ): Promise<{ newSong: Song; updatedChart: Chart }> {
-  const result = await targetDb.transaction('rw', [targetDb.songs, targetDb.charts], async () => {
-    const chart = await targetDb.charts.get(chartId);
+  const result = await withLibrary(targetDb, 'rw', ['songs', 'charts'], async (tables) => {
+    const chart = await tables.charts.get(chartId);
     if (!chart) {
       throw new Error(`Chart not found: ${chartId}`);
     }

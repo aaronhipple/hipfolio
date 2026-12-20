@@ -26,6 +26,64 @@ import type {
   Song,
 } from '../model/types';
 import { beginWriteActivity } from '../state/writeActivity';
+import {
+  type LibraryControl,
+  LibraryControlSchema,
+  type RestoreCommit,
+  type RestoreStage,
+} from './libraryPublicationSchema';
+import { withLibrary } from './libraryRepository';
+
+const libraryEntityStores = {
+  books: 'id, title, *projectIds, updatedAt',
+  pdfFiles: 'id, filename, bookId, writtenFor, *projectIds, createdAt',
+  songs: 'id, normalizedTitle, title, *tags, updatedAt',
+  charts: 'id, songId, bookId, pdfId, *projectIds, *supersededPdfHashes, *tags, updatedAt',
+  projects: 'id, name',
+  setlists: 'id, projectId, name, updatedAt',
+  audioTracks: 'id, songId, chartId, *projectIds, createdAt',
+  annotations: 'id, chartId, pageIndex, [chartId+pageIndex], updatedAt',
+  settings: 'id',
+} as const;
+const blobCatalogStore = 'hash, objectId';
+const libraryStores = { ...libraryEntityStores, blobCatalog: blobCatalogStore };
+
+type LibraryEntityName = keyof typeof libraryEntityStores;
+export type LibraryTableName = keyof typeof libraryStores;
+export type LibraryTables = Pick<HipFolioDb, LibraryTableName>;
+export type LibraryBank = LibraryControl['bank'];
+
+export const libraryEntityNames = Object.keys(libraryEntityStores) as LibraryEntityName[];
+const libraryTableNames = [...libraryEntityNames, 'blobCatalog'] as const;
+const libraryBankBStores = Object.fromEntries(
+  libraryTableNames.map((name) => [`${name}B`, libraryStores[name]]),
+);
+
+/** Internal tables; never part of a portable bundle. */
+export const libraryInfrastructureTables = [
+  ...libraryTableNames.map((name) => `${name}B` as const),
+  'libraryControl',
+  'restoreStage',
+  'restoreCommits',
+] as const;
+
+/** Raw bank access is for publication and storage maintenance, not ordinary callers. */
+export function libraryBank(targetDb: HipFolioDb, bank: LibraryBank): LibraryTables {
+  return Object.fromEntries(
+    libraryTableNames.map((name) => [
+      name,
+      bank === 'A' ? targetDb[name] : targetDb.table(`${name}B`),
+    ]),
+  ) as LibraryTables;
+}
+
+export async function readLibraryControl(targetDb: HipFolioDb): Promise<LibraryControl> {
+  const row = await targetDb.libraryControl.get('library');
+  // Absent on new installations and upgrades: the original tables are bank A.
+  return row === undefined
+    ? { id: 'library', bank: 'A', revision: 0 }
+    : LibraryControlSchema.parse(row);
+}
 
 export interface IdbBlobRecord {
   hash: string;
@@ -135,7 +193,7 @@ interface RestoreJournalPayload {
 }
 
 export interface RestoreJournalRecord extends RestoreJournalPayload {
-  phase: 'prepared' | 'paused' | 'needs-source' | 'objects-ready';
+  phase: 'prepared' | 'paused' | 'needs-source' | 'objects-ready' | 'published';
 }
 
 interface RestoreJournalState {
@@ -234,6 +292,7 @@ export const RestoreJournalPhaseSchema = z.enum([
   'paused',
   'needs-source',
   'objects-ready',
+  'published',
 ]);
 
 const RestoreJournalPayloadShape = {
@@ -381,26 +440,21 @@ export class HipFolioDb extends Dexie {
     typeof RESTORE_JOURNAL_KEY | typeof RESTORE_JOURNAL_STATE_KEY
   >;
   restoreReceipts!: Table<RestoreReceipt, [string, string]>;
+  libraryControl!: Table<LibraryControl, 'library'>;
+  restoreStage!: Table<RestoreStage, 'stage'>;
+  restoreCommits!: Table<RestoreCommit, string>;
 
   constructor(dbName = 'HipFolioDb') {
     super(dbName);
     this.use(createDbWriteActivityMiddleware());
     this.version(1).stores({
-      books: 'id, title, *projectIds, updatedAt',
-      pdfFiles: 'id, filename, bookId, writtenFor, *projectIds, createdAt',
-      songs: 'id, normalizedTitle, title, *tags, updatedAt',
-      charts: 'id, songId, bookId, pdfId, *projectIds, *supersededPdfHashes, *tags, updatedAt',
-      projects: 'id, name',
-      setlists: 'id, projectId, name, updatedAt',
-      audioTracks: 'id, songId, chartId, *projectIds, createdAt',
-      annotations: 'id, chartId, pageIndex, [chartId+pageIndex], updatedAt',
-      settings: 'id',
+      ...libraryEntityStores,
       blobs: 'hash',
     });
     // Existing metadata and canonical blobs stay in place; absence of a catalog
     // entry preserves legacy lookup. No eager copying or integrity assumptions.
     this.version(2).stores({
-      blobCatalog: 'hash, objectId',
+      blobCatalog: blobCatalogStore,
       restoreObjects: 'id, ownerId',
       blobChunks: '[objectId+index], objectId',
       control: 'id',
@@ -411,6 +465,12 @@ export class HipFolioDb extends Dexie {
       restoreJournal: 'key',
       // Garbage collection can check private receipt locators without scanning receipts.
       restoreReceipts: '[ownerId+hash], ownerId, locator.objectId',
+    });
+    this.version(4).stores({
+      ...libraryBankBStores,
+      libraryControl: 'id',
+      restoreStage: 'id',
+      restoreCommits: 'ownerId',
     });
   }
 }
@@ -426,7 +486,7 @@ export async function putBook(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = BookSchema.parse(book);
-  return await targetDb.books.put(validated);
+  return await withLibrary(targetDb, 'rw', ['books'], ({ books }) => books.put(validated));
 }
 
 export async function putPdfFile(
@@ -434,7 +494,7 @@ export async function putPdfFile(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = PdfFileSchema.parse(pdfFile);
-  return await targetDb.pdfFiles.put(validated);
+  return await withLibrary(targetDb, 'rw', ['pdfFiles'], ({ pdfFiles }) => pdfFiles.put(validated));
 }
 
 export async function putSong(
@@ -442,7 +502,7 @@ export async function putSong(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = SongSchema.parse(song);
-  return await targetDb.songs.put(validated);
+  return await withLibrary(targetDb, 'rw', ['songs'], ({ songs }) => songs.put(validated));
 }
 
 export async function putChart(
@@ -450,7 +510,7 @@ export async function putChart(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = ChartSchema.parse(chart);
-  return await targetDb.charts.put(validated);
+  return await withLibrary(targetDb, 'rw', ['charts'], ({ charts }) => charts.put(validated));
 }
 
 export async function putProject(
@@ -458,7 +518,7 @@ export async function putProject(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = ProjectSchema.parse(project);
-  return await targetDb.projects.put(validated);
+  return await withLibrary(targetDb, 'rw', ['projects'], ({ projects }) => projects.put(validated));
 }
 
 export async function putSetlist(
@@ -466,7 +526,7 @@ export async function putSetlist(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = SetlistSchema.parse(setlist);
-  return await targetDb.setlists.put(validated);
+  return await withLibrary(targetDb, 'rw', ['setlists'], ({ setlists }) => setlists.put(validated));
 }
 
 export async function putAudioTrack(
@@ -474,7 +534,9 @@ export async function putAudioTrack(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = AudioTrackSchema.parse(audioTrack);
-  return await targetDb.audioTracks.put(validated);
+  return await withLibrary(targetDb, 'rw', ['audioTracks'], ({ audioTracks }) =>
+    audioTracks.put(validated),
+  );
 }
 
 export async function putAnnotation(
@@ -482,7 +544,9 @@ export async function putAnnotation(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = PageAnnotationSchema.parse(annotation);
-  return await targetDb.annotations.put(validated);
+  return await withLibrary(targetDb, 'rw', ['annotations'], ({ annotations }) =>
+    annotations.put(validated),
+  );
 }
 
 export async function putAppSettings(
@@ -490,7 +554,7 @@ export async function putAppSettings(
   targetDb: HipFolioDb = db,
 ): Promise<string> {
   const validated = AppSettingsSchema.parse(settings);
-  return await targetDb.settings.put(validated);
+  return await withLibrary(targetDb, 'rw', ['settings'], ({ settings }) => settings.put(validated));
 }
 
 const VALID_TRANSPOSITIONS: ReadonlySet<InstrumentTransposition> = new Set<InstrumentTransposition>(
@@ -504,8 +568,13 @@ const VALID_TRANSPOSITIONS: ReadonlySet<InstrumentTransposition> = new Set<Instr
 export async function migrateInstrumentTranspositionsToSiblingCharts(
   targetDb: HipFolioDb = db,
 ): Promise<number> {
-  return await targetDb.transaction('rw', [targetDb.charts, targetDb.pdfFiles], async () => {
-    const allCharts = await targetDb.charts.toArray();
+  const hasLegacyCharts = await withLibrary(targetDb, 'r', ['charts'], ({ charts }) =>
+    charts.filter((chart) => 'instrumentTranspositions' in chart).first(),
+  );
+  if (!hasLegacyCharts) return 0;
+
+  return await withLibrary(targetDb, 'rw', ['charts', 'pdfFiles'], async (tables) => {
+    const allCharts = await tables.charts.toArray();
     const legacyCharts = allCharts.filter((chart) => {
       const raw = chart as unknown as Record<string, unknown>;
       return 'instrumentTranspositions' in raw;
@@ -564,7 +633,7 @@ export async function migrateInstrumentTranspositionsToSiblingCharts(
         const pairKey = `${chart.songId}::${pdfHash}`;
         if (existingSongPdfPairs.has(pairKey)) continue;
 
-        const pdfFile = await targetDb.pdfFiles.get(pdfHash);
+        const pdfFile = await tables.pdfFiles.get(pdfHash);
         const pageCount =
           pdfFile && pdfFile.pageCount > 0 ? pdfFile.pageCount : Math.max(1, chart.pageCount);
 

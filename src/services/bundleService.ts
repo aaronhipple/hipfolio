@@ -13,18 +13,11 @@ import {
   transferErrorCode,
 } from '../diagnostics/transferTrace';
 import { resolveChartPdfPages } from '../engine/pageResolver';
-import { normalizeTitle } from '../engine/titleMatch';
 import {
-  AppSettingsSchema,
-  AudioTrackSchema,
-  BookSchema,
   ChartSchema,
-  PageAnnotationSchema,
   PdfFileSchema,
   PortableBundleV1Schema,
-  ProjectSchema,
   SetlistSchema,
-  SongSchema,
 } from '../model/schemas';
 import type {
   AppSettings,
@@ -53,9 +46,18 @@ import {
   opfsSnapshotReadSignature,
   traceRestoreBlobs,
 } from '../storage/blobStore';
-import { assertResetEpoch, db as defaultDb, type HipFolioDb, readResetEpoch } from '../storage/db';
+import {
+  assertResetEpoch,
+  db as defaultDb,
+  type HipFolioDb,
+  type LibraryTableName,
+  libraryEntityNames,
+  readLibraryControl,
+  readResetEpoch,
+} from '../storage/db';
 import { StreamingSha256, sha256Hex } from '../storage/hash';
 import { runWithIdbReconnect, withImportMetadata } from '../storage/idbRecovery';
+import { withLibrary } from '../storage/libraryRepository';
 import {
   classifyOpfsErrorKind,
   OPFS_STREAM_BATCH_CAP_BYTES,
@@ -72,6 +74,7 @@ import type {
   RestoreArchivePreview,
   RestoreArchiveResult,
 } from './restore/archive/archiveRestore';
+import { planBundleMerge } from './restore/metadata/bundleMergePlan';
 import {
   previewSetlistExportPlan,
   sanitizeExportSlug,
@@ -348,13 +351,13 @@ function blobStoreBackend(store: BlobStore): TransferBackend {
 }
 
 async function chunkedBulkPut<T>(
-  table: { bulkPut(items: T[]): Promise<unknown> },
+  bulkPut: (items: T[]) => Promise<unknown>,
   items: T[],
   writeBatch: (count: number, write: () => Promise<unknown>) => Promise<void>,
 ): Promise<void> {
   for (let i = 0; i < items.length; i += IDB_BULK_PUT_CHUNK_SIZE) {
     const batch = items.slice(i, i + IDB_BULK_PUT_CHUNK_SIZE);
-    await writeBatch(batch.length, () => table.bulkPut(batch));
+    await writeBatch(batch.length, () => bulkPut(batch));
   }
 }
 
@@ -1186,225 +1189,238 @@ export async function exportBundle({
 
     let filenameSlug: string = scope;
 
-    if (scope === 'full') {
-      [books, pdfFiles, songs, charts, projects, setlists, audioTracks, annotations] =
-        await Promise.all([
-          db.books.toArray(),
-          db.pdfFiles.toArray(),
-          db.songs.toArray(),
-          db.charts.toArray(),
-          db.projects.toArray(),
-          db.setlists.toArray(),
-          db.audioTracks.toArray(),
-          db.annotations.toArray(),
-        ]);
-      settings = await db.settings.get('app');
-    } else if (scope === 'project') {
-      if (!targetId) {
-        throw new Error("targetId is required when scope is 'project'");
-      }
-      const project = await db.projects.get(targetId);
-      if (project) {
-        projects = [project];
-        filenameSlug = `${scope}-${project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-      }
+    await withLibrary(db, 'r', libraryEntityNames, async (tables) => {
+      if (scope === 'full') {
+        [books, pdfFiles, songs, charts, projects, setlists, audioTracks, annotations] =
+          await Promise.all([
+            tables.books.toArray(),
+            tables.pdfFiles.toArray(),
+            tables.songs.toArray(),
+            tables.charts.toArray(),
+            tables.projects.toArray(),
+            tables.setlists.toArray(),
+            tables.audioTracks.toArray(),
+            tables.annotations.toArray(),
+          ]);
+        settings = await tables.settings.get('app');
+      } else if (scope === 'project') {
+        if (!targetId) {
+          throw new Error("targetId is required when scope is 'project'");
+        }
+        const project = await tables.projects.get(targetId);
+        if (project) {
+          projects = [project];
+          filenameSlug = `${scope}-${project.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+        }
 
-      setlists = await db.setlists.filter((s) => s.projectId === targetId).toArray();
-      books = await db.books.filter((b) => b.projectIds.includes(targetId)).toArray();
+        setlists = await tables.setlists.filter((s) => s.projectId === targetId).toArray();
+        books = await tables.books.filter((b) => b.projectIds.includes(targetId)).toArray();
 
-      const bookIdSet = new Set(books.map((b) => b.id));
-      const setlistChartIdSet = new Set<string>();
-      const songIds = new Set<string>();
+        const bookIdSet = new Set(books.map((b) => b.id));
+        const setlistChartIdSet = new Set<string>();
+        const songIds = new Set<string>();
 
-      for (const s of setlists) {
-        for (const item of s.items) {
+        for (const s of setlists) {
+          for (const item of s.items) {
+            if (item.kind === 'chart') {
+              setlistChartIdSet.add(item.chartId);
+            } else if (item.kind === 'placeholder' && item.songId) {
+              songIds.add(item.songId);
+            }
+          }
+        }
+
+        // Collect charts from: projectIds ∪ exported books ∪ exported setlists
+        charts = await tables.charts
+          .filter(
+            (c) =>
+              c.projectIds.includes(targetId) ||
+              (c.bookId != null && bookIdSet.has(c.bookId)) ||
+              setlistChartIdSet.has(c.id),
+          )
+          .toArray();
+
+        // Ensure every bookId referenced by exported charts is included in books
+        const missingBookIds = new Set<string>();
+        for (const c of charts) {
+          if (c.bookId && !bookIdSet.has(c.bookId)) {
+            missingBookIds.add(c.bookId);
+          }
+          songIds.add(c.songId);
+        }
+        if (missingBookIds.size > 0) {
+          const extraBooks = await tables.books
+            .where('id')
+            .anyOf(Array.from(missingBookIds))
+            .toArray();
+          books = [...books, ...extraBooks];
+          for (const b of extraBooks) {
+            bookIdSet.add(b.id);
+          }
+        }
+
+        if (songIds.size > 0) {
+          songs = await tables.songs.where('id').anyOf(Array.from(songIds)).toArray();
+        }
+
+        const chartIds = new Set(charts.map((c) => c.id));
+        const pdfIds = new Set<string>();
+        for (const c of charts) {
+          if (c.pdfId) pdfIds.add(c.pdfId);
+        }
+
+        pdfFiles = await tables.pdfFiles
+          .filter(
+            (p) =>
+              p.projectIds.includes(targetId) ||
+              pdfIds.has(p.id) ||
+              (p.bookId != null && bookIdSet.has(p.bookId)),
+          )
+          .toArray();
+
+        if (chartIds.size > 0) {
+          annotations = await tables.annotations
+            .where('chartId')
+            .anyOf(Array.from(chartIds))
+            .toArray();
+        }
+
+        audioTracks = await tables.audioTracks
+          .filter(
+            (a) =>
+              a.projectIds.includes(targetId) ||
+              (a.chartId != null && chartIds.has(a.chartId)) ||
+              (a.songId != null && songIds.has(a.songId)),
+          )
+          .toArray();
+      } else if (scope === 'setlist') {
+        if (!targetId) {
+          throw new Error("targetId is required when scope is 'setlist'");
+        }
+        const setlist = await tables.setlists.get(targetId);
+        if (!setlist) {
+          throw new Error(`Setlist not found: ${targetId}`);
+        }
+        setlists = [setlist];
+        filenameSlug = `${scope}-${setlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+
+        if (setlist.projectId) {
+          const proj = await tables.projects.get(setlist.projectId);
+          if (proj) projects = [proj];
+        }
+
+        const chartIds = new Set<string>();
+        const songIds = new Set<string>();
+
+        for (const item of setlist.items) {
           if (item.kind === 'chart') {
-            setlistChartIdSet.add(item.chartId);
+            chartIds.add(item.chartId);
           } else if (item.kind === 'placeholder' && item.songId) {
             songIds.add(item.songId);
           }
         }
-      }
 
-      // Collect charts from: projectIds ∪ exported books ∪ exported setlists
-      charts = await db.charts
-        .filter(
-          (c) =>
-            c.projectIds.includes(targetId) ||
-            (c.bookId != null && bookIdSet.has(c.bookId)) ||
-            setlistChartIdSet.has(c.id),
-        )
-        .toArray();
-
-      // Ensure every bookId referenced by exported charts is included in books
-      const missingBookIds = new Set<string>();
-      for (const c of charts) {
-        if (c.bookId && !bookIdSet.has(c.bookId)) {
-          missingBookIds.add(c.bookId);
+        if (chartIds.size > 0) {
+          charts = await tables.charts.where('id').anyOf(Array.from(chartIds)).toArray();
+          annotations = await tables.annotations
+            .where('chartId')
+            .anyOf(Array.from(chartIds))
+            .toArray();
         }
-        songIds.add(c.songId);
-      }
-      if (missingBookIds.size > 0) {
-        const extraBooks = await db.books.where('id').anyOf(Array.from(missingBookIds)).toArray();
-        books = [...books, ...extraBooks];
-        for (const b of extraBooks) {
-          bookIdSet.add(b.id);
-        }
-      }
 
-      if (songIds.size > 0) {
-        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-      }
-
-      const chartIds = new Set(charts.map((c) => c.id));
-      const pdfIds = new Set<string>();
-      for (const c of charts) {
-        if (c.pdfId) pdfIds.add(c.pdfId);
-      }
-
-      pdfFiles = await db.pdfFiles
-        .filter(
-          (p) =>
-            p.projectIds.includes(targetId) ||
-            pdfIds.has(p.id) ||
-            (p.bookId != null && bookIdSet.has(p.bookId)),
-        )
-        .toArray();
-
-      if (chartIds.size > 0) {
-        annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
-      }
-
-      audioTracks = await db.audioTracks
-        .filter(
-          (a) =>
-            a.projectIds.includes(targetId) ||
-            (a.chartId != null && chartIds.has(a.chartId)) ||
-            (a.songId != null && songIds.has(a.songId)),
-        )
-        .toArray();
-    } else if (scope === 'setlist') {
-      if (!targetId) {
-        throw new Error("targetId is required when scope is 'setlist'");
-      }
-      const setlist = await db.setlists.get(targetId);
-      if (!setlist) {
-        throw new Error(`Setlist not found: ${targetId}`);
-      }
-      setlists = [setlist];
-      filenameSlug = `${scope}-${setlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-
-      if (setlist.projectId) {
-        const proj = await db.projects.get(setlist.projectId);
-        if (proj) projects = [proj];
-      }
-
-      const chartIds = new Set<string>();
-      const songIds = new Set<string>();
-
-      for (const item of setlist.items) {
-        if (item.kind === 'chart') {
-          chartIds.add(item.chartId);
-        } else if (item.kind === 'placeholder' && item.songId) {
-          songIds.add(item.songId);
-        }
-      }
-
-      if (chartIds.size > 0) {
-        charts = await db.charts.where('id').anyOf(Array.from(chartIds)).toArray();
-        annotations = await db.annotations.where('chartId').anyOf(Array.from(chartIds)).toArray();
-      }
-
-      const standaloneSongIds = new Set<string>();
-      for (const c of charts) {
-        songIds.add(c.songId);
-        if (!c.bookId && !c.chordChart && c.pdfId) {
-          standaloneSongIds.add(c.songId);
-        }
-      }
-
-      // Include sibling standalone horn charts for standalone tunes in the setlist
-      // (scoped to setlist.projectId when set, so exporting one band's setlist doesn't pull another band's chart).
-      if (standaloneSongIds.size > 0) {
-        const siblingCharts = await db.charts
-          .where('songId')
-          .anyOf(Array.from(standaloneSongIds))
-          .filter((sib) => {
-            if (sib.bookId || sib.chordChart || sib.pdfId == null) return false;
-            if (setlist.projectId && !sib.projectIds.includes(setlist.projectId)) return false;
-            return true;
-          })
-          .toArray();
-        const chartById = new Map(charts.map((c) => [c.id, c]));
-        for (const sib of siblingCharts) {
-          if (!chartById.has(sib.id)) {
-            chartById.set(sib.id, sib);
+        const standaloneSongIds = new Set<string>();
+        for (const c of charts) {
+          songIds.add(c.songId);
+          if (!c.bookId && !c.chordChart && c.pdfId) {
+            standaloneSongIds.add(c.songId);
           }
         }
-        charts = Array.from(chartById.values());
-      }
 
-      if (songIds.size > 0) {
-        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-      }
-
-      const pdfIds = new Set<string>();
-      const bookIds = new Set<string>();
-
-      for (const c of charts) {
-        if (c.pdfId) pdfIds.add(c.pdfId);
-        if (c.bookId) bookIds.add(c.bookId);
-      }
-
-      if (pdfIds.size > 0 || bookIds.size > 0) {
-        pdfFiles = await db.pdfFiles
-          .filter((p) => pdfIds.has(p.id) || (p.bookId != null && bookIds.has(p.bookId)))
-          .toArray();
-      }
-      if (bookIds.size > 0) {
-        books = await db.books.where('id').anyOf(Array.from(bookIds)).toArray();
-      }
-    } else if (scope === 'books') {
-      if (targetIds && targetIds.length > 0) {
-        const uniqueIds = Array.from(new Set(targetIds));
-        books = await db.books.where('id').anyOf(uniqueIds).toArray();
-        if (books.length === 1) {
-          filenameSlug = `${scope}-${books[0].title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
-        } else if (books.length > 1) {
-          filenameSlug = `${scope}-${books.length}-selected`;
+        // Include sibling standalone horn charts for standalone tunes in the setlist
+        // (scoped to setlist.projectId when set, so exporting one band's setlist doesn't pull another band's chart).
+        if (standaloneSongIds.size > 0) {
+          const siblingCharts = await tables.charts
+            .where('songId')
+            .anyOf(Array.from(standaloneSongIds))
+            .filter((sib) => {
+              if (sib.bookId || sib.chordChart || sib.pdfId == null) return false;
+              if (setlist.projectId && !sib.projectIds.includes(setlist.projectId)) return false;
+              return true;
+            })
+            .toArray();
+          const chartById = new Map(charts.map((c) => [c.id, c]));
+          for (const sib of siblingCharts) {
+            if (!chartById.has(sib.id)) {
+              chartById.set(sib.id, sib);
+            }
+          }
+          charts = Array.from(chartById.values());
         }
-      } else if (targetId) {
-        const book = await db.books.get(targetId);
-        if (book) {
-          books = [book];
-          filenameSlug = `${scope}-${book.title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+
+        if (songIds.size > 0) {
+          songs = await tables.songs.where('id').anyOf(Array.from(songIds)).toArray();
         }
-      } else {
-        books = await db.books.toArray();
-      }
 
-      const bookIds = new Set(books.map((b) => b.id));
-      // Books scope strips source-device projectIds so recipients keep clean local projects
-      books = books.map((b) => ({ ...b, projectIds: [] }));
-      charts = await db.charts.filter((c) => c.bookId != null && bookIds.has(c.bookId)).toArray();
+        const pdfIds = new Set<string>();
+        const bookIds = new Set<string>();
 
-      // Books scope strips projectIds; keep pdfId only if not a book chart (book charts resolve via bookId)
-      charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
+        for (const c of charts) {
+          if (c.pdfId) pdfIds.add(c.pdfId);
+          if (c.bookId) bookIds.add(c.bookId);
+        }
 
-      const songIds = new Set(charts.map((c) => c.songId));
-      if (songIds.size > 0) {
-        songs = await db.songs.where('id').anyOf(Array.from(songIds)).toArray();
-      }
+        if (pdfIds.size > 0 || bookIds.size > 0) {
+          pdfFiles = await tables.pdfFiles
+            .filter((p) => pdfIds.has(p.id) || (p.bookId != null && bookIds.has(p.bookId)))
+            .toArray();
+        }
+        if (bookIds.size > 0) {
+          books = await tables.books.where('id').anyOf(Array.from(bookIds)).toArray();
+        }
+      } else if (scope === 'books') {
+        if (targetIds && targetIds.length > 0) {
+          const uniqueIds = Array.from(new Set(targetIds));
+          books = await tables.books.where('id').anyOf(uniqueIds).toArray();
+          if (books.length === 1) {
+            filenameSlug = `${scope}-${books[0].title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+          } else if (books.length > 1) {
+            filenameSlug = `${scope}-${books.length}-selected`;
+          }
+        } else if (targetId) {
+          const book = await tables.books.get(targetId);
+          if (book) {
+            books = [book];
+            filenameSlug = `${scope}-${book.title.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}`;
+          }
+        } else {
+          books = await tables.books.toArray();
+        }
 
-      if (includeBlobs && bookIds.size > 0) {
-        pdfFiles = await db.pdfFiles
-          .filter((p) => p.bookId != null && bookIds.has(p.bookId))
+        const bookIds = new Set(books.map((b) => b.id));
+        // Books scope strips source-device projectIds so recipients keep clean local projects
+        books = books.map((b) => ({ ...b, projectIds: [] }));
+        charts = await tables.charts
+          .filter((c) => c.bookId != null && bookIds.has(c.bookId))
           .toArray();
-        pdfFiles = pdfFiles.map((p) => ({ ...p, projectIds: [] }));
-      } else {
-        pdfFiles = [];
+
+        // Books scope strips projectIds; keep pdfId only if not a book chart (book charts resolve via bookId)
+        charts = charts.map((c) => ({ ...c, pdfId: undefined, projectIds: [] }));
+
+        const songIds = new Set(charts.map((c) => c.songId));
+        if (songIds.size > 0) {
+          songs = await tables.songs.where('id').anyOf(Array.from(songIds)).toArray();
+        }
+
+        if (includeBlobs && bookIds.size > 0) {
+          pdfFiles = await tables.pdfFiles
+            .filter((p) => p.bookId != null && bookIds.has(p.bookId))
+            .toArray();
+          pdfFiles = pdfFiles.map((p) => ({ ...p, projectIds: [] }));
+        } else {
+          pdfFiles = [];
+        }
       }
-    }
+    });
 
     const bundleKind: BundleKind =
       scope === 'full'
@@ -1542,18 +1558,23 @@ export async function exportCompactSetlistPacket({
   let phase: 'prepare' | 'blob-read' | 'result' = 'prepare';
   const releaseWakeLock = await acquireTransferWakeLock();
   try {
-    const setlist = await db.setlists.get(setlistId);
+    onProgress?.('Analyzing setlist charts…');
+    const [setlist, allCharts, allSongs, allBooks, allPdfFiles] = await withLibrary(
+      db,
+      'r',
+      ['setlists', 'charts', 'songs', 'books', 'pdfFiles'],
+      ({ setlists, charts, songs, books, pdfFiles }) =>
+        Promise.all([
+          setlists.get(setlistId),
+          charts.toArray(),
+          songs.toArray(),
+          books.toArray(),
+          pdfFiles.toArray(),
+        ]),
+    );
     if (!setlist) {
       throw new Error(`Setlist not found: ${setlistId}`);
     }
-
-    onProgress?.('Analyzing setlist charts…');
-    const [allCharts, allSongs, allBooks, allPdfFiles] = await Promise.all([
-      db.charts.toArray(),
-      db.songs.toArray(),
-      db.books.toArray(),
-      db.pdfFiles.toArray(),
-    ]);
 
     const plan = previewSetlistExportPlan({
       setlist,
@@ -2500,30 +2521,47 @@ async function importBundleInner(
   });
   try {
     await withImportMetadata(targetDb, async () => {
-      const [
-        existingProjects,
-        existingBooks,
-        existingPdfFiles,
-        existingSongs,
-        existingCharts,
-        existingSetlists,
-        existingAudioTracks,
-        existingAnnotations,
-        existingSettings,
-      ] = await runWithIdbReconnect(
-        targetDb,
-        () =>
+      const readMergeSnapshot = () =>
+        withLibrary(targetDb, 'r', libraryEntityNames, (tables, control) =>
           Promise.all([
-            bundle.projects.length > 0 ? targetDb.projects.toArray() : Promise.resolve([]),
-            bundle.books.length > 0 ? targetDb.books.toArray() : Promise.resolve([]),
-            bundle.pdfFiles.length > 0 ? targetDb.pdfFiles.toArray() : Promise.resolve([]),
-            bundle.songs.length > 0 ? targetDb.songs.toArray() : Promise.resolve([]),
-            bundle.charts.length > 0 ? targetDb.charts.toArray() : Promise.resolve([]),
-            bundle.setlists.length > 0 ? targetDb.setlists.toArray() : Promise.resolve([]),
-            bundle.audioTracks.length > 0 ? targetDb.audioTracks.toArray() : Promise.resolve([]),
-            bundle.annotations.length > 0 ? targetDb.annotations.toArray() : Promise.resolve([]),
-            bundle.settings ? targetDb.settings.get('app') : Promise.resolve(undefined),
-          ]),
+            bundle.projects.length > 0 ? tables.projects.toArray() : [],
+            bundle.books.length > 0 ? tables.books.toArray() : [],
+            bundle.pdfFiles.length > 0 ? tables.pdfFiles.toArray() : [],
+            bundle.songs.length > 0 ? tables.songs.toArray() : [],
+            bundle.charts.length > 0 ? tables.charts.toArray() : [],
+            bundle.setlists.length > 0 ? tables.setlists.toArray() : [],
+            bundle.audioTracks.length > 0 ? tables.audioTracks.toArray() : [],
+            bundle.annotations.length > 0 ? tables.annotations.toArray() : [],
+            bundle.settings ? tables.settings.get('app') : undefined,
+          ]).then(
+            ([
+              projects,
+              books,
+              pdfFiles,
+              songs,
+              charts,
+              setlists,
+              audioTracks,
+              annotations,
+              settings,
+            ]) => ({
+              control,
+              projects,
+              books,
+              pdfFiles,
+              songs,
+              charts,
+              setlists,
+              audioTracks,
+              annotations,
+              settings,
+            }),
+          ),
+        );
+
+      const initialSnapshot = await runWithIdbReconnect(
+        targetDb,
+        readMergeSnapshot,
         ({ step, outcome, attempt, elapsedMs }, error) => {
           const elapsed = Math.min(elapsedMs, DIAGNOSTIC_TTL_MS);
           const reopening = step === 'reopen';
@@ -2569,421 +2607,10 @@ async function importBundleInner(
         },
       );
 
-      const projectMap = new Map(existingProjects.map((p) => [p.id, p]));
-      const projectsToPut: Project[] = [];
-      for (const proj of bundle.projects) {
-        const existing = projectMap.get(proj.id);
-        if (!existing || (proj.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
-          const validated = ProjectSchema.parse(proj);
-          projectMap.set(validated.id, validated);
-          projectsToPut.push(validated);
-          mergedEntities++;
-        }
-      }
-
-      const bookMap = new Map(existingBooks.map((b) => [b.id, b]));
-      const booksToPut: Book[] = [];
-      for (const book of bundle.books) {
-        const existing = bookMap.get(book.id);
-        if (!existing) {
-          const validated = BookSchema.parse(book);
-          bookMap.set(validated.id, validated);
-          booksToPut.push(validated);
-          mergedEntities++;
-        } else {
-          const mergedProjectIds = Array.from(
-            new Set([...(existing.projectIds ?? []), ...(book.projectIds ?? [])]),
-          );
-          if (book.updatedAt >= existing.updatedAt) {
-            const validated = BookSchema.parse({
-              ...book,
-              projectIds: mergedProjectIds,
-            });
-            bookMap.set(validated.id, validated);
-            booksToPut.push(validated);
-            mergedEntities++;
-          } else if (mergedProjectIds.length > (existing.projectIds ?? []).length) {
-            const validated = BookSchema.parse({
-              ...existing,
-              projectIds: mergedProjectIds,
-            });
-            bookMap.set(validated.id, validated);
-            booksToPut.push(validated);
-          }
-        }
-      }
-
-      const pdfMap = new Map(existingPdfFiles.map((p) => [p.id, p]));
-      const pdfFilesToPut: PdfFile[] = [];
-      for (const pdf of bundle.pdfFiles) {
-        const existing = pdfMap.get(pdf.id);
-        if (!existing) {
-          const validated = PdfFileSchema.parse(pdf);
-          pdfMap.set(validated.id, validated);
-          pdfFilesToPut.push(validated);
-          mergedEntities++;
-        } else {
-          const aliases = Array.from(new Set([...existing.aliases, ...pdf.aliases]));
-          const projectIds = Array.from(new Set([...existing.projectIds, ...pdf.projectIds]));
-          // Adopt incoming calibration (pageAnchors & missingBookPages) when incoming has a strictly
-          // newer updatedAt; otherwise preserve recipient's existing calibration (backfilling if empty).
-          const incomingCalibrationNewer = (pdf.updatedAt ?? 0) > (existing.updatedAt ?? 0);
-          const pageAnchors = incomingCalibrationNewer
-            ? pdf.pageAnchors
-            : existing.pageAnchors && existing.pageAnchors.length > 0
-              ? existing.pageAnchors
-              : pdf.pageAnchors;
-          const missingBookPages = incomingCalibrationNewer
-            ? pdf.missingBookPages
-            : existing.missingBookPages && existing.missingBookPages.length > 0
-              ? existing.missingBookPages
-              : pdf.missingBookPages;
-          const mergedUpdatedAt =
-            Math.max(existing.updatedAt ?? 0, pdf.updatedAt ?? 0) || undefined;
-          const updated: PdfFile = PdfFileSchema.parse({
-            ...pdf,
-            ...existing,
-            aliases,
-            projectIds,
-            pageAnchors,
-            missingBookPages,
-            ...(mergedUpdatedAt !== undefined ? { updatedAt: mergedUpdatedAt } : {}),
-          });
-          pdfMap.set(updated.id, updated);
-          pdfFilesToPut.push(updated);
-          mergedEntities++;
-        }
-      }
-
-      // Cross-device Song dedup: match by id first, then fall back to normalizedTitle
-      const songMap = new Map(existingSongs.map((s) => [s.id, s]));
-      const songByNormTitle = new Map<string, Song>();
-      for (const s of existingSongs) {
-        const norm = s.normalizedTitle || normalizeTitle(s.title);
-        if (norm && !songByNormTitle.has(norm)) {
-          songByNormTitle.set(norm, s);
-        }
-      }
-      const songIdRemap = new Map<string, string>();
-      const songsToPutMap = new Map<string, Song>();
-
-      for (const song of bundle.songs) {
-        const norm = song.normalizedTitle || normalizeTitle(song.title);
-        let existing = songMap.get(song.id);
-        let matchedByTitle = false;
-
-        if (!existing && norm) {
-          const byTitle = songByNormTitle.get(norm);
-          if (byTitle) {
-            existing = byTitle;
-            matchedByTitle = true;
-            songIdRemap.set(song.id, byTitle.id);
-          }
-        }
-
-        if (!existing) {
-          const validated = SongSchema.parse(song);
-          songMap.set(validated.id, validated);
-          if (norm) {
-            songByNormTitle.set(norm, validated);
-          }
-          songsToPutMap.set(validated.id, validated);
-          mergedEntities++;
-        } else {
-          const mergedAliases = Array.from(
-            new Set([
-              ...(existing.aliases ?? []),
-              ...(song.aliases ?? []),
-              ...(matchedByTitle && song.title !== existing.title ? [song.title] : []),
-            ]),
-          );
-          const mergedTags = Array.from(new Set([...(existing.tags ?? []), ...(song.tags ?? [])]));
-          if (song.updatedAt >= existing.updatedAt) {
-            const validated = SongSchema.parse({
-              ...existing,
-              ...song,
-              id: existing.id,
-              composer: song.composer || existing.composer,
-              lyricist: song.lyricist || existing.lyricist,
-              year: song.year ?? existing.year,
-              copyrightStatus: song.copyrightStatus ?? existing.copyrightStatus,
-              aliases: mergedAliases,
-              tags: mergedTags,
-            });
-            songMap.set(validated.id, validated);
-            if (norm) {
-              songByNormTitle.set(norm, validated);
-            }
-            songsToPutMap.set(validated.id, validated);
-            mergedEntities++;
-          } else {
-            const needsMetadataBackfill =
-              mergedAliases.length > (existing.aliases ?? []).length ||
-              mergedTags.length > (existing.tags ?? []).length ||
-              (!existing.composer && Boolean(song.composer)) ||
-              (!existing.lyricist && Boolean(song.lyricist)) ||
-              (existing.year === undefined && song.year !== undefined);
-            if (needsMetadataBackfill) {
-              const validated = SongSchema.parse({
-                ...existing,
-                composer: existing.composer || song.composer,
-                lyricist: existing.lyricist || song.lyricist,
-                year: existing.year ?? song.year,
-                copyrightStatus: existing.copyrightStatus ?? song.copyrightStatus,
-                aliases: mergedAliases,
-                tags: mergedTags,
-              });
-              songMap.set(validated.id, validated);
-              if (norm) {
-                songByNormTitle.set(norm, validated);
-              }
-              songsToPutMap.set(validated.id, validated);
-            }
-          }
-        }
-      }
-
-      // Cross-device Book/iReal & Standalone PDF Chart dedup + projectIds union
-      const chartMap = new Map(existingCharts.map((c) => [c.id, c]));
-      const bookChartKeyMap = new Map<string, Chart>();
-      const standaloneChartKeyMap = new Map<string, Chart>();
-      const makeBookChartKey = (c: {
-        bookId: string;
-        songId: string;
-        bookPage?: number;
-        chordChart?: { sourceFormat: string };
-      }) => `${c.bookId}::${c.songId}::${c.bookPage ?? 0}::${c.chordChart?.sourceFormat ?? 'pdf'}`;
-      const makeStandaloneChartKey = (c: {
-        songId: string;
-        pdfId: string;
-        writtenFor?: string;
-        pdfStartPage?: number;
-      }) => `${c.songId}::${c.pdfId}::${c.writtenFor ?? ''}::${c.pdfStartPage ?? 0}`;
-
-      for (const c of existingCharts) {
-        if (c.bookId) {
-          bookChartKeyMap.set(
-            makeBookChartKey({
-              bookId: c.bookId,
-              songId: c.songId,
-              bookPage: c.bookPage,
-              chordChart: c.chordChart,
-            }),
-            c,
-          );
-        } else if (c.pdfId) {
-          standaloneChartKeyMap.set(
-            makeStandaloneChartKey({
-              songId: c.songId,
-              pdfId: c.pdfId,
-              writtenFor: c.writtenFor,
-              pdfStartPage: c.pdfStartPage,
-            }),
-            c,
-          );
-        }
-      }
-
-      const chartIdRemap = new Map<string, string>();
-      const chartsToPutMap = new Map<string, Chart>();
-
-      for (const chart of bundle.charts) {
-        const remappedSongId = songIdRemap.get(chart.songId) ?? chart.songId;
-        let existing = chartMap.get(chart.id);
-
-        if (!existing && chart.bookId) {
-          const key = makeBookChartKey({
-            bookId: chart.bookId,
-            songId: remappedSongId,
-            bookPage: chart.bookPage,
-            chordChart: chart.chordChart,
-          });
-          const byBookKey = bookChartKeyMap.get(key);
-          if (byBookKey) {
-            existing = byBookKey;
-            chartIdRemap.set(chart.id, byBookKey.id);
-          }
-        } else if (!existing && !chart.bookId && chart.pdfId) {
-          const key = makeStandaloneChartKey({
-            songId: remappedSongId,
-            pdfId: chart.pdfId,
-            writtenFor: chart.writtenFor,
-            pdfStartPage: chart.pdfStartPage,
-          });
-          const byStandaloneKey = standaloneChartKeyMap.get(key);
-          if (byStandaloneKey) {
-            existing = byStandaloneKey;
-            chartIdRemap.set(chart.id, byStandaloneKey.id);
-          }
-        }
-
-        if (!existing) {
-          const validated = ChartSchema.parse({
-            ...chart,
-            songId: remappedSongId,
-          });
-          chartMap.set(validated.id, validated);
-          if (validated.bookId) {
-            bookChartKeyMap.set(
-              makeBookChartKey({
-                bookId: validated.bookId,
-                songId: validated.songId,
-                bookPage: validated.bookPage,
-                chordChart: validated.chordChart,
-              }),
-              validated,
-            );
-          } else if (validated.pdfId) {
-            standaloneChartKeyMap.set(
-              makeStandaloneChartKey({
-                songId: validated.songId,
-                pdfId: validated.pdfId,
-                writtenFor: validated.writtenFor,
-                pdfStartPage: validated.pdfStartPage,
-              }),
-              validated,
-            );
-          }
-          chartsToPutMap.set(validated.id, validated);
-          mergedEntities++;
-        } else {
-          const mergedProjectIds = Array.from(
-            new Set([...(existing.projectIds ?? []), ...(chart.projectIds ?? [])]),
-          );
-          const mergedTags = Array.from(new Set([...(existing.tags ?? []), ...(chart.tags ?? [])]));
-          const supersededPdfHashes = Array.from(
-            new Set([
-              ...(existing.supersededPdfHashes ?? []),
-              ...(chart.supersededPdfHashes ?? []),
-            ]),
-          );
-          if (chart.updatedAt >= existing.updatedAt) {
-            const updated: Chart = ChartSchema.parse({
-              ...chart,
-              id: existing.id,
-              songId: remappedSongId,
-              key: chart.key ?? existing.key,
-              label: chart.label || existing.label,
-              writtenFor: chart.writtenFor ?? existing.writtenFor,
-              tags: mergedTags,
-              projectIds: mergedProjectIds,
-              supersededPdfHashes,
-            });
-            chartMap.set(updated.id, updated);
-            if (updated.bookId) {
-              bookChartKeyMap.set(
-                makeBookChartKey({
-                  bookId: updated.bookId,
-                  songId: updated.songId,
-                  bookPage: updated.bookPage,
-                  chordChart: updated.chordChart,
-                }),
-                updated,
-              );
-            }
-            chartsToPutMap.set(updated.id, updated);
-            mergedEntities++;
-          } else {
-            const needsChartBackfill =
-              mergedProjectIds.length > (existing.projectIds ?? []).length ||
-              mergedTags.length > (existing.tags ?? []).length ||
-              supersededPdfHashes.length > (existing.supersededPdfHashes ?? []).length ||
-              (!existing.key && Boolean(chart.key)) ||
-              (!existing.label && Boolean(chart.label)) ||
-              (!existing.writtenFor && Boolean(chart.writtenFor));
-            if (needsChartBackfill) {
-              const updated: Chart = ChartSchema.parse({
-                ...existing,
-                key: existing.key ?? chart.key,
-                label: existing.label || chart.label,
-                writtenFor: existing.writtenFor ?? chart.writtenFor,
-                tags: mergedTags,
-                projectIds: mergedProjectIds,
-                supersededPdfHashes,
-              });
-              chartMap.set(updated.id, updated);
-              chartsToPutMap.set(updated.id, updated);
-            }
-          }
-        }
-      }
-
-      const setlistMap = new Map(existingSetlists.map((s) => [s.id, s]));
-      const setlistsToPut: Setlist[] = [];
-      for (const setlist of bundle.setlists) {
-        const existing = setlistMap.get(setlist.id);
-        if (!existing || setlist.updatedAt >= existing.updatedAt) {
-          const remappedItems = setlist.items.map((item) => {
-            if (item.kind === 'chart') {
-              const remappedChartId = chartIdRemap.get(item.chartId) ?? item.chartId;
-              return remappedChartId === item.chartId
-                ? item
-                : { ...item, chartId: remappedChartId };
-            }
-            if (item.kind === 'placeholder' && item.songId) {
-              const remappedSongId = songIdRemap.get(item.songId) ?? item.songId;
-              return remappedSongId === item.songId ? item : { ...item, songId: remappedSongId };
-            }
-            return item;
-          });
-          const validated = SetlistSchema.parse({
-            ...setlist,
-            items: remappedItems,
-          });
-          setlistMap.set(validated.id, validated);
-          setlistsToPut.push(validated);
-          mergedEntities++;
-        }
-      }
-
-      const audioTrackMap = new Map(existingAudioTracks.map((t) => [t.id, t]));
-      const audioTracksToPut: AudioTrack[] = [];
-      for (const track of bundle.audioTracks) {
-        const existing = audioTrackMap.get(track.id);
-        if (!existing) {
-          const remappedSongId = track.songId
-            ? (songIdRemap.get(track.songId) ?? track.songId)
-            : undefined;
-          const remappedChartId = track.chartId
-            ? (chartIdRemap.get(track.chartId) ?? track.chartId)
-            : undefined;
-          const validated = AudioTrackSchema.parse({
-            ...track,
-            ...(remappedSongId !== undefined ? { songId: remappedSongId } : {}),
-            ...(remappedChartId !== undefined ? { chartId: remappedChartId } : {}),
-          });
-          audioTrackMap.set(validated.id, validated);
-          audioTracksToPut.push(validated);
-          mergedEntities++;
-        }
-      }
-
-      const annotationMap = new Map(existingAnnotations.map((a) => [a.id, a]));
-      const annotationsToPut: PageAnnotation[] = [];
-      for (const annotation of bundle.annotations) {
-        const existing = annotationMap.get(annotation.id);
-        if (!existing || annotation.updatedAt >= existing.updatedAt) {
-          const remappedChartId = chartIdRemap.get(annotation.chartId) ?? annotation.chartId;
-          const validated = PageAnnotationSchema.parse({
-            ...annotation,
-            chartId: remappedChartId,
-          });
-          annotationMap.set(validated.id, validated);
-          annotationsToPut.push(validated);
-          mergedEntities++;
-        }
-      }
-
-      const settingsToPut =
-        bundle.settings && (!existingSettings || params?.overwriteSettings)
-          ? AppSettingsSchema.parse({
-              ...bundle.settings,
-              id: 'app',
-            })
-          : null;
-      if (settingsToPut) {
-        mergedEntities++;
-      }
+      let plan = planBundleMerge(bundle, initialSnapshot, {
+        overwriteSettings: params.overwriteSettings,
+      });
+      mergedEntities = plan.mergedEntities;
 
       // Commit in independent 500-record chunks (each chunk is its own tiny IDB transaction)
       // so WebKit's IDBServer never buffers 15,000+ records in one uncommitted IPC transaction.
@@ -2992,22 +2619,103 @@ async function importBundleInner(
       // table is excluded from portable export and survives reset.
       await withBlobMutationLock(async () => {
         await assertResetEpoch(observedResetEpoch, targetDb);
-        if (projectsToPut.length > 0)
-          await chunkedBulkPut(targetDb.projects, projectsToPut, writeBatch);
-        if (booksToPut.length > 0) await chunkedBulkPut(targetDb.books, booksToPut, writeBatch);
-        if (pdfFilesToPut.length > 0)
-          await chunkedBulkPut(targetDb.pdfFiles, pdfFilesToPut, writeBatch);
-        if (songsToPutMap.size > 0)
-          await chunkedBulkPut(targetDb.songs, Array.from(songsToPutMap.values()), writeBatch);
-        if (chartsToPutMap.size > 0)
-          await chunkedBulkPut(targetDb.charts, Array.from(chartsToPutMap.values()), writeBatch);
-        if (setlistsToPut.length > 0)
-          await chunkedBulkPut(targetDb.setlists, setlistsToPut, writeBatch);
-        if (audioTracksToPut.length > 0)
-          await chunkedBulkPut(targetDb.audioTracks, audioTracksToPut, writeBatch);
-        if (annotationsToPut.length > 0)
-          await chunkedBulkPut(targetDb.annotations, annotationsToPut, writeBatch);
-        if (settingsToPut) await writeBatch(1, () => targetDb.settings.put(settingsToPut));
+        let activeBank = initialSnapshot.control.bank;
+        let activeRevision = initialSnapshot.control.revision;
+        let hasWritten = false;
+        const control = await readLibraryControl(targetDb);
+        if (control.bank !== activeBank || control.revision !== activeRevision) {
+          // Replan before the first metadata write when an ordinary edit
+          // interleaved while waiting for the publication lock. Once writes
+          // start, revision changes from ordinary edits must not abort later
+          // batches after earlier batches have already committed.
+          const refreshed = await runWithIdbReconnect(targetDb, readMergeSnapshot, () => {});
+          activeBank = refreshed.control.bank;
+          activeRevision = refreshed.control.revision;
+          plan = planBundleMerge(bundle, refreshed, {
+            overwriteSettings: params.overwriteSettings,
+          });
+          mergedEntities = plan.mergedEntities;
+        }
+        const commit = async <Name extends LibraryTableName>(
+          name: Name,
+          write: Parameters<typeof withLibrary<unknown, Name>>[3],
+        ) => {
+          let writeFailure: { cause: unknown } | undefined;
+          try {
+            await withLibrary(
+              targetDb,
+              'rw',
+              [name],
+              async (tables, control) => {
+                if (
+                  control.bank !== activeBank ||
+                  (!hasWritten && control.revision !== activeRevision)
+                ) {
+                  throw new Error('Library changed while importing the bundle');
+                }
+                await assertResetEpoch(observedResetEpoch, targetDb);
+                try {
+                  await write(tables, control);
+                } catch (cause) {
+                  writeFailure = { cause };
+                  throw cause;
+                }
+              },
+              [targetDb.control],
+            );
+          } catch (error) {
+            // Dexie may wrap callback errors based on their name alone. Keep
+            // the original write cause for the existing diagnostic trust checks.
+            throw writeFailure ? writeFailure.cause : error;
+          }
+          hasWritten = true;
+        };
+        await chunkedBulkPut(
+          (batch) => commit('projects', ({ projects }) => projects.bulkPut(batch)),
+          plan.projects,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('books', ({ books }) => books.bulkPut(batch)),
+          plan.books,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('pdfFiles', ({ pdfFiles }) => pdfFiles.bulkPut(batch)),
+          plan.pdfFiles,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('songs', ({ songs }) => songs.bulkPut(batch)),
+          plan.songs,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('charts', ({ charts }) => charts.bulkPut(batch)),
+          plan.charts,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('setlists', ({ setlists }) => setlists.bulkPut(batch)),
+          plan.setlists,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('audioTracks', ({ audioTracks }) => audioTracks.bulkPut(batch)),
+          plan.audioTracks,
+          writeBatch,
+        );
+        await chunkedBulkPut(
+          (batch) => commit('annotations', ({ annotations }) => annotations.bulkPut(batch)),
+          plan.annotations,
+          writeBatch,
+        );
+        if (plan.settings) {
+          const settingsToPut = plan.settings;
+          await writeBatch(1, () =>
+            commit('settings', ({ settings }) => settings.put(settingsToPut)),
+          );
+        }
       }, false);
     });
     trace.event('commit', 'ok', {

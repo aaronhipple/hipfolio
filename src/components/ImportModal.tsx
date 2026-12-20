@@ -35,6 +35,7 @@ import {
 } from '../services/importService';
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
 import { db, putProject } from '../storage/db';
+import { withLibrary } from '../storage/libraryRepository';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
@@ -277,14 +278,14 @@ export function ImportModal({
     if (newTrans === 'edition') {
       newStatus = 'new';
     } else {
-      let songId = entry.matchedExistingSongId;
-      if (!songId && entry.existingChartId) {
-        const existingChart = await db.charts.get(entry.existingChartId);
-        songId = existingChart?.songId;
-      }
+      const songCharts = await withLibrary(db, 'r', ['charts'], async ({ charts }) => {
+        const songId =
+          entry.matchedExistingSongId ??
+          (entry.existingChartId ? (await charts.get(entry.existingChartId))?.songId : undefined);
+        return songId ? charts.where('songId').equals(songId).toArray() : undefined;
+      });
 
-      if (songId) {
-        const songCharts = await db.charts.where('songId').equals(songId).toArray();
+      if (songCharts) {
         const sameTransChart = songCharts.find(
           (c) =>
             !c.bookId &&

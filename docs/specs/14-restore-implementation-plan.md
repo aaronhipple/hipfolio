@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Parts 1–3 implemented behind a test/dev boundary. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
+- **Status:** Parts 1–4 implemented behind a test/dev boundary. Production still uses the legacy preview and import paths; no new restore route is enabled or qualified.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -60,6 +60,12 @@ Each PR must be independently reviewable. Keep the new restore route test/dev-on
 - In the Vite dev app, add `?restoreLab=1` and open Onboarding, Library Import, or Transfer. Prepare a backup, confirm continuation, and reselect it after reopening only if prompted. Start Over abandons the private session, not the library. PDFs ready is an experimental binary result, **not** a library import or publication.
 - A paused or timed-out operation cannot issue further writes. An unsettled native mutation retains origin ownership; when it cannot settle safely in-page, the dev UI offers an explicit reopen. This does not guarantee that a persistently failing storage stack can recover. The journal is independent of diagnostic consent and is not part of diagnostic exports.
 
+### Part 4 implementation notes
+
+- Dexie v4 adopts the original metadata and locator tables as bank A, without moving PDF bytes. Application transactions resolve and pin the active bank; ordinary writes advance the revision. Restore stages the complete merged library and locator catalog in the other bank. Each bounded clear/write transaction advances a durable prefix receipt; a receipt change or active revision change invalidates that plan, not the PDF bytes. The final transaction flips control and records the commit and journal phase together. No SQLite spike was run; Dexie is the default specified above.
+- The development panel can now finish after binary readiness without the original file, unless reproof finds missing data. After a committed restore, **Refresh Library** retries hydration only. Browser tests open a restored PDF in the normal Stage reader and interrupt real inactive-bank writes. These do not qualify installed Safari.
+- The planner still holds metadata snapshots and remap structures in memory; the row/encoded-byte batch target applies to staging writes, not the whole planner or browser heap. A valid oversized row is written alone. The previous bank is retained until reused; objects referenced there are not eligible for private-object cleanup.
+
 ### Contracts to settle before subsequent PRs
 
 - **Object and ownership:** Allocate a uniquely owned opaque target before physical writes. Seal, verify stored bytes, then checkpoint the locator; no shared OPFS/IDB transaction is assumed. Release origin mutation ownership on pause. Fence stale execution/attempt IDs, keep one unresolved mutating command at a time, and reclaim only unreferenced objects after checking active, staged and resumable state. Reset must clear and verify both legacy and new namespaces, both metadata banks, chunks and journal state.
@@ -86,4 +92,4 @@ For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `np
 
 **Physical release gate:** installed Safari 18.7.5 Home Screen PWA, same origin and same 1,411,630,515-byte/474-PDF backup. Verify storage is empty after reset, complete import, fully close, reopen offline, and open `Ambulance.pdf`, `realbook-5th-bb.pdf` and representative other PDFs through the normal reader. Separately verify no-reset local reuse and force-quit/resume during binary and metadata work, including offline reader checks after publication. A Safari tab, Playwright WebKit or a successful import return value cannot substitute for that evidence.
 
-**Next implementation handoff:** Part 4 when approved. Keep production routing on the legacy path until Parts 4–5 and the physical release gate are complete.
+**Next implementation handoff:** Part 5 qualification. Keep production routing on the legacy path until Part 5 and the physical release gate are complete.
