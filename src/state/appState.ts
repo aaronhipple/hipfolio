@@ -480,6 +480,22 @@ interface AppliedLibrarySnapshot {
 let snapshotRequestSequence = 0;
 let lastAppliedLibrarySnapshot: AppliedLibrarySnapshot | undefined;
 
+/** Whether the active signals include at least this publication in the same reset epoch and bank. */
+export function hasHydratedLibraryGeneration(
+  targetDb: HipFolioDb,
+  resetEpoch: number,
+  control: Pick<LibraryControl, 'bank' | 'revision'>,
+): boolean {
+  const applied = lastAppliedLibrarySnapshot;
+  return (
+    isHydratedSignal.peek() &&
+    applied?.db === targetDb &&
+    applied.resetEpoch === resetEpoch &&
+    applied.bank === control.bank &&
+    applied.revision >= control.revision
+  );
+}
+
 function isNewerLibrarySnapshot(snapshot: LibrarySnapshot, targetDb: HipFolioDb): boolean {
   const previous = lastAppliedLibrarySnapshot;
   if (!previous || previous.db !== targetDb) return true;
@@ -569,17 +585,16 @@ function applyLibrarySnapshot(snapshot: LibrarySnapshot, targetDb: HipFolioDb): 
     if (snapshot.appSettings) {
       cacheThemePreference(normalizedSettings.theme);
     }
+    lastAppliedLibrarySnapshot = {
+      db: targetDb,
+      resetEpoch: snapshot.resetEpoch,
+      bank: snapshot.control.bank,
+      revision: snapshot.control.revision,
+      requestId: snapshot.requestId,
+    };
     isHydratedSignal.value = true;
     hydrationFailedSignal.value = false;
   });
-
-  lastAppliedLibrarySnapshot = {
-    db: targetDb,
-    resetEpoch: snapshot.resetEpoch,
-    bank: snapshot.control.bank,
-    revision: snapshot.control.revision,
-    requestId: snapshot.requestId,
-  };
 
   if (generationChanged) {
     invalidatePdfCaches();

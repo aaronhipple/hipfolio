@@ -12,14 +12,24 @@ import { consumeSharedInbox, extractIrealLink } from './services/shareTargetServ
 import {
   type AppView,
   activeView,
+  booksSignal,
   cacheThemePreference,
   hydrationFailedSignal,
   openLibrary,
   pendingLibraryModalSignal,
   pendingShareImportSignal,
   settingsSignal,
+  songsSignal,
   startAppStateSync,
 } from './state/appState';
+import {
+  cancelRestoreSelection,
+  hasRestoreToReopen,
+  productionRestoreView,
+  reopenRestoreInLibrary,
+  startProductionRestoreDiscovery,
+  USE_PRODUCTION_RESTORE,
+} from './state/productionRestore';
 import { writeActivityCountSignal } from './state/writeActivity';
 import { createLazyComponent, preloadAllLazyComponents } from './utils/lazyComponent';
 
@@ -109,6 +119,17 @@ export function App(): JSX.Element {
   useEffect(() => {
     initPwaUpdateListener();
     const cleanup = startAppStateSync();
+    let disposed = false;
+    const openSharedImport = (payload: NonNullable<typeof pendingShareImportSignal.value>) => {
+      if (disposed) return;
+      pendingShareImportSignal.value = payload;
+      pendingLibraryModalSignal.value = 'import';
+      if (activeView.value !== 'library') openLibrary();
+    };
+    // Discovery is passive: a saved restore never opens a modal over an incoming file.
+    const stopRestoreDiscovery = USE_PRODUCTION_RESTORE
+      ? startProductionRestoreDiscovery()
+      : undefined;
     void import('./services/bookIndexService')
       .then((m) => m.syncInstalledCuratedIndexes())
       .catch(() => {});
@@ -116,14 +137,7 @@ export function App(): JSX.Element {
       if (!shared) return;
       const irealLink = extractIrealLink(shared);
       if (shared.files.length > 0 || irealLink) {
-        pendingShareImportSignal.value = {
-          files: shared.files,
-          ...(irealLink ? { irealLink } : {}),
-        };
-        pendingLibraryModalSignal.value = 'import';
-        if (activeView.value !== 'library') {
-          openLibrary();
-        }
+        openSharedImport({ files: shared.files, ...(irealLink ? { irealLink } : {}) });
       }
     });
 
@@ -143,19 +157,13 @@ export function App(): JSX.Element {
         if (!handles || handles.length === 0) return;
         void Promise.all(handles.map((h) => h.getFile()))
           .then((files) => {
-            if (files.length === 0) return;
-            pendingShareImportSignal.value = { files };
-            pendingLibraryModalSignal.value = 'import';
-            if (activeView.value !== 'library') {
-              openLibrary();
-            }
+            if (files.length > 0) openSharedImport({ files });
           })
           .catch((err) => {
             console.error('Failed to read launched file:', err);
           });
       });
     }
-    let disposed = false;
     let stage1Timer: ReturnType<typeof setTimeout> | undefined;
     let stage2Timer: ReturnType<typeof setTimeout> | undefined;
     let stage1IdleId: number | undefined;
@@ -212,6 +220,7 @@ export function App(): JSX.Element {
 
     return () => {
       disposed = true;
+      stopRestoreDiscovery?.();
       if (stage1Timer !== undefined) clearTimeout(stage1Timer);
       if (stage2Timer !== undefined) clearTimeout(stage2Timer);
       if (stage1IdleId !== undefined) winWithIdle.cancelIdleCallback?.(stage1IdleId);
@@ -254,6 +263,21 @@ export function App(): JSX.Element {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   }, [currentView, resolvedTheme]);
 
+  const restore = productionRestoreView.value;
+  const showRestoreBanner =
+    USE_PRODUCTION_RESTORE && currentView !== 'reader' && hasRestoreToReopen(restore);
+  // A restored library can replace the inline First-Time Setup before it can report success.
+  const onboardingCompletion =
+    USE_PRODUCTION_RESTORE &&
+    currentView === 'library' &&
+    restore.entry === 'onboarding' &&
+    !restore.work &&
+    !restore.error &&
+    !restore.uncertain &&
+    restore.status?.phase === 'published' &&
+    (songsSignal.value.length || booksSignal.value.length)
+      ? restore.status
+      : null;
   const showUpdateBanner = needRefresh && currentView !== 'reader';
   const writeActive = showUpdateBanner && writeActivityCountSignal.value > 0;
   const recoveryDestination: RecoveryDestination =
@@ -297,6 +321,42 @@ export function App(): JSX.Element {
               Later
             </button>
           </div>
+        </div>
+      )}
+      {showRestoreBanner && (
+        <section className={styles.updateBanner} aria-label="Saved backup restore">
+          <span className={styles.updateText}>
+            {restore.work?.controller
+              ? 'Backup restore in progress'
+              : 'Backup restore needs attention'}
+          </span>
+          <button
+            type="button"
+            className={styles.updateDismissBtn}
+            data-testid="restore-recovery-open-btn"
+            onClick={() => {
+              reopenRestoreInLibrary();
+              pendingLibraryModalSignal.value = 'import';
+              if (activeView.value !== 'library') openLibrary();
+            }}
+          >
+            View Restore
+          </button>
+        </section>
+      )}
+      {onboardingCompletion && (
+        <div className={styles.updateBanner}>
+          <span className={styles.updateText} role="status" data-testid="onboarding-restore-done">
+            Backup restored. {onboardingCompletion.written.toLocaleString()} PDFs written,{' '}
+            {onboardingCompletion.reused.toLocaleString()} PDFs reused.
+          </span>
+          <button
+            type="button"
+            className={styles.updateDismissBtn}
+            onClick={() => cancelRestoreSelection('onboarding')}
+          >
+            Dismiss
+          </button>
         </div>
       )}
       <div className={styles.viewContainer}>

@@ -1,5 +1,5 @@
 import type { TargetedDragEvent, TargetedEvent } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { startTransferTrace, type TransferTrace } from '../diagnostics/transferTrace';
 import { parseIgbset } from '../engine/igbsetParser';
 import { normalizeFilenameKey, normalizeTitle, stripFilenameNoise } from '../engine/titleMatch';
@@ -34,9 +34,16 @@ import {
   importIrealPlaylist,
 } from '../services/importService';
 import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
+import {
+  cancelRestoreSelection,
+  productionRestoreView,
+  selectRestoreBundle,
+  USE_PRODUCTION_RESTORE,
+} from '../state/productionRestore';
 import { db, putProject } from '../storage/db';
 import { withLibrary } from '../storage/libraryRepository';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
+import { isBundleCandidate, isZipBackup } from '../utils/isZipBackup';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { isRestoreLabRequested } from '../utils/restoreLab';
 import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
@@ -49,6 +56,7 @@ import {
   hasValidBookmarks,
   type LoadedFile,
 } from './import/importUtils';
+import { ProductionRestorePanel } from './ProductionRestorePanel';
 
 const RestoreLab =
   import.meta.env.DEV ||
@@ -87,7 +95,14 @@ export function ImportModal({
   const [error, setError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<
-    'idle' | 'igbset' | 'project-book' | 'csv-fakebook' | 'bundle-preview' | 'bundle' | 'ireal'
+    | 'idle'
+    | 'igbset'
+    | 'project-book'
+    | 'csv-fakebook'
+    | 'bundle-preview'
+    | 'bundle'
+    | 'ireal'
+    | 'production-bundle'
   >('idle');
   const [pendingBundle, setPendingBundle] = useState<{
     file: File;
@@ -155,6 +170,10 @@ export function ImportModal({
       setTargetProjectId(projectsSignal.value[0].id);
     }
   }, [defaultProjectId, targetProjectId, projectsSignal.value]);
+
+  useLayoutEffect(() => {
+    if (open) return () => cancelRestoreSelection('library-import');
+  }, [open]);
 
   // Reset state on open / close
   useEffect(() => {
@@ -394,10 +413,31 @@ export function ImportModal({
       try {
         // Fast-path manifest inspection for HipFolio .gigbundle / .json backups (never load blobs into RAM)
         const filesArr = Array.from(fileList);
-        const bundleFile = filesArr.find((f) => {
-          const lower = f.name.toLowerCase();
-          return lower.endsWith('.gigbundle') || lower.endsWith('.json');
-        });
+        const bundleFile = filesArr.find((f) => isBundleCandidate(f));
+        if (bundleFile && USE_PRODUCTION_RESTORE) {
+          let isZip: boolean;
+          try {
+            isZip = await isZipBackup(bundleFile);
+          } catch (err) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : 'Could not read the selected file to verify whether it is a ZIP backup.',
+            );
+            setImportProgress(null);
+            setIsLoading(false);
+            return;
+          }
+          if (isZip) {
+            setMode('production-bundle');
+            setImportProgress(null);
+            setIsLoading(false);
+            await selectRestoreBundle(bundleFile, 'library-import', options?.fromExternalLaunch);
+            return;
+          }
+        }
+        cancelRestoreSelection('library-import');
+        if (options?.fromExternalLaunch) setMode('idle');
         if (bundleFile) {
           const trace = startTransferTrace('import', 'library-import');
           setImportProgress('Inspecting HipFolio bundle...');
@@ -613,12 +653,23 @@ export function ImportModal({
       void processFileList(initialFiles, { fromExternalLaunch: true });
       onInitialConsumed?.();
     } else if (initialIrealLink) {
+      cancelRestoreSelection('library-import');
+      setMode('idle');
       setIrealLinkInput(initialIrealLink);
       onInitialConsumed?.();
     }
   }, [open, initialFiles, initialIrealLink, onInitialConsumed, processFileList]);
 
   const existingPdfFiles = pdfFilesSignal.value;
+  const productionRestore = productionRestoreView.value;
+  const showProductionRestore =
+    mode === 'production-bundle' ||
+    (mode === 'idle' &&
+      !initialFiles?.length &&
+      !initialIrealLink &&
+      !irealLinkInput &&
+      !isLoading &&
+      productionRestore.entry === 'library-import');
 
   const missingCompanionPdfs = useMemo(() => {
     if (mode !== 'igbset' || !igbsetFile || igbsetResult) return [];
@@ -839,6 +890,28 @@ export function ImportModal({
               <DiagnosticsPanel />
             </div>
           )}
+
+          {showProductionRestore && (
+            <ProductionRestorePanel
+              entry="library-import"
+              onCancelPreview={() => setMode('idle')}
+              onOpenSetlist={onClose}
+            />
+          )}
+          {mode === 'production-bundle' &&
+            !productionRestore.preview &&
+            !productionRestore.work && (
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => {
+                  cancelRestoreSelection('library-import');
+                  setMode('idle');
+                }}
+              >
+                Browse Other Files
+              </button>
+            )}
 
           {mode === 'idle' && (
             <div

@@ -52,6 +52,8 @@ import {
   type HipFolioDb,
   type LibraryTableName,
   libraryEntityNames,
+  RESTORE_JOURNAL_STATE_KEY,
+  RestoreJournalStateSchema,
   readLibraryControl,
   readResetEpoch,
 } from '../storage/db';
@@ -2194,6 +2196,46 @@ export async function inspectBundle(
   }
 }
 
+const LEGACY_ZIP_SAVED_RESTORE_ERROR =
+  'A saved restore is still in progress. Finish, discard, or dismiss it before importing a ZIP backup.';
+
+async function isLegacyZipInput(input: string | Uint8Array | Blob): Promise<boolean> {
+  if (typeof input === 'string') return false;
+  if (input instanceof Uint8Array) {
+    return input.byteLength >= 2 && input[0] === 0x50 && input[1] === 0x4b;
+  }
+  try {
+    const header = new Uint8Array(await input.slice(0, 2).arrayBuffer());
+    return header.byteLength >= 2 && header[0] === 0x50 && header[1] === 0x4b;
+  } catch {
+    // The normal file-access path below reports the read error before writes.
+    return false;
+  }
+}
+
+/**
+ * Legacy ZIP writes must not race a nonterminal resumable restore session.
+ * The caller holds the shared blob mutation lock so session transitions are
+ * serialized with this check. Terminal healthy sessions and metadata JSON are
+ * allowed.
+ */
+async function assertNoNonterminalSavedRestore(targetDb: HipFolioDb): Promise<void> {
+  const keys = await targetDb.restoreJournal.toCollection().primaryKeys();
+  if (keys.length === 0) return;
+  const rawState = await targetDb.restoreJournal.get(RESTORE_JOURNAL_STATE_KEY);
+  if (rawState === undefined) {
+    throw new Error(LEGACY_ZIP_SAVED_RESTORE_ERROR);
+  }
+  try {
+    const state = RestoreJournalStateSchema.parse(rawState);
+    if (state.phase !== 'published') {
+      throw new Error(LEGACY_ZIP_SAVED_RESTORE_ERROR);
+    }
+  } catch {
+    throw new Error(LEGACY_ZIP_SAVED_RESTORE_ERROR);
+  }
+}
+
 export interface ImportBundleParams {
   db?: HipFolioDb;
   blobStore?: BlobStore;
@@ -2283,6 +2325,9 @@ async function importBundleInner(
   let observedResetEpoch!: number;
   await withImportMetadata(targetDb, async () => {
     await withBlobMutationLock(async () => {
+      if (await isLegacyZipInput(input)) {
+        await assertNoNonterminalSavedRestore(targetDb);
+      }
       observedResetEpoch = await readResetEpoch(targetDb);
     }, false);
   });

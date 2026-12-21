@@ -121,7 +121,9 @@ describe('inflateRestoreEntry', () => {
 
     const result = await run(compressed, size);
 
-    expect(result.output).toEqual(data);
+    // Avoid the test framework's deep comparison of 16 million individual bytes.
+    expect(result.output.byteLength).toBe(size);
+    expect(result.output.every((byte) => byte === 0)).toBe(true);
     expect(result.reads).toHaveLength(1);
     expect(result.consumes).toHaveLength(size / CHUNK_BYTES);
     expect(result.consumes.every((chunk) => chunk <= CHUNK_BYTES)).toBe(true);

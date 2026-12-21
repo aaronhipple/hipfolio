@@ -564,6 +564,45 @@ describe('transfer trace diagnostics', () => {
     ).toBe(false);
   });
 
+  it.each([
+    { evidence: 'archive only', code: 'extract-verify-failed', irreversible: 'partial' },
+    { evidence: 'quota', code: 'quota-exceeded', irreversible: 'partial' },
+    { evidence: 'commit', code: 'extract-verify-failed', irreversible: 'committed' },
+  ] as const)('retains archive checkpoint details with $evidence evidence', async (testCase) => {
+    const { recorder, trace: traceModule } = await loadModules();
+    await recorder.enableDiagnostics();
+    const trace = traceModule.startTransferTrace('import', 'transfer');
+    if (testCase.evidence === 'commit') trace.event('commit', 'ok', { irreversible: 'committed' });
+    const archive = traceModule.createRestoreArchiveTrace(trace, 'extract-verify');
+    if (!archive) throw new Error('Expected an active archive trace');
+    archive.range(512);
+    archive.fail('sink-write');
+    archive.finish('failed');
+    if (testCase.evidence === 'quota') {
+      trace.event('result', 'error', { code: 'quota-exceeded', irreversible: 'partial' });
+    }
+    trace.event('result', 'error', {
+      code: 'extract-verify-failed',
+      irreversible: 'partial',
+      writtenPdfCount: 1,
+      skippedPdfCount: 2,
+    });
+    expect(parseReport(recorder.getDiagnosticReport()).events).toContainEqual(
+      expect.objectContaining({ phase: 'result', code: 'extract-verify-failed' }),
+    );
+    await advance(250);
+    const checkpoint = CheckpointReportSchema.parse(JSON.parse(storedRaw()));
+    expect(checkpoint.events).toHaveLength(1);
+    expect(checkpoint.events[0]).toMatchObject({
+      phase: 'extract-verify',
+      code: testCase.code,
+      irreversible: testCase.irreversible,
+      writtenPdfCount: 1,
+      skippedPdfCount: 2,
+      restoreArchive: { failure: 'sink-write', rangeBytes: 512 },
+    });
+  });
+
   it('bounds archive summary counters and checkpoints a successful preview summary', async () => {
     const { recorder, trace: traceModule } = await loadModules();
     await recorder.enableDiagnostics();

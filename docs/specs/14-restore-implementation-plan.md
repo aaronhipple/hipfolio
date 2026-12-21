@@ -2,7 +2,7 @@
 
 - **Priority:** P0 reliability work supporting [Spec 12](12-cross-platform-transfer-reliability.md).
 - **Baseline:** `c595888`.
-- **Status:** Parts 1–4 implemented behind a test/dev boundary. Part 5 host verification and compatible rollback are documented in the [qualification handoff](../qa/resumable-restore-qualification.md). The maintainer changed the release gate to the project test suite plus the successful full-size Chromium restore. The original Safari 18.7.5 device has been updated to iPadOS 27.3; physical checks remain follow-up, not blockers for this cutover. Production still uses the legacy preview and import paths until integration and verification are complete.
+- **Status:** Normal `.gigbundle` imports now use the resumable path in the default build. Part 5 host verification and compatible rollback are documented in the [qualification handoff](../qa/resumable-restore-qualification.md). The maintainer changed the release gate to the project test suite plus the successful full-size Chromium restore. The original Safari 18.7.5 device has been updated to iPadOS 27.3; physical checks remain follow-up, not blockers for this cutover.
 - **Evidence and rationale:** [Restore architecture investigation](14-resumable-gigbundle-restore.md) and [Spec 13 diagnostics](13-local-crash-and-error-diagnostics.md).
 
 ## Required outcomes
@@ -94,4 +94,4 @@ For integration, run full Vitest, Playwright (Chromium and iPad WebKit), and `np
 
 **Physical follow-up after deployment:** test on the installed iPadOS 27.3 Home Screen PWA. Verify clean restore, full close and offline reopen, and representative PDFs through the normal reader. Verify no-reset reuse and force-quit/resume during both binary and metadata work, and exercise compatible rollback if needed. These checks and the rest of the Spec 12 matrix are not prerequisites for this deployment; untested platforms remain unqualified.
 
-**Next implementation handoff:** wire the normal restore entry points, verify the production-routed candidate end to end, and prepare it for deployment.
+**Next handoff:** verify the deployed build on the iPadOS 27.3 Home Screen PWA. The default build starts normal ZIP restores from Onboarding, Library, Transfer and the shared-file route; real JSON imports are unchanged. Use the Pages workflow's `restore_rollback` option if new resumable restore initiation needs to be disabled.

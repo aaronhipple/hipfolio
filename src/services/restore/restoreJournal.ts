@@ -144,6 +144,19 @@ export class RestoreJournal {
     }
   }
 
+  /** For discovery transactions: validate the small state and payload key without loading it. */
+  async readState(): Promise<RestoreJournalState | undefined> {
+    const row = await this.db.restoreJournal.get(RESTORE_JOURNAL_STATE_KEY);
+    const payloadExists = await this.db.restoreJournal
+      .where(':id')
+      .equals(RESTORE_JOURNAL_KEY)
+      .count();
+    this.check();
+    if (row === undefined && !payloadExists) return undefined;
+    if (!payloadExists) throw new Error('Invalid restore journal record');
+    return RestoreJournalStateSchema.parse(row);
+  }
+
   async read(): Promise<RestoreJournalRecord | undefined> {
     this.check();
     this.session = undefined;
@@ -322,7 +335,7 @@ export class RestoreJournal {
     this.check();
   }
 
-  async abandon(ownerId: string): Promise<void> {
+  async abandon(ownerId: string, pendingOnly = false): Promise<void> {
     const session = this.requireSession(ownerId);
     const { restoreJournal, restoreReceipts, restoreObjects, restoreStage, restoreCommits } =
       this.db;
@@ -345,6 +358,12 @@ export class RestoreJournal {
         if (!current) return; // Lost delete acknowledgement.
         if (current.state.ownerId !== ownerId || current.state.fence !== session.fence) {
           throw new Error('Restore owner changed');
+        }
+        if (
+          pendingOnly &&
+          (current.state.phase === 'published' || (await restoreCommits.get(ownerId)))
+        ) {
+          throw new Error('Cannot discard a published restore');
         }
         const receipts = await this.readReceipts(session);
         const owned = await restoreObjects.where('ownerId').equals(ownerId).toArray();

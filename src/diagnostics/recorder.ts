@@ -1317,6 +1317,7 @@ function reserveBurstSlot(event: Event): boolean {
     tryReserve(`${event.phase}:${event.idbRecovery.attempt}:${event.outcome}`)
   )
     return true;
+  if (event.restoreArchive?.failure && tryReserve(`archive-failure:${event.phase}`)) return true;
   if (isCommitConfirmation(event) && tryReserve('confirmation')) return true;
   if (isConfirmedCommit(event) && tryReserve('committed')) return true;
   if (event.phase === 'post-commit' && tryReserve('post-commit')) return true;
@@ -1418,8 +1419,31 @@ function appendDiagnostic(
       let nextCheckpoint = checkpointEvent(stored);
       const previous = state.checkpointEvent;
       if (previous && stored.operation !== undefined && previous.operation === stored.operation) {
+        const genericExtractFailure =
+          stored.phase === 'result' && stored.code === 'extract-verify-failed';
+        const archiveFailure =
+          stored.phase === 'extract-verify' && stored.restoreArchive?.failure
+            ? stored.restoreArchive
+            : (genericExtractFailure || stored.code === 'quota-exceeded') &&
+                previous.phase === 'extract-verify' &&
+                previous.restoreArchive?.failure
+              ? previous.restoreArchive
+              : undefined;
+        const keepStrongerEvidence =
+          (genericExtractFailure || archiveFailure) && previous.code === 'quota-exceeded';
         nextCheckpoint = {
           ...nextCheckpoint,
+          ...(keepStrongerEvidence ? { code: previous.code } : {}),
+          // The report schema attaches archive details only to their originating phase.
+          ...(archiveFailure
+            ? {
+                phase: 'extract-verify',
+                restoreArchive: archiveFailure,
+                irreversible: nextCheckpoint.irreversible ?? previous.irreversible,
+                irreversibleStatus:
+                  nextCheckpoint.irreversibleStatus ?? previous.irreversibleStatus,
+              }
+            : {}),
           writtenPdfCount: nextCheckpoint.writtenPdfCount ?? previous.writtenPdfCount,
           skippedPdfCount: nextCheckpoint.skippedPdfCount ?? previous.skippedPdfCount,
           idbRecovery: nextCheckpoint.idbRecovery ?? previous.idbRecovery,
