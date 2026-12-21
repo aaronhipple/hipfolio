@@ -92,7 +92,7 @@
   background-color: var(--border-subtle);
   overflow-anchor: none;
   overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scroll-padding-inline: 0;
   scrollbar-width: none;
   touch-action: pan-x;
@@ -112,6 +112,7 @@
 
 .horizontalScrollContainerZoomed {
   overflow-x: hidden;
+  scroll-snap-type: none;
   touch-action: none;
 
   .zoomPanWrapper {
@@ -176,7 +177,7 @@
   background-color: var(--border-subtle);
   overflow-anchor: none;
   overscroll-behavior-y: contain;
-  scroll-snap-type: y proximity;
+  scroll-snap-type: y mandatory;
   scroll-padding-block: 0;
   scrollbar-width: none;
   touch-action: pan-y;
@@ -201,6 +202,7 @@
 
 .verticalScrollContainerZoomed {
   overflow-y: hidden;
+  scroll-snap-type: none;
   touch-action: none;
 
   .zoomPanWrapper {
