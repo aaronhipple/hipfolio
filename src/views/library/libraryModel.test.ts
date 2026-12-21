@@ -121,16 +121,14 @@ describe('flattenSongGroups', () => {
 
 describe('makeLibraryScrollResetKey', () => {
   it('joins the scope and filter fields with pipes', () => {
-    expect(
-      makeLibraryScrollResetKey('project-1', 'book-2', 'jazz', 'bebop', 'alpha', 'chords'),
-    ).toBe('project-1|book-2|jazz|bebop|alpha|chords');
+    expect(makeLibraryScrollResetKey('project-1', 'book-2', 'jazz', 'bebop', 'alpha')).toBe(
+      'project-1|book-2|jazz|bebop|alpha',
+    );
   });
 
   it('uses empty strings for null project, book, and tag values', () => {
-    expect(makeLibraryScrollResetKey(null, null, '', null, 'page', 'all')).toBe('||||page|all');
-    expect(makeLibraryScrollResetKey(null, null, 'search', null, 'page', 'pdf')).toBe(
-      '||search||page|pdf',
-    );
+    expect(makeLibraryScrollResetKey(null, null, '', null, 'page')).toBe('||||page');
+    expect(makeLibraryScrollResetKey(null, null, 'search', null, 'page')).toBe('||search||page');
   });
 });
 

@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import * as bookIndexService from '../services/bookIndexService';
+import * as bundleService from '../services/bundleService';
 import * as importService from '../services/importService';
 import { projectsSignal, songsSignal } from '../state/appState';
 import { db, putChart, putPdfFile, putSong } from '../storage/db';
@@ -442,7 +443,84 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       expect(container.querySelector('[data-testid="bundle-import-summary"]')).not.toBeNull();
     });
     expect(await db.setlists.get('set-sync-1')).toBeDefined();
-    expect(container.querySelector('[data-testid="bundle-open-setlist-btn"]')).not.toBeNull();
+    const receipt = container.querySelector('[data-testid="bundle-import-summary"]');
+    expect(receipt?.querySelector('h3')?.textContent).toBe('Setlist Sync imported');
+    expect(receipt?.querySelector('[class*="statBox"]')).toBeNull();
+    expect(receipt?.querySelector('[data-testid="missing-pdf-warning"]')).toBeNull();
+    expect(receipt?.querySelector('[data-testid="bundle-import-done-btn"]')).not.toBeNull();
+    expect(receipt?.querySelector('[data-testid="bundle-open-setlist-btn"]')).not.toBeNull();
+  });
+
+  it('shows a full-backup receipt with missing-PDF guidance and Done without Open Setlist', async () => {
+    vi.spyOn(bundleService, 'inspectBundle').mockResolvedValue({
+      bundleKind: 'full-backup',
+      isLegacyInferred: false,
+      bundleLabel: 'Full Library',
+      scope: 'full',
+      exportedAt: Date.now(),
+      includesPdfBlobs: false,
+      counts: {
+        projects: 0,
+        books: 0,
+        songs: 0,
+        charts: 0,
+        chordCharts: 0,
+        setlists: 1,
+        pdfFiles: 1,
+        audioTracks: 0,
+        annotations: 0,
+      },
+      embeddedBlobCount: 0,
+      embeddedBlobBytes: 0,
+      matchedLocalPdfCount: 0,
+      missingLocalPdfFilenames: ['Missing.pdf'],
+    });
+    vi.spyOn(bundleService, 'importBundle').mockResolvedValue({
+      importedBlobs: 0,
+      skippedBlobs: 0,
+      writtenPdfCount: 0,
+      skippedPdfCount: 0,
+      mergedEntities: 2,
+      missingPdfCount: 1,
+      bundleKind: 'full-backup',
+      bundleLabel: 'Full Library',
+      primarySetlistId: 'setlist-from-full-backup',
+    });
+    const onClose = vi.fn();
+    render(<ImportModal open={true} onClose={onClose} defaultProjectId={null} />, container);
+
+    const fileInput = container.querySelector(
+      '[data-testid="import-file-input"]',
+    ) as HTMLInputElement;
+    Object.defineProperty(fileInput, 'files', {
+      value: [new File(['{}'], 'full-library.json', { type: 'application/json' })],
+      configurable: true,
+    });
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bundle-import-preview"]')).not.toBeNull();
+    });
+    (
+      container.querySelector('[data-testid="bundle-preview-confirm-btn"]') as HTMLButtonElement
+    ).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="bundle-import-summary"]')).not.toBeNull();
+    });
+    const receipt = container.querySelector('[data-testid="bundle-import-summary"]');
+    expect(receipt?.querySelector('h3')?.textContent).toBe('Full Library backup imported');
+    expect(receipt?.querySelector('[data-testid="missing-pdf-warning"]')?.textContent).toContain(
+      '1 referenced PDF is not stored on this device.',
+    );
+    expect(receipt?.querySelector('[data-testid="bundle-open-setlist-btn"]')).toBeNull();
+
+    const doneButton = receipt?.querySelector(
+      '[data-testid="bundle-import-done-btn"]',
+    ) as HTMLButtonElement;
+    expect(doneButton.textContent).toBe('Done');
+    doneButton.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('pre-populates iReal input from initialFiles (.html with irealb://) without auto-importing until user clicks import', async () => {

@@ -70,8 +70,6 @@ function makeInput(
     }),
     query: tokenizeLibraryQuery(''),
     selectedTag: null,
-    chartTypeFilter: 'all',
-    scopeMode: 'all',
     bookSortMode: 'alpha',
     currentProjectId: null,
     selectedBook: null,
@@ -79,8 +77,6 @@ function makeInput(
     selectedPacketPdfId: null,
     flattenedPacketIdSet: new Set(),
     hasPermanentCharts: false,
-    hasPdfCharts: true,
-    hasChordCharts: false,
     bookProjectMap: new Map(),
     isChartMissingInBookPdf: () => false,
     isBookPageMissingInPdf,
@@ -141,47 +137,48 @@ describe('library query tokenization and matching', () => {
 });
 
 describe('buildLibraryGrouping scopes and filters', () => {
-  it('splits project matches into main and other-project groups only for a nonempty query', () => {
+  it('partitions named-project search into local-only, local plus external, and external-only results', () => {
     const songs = [makeSong('inside', 'Inside Tune'), makeSong('outside', 'Outside Tune')];
     const charts = [
       makeChart('inside-chart', 'inside', { projectIds: ['project-1'] }),
       makeChart('outside-chart', 'outside', { projectIds: ['project-2'] }),
     ];
-    const base = makeInput(songs, charts, {
-      currentProjectId: 'project-1',
-      scopeMode: 'project',
-    });
+    const base = makeInput(songs, charts, { currentProjectId: 'project-1' });
 
-    const searching = buildLibraryGrouping({ ...base, query: tokenizeLibraryQuery('tune') });
-    expect(searching.mainGroups.map((group) => group.song.id)).toEqual(['inside']);
-    expect(searching.otherGroups.map((group) => group.song.id)).toEqual(['outside']);
-    expect(searching.totalMainChartCount).toBe(1);
+    const localAndExternal = buildLibraryGrouping({
+      ...base,
+      query: tokenizeLibraryQuery('tune'),
+    });
+    expect(localAndExternal.mainGroups.map((group) => group.song.id)).toEqual(['inside']);
+    expect(localAndExternal.otherGroups.map((group) => group.song.id)).toEqual(['outside']);
+    expect(localAndExternal.totalMainChartCount).toBe(1);
+
+    const localOnly = buildLibraryGrouping({ ...base, query: tokenizeLibraryQuery('inside') });
+    expect(localOnly.mainGroups.map((group) => group.song.id)).toEqual(['inside']);
+    expect(localOnly.otherGroups).toEqual([]);
+
+    const externalOnly = buildLibraryGrouping({ ...base, query: tokenizeLibraryQuery('outside') });
+    expect(externalOnly.mainGroups).toEqual([]);
+    expect(externalOnly.otherGroups.map((group) => group.song.id)).toEqual(['outside']);
+    expect(externalOnly.totalMainChartCount).toBe(0);
 
     const browsing = buildLibraryGrouping(base);
     expect(browsing.mainGroups.map((group) => group.song.id)).toEqual(['inside']);
     expect(browsing.otherGroups).toEqual([]);
 
-    const allProjects = buildLibraryGrouping({ ...base, scopeMode: 'all' });
+    const allProjects = buildLibraryGrouping({ ...base, currentProjectId: null });
     expect(allProjects.mainGroups.map((group) => group.song.id)).toEqual(['inside', 'outside']);
     expect(allProjects.otherGroups).toEqual([]);
   });
 
-  it('applies the chart-type filter only when both chart types are present', () => {
+  it('keeps PDF and chord charts together in song results', () => {
     const songs = [makeSong('pdf', 'PDF Tune'), makeSong('chord', 'Chord Tune')];
     const charts = [
       makeChart('pdf-chart', 'pdf'),
       makeChart('chord-chart', 'chord', { chordChart }),
     ];
-    const base = makeInput(songs, charts, { hasPdfCharts: true, hasChordCharts: true });
 
-    expect(mainChartIds({ ...base, chartTypeFilter: 'pdf' })).toEqual(['pdf-chart']);
-    expect(mainChartIds({ ...base, chartTypeFilter: 'chords' })).toEqual(['chord-chart']);
-    expect(mainChartIds({ ...base, chartTypeFilter: 'all' })).toEqual(['chord-chart', 'pdf-chart']);
-    const pdfOnly = makeInput([songs[0]], [charts[0]], {
-      hasPdfCharts: true,
-      hasChordCharts: false,
-    });
-    expect(mainChartIds({ ...pdfOnly, chartTypeFilter: 'chords' })).toEqual(['pdf-chart']);
+    expect(mainChartIds(makeInput(songs, charts))).toEqual(['chord-chart', 'pdf-chart']);
   });
 
   it('sorts Book groups by page or alphabetically and sorts page-mode charts by page', () => {
@@ -266,7 +263,6 @@ describe('buildLibraryGrouping scopes and filters', () => {
     const base = makeInput(songs, charts, {
       flattenedPacketIdSet: new Set(['packet-1', 'packet-2']),
       hasPermanentCharts: true,
-      hasChordCharts: true,
     });
 
     expect(mainChartIds(base)).toEqual(['permanent-chart']);
@@ -278,7 +274,6 @@ describe('buildLibraryGrouping scopes and filters', () => {
     const packetScope = buildLibraryGrouping({
       ...base,
       selectedPacketPdfId: 'packet-1',
-      chartTypeFilter: 'chords',
     });
     expect(packetScope.mainGroups.map((group) => group.song.id)).toEqual(['packet']);
     expect(packetScope.otherGroups).toEqual([]);
@@ -296,10 +291,7 @@ describe('getAvailableLibraryTags', () => {
       makeChart('inside-chart', 'inside', { projectIds: ['project-1'], tags: ['Ballad'] }),
       makeChart('outside-chart', 'outside', { projectIds: ['project-2'], tags: ['funk'] }),
     ];
-    const input = makeInput(songs, charts, {
-      currentProjectId: 'project-1',
-      scopeMode: 'project',
-    });
+    const input = makeInput(songs, charts, { currentProjectId: 'project-1' });
 
     expect(
       getAvailableLibraryTags({
@@ -307,7 +299,6 @@ describe('getAvailableLibraryTags', () => {
         songMap: input.songMap,
         selectedBook: null,
         currentProjectId: 'project-1',
-        scopeMode: 'project',
         bookProjectMap: new Map(),
       }),
     ).toEqual(['swing', 'ballad']);

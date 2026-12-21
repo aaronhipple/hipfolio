@@ -48,4 +48,3 @@ export const CANONICAL_TAG_ORDER = [
 ];
 
 export type LibraryBookSortMode = 'page' | 'alpha';
-export type LibraryChartTypeFilter = 'all' | 'pdf' | 'chords';

@@ -1212,7 +1212,7 @@ describe('LibraryView - Preferred Book Order & Multi-Edition Click Preference', 
   });
 });
 
-describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter', () => {
+describe('LibraryView - Chord Books Sidebar, Header Actions & Mixed Song Results', () => {
   let container: HTMLDivElement;
 
   const pdfBook: Book = {
@@ -1316,44 +1316,16 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     expect(chordBookItems[0].textContent).toContain('1');
   });
 
-  it('shows All | PDFs | Chords filter only when both chart types exist and filters rows accurately', async () => {
-    // Only PDF charts -> filter hidden
-    chartsSignal.value = [chartPdf];
-    booksSignal.value = [pdfBook];
+  it('keeps PDF and chord songs together without a chart-type filter', () => {
     render(<LibraryView />, container);
+
     expect(container.querySelector('[data-testid="chart-type-filter"]')).toBeNull();
-    expect(container.querySelector('[data-testid="sidebar-chord-books-section"]')).toBeNull();
-
-    // Both PDF and Chord charts -> filter visible
-    chartsSignal.value = [chartPdf, chartChord];
-    booksSignal.value = [pdfBook, chordBook];
-    await new Promise((r) => setTimeout(r, 20));
-
-    const filter = container.querySelector('[data-testid="chart-type-filter"]');
-    expect(filter).not.toBeNull();
-    expect(container.textContent).toContain('PDF Standard');
-    expect(container.textContent).toContain('iReal Standard');
-
-    // Click PDFs
-    const pdfBtn = container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement;
-    pdfBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(container.textContent).toContain('PDF Standard');
-    expect(container.textContent).not.toContain('iReal Standard');
-
-    // Click Chords
-    const chordsBtn = container.querySelector(
-      '[data-testid="chart-type-chords"]',
-    ) as HTMLButtonElement;
-    chordsBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(container.textContent).not.toContain('PDF Standard');
-    expect(container.textContent).toContain('iReal Standard');
-
-    // Click All
-    const allBtn = container.querySelector('[data-testid="chart-type-all"]') as HTMLButtonElement;
-    allBtn.click();
-    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelector('[data-testid="chart-type-pdf"]')).toBeNull();
+    expect(container.querySelector('[data-testid="chart-type-chords"]')).toBeNull();
+    const rows = container.querySelectorAll(
+      '[data-testid="library-table-body"] [data-testid="song-row"]',
+    );
+    expect(rows).toHaveLength(2);
     expect(container.textContent).toContain('PDF Standard');
     expect(container.textContent).toContain('iReal Standard');
   });
@@ -1376,8 +1348,6 @@ describe('LibraryView - Chord Books Sidebar, Header Actions & Chart Type Filter'
     await new Promise((r) => setTimeout(r, 20));
 
     expect(selectedBookId.value).toBe('book:ireal-jazz-1460');
-    // Chart type filter hidden when a book is selected
-    expect(container.querySelector('[data-testid="chart-type-filter"]')).toBeNull();
 
     // PDF-only controls hidden
     expect(container.querySelector('[data-testid="book-link-pdf-btn"]')).toBeNull();
@@ -2605,11 +2575,6 @@ async function resetPersistedLibraryUiState(): Promise<void> {
     ) as HTMLButtonElement | null;
     if (tagClear) tagClear.click();
 
-    const allTypeBtn = host.querySelector(
-      '[data-testid="chart-type-all"]',
-    ) as HTMLButtonElement | null;
-    if (allTypeBtn) allTypeBtn.click();
-
     await vi.waitFor(
       () => {
         expect(host.querySelector('[data-testid="toggle-expand-all-btn"]')).not.toBeNull();
@@ -2758,7 +2723,7 @@ describe('LibraryView - Spec 10 characterization: remount restore', () => {
     vi.restoreAllMocks();
   });
 
-  it('restores search query, tag filter, chart-type filter, and expanded multi-edition group across remount', async () => {
+  it('restores search query, tag filter, and expanded multi-edition group across remount', async () => {
     render(<LibraryView />, container);
 
     const searchInput = container.querySelector(
@@ -2790,13 +2755,6 @@ describe('LibraryView - Spec 10 characterization: remount restore', () => {
       );
     });
 
-    (container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => {
-      expect(
-        container.querySelector('[data-testid="chart-type-pdf"]')?.getAttribute('aria-pressed'),
-      ).toBe('true');
-    });
-
     const parentRow = container.querySelector(
       '[data-testid="song-row"][data-song-id="remount-song-autumn"]',
     ) as HTMLElement;
@@ -2821,9 +2779,6 @@ describe('LibraryView - Spec 10 characterization: remount restore', () => {
     expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
       '#swing',
     );
-    expect(
-      container.querySelector('[data-testid="chart-type-pdf"]')?.getAttribute('aria-pressed'),
-    ).toBe('true');
     expect(container.querySelectorAll('[data-parent-song-id="remount-song-autumn"]')).toHaveLength(
       2,
     );
@@ -3005,7 +2960,7 @@ describe('LibraryView - Spec 10 characterization: scroll reset on key change', (
     vi.restoreAllMocks();
   });
 
-  it('resets scrollTop on search or chart-type key change and does not restore the old offset when reverting', async () => {
+  it('resets scrollTop on search and does not restore the old offset when clearing it', async () => {
     render(<LibraryView />, container);
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="library-table-body"]')).not.toBeNull();
@@ -3033,24 +2988,6 @@ describe('LibraryView - Spec 10 characterization: scroll reset on key change', (
       expect(body.scrollTop).toBe(0);
     });
     await uiTick(120);
-
-    body.scrollTop = 420;
-    body.dispatchEvent(new Event('scroll'));
-    await uiTick();
-    expect(body.scrollTop).toBe(420);
-
-    const pdfBtn = container.querySelector('[data-testid="chart-type-pdf"]') as HTMLButtonElement;
-    expect(pdfBtn).not.toBeNull();
-    pdfBtn.click();
-    await vi.waitFor(() => {
-      expect(body.scrollTop).toBe(0);
-    });
-
-    const allBtn = container.querySelector('[data-testid="chart-type-all"]') as HTMLButtonElement;
-    allBtn.click();
-    await vi.waitFor(() => {
-      expect(body.scrollTop).toBe(0);
-    });
   });
 });
 
@@ -3361,7 +3298,7 @@ describe('LibraryView - Spec 10 characterization: secondary other-projects rows'
     title: 'Current Blues',
     normalizedTitle: 'current blues',
     aliases: [],
-    tags: [],
+    tags: ['swing'],
     updatedAt: 1000,
   };
   const otherSong: Song = {
@@ -3420,7 +3357,7 @@ describe('LibraryView - Spec 10 characterization: secondary other-projects rows'
     vi.restoreAllMocks();
   });
 
-  it('renders matching charts from other projects and opens them with the other-projects queue source', async () => {
+  it('shows local results before labelled other-project results and preserves the secondary queue', async () => {
     render(<LibraryView />, container);
     const searchInput = container.querySelector(
       '[data-testid="library-search-input"]',
@@ -3430,23 +3367,25 @@ describe('LibraryView - Spec 10 characterization: secondary other-projects rows'
 
     await vi.waitFor(
       () => {
-        const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
-          h.textContent?.includes('Also in other projects'),
-        );
-        expect(heading).toBeTruthy();
-        const otherSection = heading?.closest('section') as HTMLElement | null;
+        const otherSection = container.querySelector(
+          '[data-testid="other-projects-section"]',
+        ) as HTMLElement | null;
         expect(otherSection).not.toBeNull();
+        expect(otherSection?.textContent).toContain('Other projects (1)');
+        expect(otherSection?.className).not.toContain('otherProjectsSectionExpanded');
         const otherRows = otherSection?.querySelectorAll('[data-testid="song-row"]') ?? [];
         expect(otherRows).toHaveLength(1);
         expect(otherRows[0].textContent).toContain('Other Blues');
+        expect(
+          container.querySelector('[data-testid="library-table-body"]')?.textContent,
+        ).toContain('Current Blues');
       },
       { timeout: 2000 },
     );
 
-    const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
-      h.textContent?.includes('Also in other projects'),
-    );
-    const otherSection = heading?.closest('section') as HTMLElement;
+    const otherSection = container.querySelector(
+      '[data-testid="other-projects-section"]',
+    ) as HTMLElement;
     const otherRow = otherSection.querySelector('[data-testid="song-row"]') as HTMLElement;
     otherRow.click();
 
@@ -3456,6 +3395,137 @@ describe('LibraryView - Spec 10 characterization: secondary other-projects rows'
     expect(readerState.value.itemIndex).toBe(0);
     expect(readerState.value.queueLabel).toBe('Other Projects · "blues"');
     expect(readerState.value.fromBook).toBeUndefined();
+  });
+
+  it('shows only local results when no other project matches', async () => {
+    render(<LibraryView />, container);
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'current';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="library-table-body"]')?.textContent).toContain(
+        'Current Blues',
+      );
+    });
+    expect(container.querySelector('[data-testid="other-projects-section"]')).toBeNull();
+    expect(container.querySelector('[data-testid="no-local-project-matches"]')).toBeNull();
+  });
+
+  it('uses the available list space for external-only results without a ghost main table', async () => {
+    render(<LibraryView />, container);
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'other';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => {
+      const otherSection = container.querySelector(
+        '[data-testid="other-projects-section"]',
+      ) as HTMLElement | null;
+      expect(otherSection?.textContent).toContain('Other Blues');
+      expect(otherSection?.className).toContain('otherProjectsSectionExpanded');
+    });
+    expect(container.querySelector('[data-testid="library-table-body"]')).toBeNull();
+    expect(container.querySelector('[data-testid="no-local-project-matches"]')?.textContent).toBe(
+      'No matches in this project',
+    );
+    expect(container.textContent).not.toContain('No songs found');
+  });
+
+  it('clears only the query, keeps the tag filter, and restores input focus', async () => {
+    render(<LibraryView />, container);
+    (container.querySelector('[data-testid="tag-filter-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tag-filter-popover"]')).not.toBeNull();
+    });
+    const swingOption = Array.from(
+      container.querySelectorAll('[data-testid="tag-filter-popover"] button'),
+    ).find((button) => button.textContent?.trim() === 'swing') as HTMLButtonElement;
+    expect(swingOption).toBeTruthy();
+    swingOption.click();
+
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'blues';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="clear-search-btn"]')).not.toBeNull();
+    });
+
+    searchInput.focus();
+    const clearButton = container.querySelector(
+      '[data-testid="clear-search-btn"]',
+    ) as HTMLButtonElement;
+    expect(clearButton.getAttribute('aria-label')).toBe('Clear search');
+    clearButton.click();
+
+    await vi.waitFor(() => {
+      expect(searchInput.value).toBe('');
+      expect(container.querySelector('[data-testid="clear-search-btn"]')).toBeNull();
+    });
+    expect(document.activeElement).toBe(searchInput);
+    expect(container.querySelector('[data-testid="tag-filter-btn"]')?.textContent).toContain(
+      '#swing',
+    );
+    expect(container.querySelector('[data-testid="library-table-body"]')?.textContent).toContain(
+      'Current Blues',
+    );
+  });
+
+  it('retains the query across project switches and uses sidebar All Projects as the global view', async () => {
+    render(<LibraryView />, container);
+    expect(
+      Array.from(container.querySelectorAll('button')).some(
+        (button) => button.textContent?.trim() === 'This Project',
+      ),
+    ).toBe(false);
+
+    const searchInput = container.querySelector(
+      '[data-testid="library-search-input"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'blues';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="other-projects-section"]')).not.toBeNull();
+    });
+
+    const otherProjectLabel = Array.from(container.querySelectorAll('span')).find(
+      (span) => span.textContent === 'Other Project',
+    );
+    const otherProjectButton = otherProjectLabel?.closest('button');
+    expect(otherProjectButton).not.toBeNull();
+    (otherProjectButton as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(selectedProjectId.value).toBe('other-proj-other');
+      expect(container.querySelector('[data-testid="library-table-body"]')?.textContent).toContain(
+        'Other Blues',
+      );
+    });
+    expect(searchInput.value).toBe('blues');
+    expect(
+      container.querySelector('[data-testid="other-projects-section"]')?.textContent,
+    ).toContain('Current Blues');
+
+    const allProjectsLabel = Array.from(container.querySelectorAll('span')).find(
+      (span) => span.textContent === 'All Projects',
+    );
+    const allProjectsButton = allProjectsLabel?.closest('button');
+    expect(allProjectsButton).not.toBeNull();
+    (allProjectsButton as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(selectedProjectId.value).toBeNull();
+      expect(
+        container.querySelectorAll('[data-testid="library-table-body"] [data-testid="song-row"]'),
+      ).toHaveLength(2);
+    });
+    expect(searchInput.value).toBe('blues');
+    expect(container.querySelector('[data-testid="other-projects-section"]')).toBeNull();
+    expect(container.querySelector('[data-testid="no-local-project-matches"]')).toBeNull();
   });
 
   it('caps secondary rows at 100 and shows the truncated notice when more match', async () => {
@@ -3512,11 +3582,10 @@ describe('LibraryView - Spec 10 characterization: secondary other-projects rows'
       { timeout: 2000 },
     );
 
-    const heading = Array.from(container.querySelectorAll('h3')).find((h) =>
-      h.textContent?.includes('Also in other projects'),
-    );
-    expect(heading?.textContent).toContain('105');
-    const otherSection = heading?.closest('section') as HTMLElement;
+    const otherSection = container.querySelector(
+      '[data-testid="other-projects-section"]',
+    ) as HTMLElement;
+    expect(otherSection.textContent).toContain('Other projects (105)');
     const otherRows = otherSection.querySelectorAll('[data-testid="song-row"]');
     expect(otherRows).toHaveLength(100);
     expect(otherSection.textContent).toContain('Other Match 100');

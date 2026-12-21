@@ -807,6 +807,10 @@
   line-height: 1.45;
 }
 
+.bundleReceipt {
+  min-width: 0;
+}
+
 @media (max-width: 640px) {
   .backdrop {
     align-items: flex-end;
@@ -826,5 +830,9 @@
 
   .footer {
     padding-bottom: max(var(--space-4), env(safe-area-inset-bottom, 0px));
+  }
+
+  .bundleReceipt {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }

@@ -1,6 +1,6 @@
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../../engine/bookPageResolver';
 import type { Book, Chart, InstrumentTransposition, PdfFile, Song } from '../../model/types';
-import type { LibraryBookSortMode, LibraryChartTypeFilter } from './libraryConstants';
+import type { LibraryBookSortMode } from './libraryConstants';
 import { CANONICAL_TAG_ORDER, titleCollator } from './libraryConstants';
 
 export function makeLibraryScrollResetKey(
@@ -9,9 +9,8 @@ export function makeLibraryScrollResetKey(
   search: string,
   tag: string | null,
   sortMode: LibraryBookSortMode,
-  chartType: LibraryChartTypeFilter,
 ): string {
-  return `${projectId ?? ''}|${bookId ?? ''}|${search}|${tag ?? ''}|${sortMode}|${chartType}`;
+  return `${projectId ?? ''}|${bookId ?? ''}|${search}|${tag ?? ''}|${sortMode}`;
 }
 
 export interface SongGroup {

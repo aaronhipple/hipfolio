@@ -5,11 +5,9 @@ import {
   normalizeSearchText,
 } from '../../engine/searchIndex';
 import type { Book, Chart, InstrumentTransposition, PdfFile, Song } from '../../model/types';
-import type { LibraryBookSortMode, LibraryChartTypeFilter } from './libraryConstants';
+import type { LibraryBookSortMode } from './libraryConstants';
 import { titleCollator } from './libraryConstants';
 import { matchTagToken, type SongGroup, sortTagsCanonical } from './libraryModel';
-
-export type LibraryScopeMode = 'project' | 'all';
 
 export interface LibraryQueryTokens {
   q: string;
@@ -100,7 +98,6 @@ export interface AvailableLibraryTagsInput {
   songMap: ReadonlyMap<string, Song>;
   selectedBook: Book | null;
   currentProjectId: string | null;
-  scopeMode: LibraryScopeMode;
   bookProjectMap: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -110,12 +107,11 @@ export function getAvailableLibraryTags({
   songMap,
   selectedBook,
   currentProjectId,
-  scopeMode,
   bookProjectMap,
 }: AvailableLibraryTagsInput): string[] {
   const tagSet = new Set<string>();
   const isBookScoped = selectedBook !== null;
-  const isProjectScoped = !isBookScoped && currentProjectId !== null && scopeMode === 'project';
+  const isProjectScoped = !isBookScoped && currentProjectId !== null;
 
   for (const chart of charts) {
     if (isBookScoped && chart.bookId !== selectedBook.id) continue;
@@ -145,8 +141,6 @@ export interface LibraryGroupingInput {
   searchIndex: LibrarySearchIndex;
   query: LibraryQueryTokens;
   selectedTag: string | null;
-  chartTypeFilter: LibraryChartTypeFilter;
-  scopeMode: LibraryScopeMode;
   bookSortMode: LibraryBookSortMode;
   currentProjectId: string | null;
   selectedBook: Book | null;
@@ -154,8 +148,6 @@ export interface LibraryGroupingInput {
   selectedPacketPdfId: string | null;
   flattenedPacketIdSet: ReadonlySet<string>;
   hasPermanentCharts: boolean;
-  hasPdfCharts: boolean;
-  hasChordCharts: boolean;
   bookProjectMap: ReadonlyMap<string, ReadonlySet<string>>;
   isChartMissingInBookPdf: (chart: Chart) => boolean;
   isBookPageMissingInPdf: (bookPage: number | undefined, pdfFile: PdfFile | undefined) => boolean;
@@ -181,8 +173,6 @@ export function buildLibraryGrouping({
   searchIndex,
   query,
   selectedTag,
-  chartTypeFilter,
-  scopeMode,
   bookSortMode,
   currentProjectId,
   selectedBook,
@@ -190,8 +180,6 @@ export function buildLibraryGrouping({
   selectedPacketPdfId,
   flattenedPacketIdSet,
   hasPermanentCharts,
-  hasPdfCharts,
-  hasChordCharts,
   bookProjectMap,
   isChartMissingInBookPdf,
   isBookPageMissingInPdf,
@@ -206,8 +194,7 @@ export function buildLibraryGrouping({
   const { q, tagQueryTokens, textQueryTokens } = query;
   const isBookScoped = selectedBook !== null;
   const isPacketScoped = !isBookScoped && selectedPacketPdfId !== null;
-  const isProjectScoped =
-    !isBookScoped && !isPacketScoped && currentProjectId !== null && scopeMode === 'project';
+  const isProjectScoped = !isBookScoped && !isPacketScoped && currentProjectId !== null;
   const isAllProjectsDefault = !isBookScoped && !isPacketScoped && !isProjectScoped;
   const mainList: Chart[] = [];
   const otherList: Chart[] = [];
@@ -257,11 +244,6 @@ export function buildLibraryGrouping({
       flattenedPacketIdSet.has(chart.pdfId)
     ) {
       continue;
-    }
-
-    if (hasPdfCharts && hasChordCharts) {
-      if (chartTypeFilter === 'pdf' && chart.chordChart) continue;
-      if (chartTypeFilter === 'chords' && !chart.chordChart) continue;
     }
 
     const inCurrentProject = currentProjectId

@@ -239,7 +239,7 @@ interface PageAnnotation {
 ---
 
 ## 4. Core Views
-1. **Library & Projects View:** Responsive sidebar (Projects + Setlists), instant search (scoped to active Project by default, with a 1-tap `All Projects` toggle and fallback "Also in other projects" results below), PC multi-select bulk actions (add to setlist, assign to project, delete), and smart Project Book batch re-import dropzone with Unchanged/Updated/New/Stale diff summary and Replace/Keep Both/Skip decisions.
+1. **Library & Projects View:** Responsive sidebar (Projects + Setlists), instant song-grouped search with a persistent query and accessible clear control (named Projects show local matches followed by **Other projects**; sidebar **All Projects** is the normal global view), PC multi-select bulk actions (add to setlist, assign to project, delete), and smart Project Book batch re-import dropzone with Unchanged/Updated/New/Stale diff summary and Replace/Keep Both/Skip decisions.
 2. **Setlist Editor View:** Split-pane on PC (searchable library + drag-and-drop setlist with Section headers and Chartless Placeholders), **Paste-to-Setlist** text importer, oversized touch rows on iPad, and per-tune stage notes, tempos, target keys, and horn overrides.
 3. **Stage Chart Reader View (Finger-First):**
    - **Reading Modes:** Horizontal Scroll (default), Vertical Scroll, and Paged; for PDF reading, the HUD mode control cycles Horizontal → Vertical → Paged (hidden on chord charts).

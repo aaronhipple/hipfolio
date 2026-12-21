@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { BundleImportPreview, getBundleKindMeta } from '../components/BundleImportPreview';
+import { BundleImportPreview } from '../components/BundleImportPreview';
+import { BundleImportReceipt } from '../components/BundleImportReceipt';
 import { DiagnosticsPanel } from '../components/DiagnosticsPanel';
 import { ExportDeliveryCard } from '../components/ExportDeliveryCard';
 import { IconChevronLeft, IconPackage } from '../components/Icons';
@@ -720,59 +721,18 @@ export function TransferView({ onBack }: TransferViewProps) {
               <div className={`${styles.callout} ${styles.calloutError}`}>{importError}</div>
             )}
 
-            {/* Import Summary */}
+            {/* Post-import bundle receipt */}
             {importSummary && (
-              <div
-                className={`${styles.callout} ${styles.calloutInfo}`}
-                data-testid="import-summary"
-              >
-                <strong>
-                  {getBundleKindMeta(importSummary.bundleKind).badge} imported (
-                  {importSummary.bundleLabel}):
-                </strong>
-                <div className={styles.summaryGrid}>
-                  <div className={styles.summaryItem}>
-                    <div className={styles.summaryVal}>
-                      {importSummary.writtenPdfCount ?? importSummary.importedBlobs}
-                    </div>
-                    <div className={styles.summaryLabel}>PDFs Written</div>
-                  </div>
-                  <div className={styles.summaryItem}>
-                    <div className={styles.summaryVal}>
-                      {importSummary.skippedPdfCount ?? importSummary.skippedBlobs}
-                    </div>
-                    <div className={styles.summaryLabel}>PDFs Skipped (Deduplicated)</div>
-                  </div>
-                  <div className={styles.summaryItem}>
-                    <div className={styles.summaryVal}>{importSummary.mergedEntities}</div>
-                    <div className={styles.summaryLabel}>Records Merged</div>
-                  </div>
-                </div>
-                {importSummary.primarySetlistId && (
-                  <div className={styles.importConfirmActions}>
-                    <button
-                      type="button"
-                      className={styles.btnPrimary}
-                      data-testid="transfer-open-setlist-btn"
-                      onClick={() => {
-                        if (importSummary.primarySetlistId) {
-                          openSetlist(importSummary.primarySetlistId);
-                        }
-                      }}
-                    >
-                      Open Setlist →
-                    </button>
-                  </div>
-                )}
-                {importSummary.missingPdfCount > 0 && (
-                  <p className={styles.settingHelp} data-testid="missing-pdf-warning">
-                    Note: {importSummary.missingPdfCount} referenced PDF
-                    {importSummary.missingPdfCount === 1 ? ' is' : 's are'} not stored on this
-                    device yet. Import a full .gigbundle with PDFs or link the scans locally to view
-                    them.
-                  </p>
-                )}
-              </div>
+              <BundleImportReceipt
+                result={importSummary}
+                testId="import-summary"
+                className={styles.importReceipt}
+                onDone={importSummary.bundleKind === 'full-backup' ? handleBack : undefined}
+                doneLabel="Back to Library"
+                doneTestId="transfer-import-back-btn"
+                onOpenSetlist={openSetlist}
+                openSetlistTestId="transfer-open-setlist-btn"
+              />
             )}
           </section>
 

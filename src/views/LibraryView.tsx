@@ -121,10 +121,6 @@ export function LibraryView() {
     debouncedSearchQuery,
     selectedTag,
     setSelectedTag,
-    chartTypeFilter,
-    setChartTypeFilter,
-    scopeMode,
-    setScopeMode,
     bookSortMode,
     setBookSortMode,
   } = useLibraryFilters();
@@ -296,17 +292,6 @@ export function LibraryView() {
     return map;
   }, [books]);
 
-  const { hasPdfCharts, hasChordCharts } = useMemo(() => {
-    let pdf = false;
-    let chord = false;
-    for (const c of charts) {
-      if (c.chordChart) chord = true;
-      else pdf = true;
-      if (pdf && chord) break;
-    }
-    return { hasPdfCharts: pdf, hasChordCharts: chord };
-  }, [charts]);
-
   const bookTitlesById = useMemo(() => {
     const map = new Map<string, string>();
     for (const b of books) map.set(b.id, b.title);
@@ -419,10 +404,9 @@ export function LibraryView() {
         songMap,
         selectedBook,
         currentProjectId,
-        scopeMode,
         bookProjectMap,
       }),
-    [charts, songMap, selectedBook, currentProjectId, scopeMode, bookProjectMap],
+    [charts, songMap, selectedBook, currentProjectId, bookProjectMap],
   );
 
   // Query & tag matcher (uses shared pre-normalized search index + debounced query + #tag tokens)
@@ -438,8 +422,6 @@ export function LibraryView() {
         searchIndex,
         query,
         selectedTag,
-        chartTypeFilter,
-        scopeMode,
         bookSortMode,
         currentProjectId,
         selectedBook,
@@ -447,8 +429,6 @@ export function LibraryView() {
         selectedPacketPdfId,
         flattenedPacketIdSet,
         hasPermanentCharts,
-        hasPdfCharts,
-        hasChordCharts,
         bookProjectMap,
         isChartMissingInBookPdf,
         isBookPageMissingInPdf,
@@ -467,7 +447,6 @@ export function LibraryView() {
       showMissing,
       bookSortMode,
       currentProjectId,
-      scopeMode,
       query,
       bookProjectMap,
       searchIndex,
@@ -481,9 +460,6 @@ export function LibraryView() {
       bookTitlesById,
       pdfMap,
       bookPdfsByBookId,
-      chartTypeFilter,
-      hasPdfCharts,
-      hasChordCharts,
       selectedPacketPdfId,
       hasPermanentCharts,
       flattenedPacketIdSet,
@@ -624,8 +600,7 @@ export function LibraryView() {
     currentProjectId !== null
       ? (projects.find((project) => project.id === currentProjectId) ?? null)
       : null;
-  const showScopeToggle = currentProjectId !== null && selectedBook === null;
-  const showChartTypeFilter = hasPdfCharts && hasChordCharts && selectedBook === null;
+  const showEditProject = activeProject !== null && selectedBook === null;
 
   const flatRows = useMemo(
     () => flattenSongGroups(mainGroups, expandedSongIds),
@@ -637,7 +612,8 @@ export function LibraryView() {
     [otherGroups, expandedSongIds],
   );
 
-  const hasMainTable = totalMainChartCount > 0 || otherGroups.length > 0;
+  const hasMainTable = totalMainChartCount > 0;
+  const hasOnlyOtherProjectResults = !hasMainTable && otherGroups.length > 0;
 
   useLayoutEffect(() => {
     libraryViewMemory.expandedSongIds = new Set(expandedSongIds);
@@ -649,7 +625,6 @@ export function LibraryView() {
     searchQuery,
     selectedTag,
     bookSortMode,
-    chartTypeFilter,
   );
 
   const { listScrollRef, onScroll, visibleRows, topSpacerHeight, bottomSpacerHeight } =
@@ -770,19 +745,14 @@ export function LibraryView() {
           onSearchQueryChange={setSearchQuery}
           selectedTag={selectedTag}
           onSelectedTagChange={setSelectedTag}
-          scopeMode={scopeMode}
-          onScopeModeChange={setScopeMode}
-          chartTypeFilter={chartTypeFilter}
-          onChartTypeFilterChange={setChartTypeFilter}
           availableTags={availableTags}
           isTagPopoverOpen={isTagPopoverOpen}
           onTagPopoverOpenChange={setIsTagPopoverOpen}
           onToggleTagPopover={() => setIsTagPopoverOpen((open) => !open)}
           onOpenDrawer={() => setIsDrawerOpen(true)}
           activeProject={activeProject}
-          showScopeToggle={showScopeToggle}
+          showEditProject={showEditProject}
           onEditProject={handleOpenEditProject}
-          showChartTypeFilter={showChartTypeFilter}
           onOpenImport={() => setIsImportOpen(true)}
           cachingOffline={cachingOffline}
         />
@@ -806,7 +776,9 @@ export function LibraryView() {
         )}
 
         {/* Song-Grouped List Area */}
-        <div className={styles.listContainer}>
+        <div
+          className={`${styles.listContainer} ${hasOnlyOtherProjectResults ? styles.listContainerExternalOnly : ''}`}
+        >
           {selectedPacketPdf && !selectedBook && (
             <section className={styles.bookBanner} data-testid="packet-view-banner">
               <div className={styles.bookBannerTop}>
@@ -901,100 +873,114 @@ export function LibraryView() {
             )
           ) : (
             <>
-              <div
-                className={styles.tableWrapper}
-                data-mobile-selecting={isMobileSelecting ? 'true' : 'false'}
-              >
-                <div className={styles.tableHeader}>
-                  <label className={styles.checkboxCell}>
-                    <input
-                      type="checkbox"
-                      className={styles.rowCheckbox}
-                      checked={
-                        totalMainChartCount > 0 && selectedChartIds.size === totalMainChartCount
-                      }
-                      ref={(el) => {
-                        if (el) {
-                          el.indeterminate =
-                            selectedChartIds.size > 0 &&
-                            selectedChartIds.size < totalMainChartCount;
+              {hasMainTable && (
+                <div
+                  className={styles.tableWrapper}
+                  data-mobile-selecting={isMobileSelecting ? 'true' : 'false'}
+                >
+                  <div className={styles.tableHeader}>
+                    <label className={styles.checkboxCell}>
+                      <input
+                        type="checkbox"
+                        className={styles.rowCheckbox}
+                        checked={
+                          totalMainChartCount > 0 && selectedChartIds.size === totalMainChartCount
                         }
-                      }}
-                      onChange={() => {
-                        if (selectedChartIds.size === totalMainChartCount) {
-                          handleClearSelection();
-                        } else {
-                          handleSelectAll();
-                        }
-                      }}
-                      aria-label="Select all charts"
-                    />
-                  </label>
-                  <div className={styles.headerTitle}>
-                    <span>Title</span>
-                    {multiEditionSongIds.length > 0 && (
+                        ref={(el) => {
+                          if (el) {
+                            el.indeterminate =
+                              selectedChartIds.size > 0 &&
+                              selectedChartIds.size < totalMainChartCount;
+                          }
+                        }}
+                        onChange={() => {
+                          if (selectedChartIds.size === totalMainChartCount) {
+                            handleClearSelection();
+                          } else {
+                            handleSelectAll();
+                          }
+                        }}
+                        aria-label="Select all charts"
+                      />
+                    </label>
+                    <div className={styles.headerTitle}>
+                      <span>Title</span>
+                      {multiEditionSongIds.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="toggle-expand-all-btn"
+                          className={styles.expandAllBtn}
+                          onClick={handleToggleExpandAll}
+                        >
+                          {allExpanded ? 'Collapse All' : 'Expand All'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        data-testid="toggle-expand-all-btn"
-                        className={styles.expandAllBtn}
-                        onClick={handleToggleExpandAll}
+                        data-testid="mobile-select-mode-btn"
+                        className={`${styles.expandAllBtn} ${styles.mobileSelectToggleBtn} ${isMobileSelecting ? styles.mobileSelectToggleBtnActive : ''}`}
+                        onClick={() => {
+                          if (isMobileSelecting) {
+                            handleClearSelection();
+                          } else {
+                            setMobileSelectionMode(true);
+                          }
+                        }}
                       >
-                        {allExpanded ? 'Collapse All' : 'Expand All'}
+                        {isMobileSelecting ? 'Done' : 'Select'}
                       </button>
+                    </div>
+                    <div className={styles.headerKey}>Key</div>
+                    <div className={styles.headerPages}>Pages</div>
+                    <div className={styles.headerSource}>
+                      {selectedBook && !isSelectedBookChordBook ? 'Book Page' : 'Source'}
+                    </div>
+                    <div className={styles.headerAction}></div>
+                  </div>
+                  <div
+                    ref={listScrollRef}
+                    className={styles.tableBody}
+                    data-testid="library-table-body"
+                    onScroll={onScroll}
+                  >
+                    {topSpacerHeight > 0 && (
+                      <div
+                        className={styles.virtualFlowSpacer}
+                        style={{ height: `${topSpacerHeight}px` }}
+                        aria-hidden="true"
+                      />
                     )}
-                    <button
-                      type="button"
-                      data-testid="mobile-select-mode-btn"
-                      className={`${styles.expandAllBtn} ${styles.mobileSelectToggleBtn} ${isMobileSelecting ? styles.mobileSelectToggleBtnActive : ''}`}
-                      onClick={() => {
-                        if (isMobileSelecting) {
-                          handleClearSelection();
-                        } else {
-                          setMobileSelectionMode(true);
-                        }
-                      }}
-                    >
-                      {isMobileSelecting ? 'Done' : 'Select'}
-                    </button>
+                    {visibleRows.map((row) => renderFlatRow(row, 'main'))}
+                    {bottomSpacerHeight > 0 && (
+                      <div
+                        className={styles.virtualFlowSpacer}
+                        style={{ height: `${bottomSpacerHeight}px` }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </div>
-                  <div className={styles.headerKey}>Key</div>
-                  <div className={styles.headerPages}>Pages</div>
-                  <div className={styles.headerSource}>
-                    {selectedBook && !isSelectedBookChordBook ? 'Book Page' : 'Source'}
-                  </div>
-                  <div className={styles.headerAction}></div>
                 </div>
+              )}
+
+              {hasOnlyOtherProjectResults && (
                 <div
-                  ref={listScrollRef}
-                  className={styles.tableBody}
-                  data-testid="library-table-body"
-                  onScroll={onScroll}
+                  className={styles.noLocalMatches}
+                  data-testid="no-local-project-matches"
+                  role="status"
                 >
-                  {topSpacerHeight > 0 && (
-                    <div
-                      className={styles.virtualFlowSpacer}
-                      style={{ height: `${topSpacerHeight}px` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  {visibleRows.map((row) => renderFlatRow(row, 'main'))}
-                  {bottomSpacerHeight > 0 && (
-                    <div
-                      className={styles.virtualFlowSpacer}
-                      style={{ height: `${bottomSpacerHeight}px` }}
-                      aria-hidden="true"
-                    />
-                  )}
+                  No matches in this project
                 </div>
-              </div>
+              )}
 
               {/* Secondary Cross-Project Section */}
               {otherGroups.length > 0 && (
-                <section className={styles.otherProjectsSection}>
+                <section
+                  className={`${styles.otherProjectsSection} ${hasOnlyOtherProjectResults ? styles.otherProjectsSectionExpanded : ''}`}
+                  data-testid="other-projects-section"
+                >
                   <div className={styles.otherProjectsHeader}>
                     <h3 className={styles.otherProjectsTitle}>
-                      Also in other projects (
-                      {otherGroups.reduce((acc, g) => acc + g.charts.length, 0)})
+                      Other projects ({otherGroups.length})
                     </h3>
                   </div>
                   <div className={styles.otherTableWrapper}>

@@ -1,4 +1,4 @@
-import type { LibraryBookSortMode, LibraryChartTypeFilter } from './libraryConstants';
+import type { LibraryBookSortMode } from './libraryConstants';
 
 interface LibraryViewMemory {
   scrollTop: number;
@@ -6,7 +6,6 @@ interface LibraryViewMemory {
   searchQuery: string;
   selectedTag: string | null;
   bookSortMode: LibraryBookSortMode;
-  chartTypeFilter: LibraryChartTypeFilter;
   expandedSongIds: Set<string>;
 }
 
@@ -16,6 +15,5 @@ export const libraryViewMemory: LibraryViewMemory = {
   searchQuery: '',
   selectedTag: null,
   bookSortMode: 'page',
-  chartTypeFilter: 'all',
   expandedSongIds: new Set<string>(),
 };

@@ -39,7 +39,8 @@ import { withLibrary } from '../storage/libraryRepository';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { isRestoreLabRequested } from '../utils/restoreLab';
-import { BundleImportPreview, getBundleKindMeta } from './BundleImportPreview';
+import { BundleImportPreview } from './BundleImportPreview';
+import { BundleImportReceipt } from './BundleImportReceipt';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconCheck, IconPencil, IconUpload, IconX } from './Icons';
 import styles from './ImportModal.module.css';
@@ -1030,52 +1031,18 @@ export function ImportModal({
           )}
 
           {mode === 'bundle' && bundleResult && (
-            <div className={styles.summaryCard} data-testid="bundle-import-summary">
-              <h3 className={styles.summaryTitle}>
-                <IconCheck size={16} />
-                {getBundleKindMeta(bundleResult.bundleKind).badge} Imported (
-                {bundleResult.bundleLabel})
-              </h3>
-              <div className={styles.summaryStats}>
-                <div className={styles.statBox}>
-                  <div className={styles.statValue}>{bundleResult.mergedEntities}</div>
-                  <div className={styles.statLabel}>Records Merged</div>
-                </div>
-                <div className={styles.statBox}>
-                  <div className={styles.statValue}>{bundleResult.importedBlobs}</div>
-                  <div className={styles.statLabel}>PDFs Imported</div>
-                </div>
-                <div className={styles.statBox}>
-                  <div className={styles.statValue}>{bundleResult.skippedBlobs}</div>
-                  <div className={styles.statLabel}>PDFs Reused</div>
-                </div>
-              </div>
-              <div className={styles.summaryActions}>
-                {bundleResult.primarySetlistId ? (
-                  <>
-                    <button type="button" className={styles.secondaryButton} onClick={onClose}>
-                      Done
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.primaryButton}
-                      data-testid="bundle-open-setlist-btn"
-                      onClick={() => {
-                        const sid = bundleResult.primarySetlistId;
-                        onClose();
-                        if (sid) openSetlist(sid);
-                      }}
-                    >
-                      Open Setlist →
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className={styles.primaryButton} onClick={onClose}>
-                    Done
-                  </button>
-                )}
-              </div>
-            </div>
+            <BundleImportReceipt
+              result={bundleResult}
+              testId="bundle-import-summary"
+              className={styles.bundleReceipt}
+              onDone={onClose}
+              doneTestId="bundle-import-done-btn"
+              onOpenSetlist={(setlistId) => {
+                onClose();
+                openSetlist(setlistId);
+              }}
+              openSetlistTestId="bundle-open-setlist-btn"
+            />
           )}
 
           {mode === 'igbset' &&
