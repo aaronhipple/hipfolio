@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useSignal } from '@preact/signals';
+import type { TargetedEvent } from 'preact';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import {
   IconArrowLeftRight,
   IconChevronDown,
@@ -6,6 +8,7 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconDownload,
+  IconEye,
   IconGripVertical,
   IconMoreVertical,
   IconPencil,
@@ -38,6 +41,7 @@ import type {
   Song,
 } from '../model/types';
 import { deleteSetlistAtomically } from '../services/integrityService';
+import { appendChartToSetlist, SetlistAppendError } from '../services/setlistService';
 import {
   booksSignal,
   buildBookProjectMap,
@@ -57,6 +61,8 @@ import { blobStore } from '../storage/blobStore';
 import { putSetlist } from '../storage/db';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './SetlistView.module.css';
+import { ChartPreviewDialog, type ChartPreviewTarget } from './setlist/ChartPreviewDialog';
+import { type SetlistEdit, SetlistEditError, saveSetlistEdit } from './setlist/saveSetlistEdit';
 import {
   CANONICAL_TRANSPOSITION_ORDER,
   countSetlistSongs,
@@ -75,10 +81,17 @@ const LazySetlistExportModal = createLazyComponent(() =>
   import('../components/SetlistExportModal').then((m) => m.SetlistExportModal),
 );
 
+type TuneItem = SetlistChartItem | SetlistPlaceholderItem;
+type EditSurface = 'editor' | 'details' | 'paste' | 'link';
+
 export function SetlistView() {
   const selectedId = selectedSetlistId.value;
+  const previousSelectedId = useRef(selectedId);
+  const pickerId = useId();
   const setlists = setlistsSignal.value;
-  const setlist = selectedId ? setlists.find((s) => s.id === selectedId) : undefined;
+  const liveSetlist = selectedId ? setlists.find((s) => s.id === selectedId) : undefined;
+  const lastSetlist = useRef<Setlist | undefined>(undefined);
+  if (liveSetlist) lastSetlist.current = liveSetlist;
 
   const [mobileTab, setMobileTab] = useState<'setlist' | 'add-charts'>('setlist');
   const [searchQuery, setSearchQuery] = useState('');
@@ -86,8 +99,9 @@ export function SetlistView() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
   const [prioritizedProjectId, setPrioritizedProjectId] = useState<string>(
-    () => setlist?.projectId ?? '',
+    () => liveSetlist?.projectId ?? '',
   );
+  const prioritySetlistIdRef = useRef(liveSetlist?.id);
   const [expandedPickerSongIds, setExpandedPickerSongIds] = useState<Set<string>>(() => new Set());
   const [showPlaceholderForm, setShowPlaceholderForm] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -104,12 +118,12 @@ export function SetlistView() {
   const [placeholderNote, setPlaceholderNote] = useState('');
 
   // Drag and drop state
-  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
 
   // On-demand inline details editor state
-  const [editingItemIndex, setEditingItemIndex] = useState<number | null>(null);
+  const [editingItem, setEditingItem] = useState<TuneItem | null>(null);
   const [editDraftTitle, setEditDraftTitle] = useState('');
   const [editDraftKey, setEditDraftKey] = useState('');
   const [editDraftInstrumentOverride, setEditDraftInstrumentOverride] = useState<
@@ -119,22 +133,50 @@ export function SetlistView() {
   const [editDraftNote, setEditDraftNote] = useState('');
 
   // Manual 1-tap placeholder linking / chart swap modal & auto-match status
-  const [linkingItemIndex, setLinkingItemIndex] = useState<number | null>(null);
-  const [recentlyAddedChartIds, setRecentlyAddedChartIds] = useState<Set<string>>(() => new Set());
-  const flashChartAdded = useCallback((chartId: string) => {
-    setRecentlyAddedChartIds((prev) => {
-      const next = new Set(prev);
-      next.add(chartId);
-      return next;
-    });
-    window.setTimeout(() => {
-      setRecentlyAddedChartIds((prev) => {
-        if (!prev.has(chartId)) return prev;
-        const next = new Set(prev);
-        next.delete(chartId);
-        return next;
-      });
-    }, 950);
+  const [linkTarget, setLinkTarget] = useState<{ item: TuneItem; title: string } | null>(null);
+  // Keep an open draft visible if a concurrent delete removes the setlist.
+  const setlist =
+    liveSetlist ??
+    ((showPasteModal || linkTarget || editingItem) && lastSetlist.current?.id === selectedId
+      ? lastSetlist.current
+      : undefined);
+  const [recentlyAddedChartId, setRecentlyAddedChartId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | undefined>(undefined);
+  const [preview, setPreview] = useState<ChartPreviewTarget | null>(null);
+  const [savingChart, setSavingChart] = useState(false);
+  const savingChartRef = useRef(false);
+  const [pickerFeedback, setPickerFeedback] = useState<{
+    setlistId: string;
+    message: string;
+    error?: boolean;
+  } | null>(null);
+  const [editErrors, setEditErrors] = useState<Partial<Record<EditSurface, string>>>({});
+  const pendingDraftSaves = useSignal(new Set<EditSurface>());
+  const isDraftSaving = (surface: EditSurface) => pendingDraftSaves.value.has(surface);
+  const savingDetails = isDraftSaving('details');
+  const savingPaste = isDraftSaving('paste');
+  const onDraftChange =
+    (surface: 'details' | 'paste', draftValue: string, update: (value: string) => void) =>
+    (e: TargetedEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+      // An event can arrive before the disabled state has rendered.
+      if (isDraftSaving(surface)) {
+        e.currentTarget.value = draftValue;
+        return;
+      }
+      update(e.currentTarget.value);
+    };
+  const showEditError = (surface: EditSurface) =>
+    editErrors[surface] && (
+      <p className={styles.pickerFeedbackError} role="alert">
+        {editErrors[surface]}
+      </p>
+    );
+  const clearEditError = (surface: EditSurface) =>
+    setEditErrors((previous) => ({ ...previous, [surface]: undefined }));
+  const pickerSearchRef = useRef<HTMLInputElement>(null);
+  const emptyBackRef = useRef<HTMLButtonElement>(null);
+  const restorePickerFocus = useCallback(() => {
+    (pickerSearchRef.current ?? emptyBackRef.current)?.focus({ preventScroll: true });
   }, []);
   const [linkModalSearch, setLinkModalSearch] = useState('');
   const debouncedLinkModalSearch = useDebouncedValue(linkModalSearch, 90);
@@ -143,16 +185,27 @@ export function SetlistView() {
   const matchStatusTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (linkingItemIndex !== null) {
+    if (linkTarget) {
       // Auto-focus modal search input on open
       window.requestAnimationFrame(() => {
         linkSearchInputRef.current?.focus();
       });
     }
-  }, [linkingItemIndex]);
+  }, [linkTarget]);
+
+  useEffect(() => {
+    if (previousSelectedId.current === selectedId) return;
+    previousSelectedId.current = selectedId;
+    setPreview((previous) => (previous?.setlistId === selectedId ? previous : null));
+    setEditErrors({});
+    setEditingItem(null);
+    setLinkTarget(null);
+    setShowPasteModal(false);
+  }, [selectedId]);
 
   useEffect(() => {
     return () => {
+      window.clearTimeout(flashTimerRef.current);
       if (matchStatusTimerRef.current !== null) {
         window.clearTimeout(matchStatusTimerRef.current);
       }
@@ -344,16 +397,71 @@ export function SetlistView() {
     openLibrary();
   };
 
+  const handleAddChartToSetlist = async (
+    setlistId: string,
+    chartId: string,
+    title: string,
+    fromPreview?: ChartPreviewTarget,
+  ): Promise<string | null> => {
+    if (savingChartRef.current) return null;
+    savingChartRef.current = true;
+    setSavingChart(true);
+    setPickerFeedback(null);
+    try {
+      const saved = await appendChartToSetlist(setlistId, chartId);
+      setPickerFeedback({ setlistId, message: `Added ${title} to ${saved.name}.` });
+      setRecentlyAddedChartId(chartId);
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setRecentlyAddedChartId(null), 950);
+      if (fromPreview) setPreview((current) => (current === fromPreview ? null : current));
+      return null;
+    } catch (error) {
+      const message =
+        error instanceof SetlistAppendError
+          ? error.code === 'setlist-missing'
+            ? 'This setlist no longer exists.'
+            : error.message
+          : 'Could not add the chart. Try again.';
+      if (!fromPreview) setPickerFeedback({ setlistId, message, error: true });
+      return message;
+    } finally {
+      savingChartRef.current = false;
+      setSavingChart(false);
+    }
+  };
+
+  const previewDialog = preview && preview.setlistId === selectedId && (
+    <ChartPreviewDialog
+      target={preview}
+      saving={savingChart}
+      focusFallback={restorePickerFocus}
+      onClose={() => {
+        if (!savingChartRef.current) setPreview(null);
+      }}
+      onAdd={() =>
+        handleAddChartToSetlist(preview.setlistId, preview.chartId, preview.title, preview)
+      }
+    />
+  );
+
   if (!setlist) {
     return (
       <div className={styles.container}>
+        {previewDialog}
         <div className={styles.emptyState}>
           <h2 className={styles.emptyStateTitle}>No Setlist Selected</h2>
           <p className={styles.emptyStateText}>
             Select an existing setlist from the library or create a new setlist to begin.
           </p>
+          {showEditError('editor')}
+          {pickerFeedback?.setlistId === selectedId && pickerFeedback.error && (
+            <p className={styles.pickerFeedbackError} role="alert">
+              {pickerFeedback.message}
+            </p>
+          )}
           <button
             type="button"
+            ref={emptyBackRef}
             className={styles.backBtn}
             onClick={() => {
               openLibrary();
@@ -367,19 +475,39 @@ export function SetlistView() {
     );
   }
 
-  const saveSetlist = async (updated: Setlist) => {
-    setlistsSignal.value = setlistsSignal.value.map((s) => (s.id === updated.id ? updated : s));
-    await putSetlist(updated);
+  const saveSetlist = async (edit: SetlistEdit, surface: EditSurface = 'editor') => {
+    // Keep draft submissions single-flight, but enqueue every explicit project change.
+    const guardDraft = surface !== 'editor' && edit.type !== 'project';
+    if (guardDraft && isDraftSaving(surface)) return false;
+    if (guardDraft) pendingDraftSaves.value = new Set(pendingDraftSaves.value).add(surface);
+    clearEditError(surface);
+    try {
+      await saveSetlistEdit(setlist.id, edit);
+      return true;
+    } catch (error) {
+      if (selectedSetlistId.value === setlist.id) {
+        const message =
+          surface === 'editor'
+            ? 'Could not save the setlist edit. Reopen the setlist and try again.'
+            : error instanceof SetlistEditError
+              ? error.message
+              : 'Could not save the setlist edit. Try again.';
+        setEditErrors((previous) => ({ ...previous, [surface]: message }));
+      }
+      return false;
+    } finally {
+      if (guardDraft) {
+        const pending = new Set(pendingDraftSaves.value);
+        pending.delete(surface);
+        pendingDraftSaves.value = pending;
+      }
+    }
   };
 
   const handleNameBlur = async () => {
     const trimmed = nameInput.trim();
     if (trimmed && trimmed !== setlist.name) {
-      await saveSetlist({
-        ...setlist,
-        name: trimmed,
-        updatedAt: Date.now(),
-      });
+      await saveSetlist({ type: 'rename', name: trimmed });
     } else {
       setNameInput(setlist.name);
     }
@@ -391,12 +519,7 @@ export function SetlistView() {
       kind: 'section',
       title: customTitle ?? 'Set 1',
     };
-    const items = renumberDefaultSections([...setlist.items, newSection]);
-    await saveSetlist({
-      ...setlist,
-      items,
-      updatedAt: Date.now(),
-    });
+    await saveSetlist({ type: 'append', items: [newSection] });
   };
 
   const handleAddPlaceholder = async (e: Event) => {
@@ -413,11 +536,8 @@ export function SetlistView() {
       note: placeholderNote.trim() || undefined,
     };
 
-    await saveSetlist({
-      ...setlist,
-      items: [...setlist.items, newPlaceholder],
-      updatedAt: Date.now(),
-    });
+    const saved = await saveSetlist({ type: 'append', items: [newPlaceholder] });
+    if (!saved) return;
 
     setPlaceholderTitle('');
     setPlaceholderKey('');
@@ -426,9 +546,14 @@ export function SetlistView() {
     setShowPlaceholderForm(false);
   };
 
+  const closePasteModal = () => {
+    if (!isDraftSaving('paste')) setShowPasteModal(false);
+  };
+
   const handlePasteSubmit = async () => {
+    if (isDraftSaving('paste')) return;
     if (!pasteText.trim()) {
-      setShowPasteModal(false);
+      closePasteModal();
       return;
     }
 
@@ -437,7 +562,7 @@ export function SetlistView() {
     const allSongs = songsSignal.value;
     const localSongMap = new Map(allSongs.map((s) => [s.id, s]));
 
-    const targetProjectId = prioritizedProjectId || setlist.projectId;
+    const targetProjectId = prioritizedProjectId;
     const projectCharts = targetProjectId
       ? allCharts.filter((c) => chartBelongsToProject(c, targetProjectId, bookProjectMap))
       : allCharts;
@@ -561,115 +686,73 @@ export function SetlistView() {
       };
     });
 
-    const items = renumberDefaultSections([...setlist.items, ...newItems]);
-    await saveSetlist({
-      ...setlist,
-      items,
-      updatedAt: Date.now(),
-    });
+    const saved = await saveSetlist({ type: 'append', items: newItems }, 'paste');
+    if (!saved) return;
 
     setPasteText('');
     setShowPasteModal(false);
   };
 
-  const handleAddChartToSetlist = async (chartId: string) => {
-    const newItem: SetlistChartItem = {
-      id: crypto.randomUUID(),
-      kind: 'chart',
-      chartId,
-    };
-    await saveSetlist({
-      ...setlist,
-      items: [...setlist.items, newItem],
-      updatedAt: Date.now(),
-    });
-  };
-
   const handleSelectLibraryChart = async (chartId: string) => {
-    if (linkingItemIndex !== null) {
-      const existing = setlist.items[linkingItemIndex];
-      if (existing && existing.kind === 'placeholder') {
-        const newItems = [...setlist.items];
-        const upgraded: SetlistChartItem = {
-          id: existing.id,
-          kind: 'chart',
-          chartId,
-          ...(existing.key ? { targetKey: existing.key } : {}),
-          ...(existing.tempo ? { tempo: existing.tempo } : {}),
-          ...(existing.note ? { note: existing.note } : {}),
-        };
-        newItems[linkingItemIndex] = upgraded;
-        await saveSetlist({
-          ...setlist,
-          items: newItems,
-          updatedAt: Date.now(),
-        });
-        setLinkingItemIndex(null);
+    if (linkTarget) {
+      const { id: itemId, kind } = linkTarget.item;
+      const saved = await saveSetlist({ type: 'link', links: [{ itemId, kind, chartId }] }, 'link');
+      if (saved) {
+        setLinkTarget((current) => (current === linkTarget ? null : current));
         setSearchQuery('');
         setMobileTab('setlist');
-        return;
       }
-      if (existing && existing.kind === 'chart') {
-        const newItems = [...setlist.items];
-        const swapped: SetlistChartItem = {
-          ...existing,
-          chartId,
-        };
-        newItems[linkingItemIndex] = swapped;
-        await saveSetlist({
-          ...setlist,
-          items: newItems,
-          updatedAt: Date.now(),
-        });
-        setLinkingItemIndex(null);
-        setSearchQuery('');
-        setMobileTab('setlist');
-        return;
-      }
-      setLinkingItemIndex(null);
+      return;
     }
-    await handleAddChartToSetlist(chartId);
-    flashChartAdded(chartId);
+    const chart = chartsMap.get(chartId);
+    await handleAddChartToSetlist(
+      setlist.id,
+      chartId,
+      (chart && songsMap.get(chart.songId)?.title) || 'chart',
+    );
   };
 
-  const handleUnlinkChartToPlaceholder = async (idx: number, fallbackTitle: string) => {
-    const existing = setlist.items[idx];
-    if (existing?.kind !== 'chart') return;
-    const newItems = [...setlist.items];
-    const downgraded: SetlistPlaceholderItem = {
-      id: existing.id,
-      kind: 'placeholder',
-      title: fallbackTitle,
-      ...(existing.targetKey ? { key: existing.targetKey } : {}),
-      ...(existing.tempo ? { tempo: existing.tempo } : {}),
-      ...(existing.note ? { note: existing.note } : {}),
-    };
-    newItems[idx] = downgraded;
-    await saveSetlist({
-      ...setlist,
-      items: newItems,
-      updatedAt: Date.now(),
-    });
-    setEditingItemIndex(null);
-    setLinkingItemIndex(null);
+  const handleUnlinkChartToPlaceholder = async (
+    item: SetlistChartItem,
+    title: string,
+    surface: 'details' | 'link',
+  ) => {
+    const saved = await saveSetlist(
+      { type: 'unlink', itemId: item.id, expectedChartId: item.chartId, title },
+      surface,
+    );
+    if (!saved) return;
+    if (surface === 'details') {
+      setEditingItem((current) => (current === editingItem ? null : current));
+    } else {
+      setLinkTarget((current) => (current === linkTarget ? null : current));
+    }
   };
 
-  const handleStartLinking = (idx: number, _title: string) => {
-    setEditingItemIndex(null);
-    setLinkingItemIndex(idx);
+  const handleStartLinking = (item: TuneItem, title: string) => {
+    if (isDraftSaving('details')) return;
+    setEditingItem(null);
+    setLinkTarget({ item, title });
     setLinkModalSearch('');
+    clearEditError('link');
   };
 
   const handleCancelLinking = () => {
-    setLinkingItemIndex(null);
+    setLinkTarget(null);
     setLinkModalSearch('');
   };
 
-  useEscapeKey(() => setShowPasteModal(false), showPasteModal);
+  const openPasteModal = () => {
+    if (isDraftSaving('paste')) return;
+    clearEditError('paste');
+    setShowPasteModal(true);
+  };
+
+  useEscapeKey(closePasteModal, showPasteModal);
   useEscapeKey(() => setHeaderMenuOpen(false), headerMenuOpen);
   useEscapeKey(() => setConfirmingDelete(false), confirmingDelete);
   useEscapeKey(() => setIsTagPopoverOpen(false), isTagPopoverOpen);
-  useEscapeKey(handleCancelLinking, linkingItemIndex !== null);
+  useEscapeKey(handleCancelLinking, linkTarget !== null);
 
   useEffect(() => {
     if (!headerMenuOpen) return;
@@ -782,9 +865,8 @@ export function SetlistView() {
       }
     }
 
-    let matchedCount = 0;
-    const updatedItems = setlist.items.map((item): SetlistItem => {
-      if (item.kind !== 'placeholder') return item;
+    const links = setlist.items.flatMap((item) => {
+      if (item.kind !== 'placeholder') return [];
       const norm = normalizeTitle(item.title);
       const prioritizedCandidates = prioritizedByNorm.get(norm);
       const allCandidates = allByNorm.get(norm);
@@ -793,27 +875,13 @@ export function SetlistView() {
           ? pickPreferredChart(prioritizedCandidates, chartPriorityOptions)
           : undefined) ??
         (allCandidates ? pickPreferredChart(allCandidates, chartPriorityOptions) : undefined);
-      if (!matched) return item;
-      matchedCount++;
-      return {
-        id: item.id,
-        kind: 'chart',
-        chartId: matched.id,
-        ...(item.key ? { targetKey: item.key } : {}),
-        ...(item.tempo ? { tempo: item.tempo } : {}),
-        ...(item.note ? { note: item.note } : {}),
-      };
+      return matched
+        ? [{ itemId: item.id, kind: item.kind, chartId: matched.id, matchTitle: item.title }]
+        : [];
     });
 
-    if (matchedCount > 0) {
-      setEditingItemIndex(null);
-      setLinkingItemIndex(null);
-      await saveSetlist({
-        ...setlist,
-        items: updatedItems,
-        updatedAt: Date.now(),
-      });
-    }
+    const matchedCount = links.length;
+    if (matchedCount && !(await saveSetlist({ type: 'link', links }))) return;
 
     if (matchStatusTimerRef.current !== null) {
       window.clearTimeout(matchStatusTimerRef.current);
@@ -825,13 +893,13 @@ export function SetlistView() {
     }, 4000);
   };
 
-  const openDetailsEditor = (idx: number) => {
-    if (editingItemIndex === idx) {
+  const openDetailsEditor = (item: TuneItem) => {
+    if (isDraftSaving('details')) return;
+    if (editingItem?.id === item.id) {
       void commitDetailsEditor();
       return;
     }
-    const item = setlist.items[idx];
-    if (!item || item.kind === 'section') return;
+    clearEditError('details');
     if (item.kind === 'placeholder') {
       setEditDraftTitle(item.title);
       setEditDraftKey(item.key?.display ?? '');
@@ -845,75 +913,71 @@ export function SetlistView() {
       setEditDraftTempo(item.tempo ?? '');
       setEditDraftNote(item.note ?? '');
     }
-    setEditingItemIndex(idx);
+    setEditingItem(item);
   };
 
   const commitDetailsEditor = async () => {
-    if (editingItemIndex === null) return;
-    const idx = editingItemIndex;
-    const item = setlist.items[idx];
-    setEditingItemIndex(null);
-    if (!item || item.kind === 'section') return;
+    const item = editingItem;
+    if (!item || isDraftSaving('details')) return;
 
-    const trimmedKey = editDraftKey.trim();
-    const parsedKey = trimmedKey ? parseMusicalKey(trimmedKey) : null;
-    const trimmedTempo = editDraftTempo.trim() || undefined;
-    const trimmedNote = editDraftNote.trim() || undefined;
+    // Compare with the draft's starting values, never with a refreshed live row.
+    const initialKey = (item.kind === 'chart' ? item.targetKey : item.key)?.display ?? '';
+    const parsedKey = parseMusicalKey(editDraftKey.trim()) ?? undefined;
+    const common = {
+      ...(editDraftTempo !== (item.tempo ?? '')
+        ? { tempo: editDraftTempo.trim() || undefined }
+        : {}),
+      ...(editDraftNote !== (item.note ?? '') ? { note: editDraftNote.trim() || undefined } : {}),
+    };
+    const patch =
+      item.kind === 'placeholder'
+        ? {
+            kind: item.kind,
+            fields: {
+              ...common,
+              ...(editDraftTitle.trim() && editDraftTitle !== item.title
+                ? { title: editDraftTitle.trim() }
+                : {}),
+              ...(editDraftKey !== initialKey ? { key: parsedKey } : {}),
+            },
+          }
+        : {
+            kind: item.kind,
+            fields: {
+              ...common,
+              ...(editDraftKey !== initialKey ? { targetKey: parsedKey } : {}),
+              ...(editDraftInstrumentOverride !== (item.instrumentOverride ?? '')
+                ? { instrumentOverride: editDraftInstrumentOverride || undefined }
+                : {}),
+            },
+          };
+    if (
+      Object.keys(patch.fields).length &&
+      !(await saveSetlist({ type: 'patch', itemId: item.id, patch }, 'details'))
+    )
+      return;
+    setEditingItem((current) => (current === item ? null : current));
+  };
 
-    if (item.kind === 'placeholder') {
-      const trimmedTitle = editDraftTitle.trim() || item.title;
-      await handleUpdateItem(idx, {
-        title: trimmedTitle,
-        key: parsedKey ?? undefined,
-        tempo: trimmedTempo,
-        note: trimmedNote,
-      });
-    } else {
-      await handleUpdateItem(idx, {
-        targetKey: parsedKey ?? undefined,
-        instrumentOverride: editDraftInstrumentOverride || undefined,
-        tempo: trimmedTempo,
-        note: trimmedNote,
-      });
+  const handleMove = (fromIndex: number, toIndex: number) => {
+    const item = setlist.items[fromIndex];
+    const anchor = setlist.items[toIndex];
+    if (!item || !anchor || item.id === anchor.id) return;
+    void saveSetlist({
+      type: 'move',
+      itemId: item.id,
+      anchorId: anchor.id,
+      position: fromIndex < toIndex ? 'after' : 'before',
+    });
+  };
+
+  const handleRemove = async (itemId: string) => {
+    if (editingItem?.id === itemId && isDraftSaving('details')) return;
+    if (await saveSetlist({ type: 'remove', itemId })) {
+      setEditingItem((current) =>
+        current?.id === itemId && !isDraftSaving('details') ? null : current,
+      );
     }
-  };
-
-  const handleMove = async (fromIndex: number, toIndex: number) => {
-    if (toIndex < 0 || toIndex >= setlist.items.length) return;
-    setEditingItemIndex(null);
-    setLinkingItemIndex(null);
-    const newItems = [...setlist.items];
-    const [moved] = newItems.splice(fromIndex, 1);
-    newItems.splice(toIndex, 0, moved);
-    const items = renumberDefaultSections(newItems);
-    await saveSetlist({
-      ...setlist,
-      items,
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleRemove = async (index: number) => {
-    setEditingItemIndex(null);
-    setLinkingItemIndex(null);
-    const newItems = setlist.items.filter((_, i) => i !== index);
-    const items = renumberDefaultSections(newItems);
-    await saveSetlist({
-      ...setlist,
-      items,
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleUpdateItem = async (index: number, patch: Partial<SetlistItem>) => {
-    const newItems = [...setlist.items];
-    newItems[index] = { ...newItems[index], ...patch } as SetlistItem;
-    const items = renumberDefaultSections(newItems);
-    await saveSetlist({
-      ...setlist,
-      items,
-      updatedAt: Date.now(),
-    });
   };
 
   const clearSectionDraft = (itemId: string) => {
@@ -930,39 +994,34 @@ export function SetlistView() {
     });
   };
 
-  const commitSectionTitle = async (itemId: string, index: number, value: string) => {
+  const commitSectionTitle = (itemId: string, title: string) => {
+    if (!sectionCommitTimersRef.current.has(itemId)) return;
     clearSectionDraft(itemId);
-    const currentItem = setlist.items[index];
-    if (currentItem && currentItem.kind === 'section' && currentItem.title !== value) {
-      await handleUpdateItem(index, { title: value });
-    }
+    void saveSetlist({ type: 'patch', itemId, patch: { kind: 'section', fields: { title } } });
   };
 
-  const handleSectionTitleInput = (itemId: string, index: number, value: string) => {
+  const handleSectionTitleInput = (itemId: string, value: string) => {
     setSectionDrafts((prev) => ({ ...prev, [itemId]: value }));
     const existingTimer = sectionCommitTimersRef.current.get(itemId);
     if (existingTimer !== undefined) {
       window.clearTimeout(existingTimer);
     }
-    const timerId = window.setTimeout(() => {
-      sectionCommitTimersRef.current.delete(itemId);
-      void commitSectionTitle(itemId, index, value);
-    }, 200);
+    const timerId = window.setTimeout(() => commitSectionTitle(itemId, value), 200);
     sectionCommitTimersRef.current.set(itemId, timerId);
   };
 
-  const handleSectionPreset = (itemId: string, index: number, title: string) => {
+  const handleSectionPreset = (itemId: string, title: string) => {
     clearSectionDraft(itemId);
-    void handleUpdateItem(index, { title });
+    void saveSetlist({ type: 'patch', itemId, patch: { kind: 'section', fields: { title } } });
   };
 
   // Drag and drop handlers
-  const handleDragStart = (e: DragEvent, idx: number) => {
+  const handleDragStart = (e: DragEvent, itemId: string) => {
     if (e.dataTransfer) {
-      e.dataTransfer.setData('text/plain', String(idx));
+      e.dataTransfer.setData('text/plain', itemId);
       e.dataTransfer.effectAllowed = 'move';
     }
-    setDraggedIndex(idx);
+    setDraggedItemId(itemId);
   };
 
   const handleDragOver = (e: DragEvent, idx: number) => {
@@ -976,13 +1035,14 @@ export function SetlistView() {
   const handleDrop = (e: DragEvent, targetIdx: number) => {
     e.preventDefault();
     setDragOverIndex(null);
-    if (draggedIndex === null || draggedIndex === targetIdx) return;
-    handleMove(draggedIndex, targetIdx);
-    setDraggedIndex(null);
+    if (draggedItemId === null) return;
+    const fromIndex = setlist.items.findIndex(({ id }) => id === draggedItemId);
+    if (fromIndex !== -1) handleMove(fromIndex, targetIdx);
+    setDraggedItemId(null);
   };
 
   const handleDragEnd = () => {
-    setDraggedIndex(null);
+    setDraggedItemId(null);
     setDragOverIndex(null);
   };
 
@@ -1018,26 +1078,23 @@ export function SetlistView() {
     });
   }, [songs, charts]);
 
-  // Keep prioritizedProjectId synced when switching to another setlist
+  // Use the saved project when entering a setlist, not on every live-query refresh of it.
   useEffect(() => {
-    setPrioritizedProjectId(setlist?.projectId ?? '');
-  }, [setlist?.id, setlist?.projectId]);
+    if (prioritySetlistIdRef.current === setlist.id) return;
+    prioritySetlistIdRef.current = setlist.id;
+    setPrioritizedProjectId(setlist.projectId ?? '');
+  }, [setlist.id, setlist.projectId]);
 
-  const handleSelectPrioritizedProject = (nextProjectId: string) => {
+  const handleSelectPrioritizedProject = (
+    nextProjectId: string,
+    surface: 'editor' | 'paste' = 'editor',
+  ) => {
     setPrioritizedProjectId(nextProjectId);
-    if (!setlist) return;
-    const normalized = nextProjectId || undefined;
-    if (setlist.projectId !== normalized) {
-      void saveSetlist({
-        ...setlist,
-        projectId: normalized,
-        updatedAt: Date.now(),
-      });
-    }
+    void saveSetlist({ type: 'project', projectId: nextProjectId || undefined }, surface);
   };
 
   // Pre-group & pre-sort all playable charts by song once (prioritizing active project charts first)
-  const activePriorityProjectId = prioritizedProjectId || setlist?.projectId || '';
+  const activePriorityProjectId = prioritizedProjectId;
   const sortedSongGroups = useMemo<PickerSongGroup[]>(() => {
     const bySongId = new Map<string, PickerSongGroup>();
     for (const chart of charts) {
@@ -1209,41 +1266,35 @@ export function SetlistView() {
     return chart.label ?? 'Standalone';
   };
 
+  const getChartEditionTitle = (chart: Chart, source = getChartSourceTitle(chart)) => {
+    const label = chart.label?.trim();
+    return label && label.toLowerCase() !== source.trim().toLowerCase()
+      ? `${label} · ${source}`
+      : source;
+  };
+
   const placeholderCount = setlist.items.filter((it) => it.kind === 'placeholder').length;
 
-  const linkingItem = useMemo<{
-    kind: 'placeholder' | 'chart';
-    title: string;
-    currentChartId?: string;
-    currentSource?: string;
-  } | null>(() => {
-    if (linkingItemIndex === null) return null;
-    const raw = setlist.items[linkingItemIndex];
-    if (!raw || raw.kind === 'section') return null;
-    if (raw.kind === 'placeholder') {
-      return { kind: 'placeholder', title: raw.title };
-    }
-    const c = chartsMap.get(raw.chartId);
-    const title = songsMap.get(c?.songId ?? '')?.title ?? c?.label ?? 'Chart';
-    const currentSource = c ? getChartSourceTitle(c) : undefined;
-    return { kind: 'chart', title, currentChartId: raw.chartId, currentSource };
-  }, [linkingItemIndex, setlist.items, chartsMap, songsMap, bookTitlesById, projectNamesById]);
-
-  const linkingTuneNumber = useMemo(() => {
-    if (linkingItemIndex === null || !linkingItem) return null;
-    let count = 0;
-    for (let i = 0; i <= linkingItemIndex; i++) {
-      if (setlist.items[i]?.kind !== 'section') count++;
-    }
-    return count;
-  }, [linkingItemIndex, linkingItem, setlist.items]);
+  const linkingIndex = linkTarget
+    ? setlist.items.findIndex(({ id }) => id === linkTarget.item.id)
+    : -1;
+  const linkingTuneNumber =
+    linkingIndex < 0
+      ? null
+      : setlist.items.slice(0, linkingIndex + 1).filter(({ kind }) => kind !== 'section').length;
+  const linkedSlot = setlist.items[linkingIndex];
+  const currentLinkedChartId = linkedSlot?.kind === 'chart' ? linkedSlot.chartId : undefined;
+  const currentLinkedChart = currentLinkedChartId ? chartsMap.get(currentLinkedChartId) : undefined;
+  const currentLinkedSource = currentLinkedChart
+    ? getChartEditionTitle(currentLinkedChart)
+    : undefined;
 
   // Flat individual-chart list for the focused Choose Chart modal (shows every edition side-by-side)
   const linkModalCandidates = useMemo<
     Array<{ chart: Chart; song: Song; sourceTitle: string }>
   >(() => {
-    if (!linkingItem) return [];
-    const activeProjId = prioritizedProjectId || setlist.projectId;
+    if (!linkTarget) return [];
+    const activeProjId = prioritizedProjectId;
     const normLinkQuery = normalizeSearchText(debouncedLinkModalSearch);
 
     if (normLinkQuery) {
@@ -1277,7 +1328,7 @@ export function SetlistView() {
     }
 
     // Empty search -> surface fuzzy Best Matches (including ALL sibling editions of matching songs)
-    const targetTitle = linkingItem.title;
+    const targetTitle = linkTarget.title;
     const targetNorm = normalizeTitle(targetTitle);
     if (!targetNorm) return [];
     const targetTokens = new Set(targetNorm.split(' ').filter((t) => t.length >= 2));
@@ -1331,12 +1382,11 @@ export function SetlistView() {
       sourceTitle,
     }));
   }, [
-    linkingItem,
+    linkTarget,
     debouncedLinkModalSearch,
     searchIndex,
     sortedSongGroups,
     prioritizedProjectId,
-    setlist.projectId,
     bookProjectMap,
     bookTitlesById,
     projectNamesById,
@@ -1354,12 +1404,63 @@ export function SetlistView() {
     [setlist.items, chartsMap],
   );
 
+  const renderPreviewButton = (chart: Chart, title: string, source: string) => (
+    <button
+      type="button"
+      className={styles.previewChartBtn}
+      title="Preview chart"
+      aria-haspopup="dialog"
+      aria-disabled={savingChart}
+      aria-label={`Preview ${title} (${chart.label && chart.label !== source ? `${chart.label} · ` : ''}${source})`}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (savingChartRef.current) return;
+        setPickerFeedback(null);
+        setPreview({
+          chartId: chart.id,
+          title,
+          source,
+          setlistId: setlist.id,
+          setlistName: setlist.name,
+          trigger: event.currentTarget,
+        });
+      }}
+    >
+      <IconEye />
+    </button>
+  );
+
   const renderSongGroup = (group: PickerSongGroup) => {
     const { song, charts: groupCharts } = group;
     const title = song.title || 'Untitled Chart';
     const preferredChart = groupCharts[0];
-    const isLinking = linkingItem !== null;
+    const isLinking = linkTarget !== null;
     const inSetCount = songCountInSetlist.get(song.id) ?? 0;
+    const editionNames = groupCharts.map((chart) => {
+      const pdf = chart.pdfId ? pdfFilesById.get(chart.pdfId) : undefined;
+      const part = chart.writtenFor ?? pdf?.writtenFor;
+      const key = chart.chordChart?.preferredKey ?? chart.key;
+      return [
+        ...new Set([
+          getChartEditionTitle(chart),
+          pdf?.filename,
+          chart.bookPage ? `page ${chart.bookPage}` : undefined,
+          part && TRANSPOSITION_LABELS[part],
+          key?.display,
+        ]),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    });
+    const editionName = (index: number) => {
+      const edition = editionNames[index];
+      const ordinal =
+        editionNames.indexOf(edition) !== editionNames.lastIndexOf(edition)
+          ? ` · edition ${index + 1}`
+          : '';
+      return `${edition}${ordinal}`;
+    };
+    const addName = (index: number) => `Add ${title} (${editionName(index)}) to setlist`;
 
     if (groupCharts.length === 1) {
       const keyDisplay =
@@ -1394,22 +1495,27 @@ export function SetlistView() {
               )}
               {keyDisplay && <span className={styles.keyBadge}>{keyDisplay}</span>}
               {preferredChart.chordChart && <span className={styles.chordBadge}>Chords</span>}
-              <span className={styles.pickerSourceLabel} title={sourceTitle}>
-                {sourceTitle}
+              <span
+                className={styles.pickerSourceLabel}
+                title={getChartEditionTitle(preferredChart, sourceTitle)}
+              >
+                {getChartEditionTitle(preferredChart, sourceTitle)}
               </span>
             </div>
           </div>
+          {!isLinking && renderPreviewButton(preferredChart, title, sourceTitle)}
           <button
             type="button"
-            className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(preferredChart.id) ? styles.addChartBtnAdded : ''}`}
+            className={`${styles.addChartBtn} ${recentlyAddedChartId === preferredChart.id ? styles.addChartBtnAdded : ''}`}
+            aria-disabled={!isLinking && savingChart}
             onClick={(e) => {
               e.stopPropagation();
               void handleSelectLibraryChart(preferredChart.id);
             }}
-            aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
+            aria-label={isLinking ? `Link ${title} to placeholder` : addName(0)}
             title={isLinking ? 'Link chart' : 'Add to setlist'}
           >
-            {recentlyAddedChartIds.has(preferredChart.id) ? '✓' : '+'}
+            {recentlyAddedChartId === preferredChart.id ? '✓' : '+'}
           </button>
         </div>
       );
@@ -1419,32 +1525,43 @@ export function SetlistView() {
     const preferredKeyDisplay =
       preferredChart.chordChart?.preferredKey?.display ?? preferredChart.key?.display;
     const preferredSourceTitle = getChartSourceTitle(preferredChart);
+    const preferredEditionTitle = getChartEditionTitle(preferredChart, preferredSourceTitle);
+    const preferredAddId = `${pickerId}-add-${encodeURIComponent(song.id)}`;
+    const preferredEditionId = `${preferredAddId}-edition`;
+    const GroupInfo = isLinking ? 'div' : 'button';
 
     return (
       <div key={song.id} className={styles.songGroupContainer}>
         <div
           data-testid="picker-song-row"
           className={`${styles.chartCard} ${styles.chartCardExpandable} ${isLinking ? styles.chartCardLinking : ''}`}
-          aria-expanded={isExpanded}
+          aria-expanded={isLinking ? isExpanded : undefined}
           onClick={() => togglePickerSongExpand(song.id)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              togglePickerSongExpand(song.id);
-            }
-          }}
-          role="button"
-          tabIndex={0}
+          onKeyDown={
+            isLinking
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    togglePickerSongExpand(song.id);
+                  }
+                }
+              : undefined
+          }
+          role={isLinking ? 'button' : undefined}
+          tabIndex={isLinking ? 0 : undefined}
         >
-          <div className={styles.chartInfo}>
-            <div className={styles.pickerTitleRow}>
+          <GroupInfo
+            className={`${styles.chartInfo} ${!isLinking ? styles.expandPickerBtn : ''}`}
+            {...(!isLinking ? { type: 'button' as const, 'aria-expanded': isExpanded } : {})}
+          >
+            <span className={styles.pickerTitleRow}>
               <span className={styles.pickerChevron} aria-hidden="true">
                 {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
               </span>
               <span className={styles.chartTitle}>{title}</span>
               <span className={styles.pickerEditionCount}>({groupCharts.length})</span>
-            </div>
-            <div className={styles.chartMeta}>
+            </span>
+            <span className={styles.chartMeta}>
               {inSetCount > 0 && (
                 <span className={styles.inSetBadge} data-testid="picker-in-set-badge">
                   {inSetCount > 1 ? `In set ×${inSetCount}` : 'In set'}
@@ -1454,31 +1571,41 @@ export function SetlistView() {
                 <span className={styles.keyBadge}>{preferredKeyDisplay}</span>
               )}
               {preferredChart.chordChart && <span className={styles.chordBadge}>Chords</span>}
-              <span className={styles.pickerSourceLabel} title={preferredSourceTitle}>
-                {preferredSourceTitle}
+              <span className={styles.pickerSourceLabel} title={preferredEditionTitle}>
+                {preferredEditionTitle}
               </span>
-            </div>
-          </div>
+            </span>
+          </GroupInfo>
+          {!isLinking && renderPreviewButton(preferredChart, title, preferredSourceTitle)}
           <button
             type="button"
-            className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(preferredChart.id) ? styles.addChartBtnAdded : ''}`}
+            className={`${styles.addChartBtn} ${recentlyAddedChartId === preferredChart.id ? styles.addChartBtnAdded : ''}`}
+            aria-disabled={!isLinking && savingChart}
             onClick={(e) => {
               e.stopPropagation();
               void handleSelectLibraryChart(preferredChart.id);
             }}
+            id={preferredAddId}
             aria-label={isLinking ? `Link ${title} to placeholder` : `Add ${title} to setlist`}
+            aria-labelledby={isLinking ? undefined : `${preferredAddId} ${preferredEditionId}`}
             title={
               isLinking
-                ? `Link preferred edition (${preferredSourceTitle})`
-                : `Add preferred edition (${preferredSourceTitle})`
+                ? `Link preferred edition (${preferredEditionTitle})`
+                : `Add preferred edition (${preferredEditionTitle})`
             }
           >
-            {recentlyAddedChartIds.has(preferredChart.id) ? '✓' : '+'}
+            {recentlyAddedChartId === preferredChart.id ? '✓' : '+'}
           </button>
+          {!isLinking && (
+            <span id={preferredEditionId} hidden>
+              {editionName(0)}
+            </span>
+          )}
         </div>
         {isExpanded &&
-          groupCharts.map((chart) => {
+          groupCharts.map((chart, index) => {
             const editionSource = getChartSourceTitle(chart);
+            const editionTitle = getChartEditionTitle(chart, editionSource);
             const editionKey = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
             return (
               <div
@@ -1500,27 +1627,27 @@ export function SetlistView() {
                 tabIndex={isLinking ? 0 : undefined}
               >
                 <div className={styles.editionSubRowInfo}>
-                  <span className={styles.editionSubRowTitle} title={editionSource}>
-                    {editionSource}
+                  <span className={styles.editionSubRowTitle} title={editionTitle}>
+                    {editionTitle}
                   </span>
                   {editionKey && <span className={styles.keyBadge}>{editionKey}</span>}
                   {chart.chordChart && <span className={styles.chordBadge}>Chords</span>}
                 </div>
+                {!isLinking && renderPreviewButton(chart, title, editionSource)}
                 <button
                   type="button"
-                  className={`${styles.addChartBtn} ${recentlyAddedChartIds.has(chart.id) ? styles.addChartBtnAdded : ''}`}
+                  className={`${styles.addChartBtn} ${recentlyAddedChartId === chart.id ? styles.addChartBtnAdded : ''}`}
+                  aria-disabled={!isLinking && savingChart}
                   onClick={(e) => {
                     e.stopPropagation();
                     void handleSelectLibraryChart(chart.id);
                   }}
                   aria-label={
-                    isLinking
-                      ? `Link ${title} (${editionSource}) to placeholder`
-                      : `Add ${title} (${editionSource}) to setlist`
+                    isLinking ? `Link ${title} (${editionTitle}) to placeholder` : addName(index)
                   }
-                  title={isLinking ? `Link ${editionSource}` : `Add ${editionSource}`}
+                  title={isLinking ? `Link ${editionTitle}` : `Add ${editionTitle}`}
                 >
-                  {recentlyAddedChartIds.has(chart.id) ? '✓' : '+'}
+                  {recentlyAddedChartId === chart.id ? '✓' : '+'}
                 </button>
               </div>
             );
@@ -1531,6 +1658,7 @@ export function SetlistView() {
 
   return (
     <div className={styles.container}>
+      {previewDialog}
       {/* Header */}
       <header className={styles.header}>
         <div className={styles.headerLeft}>
@@ -1613,7 +1741,7 @@ export function SetlistView() {
                   role="menuitem"
                   onClick={() => {
                     setHeaderMenuOpen(false);
-                    setShowPasteModal(true);
+                    openPasteModal();
                   }}
                 >
                   <span>Paste Setlist…</span>
@@ -1666,6 +1794,7 @@ export function SetlistView() {
           </button>
         </div>
       </header>
+      {showEditError('editor')}
 
       {/* Action Toolbar */}
       <div className={styles.toolbar}>
@@ -1689,7 +1818,7 @@ export function SetlistView() {
           type="button"
           className={`${styles.toolbarBtn} ${styles.toolbarDesktopOnly}`}
           data-testid="paste-setlist-btn"
-          onClick={() => setShowPasteModal(true)}
+          onClick={openPasteModal}
         >
           Paste Setlist
         </button>
@@ -1794,6 +1923,7 @@ export function SetlistView() {
             <div className={styles.librarySearchControls}>
               <input
                 type="search"
+                ref={pickerSearchRef}
                 className={styles.librarySearchInput}
                 placeholder="Search title, composer, #tag..."
                 value={searchQuery}
@@ -1804,7 +1934,10 @@ export function SetlistView() {
                 <select
                   className={styles.prioritizeSelect}
                   value={prioritizedProjectId}
-                  onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
+                  disabled={savingPaste}
+                  onChange={onDraftChange('paste', prioritizedProjectId, (value) =>
+                    handleSelectPrioritizedProject(value),
+                  )}
                   aria-label="Prioritize project"
                 >
                   <option value="">All Projects</option>
@@ -1900,6 +2033,18 @@ export function SetlistView() {
               </div>
             </div>
           </div>
+          <div className={styles.pickerFeedback} role="status">
+            {savingChart && !preview
+              ? 'Adding chart…'
+              : pickerFeedback?.setlistId === setlist.id && !pickerFeedback.error
+                ? pickerFeedback.message
+                : null}
+          </div>
+          {pickerFeedback?.setlistId === setlist.id && pickerFeedback.error && (
+            <p className={styles.pickerFeedbackError} role="alert">
+              {pickerFeedback.message}
+            </p>
+          )}
           <div className={`${styles.libraryList} ${styles.searchResults}`}>
             {filteredSongGroups.length === 0 ? (
               <p className={styles.emptyList}>No charts found.</p>
@@ -1948,7 +2093,7 @@ export function SetlistView() {
                 </span>
               </div>
             )}
-            {setlist.items.length === 0 ? (
+            {setlist.items.length === 0 && !editingItem ? (
               <div className={styles.emptyList}>
                 <p>Setlist is empty. Tap + or paste text to add charts.</p>
               </div>
@@ -1956,7 +2101,10 @@ export function SetlistView() {
               <div className={styles.binderSheet}>
                 {(() => {
                   let tuneCounter = 0;
-                  return setlist.items.map((item, idx) => {
+                  const draftOnly =
+                    editingItem && !setlist.items.some(({ id }) => id === editingItem.id);
+                  const rows = draftOnly ? [...setlist.items, editingItem] : setlist.items;
+                  return rows.map((item, idx) => {
                     const isSection = item.kind === 'section';
                     const isPlaceholder = item.kind === 'placeholder';
                     const isChart = item.kind === 'chart';
@@ -1965,8 +2113,9 @@ export function SetlistView() {
                       : '';
                     const isSectionEmpty = isSection && sectionTitleValue.trim() === '';
                     const itemNumber = isSection ? null : ++tuneCounter;
-                    const isEditing = editingItemIndex === idx && !isSection;
-                    const isLinkingThisRow = linkingItemIndex === idx && !isSection;
+                    const draft = editingItem?.id === item.id ? editingItem : null;
+                    const isEditing = draft !== null;
+                    const isLinkingThisRow = linkTarget?.item.id === item.id;
 
                     const chartObj = isChart ? chartsMap.get(item.chartId) : undefined;
                     const chartTitle = isChart
@@ -1994,10 +2143,11 @@ export function SetlistView() {
                     return (
                       <div key={item.id} className={styles.itemWrapper}>
                         <div
-                          className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedIndex === idx ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
-                          data-testid="setlist-item-row"
+                          className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedItemId === item.id ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
+                          data-testid={idx < setlist.items.length ? 'setlist-item-row' : undefined}
+                          style={idx >= setlist.items.length ? { display: 'none' } : undefined}
                           draggable
-                          onDragStart={(e) => handleDragStart(e, idx)}
+                          onDragStart={(e) => handleDragStart(e, item.id)}
                           onDragOver={(e) => handleDragOver(e, idx)}
                           onDrop={(e) => handleDrop(e, idx)}
                           onDragEnd={handleDragEnd}
@@ -2021,11 +2171,9 @@ export function SetlistView() {
                                 className={styles.sectionTitleInput}
                                 value={sectionTitleValue}
                                 onInput={(e) =>
-                                  handleSectionTitleInput(item.id, idx, e.currentTarget.value)
+                                  handleSectionTitleInput(item.id, e.currentTarget.value)
                                 }
-                                onBlur={(e) =>
-                                  void commitSectionTitle(item.id, idx, e.currentTarget.value)
-                                }
+                                onBlur={(e) => commitSectionTitle(item.id, e.currentTarget.value)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') e.currentTarget.blur();
                                 }}
@@ -2037,7 +2185,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, idx, 'Set 1')}
+                                  onClick={() => handleSectionPreset(item.id, 'Set 1')}
                                   title="Convert to Set marker"
                                 >
                                   Set
@@ -2046,7 +2194,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, idx, 'Encore')}
+                                  onClick={() => handleSectionPreset(item.id, 'Encore')}
                                   title="Convert to Encore"
                                 >
                                   Encore
@@ -2055,7 +2203,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, idx, 'Extras')}
+                                  onClick={() => handleSectionPreset(item.id, 'Extras')}
                                   title="Convert to Extras"
                                 >
                                   Extras
@@ -2095,8 +2243,9 @@ export function SetlistView() {
                               type="button"
                               className={styles.rowSourceBtn}
                               data-testid="row-source-btn"
+                              disabled={savingDetails}
                               title={`Linked to ${getChartSourceTitle(chartObj)} — click to swap chart`}
-                              onClick={() => handleStartLinking(idx, chartTitle)}
+                              onClick={() => handleStartLinking(item, chartTitle)}
                             >
                               {getChartSourceTitle(chartObj)}
                             </button>
@@ -2116,8 +2265,9 @@ export function SetlistView() {
                               type="button"
                               className={styles.chartlessBadgeBtn}
                               data-testid="link-placeholder-btn"
+                              disabled={savingDetails}
                               title="Click to bind a chart from your library"
-                              onClick={() => handleStartLinking(idx, item.title)}
+                              onClick={() => handleStartLinking(item, item.title)}
                             >
                               Chartless
                             </button>
@@ -2130,7 +2280,8 @@ export function SetlistView() {
                                 type="button"
                                 className={`${styles.actionBtn} ${styles.inlineActionBtn} ${isEditing ? styles.actionBtnActive : ''}`}
                                 data-testid="edit-item-details-btn"
-                                onClick={() => openDetailsEditor(idx)}
+                                disabled={savingDetails}
+                                onClick={() => openDetailsEditor(item)}
                                 aria-label="Edit item details"
                                 aria-expanded={isEditing}
                                 title="Edit details"
@@ -2170,7 +2321,8 @@ export function SetlistView() {
                             <button
                               type="button"
                               className={`${styles.removeBtn} ${styles.inlineActionBtn}`}
-                              onClick={() => handleRemove(idx)}
+                              disabled={savingDetails && isEditing}
+                              onClick={() => handleRemove(item.id)}
                               aria-label="Remove item"
                               title="Remove item"
                             >
@@ -2200,9 +2352,10 @@ export function SetlistView() {
                                       type="button"
                                       className={styles.itemMenuItem}
                                       role="menuitem"
+                                      disabled={savingDetails}
                                       onClick={() => {
                                         setOpenMenuIndex(null);
-                                        openDetailsEditor(idx);
+                                        openDetailsEditor(item);
                                       }}
                                       aria-label="Edit details"
                                       title="Edit details"
@@ -2218,9 +2371,10 @@ export function SetlistView() {
                                       type="button"
                                       className={styles.itemMenuItem}
                                       role="menuitem"
+                                      disabled={savingDetails}
                                       onClick={() => {
                                         setOpenMenuIndex(null);
-                                        handleStartLinking(idx, chartTitle);
+                                        handleStartLinking(item, chartTitle);
                                       }}
                                       aria-label="Swap chart"
                                       title="Swap linked chart"
@@ -2251,9 +2405,10 @@ export function SetlistView() {
                                     type="button"
                                     className={`${styles.itemMenuItem} ${styles.itemMenuDanger}`}
                                     role="menuitem"
+                                    disabled={savingDetails && isEditing}
                                     onClick={() => {
                                       setOpenMenuIndex(null);
-                                      handleRemove(idx);
+                                      handleRemove(item.id);
                                     }}
                                     aria-label="Remove from setlist"
                                     title="Remove from setlist"
@@ -2270,7 +2425,7 @@ export function SetlistView() {
                         </div>
 
                         {/* On-Demand Inline Details Editor Drawer */}
-                        {isEditing && (
+                        {draft && (
                           <form
                             className={styles.detailsDrawer}
                             data-testid="item-details-drawer"
@@ -2279,8 +2434,9 @@ export function SetlistView() {
                               void commitDetailsEditor();
                             }}
                           >
+                            {showEditError('details')}
                             <div className={styles.detailsDrawerFields}>
-                              {isPlaceholder && (
+                              {draft.kind === 'placeholder' && (
                                 <label className={styles.detailsField}>
                                   <span className={styles.detailsLabel}>Title</span>
                                   <input
@@ -2288,7 +2444,12 @@ export function SetlistView() {
                                     className={styles.detailsInput}
                                     value={editDraftTitle}
                                     placeholder="Title"
-                                    onInput={(e) => setEditDraftTitle(e.currentTarget.value)}
+                                    disabled={savingDetails}
+                                    onInput={onDraftChange(
+                                      'details',
+                                      editDraftTitle,
+                                      setEditDraftTitle,
+                                    )}
                                     aria-label="Edit title"
                                   />
                                 </label>
@@ -2300,11 +2461,12 @@ export function SetlistView() {
                                   className={styles.detailsInput}
                                   value={editDraftKey}
                                   placeholder="e.g. Eb or Gm"
-                                  onInput={(e) => setEditDraftKey(e.currentTarget.value)}
+                                  disabled={savingDetails}
+                                  onInput={onDraftChange('details', editDraftKey, setEditDraftKey)}
                                   aria-label="Edit key"
                                 />
                               </label>
-                              {isChart &&
+                              {draft.kind === 'chart' &&
                                 chartObj &&
                                 (() => {
                                   const transpositionSet = new Set<InstrumentTransposition>();
@@ -2341,11 +2503,15 @@ export function SetlistView() {
                                         className={styles.detailsInput}
                                         data-testid="setlist-item-instrument-override"
                                         value={editDraftInstrumentOverride}
-                                        onChange={(e) =>
-                                          setEditDraftInstrumentOverride(
-                                            e.currentTarget.value as InstrumentTransposition | '',
-                                          )
-                                        }
+                                        disabled={savingDetails}
+                                        onChange={onDraftChange(
+                                          'details',
+                                          editDraftInstrumentOverride,
+                                          (value) =>
+                                            setEditDraftInstrumentOverride(
+                                              value as InstrumentTransposition | '',
+                                            ),
+                                        )}
                                         aria-label="Edit horn override"
                                       >
                                         <option value="">
@@ -2367,7 +2533,12 @@ export function SetlistView() {
                                   className={styles.detailsInput}
                                   value={editDraftTempo}
                                   placeholder="e.g. 140 / Med Swing"
-                                  onInput={(e) => setEditDraftTempo(e.currentTarget.value)}
+                                  disabled={savingDetails}
+                                  onInput={onDraftChange(
+                                    'details',
+                                    editDraftTempo,
+                                    setEditDraftTempo,
+                                  )}
                                   aria-label="Edit tempo"
                                 />
                               </label>
@@ -2380,40 +2551,66 @@ export function SetlistView() {
                                   className={styles.detailsInput}
                                   value={editDraftNote}
                                   placeholder="e.g. Drum intro"
-                                  onInput={(e) => setEditDraftNote(e.currentTarget.value)}
+                                  disabled={savingDetails}
+                                  onInput={onDraftChange(
+                                    'details',
+                                    editDraftNote,
+                                    setEditDraftNote,
+                                  )}
                                   aria-label="Edit note"
                                 />
                               </label>
                             </div>
                             <div className={styles.detailsDrawerActions}>
-                              {isChart && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={styles.detailsSecondaryBtn}
-                                    data-testid="swap-chart-btn"
-                                    onClick={() => handleStartLinking(idx, chartTitle)}
-                                  >
-                                    Swap Chart
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={styles.detailsSecondaryBtn}
-                                    data-testid="unlink-chart-btn"
-                                    onClick={() =>
-                                      void handleUnlinkChartToPlaceholder(idx, chartTitle)
-                                    }
-                                  >
-                                    Make Chartless
-                                  </button>
-                                </>
+                              {draft.kind === 'chart' &&
+                                item.kind === 'chart' &&
+                                idx < setlist.items.length && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className={styles.detailsSecondaryBtn}
+                                      data-testid="swap-chart-btn"
+                                      disabled={savingDetails}
+                                      onClick={() => handleStartLinking(item, chartTitle)}
+                                    >
+                                      Swap Chart
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.detailsSecondaryBtn}
+                                      data-testid="unlink-chart-btn"
+                                      disabled={savingDetails}
+                                      onClick={() =>
+                                        void handleUnlinkChartToPlaceholder(
+                                          item,
+                                          chartTitle,
+                                          'details',
+                                        )
+                                      }
+                                    >
+                                      Make Chartless
+                                    </button>
+                                  </>
+                                )}
+                              {(editErrors.details || idx >= setlist.items.length) && (
+                                <button
+                                  type="button"
+                                  className={styles.detailsSecondaryBtn}
+                                  disabled={savingDetails}
+                                  onClick={() => {
+                                    if (!isDraftSaving('details')) setEditingItem(null);
+                                  }}
+                                >
+                                  Cancel
+                                </button>
                               )}
                               <button
                                 type="submit"
                                 className={styles.detailsDoneBtn}
                                 data-testid="edit-details-done-btn"
+                                disabled={savingDetails}
                               >
-                                Done
+                                {savingDetails ? 'Saving…' : 'Done'}
                               </button>
                             </div>
                           </form>
@@ -2430,20 +2627,15 @@ export function SetlistView() {
 
       {/* Paste Setlist Modal */}
       {showPasteModal && (
-        <div
-          className={styles.modalBackdrop}
-          onClick={() => setShowPasteModal(false)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setShowPasteModal(false);
-          }}
-        >
+        <div className={styles.modalBackdrop} onClick={closePasteModal}>
           <div className={styles.modalDialog} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>Paste Setlist</h2>
               <button
                 type="button"
                 className={styles.actionBtn}
-                onClick={() => setShowPasteModal(false)}
+                disabled={savingPaste}
+                onClick={closePasteModal}
                 aria-label="Close modal"
               >
                 <IconX size={16} />
@@ -2461,7 +2653,10 @@ export function SetlistView() {
                   id="paste-prioritize-project"
                   className={styles.prioritizeSelect}
                   value={prioritizedProjectId}
-                  onChange={(e) => handleSelectPrioritizedProject(e.currentTarget.value)}
+                  disabled={savingPaste}
+                  onChange={onDraftChange('paste', prioritizedProjectId, (value) =>
+                    handleSelectPrioritizedProject(value, 'paste'),
+                  )}
                   data-testid="paste-prioritize-project"
                 >
                   <option value="">All Projects</option>
@@ -2479,7 +2674,8 @@ export function SetlistView() {
                 'Set 1:\n1. Autumn Leaves (Gm) - Med Swing\n2. Blue Bossa (Cm)\n\nSet 2:\n1. All of Me (C)\n2. Cantaloupe Island'
               }
               value={pasteText}
-              onInput={(e) => setPasteText(e.currentTarget.value)}
+              disabled={savingPaste}
+              onInput={onDraftChange('paste', pasteText, setPasteText)}
               aria-label="Plain-text setlist content"
             />
             {pastePreviewSummary && (
@@ -2492,22 +2688,29 @@ export function SetlistView() {
                   : ''}
               </div>
             )}
+            {showEditError('paste')}
             <div className={styles.modalFooter}>
               <button
                 type="button"
                 className={styles.cancelBtn}
-                onClick={() => setShowPasteModal(false)}
+                disabled={savingPaste}
+                onClick={closePasteModal}
               >
                 Cancel
               </button>
-              <button type="button" className={styles.submitBtn} onClick={handlePasteSubmit}>
-                Add to Setlist
+              <button
+                type="button"
+                className={styles.submitBtn}
+                disabled={savingPaste}
+                onClick={handlePasteSubmit}
+              >
+                {savingPaste ? 'Adding…' : 'Add to Setlist'}
               </button>
             </div>
           </div>
         </div>
       )}
-      {linkingItem && linkingTuneNumber !== null && linkingItemIndex !== null && (
+      {linkTarget && (
         <div
           className={styles.modalBackdrop}
           data-testid="choose-chart-modal"
@@ -2522,8 +2725,9 @@ export function SetlistView() {
           >
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>
-                {linkingItem.kind === 'chart' ? 'Swap Chart' : 'Link Chart'} · #{linkingTuneNumber}{' '}
-                {linkingItem.title}
+                {linkTarget.item.kind === 'chart' ? 'Swap Chart' : 'Link Chart'} ·{' '}
+                {linkingTuneNumber !== null && `#${linkingTuneNumber} `}
+                {linkTarget.title}
               </h2>
               <button
                 type="button"
@@ -2536,18 +2740,24 @@ export function SetlistView() {
               </button>
             </div>
 
-            {linkingItem.kind === 'chart' && linkingItem.currentSource && (
+            {linkTarget.item.kind === 'chart' && currentLinkedSource && (
               <div className={styles.currentLinkBar}>
                 <span className={styles.currentLinkText}>
-                  Current: <strong>{linkingItem.title}</strong> · {linkingItem.currentSource}
+                  Current: <strong>{linkTarget.title}</strong> · {currentLinkedSource}
                 </span>
                 <button
                   type="button"
                   className={styles.detailsSecondaryBtn}
                   data-testid="modal-unlink-chart-btn"
-                  onClick={() =>
-                    void handleUnlinkChartToPlaceholder(linkingItemIndex, linkingItem.title)
-                  }
+                  onClick={() => {
+                    if (linkTarget.item.kind === 'chart') {
+                      void handleUnlinkChartToPlaceholder(
+                        linkTarget.item,
+                        linkTarget.title,
+                        'link',
+                      );
+                    }
+                  }}
                 >
                   Make Chartless
                 </button>
@@ -2564,6 +2774,7 @@ export function SetlistView() {
               aria-label="Search charts to link"
             />
 
+            {showEditError('link')}
             <div className={styles.chooseChartList} data-testid="choose-chart-list">
               {!linkModalSearch.trim() && linkModalCandidates.length > 0 && (
                 <div className={styles.otherProjectsDivider}>Best Matches</div>
@@ -2576,7 +2787,7 @@ export function SetlistView() {
                 </p>
               ) : (
                 linkModalCandidates.map(({ chart, song, sourceTitle }) => {
-                  const isCurrent = linkingItem.currentChartId === chart.id;
+                  const isCurrent = currentLinkedChartId === chart.id;
                   const keyDisplay = chart.chordChart?.preferredKey?.display ?? chart.key?.display;
                   return (
                     <button

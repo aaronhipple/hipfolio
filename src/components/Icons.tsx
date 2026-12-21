@@ -211,6 +211,15 @@ export function IconChevronRight({ size = 16, className }: IconProps) {
   );
 }
 
+export function IconEye({ size = 20, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
 export function IconPlay({ size = 14, className }: IconProps) {
   return (
     <svg

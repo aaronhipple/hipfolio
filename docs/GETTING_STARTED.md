@@ -71,6 +71,10 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
    - **iGigBook (`.zip`):** Flattened PDF + `.igbset` index.
    - **Copy Plain Text:** Formatted text list for messaging or email.
 
+**Audition a chart before adding:** In the editor’s **Library Charts** picker (**Add Charts** on a phone), search or prioritize a Project. Tap the **Preview** eye icon to the left of `+` to see the edition that row would add. For a song with several charts, expand the song to preview a different edition. Turn pages with the arrow buttons, swipe left or right, or press the arrow keys. Choose **Add to Setlist** to append that edition and return to the same picker, or close the preview (or press `Esc`) to go back without adding. Tap `+` to add directly without previewing.
+
+**Add while browsing:** Open a chart from the Library, a Project, or a Book. Show the reader controls and choose **More reader controls → Add to Setlist**, select a saved setlist, then confirm. This appends the chart currently on screen and keeps you on the same page. The action isn’t available during setlist playback or while viewing an Audible.
+
 ---
 
 ## 5. Stage Reader Controls

@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APP_SETTINGS } from '../model/schemas';
 import type {
   Book,
   Chart,
@@ -11,17 +12,81 @@ import type {
   SetlistSectionItem,
   Song,
 } from '../model/types';
+import * as setlistService from '../services/setlistService';
 import {
   booksSignal,
   chartsSignal,
+  isHydratedSignal,
   pdfFilesSignal,
   projectsSignal,
   selectedSetlistId,
   setlistsSignal,
   settingsSignal,
   songsSignal,
+  startAppStateSync,
 } from '../state/appState';
+import { blobStore } from '../storage/blobStore';
+import {
+  db,
+  putAppSettings,
+  putBook,
+  putChart,
+  putPdfFile,
+  putProject,
+  putSetlist,
+  putSong,
+  readLibraryControl,
+} from '../storage/db';
 import { renumberDefaultSections, SetlistView } from './SetlistView';
+import * as setlistEdits from './setlist/saveSetlistEdit';
+
+vi.mock('../pdf/docCache', () => ({
+  sharedDocCache: {
+    getOrOpenBlob: vi.fn().mockResolvedValue({
+      numPages: 5,
+      getPageDimensions: vi.fn().mockResolvedValue({ width: 600, height: 800 }),
+      renderPage: vi.fn().mockResolvedValue(undefined),
+      destroy: vi.fn(),
+      evict: vi.fn().mockResolvedValue(undefined),
+    }),
+  },
+  sharedPageCache: {
+    get: vi.fn(),
+    set: vi.fn(),
+    has: vi.fn().mockReturnValue(false),
+    clear: vi.fn(),
+  },
+}));
+
+const syncCleanups: Array<() => void> = [];
+
+async function disconnectSync(): Promise<void> {
+  for (const cleanup of syncCleanups.splice(0)) cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function stopSyncedLibrary(): Promise<void> {
+  await disconnectSync();
+  await db.delete();
+}
+
+async function persistSignalsAndSync(): Promise<void> {
+  for (const cleanup of syncCleanups.splice(0)) cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await db.delete();
+  await db.open();
+
+  for (const project of projectsSignal.value) await putProject(project);
+  for (const book of booksSignal.value) await putBook(book);
+  for (const pdf of pdfFilesSignal.value) await putPdfFile(pdf);
+  for (const song of songsSignal.value) await putSong(song);
+  for (const chart of chartsSignal.value) await putChart(chart);
+  for (const setlist of setlistsSignal.value) await putSetlist(setlist);
+  await putAppSettings({ ...DEFAULT_APP_SETTINGS, ...settingsSignal.value });
+  const cleanup = startAppStateSync(db);
+  syncCleanups.push(cleanup);
+  await vi.waitFor(() => expect(isHydratedSignal.value).toBe(true));
+}
 
 describe('SetlistView - Ephemeral Project Prioritization', () => {
   let container: HTMLDivElement;
@@ -233,9 +298,10 @@ describe('SetlistView - Section Editing and Renaming', () => {
     pdfFilesSignal.value = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     render(null, container);
     container.remove();
+    await stopSyncedLibrary();
   });
 
   it('allows inline editing of section title and updates setlist', async () => {
@@ -250,6 +316,7 @@ describe('SetlistView - Section Editing and Renaming', () => {
     };
     setlistsSignal.value = [setlistWithSection];
     selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -283,6 +350,7 @@ describe('SetlistView - Section Editing and Renaming', () => {
     };
     setlistsSignal.value = [setlistWithSection];
     selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -377,9 +445,10 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     pdfFilesSignal.value = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     render(null, container);
     container.remove();
+    await stopSyncedLibrary();
   });
 
   it('renders single-line rows without always-visible key/tempo inputs and opens inline details drawer on pencil click', async () => {
@@ -406,6 +475,7 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     };
     setlistsSignal.value = [setlist];
     selectedSetlistId.value = setlist.id;
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -500,6 +570,7 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     };
     setlistsSignal.value = [setlist];
     selectedSetlistId.value = setlist.id;
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -556,6 +627,7 @@ describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Ma
     };
     setlistsSignal.value = [setlist];
     selectedSetlistId.value = setlist.id;
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -758,10 +830,11 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
     selectedSetlistId.value = setlist.id;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     settingsSignal.value = prevSettings;
     render(null, container);
     container.remove();
+    await stopSyncedLibrary();
   });
 
   it('groups multi-edition songs into a single row showing the preferred Book title and count', () => {
@@ -784,6 +857,7 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
   });
 
   it('adds the top-ranked preferred chart when clicking + on the parent row, and expands sibling editions when clicking the parent row', async () => {
+    await persistSignalsAndSync();
     render(<SetlistView />, container);
 
     const songRows = container.querySelectorAll('[data-testid="picker-song-row"]');
@@ -819,8 +893,11 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
     expect(editionRows[2].textContent).toContain('Chords');
 
     // 3. Clicking + on the iReal edition adds that specific chart
-    const irealAddBtn = editionRows[2].querySelector('button') as HTMLButtonElement;
-    irealAddBtn.click();
+    const irealAddBtn = editionRows[2].querySelector<HTMLButtonElement>(
+      'button[aria-label^="Add "]',
+    );
+    expect(irealAddBtn).not.toBeNull();
+    irealAddBtn?.click();
 
     await vi.waitFor(() => {
       const current = setlistsSignal.value.find((s) => s.id === 'sl-grouped-picker');
@@ -884,6 +961,7 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
       ...settingsSignal.value,
       preferredBookIds: ['book-nrb1'],
     };
+    await persistSignalsAndSync();
 
     render(<SetlistView />, container);
 
@@ -1001,6 +1079,780 @@ describe('SetlistView - Song-Grouped Chart Picker', () => {
       const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
       expect(rows.length).toBe(1);
       expect(rows[0].textContent).toContain('Blues in F#m');
+    });
+  });
+});
+
+describe('SetlistView - Chart Preview and Curation', () => {
+  let container: HTMLDivElement;
+
+  const mockProjects: Project[] = [
+    { id: 'proj-1', name: 'Wedding Band', color: '#38bdf8', updatedAt: 1 },
+    { id: 'proj-2', name: 'Jazz Quartet', color: '#f472b6', updatedAt: 1 },
+  ];
+
+  const mockBooks: Book[] = [
+    { id: 'book-nreal1', title: 'The New Real Book Vol. 1', projectIds: [], updatedAt: 1 },
+    { id: 'book-real6', title: 'The Real Book Vol. 1 (6th Ed.)', projectIds: [], updatedAt: 1 },
+  ];
+
+  const mockPdfs: PdfFile[] = [
+    {
+      id: 'pdf-nreal1',
+      filename: 'nrealbk1.pdf',
+      aliases: [],
+      pageCount: 400,
+      byteSize: 1024,
+      kind: 'fakebook',
+      bookId: 'book-nreal1',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    },
+    {
+      id: 'pdf-alt',
+      filename: 'alt-scan.pdf',
+      aliases: [],
+      pageCount: 3,
+      byteSize: 1024,
+      kind: 'standalone',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    },
+    {
+      id: 'pdf-missing',
+      filename: 'missing-scan.pdf',
+      aliases: [],
+      pageCount: 2,
+      byteSize: 1024,
+      kind: 'standalone',
+      writtenFor: 'C',
+      projectIds: [],
+      pageAnchors: [],
+      createdAt: 1,
+    },
+  ];
+
+  const mockSongs: Song[] = [
+    {
+      id: 'song-rm',
+      title: "'Round Midnight",
+      normalizedTitle: 'round midnight',
+      aliases: [],
+      tags: ['ballad'],
+      updatedAt: 1,
+    },
+    {
+      id: 'song-bb',
+      title: 'Blue Bossa',
+      normalizedTitle: 'blue bossa',
+      aliases: [],
+      tags: ['bossa'],
+      updatedAt: 1,
+    },
+  ];
+
+  const mockCharts: Chart[] = [
+    {
+      id: 'chart-rm-book',
+      songId: 'song-rm',
+      bookId: 'book-nreal1',
+      bookPage: 295,
+      pageCount: 1,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      projectIds: ['proj-1'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-rm-alt',
+      songId: 'song-rm',
+      pdfId: 'pdf-alt',
+      label: 'Alternate Scan',
+      pageCount: 3,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-rm-ireal',
+      songId: 'song-rm',
+      label: 'iReal Chords',
+      pageCount: 1,
+      chordChart: {
+        sourceFormat: 'ireal',
+        rawProgression: 'T44|Eb-7 |',
+        preferredKey: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+        style: 'Ballad',
+      },
+      projectIds: ['proj-2'],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-rm-missing',
+      songId: 'song-rm',
+      pdfId: 'pdf-missing',
+      label: 'Missing Scan',
+      pageCount: 1,
+      key: { pitchClass: 3, display: 'Ebm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+    {
+      id: 'chart-bossa-real6',
+      songId: 'song-bb',
+      bookId: 'book-real6',
+      bookPage: 55,
+      pageCount: 1,
+      key: { pitchClass: 0, display: 'Cm', quality: 'min' },
+      projectIds: [],
+      tags: [],
+      supersededPdfHashes: [],
+      updatedAt: 1,
+    },
+  ];
+
+  const baseSetlist: Setlist = {
+    id: 'sl-preview',
+    name: 'Preview Gig',
+    items: [{ id: 'sec-1', kind: 'section', title: 'Set 1' }],
+    updatedAt: 1,
+  };
+
+  function resetPreviewFixtures(setlist: Setlist = baseSetlist): void {
+    projectsSignal.value = mockProjects;
+    booksSignal.value = mockBooks;
+    pdfFilesSignal.value = mockPdfs;
+    songsSignal.value = mockSongs;
+    chartsSignal.value = mockCharts;
+    setlistsSignal.value = [setlist];
+    settingsSignal.value = {
+      ...DEFAULT_APP_SETTINGS,
+      activeInstrument: 'C',
+      preferredBookIds: ['book-nreal1'],
+    };
+    selectedSetlistId.value = setlist.id;
+    isHydratedSignal.value = false;
+  }
+
+  async function openRoundMidnightEditions(): Promise<void> {
+    const searchInput = container.querySelector(
+      'input[aria-label="Search charts"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'Round';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain("'Round Midnight");
+    });
+    (container.querySelector('[data-testid="picker-song-row"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(4);
+    });
+  }
+
+  function previewButton(label: string): HTMLButtonElement {
+    const button = container.querySelector(
+      `button[aria-label="Preview ${label}"]`,
+    ) as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    return button as HTMLButtonElement;
+  }
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    resetPreviewFixtures();
+  });
+
+  afterEach(async () => {
+    render(null, container);
+    container.remove();
+    await stopSyncedLibrary();
+    vi.restoreAllMocks();
+    settingsSignal.value = { ...DEFAULT_APP_SETTINGS };
+    isHydratedSignal.value = false;
+  });
+
+  it('previews the exact alternate edition, preserves picker context, and only writes on explicit Add', async () => {
+    resetPreviewFixtures();
+    await persistSignalsAndSync();
+    vi.spyOn(blobStore, 'has').mockResolvedValue(true);
+    render(<SetlistView />, container);
+
+    const searchInput = container.querySelector(
+      'input[aria-label="Search charts"]',
+    ) as HTMLInputElement;
+    searchInput.value = 'Round';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      const rows = container.querySelectorAll('[data-testid="picker-song-row"]');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain("'Round Midnight");
+    });
+
+    const prioritizeSelect = container.querySelector(
+      'select[aria-label="Prioritize project"]',
+    ) as HTMLSelectElement;
+    prioritizeSelect.value = 'proj-1';
+    prioritizeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get('sl-preview'))?.projectId).toBe('proj-1');
+    });
+
+    (container.querySelector('[data-testid="picker-song-row"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(4);
+    });
+
+    const beforePreviewSetlist = await db.setlists.get('sl-preview');
+    const beforePreviewControl = await readLibraryControl(db);
+
+    const trigger = previewButton("'Round Midnight (Alternate Scan)");
+    expect(trigger.textContent).toBe('');
+    expect(trigger.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(trigger.title).toBe('Preview chart');
+    expect(trigger.nextElementSibling?.matches('button[aria-label^="Add "]')).toBe(true);
+    trigger.click();
+    await vi.waitFor(() => {
+      const dialog = container.querySelector('dialog');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain("Preview: 'Round Midnight");
+      expect(dialog?.textContent).toContain('Alternate Scan');
+      expect(dialog?.textContent).toContain('alt-scan.pdf');
+      expect(dialog?.textContent).toContain('of 3');
+    });
+    const previewDialog = container.querySelector('dialog');
+    expect(previewDialog).not.toBeNull();
+    expect(previewDialog?.textContent).toContain('PDF');
+    expect(previewDialog?.textContent).toContain('Part: C');
+    expect(previewDialog?.textContent).not.toContain('nrealbk1.pdf');
+
+    // Multi-page preview turns pages without changing the setlist.
+    const nextPageButton = previewDialog?.querySelector(
+      'button[aria-label="Next page"]',
+    ) as HTMLButtonElement | null;
+    expect(nextPageButton).not.toBeNull();
+    nextPageButton?.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')?.textContent).toContain('of 3');
+      expect(container.querySelector('dialog')?.textContent).not.toContain('Pages 1–2 of 3');
+    });
+
+    // Picker context remains intact behind the dialog, and opening it made no writes.
+    expect(searchInput.value).toBe('Round');
+    expect(prioritizeSelect.value).toBe('proj-1');
+    expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(4);
+    expect(await db.setlists.get('sl-preview')).toEqual(beforePreviewSetlist);
+    expect(await readLibraryControl(db)).toEqual(beforePreviewControl);
+
+    (container.querySelector('button[aria-label="Close preview"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).toBeNull();
+    });
+
+    // Closing preserves search, project filter, and expanded editions.
+    expect(searchInput.value).toBe('Round');
+    expect(prioritizeSelect.value).toBe('proj-1');
+    expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(4);
+    expect(await db.setlists.get('sl-preview')).toEqual(beforePreviewSetlist);
+    expect(await readLibraryControl(db)).toEqual(beforePreviewControl);
+
+    // Reopen the exact alternate edition and add it once.
+    previewButton("'Round Midnight (Alternate Scan)").click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+      expect(container.querySelector('dialog')?.textContent).toContain('alt-scan.pdf');
+    });
+    const addButton = Array.from(container.querySelectorAll('dialog button')).find(
+      (button) => button.textContent?.trim() === 'Add to Setlist',
+    ) as HTMLButtonElement;
+    expect(addButton).toBeDefined();
+    addButton.click();
+
+    await vi.waitFor(async () => {
+      expect(container.querySelector('dialog')).toBeNull();
+      const saved = await db.setlists.get('sl-preview');
+      expect(saved?.items).toHaveLength(2);
+      expect(saved?.items[1]).toMatchObject({ kind: 'chart', chartId: 'chart-rm-alt' });
+    });
+
+    const saved = await db.setlists.get('sl-preview');
+    expect(saved?.name).toBe('Preview Gig');
+    expect(saved?.projectId).toBe('proj-1');
+    expect(saved?.items[0]).toEqual(beforePreviewSetlist?.items[0]);
+    const added = saved?.items[1];
+    expect(Object.keys(added ?? {}).sort()).toEqual(['chartId', 'id', 'kind']);
+    expect(added?.id).not.toBe('chart-rm-alt');
+    expect(await readLibraryControl(db)).toEqual({
+      ...beforePreviewControl,
+      revision: beforePreviewControl.revision + 1,
+    });
+
+    // Adding also preserves the picker context so browsing can continue.
+    expect(searchInput.value).toBe('Round');
+    expect(prioritizeSelect.value).toBe('proj-1');
+    expect(container.querySelectorAll('[data-testid="picker-edition-row"]').length).toBe(4);
+    expect(container.textContent).toContain("Added 'Round Midnight to Preview Gig.");
+  });
+
+  it('previews chord charts directly without a PDF fallback', async () => {
+    await persistSignalsAndSync();
+    const hasSpy = vi.spyOn(blobStore, 'has').mockResolvedValue(true);
+    render(<SetlistView />, container);
+    await openRoundMidnightEditions();
+
+    previewButton("'Round Midnight (iReal Chords · Jazz Quartet)").click();
+    await vi.waitFor(() => {
+      const dialog = container.querySelector('dialog');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain('Chord chart');
+      expect(dialog?.textContent).toContain('Key: Ebm');
+      expect(dialog?.querySelector('[data-testid="stage-chord-chart-view"]')).not.toBeNull();
+      expect(dialog?.querySelector('[data-testid="chord-chart-canvas"]')).not.toBeNull();
+    });
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.querySelector('[data-testid="missing-pdf-card"]')).toBeNull();
+    expect(dialog?.querySelector('[data-testid="zoom-pan-wrapper"]')).toBeNull();
+    expect(dialog?.querySelector('[aria-label="Chord chart"]')).not.toBeNull();
+    expect(hasSpy).not.toHaveBeenCalled();
+  });
+
+  it('previews a missing PDF using that exact edition without silently choosing another edition', async () => {
+    await persistSignalsAndSync();
+    const hasSpy = vi
+      .spyOn(blobStore, 'has')
+      .mockImplementation(async (hash) => hash !== 'pdf-missing');
+    render(<SetlistView />, container);
+    await openRoundMidnightEditions();
+
+    previewButton("'Round Midnight (Missing Scan)").click();
+    await vi.waitFor(() => {
+      const dialog = container.querySelector('dialog');
+      expect(dialog).not.toBeNull();
+      const missing = dialog?.querySelector('[data-testid="missing-pdf-card"]');
+      expect(missing).not.toBeNull();
+      expect(missing?.textContent).toContain('Missing PDF');
+      expect(missing?.textContent).toContain('missing-scan.pdf');
+      expect(dialog?.textContent).toContain('Missing Scan');
+      expect(dialog?.textContent).toContain('missing-scan.pdf');
+    });
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.textContent).not.toContain('nrealbk1.pdf');
+    expect(dialog?.textContent).not.toContain('alt-scan.pdf');
+    expect(hasSpy).toHaveBeenCalledWith('pdf-missing');
+  });
+
+  it('supports direct Add without opening preview and persists the exact preferred chart once', async () => {
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+    const beforeSetlist = await db.setlists.get('sl-preview');
+    const beforeControl = await readLibraryControl(db);
+
+    const addButton = container.querySelector(
+      `button[aria-label="Add 'Round Midnight to setlist"]`,
+    ) as HTMLButtonElement | null;
+    expect(addButton).not.toBeNull();
+    addButton?.click();
+
+    await vi.waitFor(async () => {
+      const saved = await db.setlists.get('sl-preview');
+      expect(saved?.items).toHaveLength(2);
+      expect(saved?.items[1]).toMatchObject({ kind: 'chart', chartId: 'chart-rm-book' });
+    });
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelector('[data-testid="choose-chart-modal"]')).toBeNull();
+    const saved = await db.setlists.get('sl-preview');
+    expect(saved?.items[0]).toEqual(beforeSetlist?.items[0]);
+    expect(Object.keys(saved?.items[1] ?? {}).sort()).toEqual(['chartId', 'id', 'kind']);
+    expect(await readLibraryControl(db)).toEqual({
+      ...beforeControl,
+      revision: beforeControl.revision + 1,
+    });
+    expect(container.textContent).toContain("Added 'Round Midnight to Preview Gig.");
+  });
+
+  it('keeps swapping and chartless conversion in place while preserving item identity and metadata', async () => {
+    const setlistWithChart: Setlist = {
+      ...baseSetlist,
+      items: [
+        {
+          id: 'item-chart',
+          kind: 'chart',
+          chartId: 'chart-rm-book',
+          targetKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+          tempo: '120',
+          note: 'straight',
+        },
+      ],
+    };
+    resetPreviewFixtures(setlistWithChart);
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+
+    (container.querySelector('[data-testid="row-source-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      const modal = container.querySelector('[data-testid="choose-chart-modal"]');
+      expect(modal).not.toBeNull();
+      expect(modal?.textContent).toContain("Swap Chart · #1 'Round Midnight");
+      expect(modal?.textContent).toContain('Current:');
+      expect(modal?.textContent).toContain('The New Real Book Vol. 1');
+    });
+
+    const alternateOption = Array.from(
+      container.querySelectorAll('[data-testid="choose-chart-option"]'),
+    ).find((option) => option.textContent?.includes('Alternate Scan')) as HTMLButtonElement;
+    expect(alternateOption).toBeDefined();
+    alternateOption.click();
+
+    await vi.waitFor(async () => {
+      expect(container.querySelector('[data-testid="choose-chart-modal"]')).toBeNull();
+      const saved = await db.setlists.get('sl-preview');
+      expect(saved?.items[0]).toMatchObject({
+        id: 'item-chart',
+        kind: 'chart',
+        chartId: 'chart-rm-alt',
+        targetKey: { pitchClass: 5, display: 'F', quality: 'maj' },
+        tempo: '120',
+        note: 'straight',
+      });
+    });
+
+    (container.querySelector('[data-testid="row-source-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="modal-unlink-chart-btn"]')).not.toBeNull();
+    });
+    (
+      container.querySelector('[data-testid="modal-unlink-chart-btn"]') as HTMLButtonElement
+    ).click();
+    await vi.waitFor(async () => {
+      expect(container.querySelector('[data-testid="choose-chart-modal"]')).toBeNull();
+      const saved = await db.setlists.get('sl-preview');
+      expect(saved?.items[0]).toEqual({
+        id: 'item-chart',
+        kind: 'placeholder',
+        title: "'Round Midnight",
+        key: { pitchClass: 5, display: 'F', quality: 'maj' },
+        tempo: '120',
+        note: 'straight',
+      });
+    });
+  });
+
+  it('keeps the swap dialog open and preserves a replacement made after it opened', async () => {
+    const item = { id: 'item-chart', kind: 'chart', chartId: 'chart-rm-book' } as const;
+    const setlist = { ...baseSetlist, items: [item] };
+    resetPreviewFixtures(setlist);
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+
+    (container.querySelector('[data-testid="row-source-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="choose-chart-modal"]')?.textContent).toContain(
+        "Swap Chart · #1 'Round Midnight",
+      );
+    });
+    const replacement = { ...item, chartId: 'chart-bossa-real6', note: 'New chart' };
+    await putSetlist({ ...setlist, items: [replacement] });
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setlist-item-row"]')?.textContent).toContain(
+        'Blue Bossa',
+      );
+    });
+
+    (
+      container.querySelector('[data-testid="modal-unlink-chart-btn"]') as HTMLButtonElement
+    ).click();
+    await vi.waitFor(() => {
+      const modal = container.querySelector('[data-testid="choose-chart-modal"]');
+      expect(modal?.querySelector('[role="alert"]')?.textContent).toContain('item changed');
+    });
+    expect((await db.setlists.get(setlist.id))?.items).toEqual([replacement]);
+  });
+
+  it('locks the details draft synchronously during a delayed save and preserves it on failure', async () => {
+    const item = { id: 'item-chart', kind: 'chart', chartId: 'chart-rm-book' } as const;
+    resetPreviewFixtures({
+      ...baseSetlist,
+      items: [item, { id: 'next', kind: 'placeholder', title: 'Next Tune' }],
+    });
+    await persistSignalsAndSync();
+    const firstSave = Promise.withResolvers<void>();
+    const retry = Promise.withResolvers<void>();
+    const save = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(() => firstSave.promise)
+      .mockImplementationOnce(async (...args) => {
+        await retry.promise;
+        await save(...args);
+      });
+    render(<SetlistView />, container);
+
+    const [edit, editOther] = container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="edit-item-details-btn"]',
+    );
+    edit.click();
+    const noteSelector = 'input[aria-label="Edit note"]';
+    await vi.waitFor(() => expect(container.querySelector(noteSelector)).not.toBeNull());
+    const note = container.querySelector(noteSelector) as HTMLInputElement;
+    const drawer = note.closest('form') as HTMLFormElement;
+    const done = drawer.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const swap = drawer.querySelector('[data-testid="swap-chart-btn"]') as HTMLButtonElement;
+    note.value = 'Bass intro';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    done.click();
+    // Dispatch before Preact has applied the disabled attributes.
+    note.value = 'Unsaved extra text';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    edit.click();
+    editOther.click();
+    swap.click();
+    await vi.waitFor(() => {
+      expect(note.disabled).toBe(true);
+      expect(done.disabled).toBe(true);
+      expect(swap.disabled).toBe(true);
+      expect(container.querySelector(noteSelector)).toBe(note);
+      expect(container.querySelector('[data-testid="choose-chart-modal"]')).toBeNull();
+      expect(note.value).toBe('Bass intro');
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+    firstSave.reject(new Error('Write failed'));
+    await vi.waitFor(() => {
+      expect(drawer.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+      expect(note.disabled).toBe(false);
+      expect(note.value).toBe('Bass intro');
+    });
+
+    const cancel = Array.from(drawer.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Cancel',
+    ) as HTMLButtonElement;
+    done.click();
+    cancel.click();
+    await vi.waitFor(() => {
+      expect(note.disabled).toBe(true);
+      expect(container.querySelector(noteSelector)).toBe(note);
+    });
+    retry.resolve();
+    await vi.waitFor(() => expect(container.querySelector(noteSelector)).toBeNull());
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect((await db.setlists.get(baseSetlist.id))?.items[0]).toEqual({
+      ...item,
+      note: 'Bass intro',
+    });
+  });
+
+  it('locks paste text, priority and dismissal during a delayed save and preserves the draft on failure', async () => {
+    await persistSignalsAndSync();
+    const firstSave = Promise.withResolvers<void>();
+    const retry = Promise.withResolvers<void>();
+    const save = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(() => firstSave.promise)
+      .mockImplementationOnce(async (...args) => {
+        await retry.promise;
+        await save(...args);
+      });
+    render(<SetlistView />, container);
+
+    (container.querySelector('[data-testid="paste-setlist-btn"]') as HTMLButtonElement).click();
+    const textSelector = 'textarea[aria-label="Plain-text setlist content"]';
+    await vi.waitFor(() => expect(container.querySelector(textSelector)).not.toBeNull());
+    const text = container.querySelector(textSelector) as HTMLTextAreaElement;
+    const dialog = text.parentElement as HTMLElement;
+    const backdrop = dialog.parentElement as HTMLElement;
+    const priority = dialog.querySelector('select') as HTMLSelectElement;
+    const close = dialog.querySelector('button[aria-label="Close modal"]') as HTMLButtonElement;
+    const button = (label: string) =>
+      Array.from(dialog.querySelectorAll('button')).find(
+        (candidate) => candidate.textContent?.trim() === label,
+      ) as HTMLButtonElement;
+    const submit = button('Add to Setlist');
+    const cancel = button('Cancel');
+    text.value = 'Uncharted Overture';
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Detected 1 tune'));
+
+    submit.click();
+    // Try all dismissal paths and a draft change before the first rerender.
+    text.value += '\nUnsaved Second Tune';
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+    priority.value = 'proj-2';
+    priority.dispatchEvent(new Event('change', { bubbles: true }));
+    submit.click();
+    close.click();
+    cancel.click();
+    backdrop.click();
+    text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(container.querySelector(textSelector)).toBe(text);
+      expect([text, priority, submit, close, cancel].every((control) => control.disabled)).toBe(
+        true,
+      );
+      expect(text.value).toBe('Uncharted Overture');
+      expect(priority.value).toBe('');
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+    firstSave.reject(new Error('Write failed'));
+    await vi.waitFor(() => {
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+      expect(text.disabled).toBe(false);
+      expect(text.value).toBe('Uncharted Overture');
+    });
+
+    submit.click();
+    await vi.waitFor(() => expect(text.disabled).toBe(true));
+    retry.resolve();
+    await vi.waitFor(() => expect(container.querySelector(textSelector)).toBeNull());
+    expect(saveSpy).toHaveBeenCalledTimes(2);
+    expect((await db.setlists.get(baseSetlist.id))?.items).toEqual([
+      ...baseSetlist.items,
+      expect.objectContaining({ kind: 'placeholder', title: 'Uncharted Overture' }),
+    ]);
+  });
+
+  it('guards preview Add against double submission and closing while saving', async () => {
+    await persistSignalsAndSync();
+    vi.spyOn(blobStore, 'has').mockResolvedValue(true);
+    const actualAppend = setlistService.appendChartToSetlist;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const appendSpy = vi
+      .spyOn(setlistService, 'appendChartToSetlist')
+      .mockImplementation(async (setlistId, chartId, targetDb) => {
+        await gate;
+        return await actualAppend(setlistId, chartId, targetDb);
+      });
+    render(<SetlistView />, container);
+    await openRoundMidnightEditions();
+    const beforeControl = await readLibraryControl(db);
+
+    previewButton("'Round Midnight (Alternate Scan)").click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+    const addButton = Array.from(container.querySelectorAll('dialog button')).find(
+      (button) => button.textContent?.trim() === 'Add to Setlist',
+    ) as HTMLButtonElement;
+    addButton.click();
+    await vi.waitFor(() => {
+      expect(appendSpy).toHaveBeenCalledTimes(1);
+      expect(addButton.textContent).toContain('Adding');
+    });
+
+    addButton.click();
+    (container.querySelector('button[aria-label="Close preview"]') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('dialog')).not.toBeNull();
+
+    release();
+    await vi.waitFor(async () => {
+      expect(container.querySelector('dialog')).toBeNull();
+      const saved = await db.setlists.get('sl-preview');
+      expect(saved?.items).toHaveLength(2);
+      expect(saved?.items[1]).toMatchObject({ kind: 'chart', chartId: 'chart-rm-alt' });
+    });
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    expect(await readLibraryControl(db)).toEqual({
+      ...beforeControl,
+      revision: beforeControl.revision + 1,
+    });
+  });
+
+  it('reports append failure without closing or claiming success and writes nothing', async () => {
+    await persistSignalsAndSync();
+    vi.spyOn(blobStore, 'has').mockResolvedValue(true);
+    vi.spyOn(setlistService, 'appendChartToSetlist').mockRejectedValue(
+      new setlistService.SetlistAppendError('chart-missing'),
+    );
+    render(<SetlistView />, container);
+    await openRoundMidnightEditions();
+    const beforeSetlist = await db.setlists.get('sl-preview');
+    const beforeControl = await readLibraryControl(db);
+
+    previewButton("'Round Midnight (Alternate Scan)").click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+    const addButton = Array.from(container.querySelectorAll('dialog button')).find(
+      (button) => button.textContent?.trim() === 'Add to Setlist',
+    ) as HTMLButtonElement;
+    addButton.click();
+
+    await vi.waitFor(() => {
+      const alert = container.querySelector('dialog [role="alert"]');
+      expect(alert?.textContent).toBe('This chart no longer exists in your library.');
+    });
+    expect(container.querySelector('dialog')).not.toBeNull();
+    expect(container.textContent).not.toContain("Added 'Round Midnight");
+    expect(await db.setlists.get('sl-preview')).toEqual(beforeSetlist);
+    expect(await readLibraryControl(db)).toEqual(beforeControl);
+  });
+
+  it('reports a missing destination after preview opens and blocks the add', async () => {
+    await persistSignalsAndSync();
+    vi.spyOn(blobStore, 'has').mockResolvedValue(true);
+    render(<SetlistView />, container);
+    await openRoundMidnightEditions();
+    previewButton("'Round Midnight (Alternate Scan)").click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog')).not.toBeNull();
+    });
+
+    await db.setlists.delete('sl-preview');
+    await vi.waitFor(() => {
+      expect(container.querySelector('dialog [role="alert"]')?.textContent).toBe(
+        'This setlist no longer exists.',
+      );
+    });
+    const addButton = Array.from(container.querySelectorAll('dialog button')).find(
+      (button) => button.textContent?.trim() === 'Add to Setlist',
+    ) as HTMLButtonElement;
+    expect(addButton.getAttribute('aria-disabled')).toBe('true');
+    addButton.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.querySelector('dialog')).not.toBeNull();
+    expect(await db.setlists.get('sl-preview')).toBeUndefined();
+    expect(container.textContent).not.toContain("Added 'Round Midnight");
+  });
+
+  it('reports transactional editor save failure without mutating the saved setlist', async () => {
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+    await vi.waitFor(() => {
+      expect(container.querySelector('input[aria-label="Section title"]')).not.toBeNull();
+    });
+
+    await disconnectSync();
+    await db.setlists.delete('sl-preview');
+    (container.querySelector('button[title="Convert to Encore"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        'Could not save the setlist edit. Reopen the setlist and try again.',
+      );
+    });
+    expect(await db.setlists.get('sl-preview')).toBeUndefined();
+    expect(setlistsSignal.value.find(({ id }) => id === 'sl-preview')?.items[0]).toMatchObject({
+      kind: 'section',
+      title: 'Set 1',
     });
   });
 });
