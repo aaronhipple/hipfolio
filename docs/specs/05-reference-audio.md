@@ -2,7 +2,7 @@
 
 > **WON'T DO FOR NOW — DO NOT IMPLEMENT**
 >
-> Use [Spec 07’s external reference links](./07-chart-arrangement-notes-links.md#31-canonical-chart-fields) as the lightweight alternative to local audio import, attachment, and playback. Do not add active `audioAttachments`, normalization, audio UI, or new audio bundle requirements. Preserve existing `AudioTrack` records, fields, and legacy bundle behavior without converting them.
+> Use [Spec 07’s external reference links](./07-chart-arrangement-notes-links.md#21-canonical-chart-fields-and-validation-limits) as the lightweight alternative to local audio import, attachment, and playback. Do not add active `audioAttachments`, normalization, audio UI, or new audio bundle requirements. Preserve existing `AudioTrack` records, fields, and legacy bundle behavior without converting them.
 >
 > The sections below are retained as historical design only. Their acceptance criteria, handoff instructions, and proposed ties to other specs are not active.
 

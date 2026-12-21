@@ -2,10 +2,10 @@
 
 ## 1. Handoff summary
 
-- **Priority:** Planned feature; not a Phase 1 blocker.
-- **Status:** Proposed.
-- **Dependencies:** None for implementation; reuse Spec 03's synthetic fixtures for browser coverage. Coordinate changes to shared Stage and Setlist files with Specs 08 and 10.
-- **Roadmap:** [`docs/USE_CASES.md`](../USE_CASES.md).
+- **Status:** Complete. Both slices landed on `main`: browsing-reader add (`dea9ca9`), then editor preview and direct add (`b6e2945`).
+- **Verification fixtures:** [Spec 03](./03-synthetic-e2e-fixtures-ci.md).
+- **Roadmap:** [Recently shipped](../../USE_CASES.md#recently-shipped).
+- **User guide:** [Build & Export Setlists](../../GETTING_STARTED.md#4-build--export-setlists).
 
 **User story:** As a setlist curator preparing for a gig, I want to preview a chart before adding it and add a chart I discover while browsing my Library, a Project, or a Book, so I can choose the right edition without interrupting my prep to find it again.
 
@@ -30,16 +30,16 @@ These are two entry points into the same workflow: start with the gig's setlist 
 - An explicit add appends one ordinary chart item with a new stable item ID and the exact displayed/previewed `chartId`. It does not copy a PDF or chart, change Project memberships, or turn a session-only key or instrument change into a saved override. Existing setlist transfer/export behavior applies to the resulting item without new fields.
 - Append against the latest saved destination so existing items, sections, placeholders, and unrelated edits are preserved. Guard against double submission while saving; intentional repeats are allowed. If the setlist or chart no longer exists, or saving fails, report the failure without claiming success or adding the chart to a different list.
 
-## 3. Current-state evidence and possible seams
+## 3. Implementation
 
-- `src/views/SetlistView.tsx` renders the add-chart search, preferred chart, and expanded editions. `handleAddChartToSetlist` already appends a chart reference. `handleSelectLibraryChart` also handles linking placeholders and swapping chart slots, which are distinct from appending and should keep their existing behavior.
-- `src/views/stage/StageReaderV2.tsx` already resolves the displayed chart and handles browsing queues, Book navigation, setlist playback, and Audible. Reuse the rendered chart identity for the new action rather than deriving it solely from the reader's launch parameters.
-- Prefer sharing existing chart resolution and rendering for previews. A lightweight preview surface or a scoped reader reuse are both viable; either must preserve editor context and avoid introducing a second PDF renderer. A shared append operation can keep the picker, preview, and browsing-reader paths consistent.
+- The browsing reader's **More reader controls → Add to Setlist** captures the displayed edition and opens a chooser for saved destinations. It leaves the reader position unchanged and is not available in playback or Audibles.
+- The picker offers a **Preview** eye beside direct Add. The preview uses the existing paged PDF and chord renderers and returns to the still-open picker after cancel or add. Linking and swapping remain separate actions.
+- The shared append checks that the chart and destination exist and writes to the latest saved setlist in one transaction. It adds an ordinary chart reference, with no change to bundle formats or slot overrides.
 
 ## 4. Out of scope
 
 - Creating setlists from the reader, assigning a tune to a particular section or insertion point, bulk sending, or targeting multiple setlists in one operation.
-- Live setlist editing, played markers, upcoming-slot reordering, or saving session-only reader options (see Spec 08).
+- Live setlist editing, played markers, upcoming-slot reordering, or saving session-only reader options (see the [closed Spec 08](./08-live-setlist-tracking.md)).
 - New library metadata, chart/PDF duplication, new transfer fields, new gestures or pedal bindings, or Stage layout redesign.
 
 ## 5. Acceptance and verification
@@ -47,4 +47,8 @@ These are two entry points into the same workflow: start with the gig's setlist 
 - **Editor:** Preview the alternate edition of a multi-edition song from a filtered search. Turn through a multi-page chart; on cancel the setlist is unchanged and the picker state returns. Reopen and add; the exact alternate edition appears once. Direct add still works. Cover chord and missing-PDF previews and confirm placeholder linking/chart swapping remain unchanged.
 - **Reader:** Exercise Library, Project, and Book launches. Navigate away from the starting chart or switch editions, then add the displayed chart to a chosen setlist and remain on the same chart/page. Verify chooser cancellation, destination disambiguation, empty state, and no action in playback/Audible. Confirm the saved item still appears after reopening the setlist.
 - **Writes:** Cover preservation of existing order and metadata, a concurrent destination edit, duplicate-submit prevention versus intentional repeats, and failure if a chart or destination disappears before confirmation.
-- **Verification:** Run targeted Setlist/Stage and append tests, `npm run lint`, `npm run typecheck`, and the full unit suite. Use the committed synthetic fixtures for Playwright on desktop Chromium and both iPad WebKit projects; check touch access and keep Stage controls at least 52px. Document both prep workflows in `docs/GETTING_STARTED.md` before marking the spec shipped.
+### Closeout evidence
+
+- The full unit suite (1,253 tests), lint, typecheck, production build, and build budgets passed before the final eye-icon polish. After that polish, the targeted Setlist Editor suite (28 tests), scoped lint, and typecheck passed again.
+- The committed fixtures passed the byte check. All 18 targeted Playwright runs passed across desktop Chromium and iPad WebKit portrait and landscape; the six editor runs passed again after the eye-icon polish. Independent code and UX reviews found no remaining blockers.
+- Automated browser coverage exercised keyboard and emulated touch. Chord and missing-PDF previews, concurrent edits, and save failures were covered by unit and integration tests, not browser tests. The full browser suite, physical devices, and production deployment were not verified for this closeout.

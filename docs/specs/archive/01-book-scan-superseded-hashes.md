@@ -1,12 +1,14 @@
 # Spec 01 — Book-scan superseded hashes
 
+> **Closed.** Implemented in `4a9a068`; Phase 1 closure is recorded in `8cb48a2`. The handoff and checklist below are retained as originally scoped; see the [current workflow](../../USE_CASES.md#p0-correctness--phase-1-blockers-resolved).
+
 ## 1. Handoff summary
 
 - **Priority:** P0 correctness.
-- **Status:** Ready to implement.
+- **Status:** Closed — implemented and regression-tested.
 - **Dependencies:** None.
 - **Risk:** Medium — changes which book charts are touched by a scan relink and must preserve unrelated horn overrides and calibration.
-- **Roadmap:** [`docs/USE_CASES.md`](../USE_CASES.md) P0 item 1.
+- **Roadmap:** [`docs/USE_CASES.md`](../../USE_CASES.md) P0 item 1.
 
 Replacing a Book scan currently unlinks the previous scan and clears chart PDF/instrument overrides without recording the replaced hash in chart superseded history. Book-scan replacement must record the replaced hash only on affected charts, preserve unrelated overrides and all calibration, and retain the old unlinked PDF row and blob. Project Book re-import must classify the replaced hash as `stale` when that hash is recorded in an affected chart's superseded history. An `A→B→A` attempt must be rejected with zero writes when an affected chart already records the incoming hash A. If there are no eligible affected charts, the relink records no Chart history and neither guarantee applies. Rollback/reactivation support is out of scope.
 

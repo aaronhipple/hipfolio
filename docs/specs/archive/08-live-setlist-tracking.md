@@ -2,8 +2,8 @@
 
 ## 1. Handoff summary
 
-- **Priority:** Next feature; roadmap item 8 in [Use Cases](../USE_CASES.md).
-- **Status:** Planned. Implement after [Spec 02: Placeholder navigation](./02-placeholder-navigation.md); browser verification requires [Spec 03: Synthetic E2E fixtures and CI](./archive/03-synthetic-e2e-fixtures-ci.md).
+- **Status:** Closed — won't do. Stage already supports backtracking and jumping to a slot; the Setlist Editor supports rearranging the saved list and starting Stage from a selected row. No gig blocker has been established that needs played markers or a second, session-only order. Editor changes save immediately; temporary reordering without leaving Stage remains deliberately unsupported.
+- **Scope of closure:** This does not change the shipped [Spec 02 navigation guarantee](./02-placeholder-navigation.md). A correctness problem in the existing Stage key save can be handled independently of the proposed live session. The proposal below is retained for reference, not implementation.
 - **Durable dependencies:** Spec 02 provides item-by-item Stage reachability, including on landscape spread turns. Spec 03 provides committed original synthetic fixtures and CI coverage for Stage E2E. No dependency on a particular Stage component layout or on the refactor landing first.
 - **Risk:** Medium. A working order that differs from the saved order can move a chart override, save the wrong slot, or overwrite a concurrent edit unless item identity and the saved baseline remain distinct.
 
@@ -85,7 +85,7 @@ These are possible seams, not required modules, wiring or test targets. Use the 
 
 ## 7. Documentation updates and definition of done
 
-When implementing, update [`docs/GETTING_STARTED.md`](../GETTING_STARTED.md) with the Stage drawer workflow, anchored slots, Save vs. Discard, reload/Audible and external conflict behavior; [`PLAN.md`](../../PLAN.md) with Stage session policy, unchanged data model and Phase 2 status; and [Use Cases](../USE_CASES.md) and the [project README](../../README.md) with the shipped workflow/status.
+The proposed documentation changes below were conditional on shipping the feature: update [`docs/GETTING_STARTED.md`](../../GETTING_STARTED.md) with the Stage drawer workflow, anchored slots, Save vs. Discard, reload/Audible and external conflict behavior; [`PLAN.md`](../../../PLAN.md) with Stage session policy, unchanged data model and Phase 2 status; and [Use Cases](../../USE_CASES.md) and the [project README](../../../README.md) with the shipped workflow/status.
 
 - [ ] Stage UI, guarded saves and conflict recovery ship together; no implementation seam is a substitute for the workflow.
 - [ ] Regression coverage and Spec 03 browser verification pass, including position/override identity, every-card reachability, save races and immediate editor saves.

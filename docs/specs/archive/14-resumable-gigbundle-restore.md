@@ -2,13 +2,13 @@
 
 - **Baseline:** `c595888` — investigation on `spec-13/local-diagnostics` in `/tmp/hipfolio-spec13`.
 - **Recommendation:** Replace the single-pass restore operation with a **resumable, indexed, per-PDF restore session with isolated staging and transactional metadata publication**.
-- **Status:** Design proposal for review, not an approved implementation. The installed iPad release gate remains open.
+- **Status:** Archived pre-implementation investigation. Its proposed gates and implementation details are historical; see the [current qualification and rollback runbook](../../qa/resumable-restore-qualification.md).
 
 This report covers the installed iPad Home Screen PWA, Safari 18.7.5 standalone, and the same 1,411,630,515-byte `.gigbundle` containing 474 PDFs. The investigation included nine local diagnostic reports, the application and installed dependency source, recent commits, primary platform sources and a small synthetic fflate experiment. Raw reports and backups are not included. I did not have the backup itself to inspect. All application line references are against `c595888`.
 
 Implementation handoff: [Spec 14 implementation plan and storage recommendations](14-restore-implementation-plan.md).
 
-Related documents: [Project plan](../../PLAN.md), [Spec 12: cross-platform transfer reliability](12-cross-platform-transfer-reliability.md), [restore audit handoff](12-restore-audit-handoff.md), [Spec 13: diagnostics](13-local-crash-and-error-diagnostics.md), [device checklist](../qa/local-diagnostics-device-checklist.md).
+Related documents: [Project plan](../../../PLAN.md), [Spec 12: cross-platform transfer reliability](./12-cross-platform-transfer-reliability.md), [restore audit handoff](12-restore-audit-handoff.md), [Spec 13: diagnostics](../13-local-crash-and-error-diagnostics.md), [device checklist](../../qa/local-diagnostics-device-checklist.md).
 
 ---
 
@@ -472,7 +472,7 @@ This reduces the time an access handle is held. It also increases handle creatio
 
 The existing successful pre-open recovery at `opfsWorker.ts:418–471` reacquires an existing-only target, checks actual EOF against the confirmed offset, opens a fresh handle, prevents late operations from continuing the old write and requires persisted verification for recovered streams. Preserve these safety principles.
 
-The worker can initialize the **canonical** file using `truncate(0)`, and failure cleanup can remove that same path. The same class of problem exists in the native writable alternatives in `blobStore.ts:892–972,1008–1046`. This is the first open P0 in `docs/specs/12-restore-audit-handoff.md:15–26`.
+The worker can initialize the **canonical** file using `truncate(0)`, and failure cleanup can remove that same path. The same class of problem exists in the native writable alternatives in `blobStore.ts:892–972,1008–1046`. This was the first open P0 in the [legacy restore audit](./12-restore-audit-handoff.md).
 
 **A restore should never truncate or remove an object that it did not create and exclusively own.** That invariant is more important than any particular retry policy.
 
@@ -2292,7 +2292,7 @@ The existing gate remains correct and should not be weakened.
 - Repeat interruption at the metadata stage.
 - Complete publication and repeat the offline-open checks.
 
-The ordinary cross-platform qualification requirements from [Spec 12](12-cross-platform-transfer-reliability.md) still apply to Android and Windows. A Safari-tab success remains comparison evidence only. Chromium production tests remain necessary, but insufficient, evidence.
+The proposed cross-platform qualification requirements from [Spec 12](./12-cross-platform-transfer-reliability.md) covered Android and Windows too; see the archived spec for the later closeout decision. A Safari-tab success remains comparison evidence only. Chromium production tests remain necessary, but insufficient, evidence.
 
 ---
 

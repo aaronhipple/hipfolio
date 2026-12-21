@@ -62,7 +62,8 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
 2. Add tunes from the Library picker, or click **`Paste Setlist`** to paste a plain-text list from an email or text message. Numbered lines, set headers (`SET 1`, `EXTRAS`), keys (`Eb`, `Gm`), tempos, and notes are parsed automatically.
 3. Use **`+ Section`** to add set dividers and **`+ Placeholder`** for tunes without a chart. Placeholders render as high-contrast Stage Cards with title, key, and notes: full-stage in Paged mode and as tiles in ribbon modes. Next and Previous activate every section and placeholder in order in Horizontal, Vertical, and Paged modes. A landscape 2-page horizontal turn stops on the first boundary it reaches instead of skipping an item.
 4. Click a row's source label to swap between editions, or click the edit (pencil) button to add a called key, tempo, stage note, or per-slot horn override.
-5. Click **Export** to share or print:
+5. Rearrange the set in the editor by dragging rows or using **Move item up/down**. These changes save to the setlist. Use the row's **Open in Stage Reader** button to start at that spot.
+6. Click **Export** to share or print:
    - **Compact Gig Packet (`.gigbundle`):** Self-contained HipFolio packet containing only the pages needed for this setlist plus live chord charts; it does not include annotations or audio.
    - **Setlist Sync (`.gigbundle`):** Lightweight **metadata-only** setlist sync for a device that already has the required books/PDFs. To transfer full source scans, use **Transfer & Backup → Setlist** with **Include PDF & Audio files** enabled instead.
    - **Merged PDF:** Single printable/universal PDF with optional cover TOC, set dividers, stage cards, horn-specific parts, and vector chord charts.

@@ -4,9 +4,9 @@
 
 - **Priority:** P0 engineering enabler.
 - **Status:** Closed. Implemented in `f00189d` and `4987eb2` and verified locally on all three browser projects. Measuring actual hosted CI time on the first PR run is a follow-up, not a closure requirement.
-- **Dependencies:** None; base synthetic fixtures and CI wiring are reused by active Specs 04, 07, and 08.
+- **Dependencies:** None; base synthetic fixtures and CI wiring are available to active specs.
 - **Risk:** Medium — fixture determinism, cross-browser WebKit behavior, and CI runtime.
-- **Roadmap:** [`docs/USE_CASES.md`](../../USE_CASES.md#recently-shipped-not-all-phase-1-closure-criteria-are-met) (Recently shipped).
+- **Roadmap:** [`docs/USE_CASES.md`](../../USE_CASES.md#recently-shipped) (Recently shipped).
 
 Before this work, the full fixture-dependent Playwright suite read gitignored copyrighted files from the repository root and could not run in CI. Commit small, original synthetic PDF and `.igbset` fixtures with provenance/license notes and a deterministic generator/checker, migrate the main E2E spec to equivalent synthetic assertions, and make CI install Chromium and WebKit and run the full Playwright suite. The production PWA offline smoke spec may remain Chromium-only.
 
@@ -29,7 +29,7 @@ Before this work, the full fixture-dependent Playwright suite read gitignored co
 
 ### Fail-fast fixture contract and ownership
 
-- Spec 03 owns the base synthetic PDF/`.igbset` fixture set, provenance notes, deterministic generator/checker, fail-fast verification contract, and CI wiring. Active Specs 04, 07, and 08 may reuse the base fixtures and own any focused additional fixtures, documenting their provenance in their own specs/PRs and fixture README. Deferred specs require no fixtures.
+- Spec 03 owns the base synthetic PDF/`.igbset` fixture set, provenance notes, deterministic generator/checker, fail-fast verification contract, and CI wiring. Active specs may reuse the base fixtures and own any focused additional fixtures, documenting their provenance in their own specs/PRs and fixture README. Deferred specs require no fixtures.
 - Required synthetic fixtures are fail-fast everywhere they are used: byte verification is mandatory in Playwright global setup, the fixture-dependent unit suites, and CI. Semantic parser/import assertions are additional coverage, not a substitute for byte equality.
 - Do not skip, guard with `fs.existsSync`/`skipIf`, fall back to root `set-dec-2026*` files, or silently disable required coverage when a required fixture is missing, unreadable, or drifted.
 - Optional local real-fixture parser/import tests may remain guarded with clearly named local-only/skip conditions. They are not required for CI, and they must not be confused with required synthetic fixture coverage.
@@ -114,7 +114,7 @@ Acceptance is evaluated through committed fixtures, public import/parser behavio
 - Byte drift that still parses/imports (for example an extra newline after the plist) fails the standalone check command, each targeted fixture unit suite separately, the main Playwright config's global setup, and the required CI check; missing/unreadable fixtures also fail. None of these checks writes or repairs fixtures, and file existence/bytes are unchanged after failure.
 - Synthetic parser and import unit tests parse/import the committed fixtures unconditionally with no silent skip. Optional real-fixture tests remain local-only and clearly guarded.
 - CI installs Chromium + WebKit and runs the full main E2E suite across all configured projects as a required check; the production PWA smoke still runs Chromium-only as a separate required step; failure in either fails CI. CI runs only the non-writing check, never the writing generator/auto-repair.
-- Spec 03 owns the base fixture set and fail-fast fixture/CI contract reusable by active Specs 04, 07, and 08; active specs own focused additions.
+- Spec 03 owns the base fixture set and fail-fast fixture/CI contract reusable by active specs; active specs own focused additions.
 - README/PLAN/USE_CASES fixture and CI claims are updated to match committed synthetic fixtures and Chromium+WebKit full E2E CI.
 
 ## 6. Test plan and verification

@@ -1,12 +1,14 @@
 # Spec 02 — Placeholder navigation and item-ordered slide stepping
 
+> **Closed.** Implemented in `567b9cc`; Phase 1 closure is recorded in `8cb48a2`. The handoff and checklist below are retained as originally scoped. The navigation guarantee remains in force independently of the closed [Spec 08](./08-live-setlist-tracking.md).
+
 ## 1. Handoff summary
 
 - **Priority:** P0 correctness.
-- **Status:** Ready to implement.
+- **Status:** Closed — implemented and regression-tested.
 - **Dependencies:** None. Required by Spec 08.
 - **Risk:** Medium — touches Stage navigation in all reading modes and render-window expectations; must preserve landscape 2-up tile presentation.
-- **Roadmap:** [`docs/USE_CASES.md`](../USE_CASES.md) P0 item 2.
+- **Roadmap:** [`docs/USE_CASES.md`](../../USE_CASES.md) P0 item 2.
 
 A landscape 2-page horizontal turn currently adds the turn step directly to the live slide index, so it can jump over an intervening section, placeholder, chord chart, missing-PDF card, or the first slide of another item. Multi-page steps must stay within one setlist item and otherwise land on the first boundary slide in the direction of travel. Every setlist item must activate in order in both directions in every reading mode.
 

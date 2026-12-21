@@ -46,20 +46,16 @@ To keep the app fast, predictable on stage, and simple to maintain offline, HipF
 
 Workstreams and durable dependencies. Spec IDs are stable identifiers, so active numbering skips deferred specs. A feature counts as **done** only when its user-facing workflow, persistence, relevant transfer behavior, tests, and docs exist; schema/resolver support alone is a foundation.
 
-### Foundational maintainability — start now
-10. **[Behavior-preserving component refactor](./specs/10-component-maintainability-refactor.md).** Start the enabling refactor now: characterize behavior and extract the helper, presentation, state, navigation, and viewport seams that feature work will use. Spec 10 has no feature gates; same-file feature/refactor PRs serialize by merge order, and urgent correctness fixes may land independently. Done when features can land mostly in leaf/model/hook files with minimal shell changes, while behavior, lazy-loading, and build budgets remain intact.
+### Foundational maintainability — in progress
+10. **[Behavior-preserving component refactor](./specs/10-component-maintainability-refactor.md).** Library decomposition and the initial owner slices have landed. Continue with characterized seams that make feature changes smaller without changing behavior, lazy loading, or build budgets. Spec 10 has no feature gates; same-file feature/refactor PRs serialize by merge order, and urgent fixes may land independently.
 
 ### P0 correctness — Phase 1 blockers resolved
-1. **Done — [Book-scan relink history](./specs/01-book-scan-superseded-hashes.md).** **Manage Books** records the replaced PDF hash only on affected charts and preserves unrelated overrides, IDs, references, and calibration. Project Book re-import marks the replaced hash **Stale** when recorded. Relinking rejects an incoming hash already recorded by an affected chart. With no eligible charts, it can proceed without writing chart history, guaranteeing stale classification, or blocking reactivation.
-2. **Done — [Item-ordered Stage navigation](./specs/02-placeholder-navigation.md).** Forward and backward turns activate sections, placeholders, and charts in order across reading modes. Landscape 2-page turns stop at the first boundary, while keeping the two-page spread.
+1. **Done — [Book-scan relink history](./specs/archive/01-book-scan-superseded-hashes.md).** **Manage Books** records the replaced PDF hash only on affected charts and preserves unrelated overrides, IDs, references, and calibration. Project Book re-import marks the replaced hash **Stale** when recorded. Relinking rejects an incoming hash already recorded by an affected chart. With no eligible charts, it can proceed without writing chart history, guaranteeing stale classification, or blocking reactivation.
+2. **Done — [Item-ordered Stage navigation](./specs/archive/02-placeholder-navigation.md).** Forward and backward turns activate sections, placeholders, and charts in order across reading modes. Landscape 2-page turns stop at the first boundary, while keeping the two-page spread.
 
 ### Next features
 - **4. [Stage annotation MVP](./specs/04-stage-annotations.md).** Deliver a normalized SVG overlay with highlighter, text, musical stamps, and freehand ink; finger-first controls; zoom/pan coexistence; per-chart/per-page persistence; non-destructive `.gigbundle` round-trip; tests; and docs. Existing schema/DB/bundle fields are only a foundation. Done when all listed interactions and round-trips work on desktop and iPad.
 - **7. [Persistent chart-level arrangement notes and reference links](./specs/07-chart-arrangement-notes-links.md).** Add canonical Chart fields, metadata editing UI, Stage display, versioned schema/bundle migration, and merge tests; keep these distinct from one-off setlist notes. Arbitrary absolute HTTP(S) links, including external music-service URLs such as YouTube Music and Spotify, are the lightweight alternative to local reference audio. Done when the fields are editable, visible on Stage, migrated/merged safely, and covered by tests/docs.
-- **8. [Live setlist tracking](./specs/08-live-setlist-tracking.md).** Make played markers and upcoming-slot reordering **session-only by default**, with an explicit **Save Order** action to persist a reorder. Sections and placeholders must remain intact and every placeholder must remain reachable. Done when session-versus-saved behavior, the P0 navigation guarantee, tests, and docs all ship.
-
-### Planned — Setlist Curator (Gig Prep)
-- **11. [Preview and add charts to a setlist](./specs/11-setlist-curation.md).** As a setlist curator, I want to preview the chart I’m about to add so I can confirm the right edition, and add the chart I’m reading in the Library, a Project, or a Book to a saved setlist without leaving the reader.
 
 ### Later
 9. **[Optional client-side incremental cloud backup/sync](./specs/09-dropbox-incremental-sync.md).** Start with a **Dropbox** adapter behind `RemoteSyncStore`, using user-owned storage and no HipFolio backend; reuse content-addressed blobs and non-destructive bundle merge. Done when a two-device first sync succeeds, a repeat sync uploads no unchanged blobs, and a concurrent-edit test proves stable-ID and timestamp merging without deleting unrelated local data while surfacing unresolved conflicts. Delta bundles and tombstones are outside this initial milestone. Not started.
@@ -68,7 +64,12 @@ Workstreams and durable dependencies. Spec IDs are stable identifiers, so active
 5. **[Reference audio](./specs/05-reference-audio.md).** Local audio import, attachments, and playback are deferred. Existing legacy `AudioTrack` data and bundle behavior stay as-is; Spec 07 external links are the lightweight alternative.
 6. **[Static 12-key PDF Stage support](./specs/06-static-twelve-key-pdf-stage.md).** Further static PDF work is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata is opaque foundation only, and limited resolver/export behavior stays as-is.
 
+### Closed — WON'T DO
+8. **[Live setlist tracking](./specs/archive/08-live-setlist-tracking.md).** Use Stage turns or the drawer to backtrack and jump. For a lasting change, rearrange in the Setlist Editor and open the desired row in Stage. Played markers and temporary Stage reordering are not planned.
+
 ### Recently shipped
+- **[Spec 11 — Setlist curation](./specs/archive/11-setlist-curation.md).** Preview the exact edition in the Setlist Editor without losing the picker context, or append the chart on screen to a saved setlist without leaving its page in the browsing reader. Live playback and bundle formats are unchanged.
+- **Resumable `.gigbundle` restore.** [Spec 12](./specs/archive/12-cross-platform-transfer-reliability.md) was closed after maintainer iPad testing without full matrix sign-off. [Restore evidence and rollback steps](./qa/resumable-restore-qualification.md) are available if an issue is reported. [Opt-in local diagnostics](./specs/13-local-crash-and-error-diagnostics.md) are available on Pages and have separate device checks.
 - **[Spec 03 — Synthetic E2E fixtures and CI](./specs/archive/03-synthetic-e2e-fixtures-ci.md).** Required, byte-verified synthetic PDF and `.igbset` fixtures cover parser/import units and the full CI Playwright suite on desktop Chromium and iPad WebKit. The production offline smoke stays Chromium-only.
 - Core Gig MVP workflows and the two Phase 1 correctness fixes above.
 - Batch diff and same-horn standalone/project chart revision replacement.
