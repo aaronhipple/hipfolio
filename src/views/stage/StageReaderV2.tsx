@@ -32,6 +32,7 @@ import {
 import { db, putChart, putPdfFile, putSetlist } from '../../storage/db';
 import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
+import { StageAddToSetlistModal, type StageSetlistChart } from './StageAddToSetlistModal';
 import { StageDrawer } from './StageDrawer';
 import { StageChordKeyPopover, StageEditionsModal } from './StageEditionsModal';
 import { StageFixPageDock } from './StageFixPageDock';
@@ -47,6 +48,7 @@ import {
 } from './stageStepModel';
 import {
   type ChartVariantOption,
+  INSTRUMENT_LONG_LABELS,
   type ToastMessage,
   TRANSPOSITION_LABELS,
   TRANSPOSITION_ORDER,
@@ -163,6 +165,7 @@ export function StageReaderV2(): JSX.Element {
   const isVerticalMode = settings.readerMode === 'vertical';
   const isRibbonMode = isHorizontalMode || isVerticalMode;
   const isAudible = Boolean(reader.audibleChartId);
+  const isBrowsing = !reader.setlistId && !isAudible;
   const currentSetlist = reader.setlistId
     ? setlists.find((s) => s.id === reader.setlistId)
     : undefined;
@@ -214,7 +217,11 @@ export function StageReaderV2(): JSX.Element {
   }, []);
 
   // Overlay & ephemeral stage state
+  const stageContainerRef = useRef<HTMLElement | null>(null);
   const [isHudVisible, setIsHudVisible] = useState(false);
+  const [addToSetlistChart, setAddToSetlistChart] = useState<StageSetlistChart | null>(null);
+  // Keep a synchronous modal lock through opening, dismissal and focus restoration.
+  const addToSetlistOpenerRef = useRef<HTMLButtonElement | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isEditionPickerOpen, setIsEditionPickerOpen] = useState(false);
   const [isChordKeyPickerOpen, setIsChordKeyPickerOpen] = useState(false);
@@ -231,7 +238,7 @@ export function StageReaderV2(): JSX.Element {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((title: string, subtitle?: string) => {
+  const showToast = useCallback((title: string, subtitle?: string, duration = 1500) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -239,7 +246,7 @@ export function StageReaderV2(): JSX.Element {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 1500);
+    }, duration);
   }, []);
 
   useEffect(() => {
@@ -433,6 +440,7 @@ export function StageReaderV2(): JSX.Element {
   // Strict one-way scroll callback from StageRibbonViewport (ZERO write-back to scrollLeft)
   const handleRibbonActiveSlideChange = useCallback(
     (nextIdx: number) => {
+      if (addToSetlistOpenerRef.current) return;
       setActiveSlideIndex(nextIdx);
       activeSlideIndexRef.current = nextIdx;
       syncReaderStateToSlide(nextIdx);
@@ -1019,6 +1027,7 @@ export function StageReaderV2(): JSX.Element {
   );
 
   const goToNextTune = useCallback(() => {
+    if (addToSetlistOpenerRef.current) return;
     if (totalItemsCount > 0) {
       const target = resolveAdjacentItemTarget({
         items: currentSetlist?.items,
@@ -1057,6 +1066,7 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const goToPrevTune = useCallback(() => {
+    if (addToSetlistOpenerRef.current) return;
     if (totalItemsCount > 0) {
       const target = resolveAdjacentItemTarget({
         items: currentSetlist?.items,
@@ -1095,6 +1105,7 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const goToNextPage = useCallback(() => {
+    if (addToSetlistOpenerRef.current) return;
     if (isVerticalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const nextIdx = resolveRibbonStepTarget({
@@ -1186,6 +1197,7 @@ export function StageReaderV2(): JSX.Element {
   ]);
 
   const goToPrevPage = useCallback(() => {
+    if (addToSetlistOpenerRef.current) return;
     if (isVerticalMode) {
       const liveIdx = ribbonHandleRef.current?.getLiveSlideIndex() ?? activeSlideIndexRef.current;
       const prevIdx = resolveRibbonStepTarget({
@@ -1773,6 +1785,7 @@ export function StageReaderV2(): JSX.Element {
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
   useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (addToSetlistOpenerRef.current) return;
       const target = e.target as HTMLElement | null;
       const isEditableTarget = Boolean(
         target &&
@@ -1851,7 +1864,6 @@ export function StageReaderV2(): JSX.Element {
   // - In Horizontal Ribbon mode at 1x zoom: ZERO 1-finger touch listeners (native scroll only!).
   // - Pinch-zoom (2 fingers) & Ctrl+wheel zoom on PDF slides (`isZoomableSlide`).
   // - Custom 1-finger swipe / pan / double-tap ONLY in Paged mode or when zoomed > 1.05.
-  const stageContainerRef = useRef<HTMLElement | null>(null);
   const justDraggedRef = useRef(false);
   const lastTapTimeRef = useRef(0);
   const lastTapPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -1871,7 +1883,7 @@ export function StageReaderV2(): JSX.Element {
     if (!el || !isZoomableSlide) return;
 
     const handleWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (addToSetlistOpenerRef.current || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
       const delta = -e.deltaY * 0.005;
       const nextZoom = Math.max(1, Math.min(3, zoomRef.current + delta));
@@ -1938,7 +1950,7 @@ export function StageReaderV2(): JSX.Element {
     };
 
     const handleTouchStart = (e: TouchEvent) => {
-      if (isInteractiveTarget(e.target)) return;
+      if (addToSetlistOpenerRef.current || isInteractiveTarget(e.target)) return;
 
       if (e.touches.length === 2 && isZoomableSlideRef.current) {
         isPinching = true;
@@ -1974,6 +1986,7 @@ export function StageReaderV2(): JSX.Element {
     };
 
     const handleTouchMove = (e: TouchEvent) => {
+      if (addToSetlistOpenerRef.current) return;
       if (isPinching && e.touches.length === 2 && isZoomableSlideRef.current) {
         e.preventDefault();
         const dist = getTouchDistance(e.touches[0], e.touches[1]);
@@ -2029,6 +2042,10 @@ export function StageReaderV2(): JSX.Element {
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
+      if (addToSetlistOpenerRef.current) {
+        handleTouchCancel();
+        return;
+      }
       if (isPinching) {
         if (e.touches.length < 2) {
           isPinching = false;
@@ -2166,7 +2183,7 @@ export function StageReaderV2(): JSX.Element {
 
   const handleViewportClick = useCallback(
     (e: MouseEvent) => {
-      if (justDraggedRef.current) return;
+      if (addToSetlistOpenerRef.current || justDraggedRef.current) return;
       const target = e.target as Element | null;
       if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
         lastClickTimeRef.current = 0;
@@ -2238,6 +2255,58 @@ export function StageReaderV2(): JSX.Element {
     },
     [goToPrevPage, goToNextPage, isRibbonMode, isVerticalMode, resetZoom],
   );
+
+  const openAddToSetlist = (opener: HTMLButtonElement) => {
+    if (!currentChart || !isBrowsing || addToSetlistOpenerRef.current) return;
+    addToSetlistOpenerRef.current = opener;
+    // Stop any in-flight ribbon turn at the slide used to resolve currentChart.
+    if (isRibbonMode) ribbonHandleRef.current?.snapToSlide(clampedActiveSlideIndex);
+    const variant = chartVariants.find((candidate) => candidate.isActive);
+    const title = currentSong?.title ?? currentChart.label ?? 'Chart';
+    const bookTitle = books.find((book) => book.id === currentChart.bookId)?.title;
+    const filename = currentPdfFile?.filename;
+    const writtenFor = variant?.writtenFor ?? currentPdfFile?.writtenFor ?? currentChart.writtenFor;
+    const source =
+      variant?.title ??
+      bookTitle ??
+      currentChart.label ??
+      filename?.replace(/\.pdf$/i, '') ??
+      (isChordChart ? 'Chord Chart' : currentChart.bookId ? 'Book Chart' : 'Standalone Chart');
+    const edition = [
+      source,
+      currentChart.label !== title && currentChart.label !== source && currentChart.label,
+      filename?.replace(/\.pdf$/i, '') !== source && filename,
+      variant?.keyDisplay ??
+        currentChart.chordChart?.preferredKey?.display ??
+        currentChart.key?.display,
+      isChordChart
+        ? 'Interactive Chords'
+        : !variant?.isFakebookScan && writtenFor && INSTRUMENT_LONG_LABELS[writtenFor],
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    setAddToSetlistChart({
+      chartId: currentChart.id,
+      title,
+      edition,
+      originProjectId: reader.originProjectId,
+    });
+  };
+
+  const closeAddToSetlist = () => {
+    if (isRibbonMode) ribbonHandleRef.current?.snapToSlide(clampedActiveSlideIndex);
+    setAddToSetlistChart(null);
+  };
+
+  useLayoutEffect(() => {
+    const opener = addToSetlistOpenerRef.current;
+    if (!isBrowsing && addToSetlistChart) {
+      setAddToSetlistChart(null);
+    } else if (!addToSetlistChart && opener) {
+      addToSetlistOpenerRef.current = null;
+      (opener.isConnected ? opener : stageContainerRef.current)?.focus({ preventScroll: true });
+    }
+  }, [addToSetlistChart, isBrowsing]);
 
   // Derived HUD flags
   const canFixPage = Boolean(
@@ -2331,8 +2400,9 @@ export function StageReaderV2(): JSX.Element {
   return (
     <main
       ref={stageContainerRef}
-      className={`${styles.stageContainer} ${isLabelDockOpen && canLabel && currentChart ? styles.stageContainerWithLabelDock : ''}`}
+      className={`${styles.stageContainer} ${isLabelDockOpen && canLabel && currentChart ? styles.stageContainerWithLabelDock : ''} ${addToSetlistChart ? styles.stageContainerWithSetlistModal : ''}`}
       data-testid="stage-reader-container"
+      tabIndex={isBrowsing ? -1 : undefined}
       data-reader-engine="v2"
       onClickCapture={(e) => {
         const target = e.target as Element | null;
@@ -2342,6 +2412,7 @@ export function StageReaderV2(): JSX.Element {
       }}
       onClick={handleViewportClick}
       onKeyDown={(e) => {
+        if (addToSetlistOpenerRef.current) return;
         if (e.key === 'Enter') {
           const target = e.target as HTMLElement | null;
           if (
@@ -2419,6 +2490,7 @@ export function StageReaderV2(): JSX.Element {
         readerMode={settings.readerMode}
         canFullscreen={canFullscreen}
         isFullscreen={isFullscreen}
+        onAddToSetlist={currentChart && isBrowsing ? openAddToSetlist : undefined}
         onToggleEditionPicker={() => {
           setIsChordKeyPickerOpen(false);
           setIsEditionPickerOpen((v) => !v);
@@ -2615,6 +2687,17 @@ export function StageReaderV2(): JSX.Element {
           onStepTune={handleLabelStepTune}
           onShowToast={showToast}
           onClose={() => setIsLabelDockOpen(false)}
+        />
+      )}
+
+      {addToSetlistChart && isBrowsing && (
+        <StageAddToSetlistModal
+          chart={addToSetlistChart}
+          onCancel={closeAddToSetlist}
+          onAdded={(setlistName) => {
+            showToast('Added to Setlist', setlistName, 3500);
+            closeAddToSetlist();
+          }}
         />
       )}
     </main>

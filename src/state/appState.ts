@@ -123,6 +123,7 @@ export interface ReaderState {
   queueLabel?: string;
   openLabelDock?: boolean;
   fromBook?: boolean;
+  originProjectId?: string;
 }
 
 const MAX_SESSION_QUEUES = 20;
@@ -234,6 +235,9 @@ function handlePopState(event: PopStateEvent): void {
               ? { openLabelDock: raw.reader.openLabelDock }
               : {}),
             fromBook: raw.reader.fromBook ? true : undefined,
+            ...(typeof raw.reader.originProjectId === 'string'
+              ? { originProjectId: raw.reader.originProjectId }
+              : {}),
           }
         : { ...defaultReaderState };
     } else {
@@ -306,13 +310,17 @@ export function openLibrary(): void {
 
 export const goHome = openLibrary;
 
-export function openChartInReader(chartId: string, options?: { fromBook?: boolean }): void {
+export function openChartInReader(
+  chartId: string,
+  options?: { fromBook?: boolean; originProjectId?: string },
+): void {
   readerState.value = {
     setlistId: null,
     itemIndex: 0,
     chartId,
     audibleChartId: null,
     fromBook: options?.fromBook ? true : undefined,
+    ...(options?.originProjectId ? { originProjectId: options.originProjectId } : {}),
   };
   activeView.value = 'reader';
   pushHistoryState();
@@ -324,6 +332,7 @@ export function openQueueInReader(
     startIndex?: number;
     openLabelDock?: boolean;
     fromBook?: boolean;
+    originProjectId?: string;
     queueLabel?: string;
   },
 ): void {
@@ -341,6 +350,7 @@ export function openQueueInReader(
     queueLabel: options?.queueLabel,
     openLabelDock: options?.openLabelDock ?? false,
     fromBook: options?.fromBook ? true : undefined,
+    ...(options?.originProjectId ? { originProjectId: options.originProjectId } : {}),
   };
   activeView.value = 'reader';
   pushHistoryState();

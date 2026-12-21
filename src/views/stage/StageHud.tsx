@@ -53,6 +53,7 @@ export interface StageHudProps {
   canFullscreen: boolean;
   isFullscreen: boolean;
 
+  onAddToSetlist?: (opener: HTMLButtonElement) => void;
   onToggleEditionPicker: () => void;
   onOpenDrawer: () => void;
   onToggleChordKeyPicker: () => void;
@@ -101,6 +102,7 @@ export function StageHud({
   readerMode,
   canFullscreen,
   isFullscreen,
+  onAddToSetlist,
   onToggleEditionPicker,
   onOpenDrawer,
   onToggleChordKeyPicker,
@@ -120,10 +122,11 @@ export function StageHud({
   const readerModeLabel =
     readerMode === 'horizontal' ? 'Horizontal' : readerMode === 'vertical' ? 'Vertical' : 'Paged';
 
-  const hasAlwaysOverflowItems = (isHorizontalMode && isLandscape) || !isChordChart;
-  const hasMobileOnlyOverflowItems =
+  const hasAlwaysOverflowItems =
+    Boolean(onAddToSetlist) || (isHorizontalMode && isLandscape) || !isChordChart;
+  const hasCompactOverflowItems =
     (isChordChart && chartVariantsCount > 1) || canFixPage || canLabel || canFullscreen;
-  const hasOverflowItems = hasAlwaysOverflowItems || hasMobileOnlyOverflowItems;
+  const hasOverflowItems = hasAlwaysOverflowItems || hasCompactOverflowItems;
 
   useEffect(() => {
     if (!isHudVisible) {
@@ -332,7 +335,7 @@ export function StageHud({
               {hasCurrentChart && (!isChordChart || chartVariantsCount > 1) && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.transpositionBtn} ${isChordChart ? styles.hudDesktopOnly : ''}`}
+                  className={`${styles.hudButton} ${styles.transpositionBtn} ${isChordChart ? styles.hudExpandedOnly : ''}`}
                   onClick={() => {
                     setIsMobileHudMenuOpen(false);
                     onToggleEditionPicker();
@@ -369,7 +372,7 @@ export function StageHud({
               {canFixPage && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  className={`${styles.hudButton} ${styles.hudExpandedOnly}`}
                   onClick={onOpenFixPage}
                   data-testid="fix-page-button"
                 >
@@ -380,7 +383,7 @@ export function StageHud({
               {canLabel && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.hudDesktopOnly} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
+                  className={`${styles.hudButton} ${styles.hudExpandedOnly} ${isLabelDockOpen ? styles.hudButtonActive : ''}`}
                   onClick={onToggleLabelDock}
                   data-testid="label-dock-toggle-btn"
                   aria-pressed={isLabelDockOpen}
@@ -393,7 +396,7 @@ export function StageHud({
               {canFullscreen && (
                 <button
                   type="button"
-                  className={`${styles.hudButton} ${styles.hudDesktopOnly}`}
+                  className={`${styles.hudButton} ${styles.hudExpandedOnly}`}
                   onClick={onToggleFullscreen}
                   data-testid="fullscreen-btn"
                   title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
@@ -402,24 +405,24 @@ export function StageHud({
                   {isFullscreen ? (
                     <>
                       <IconMinimize size={16} />
-                      <span className={styles.fullscreenBtnLabel}>Exit</span>
+                      <span>Exit</span>
                     </>
                   ) : (
                     <>
                       <IconMaximize size={16} />
-                      <span className={styles.fullscreenBtnLabel}>Fullscreen</span>
+                      <span>Fullscreen</span>
                     </>
                   )}
                 </button>
               )}
 
-              {/* Overflow menu: always holds 1p/2p & Horizontal/Paged; also holds desktop-bar items on phones (<= 640px) */}
+              {/* Secondary actions move here when the HUD itself is compact. */}
               {hasOverflowItems && (
                 <div
                   className={
                     hasAlwaysOverflowItems
                       ? styles.hudMobileOverflowWrap
-                      : styles.hudMobileOverflowWrapMobileOnly
+                      : styles.hudOverflowWrapCompactOnly
                   }
                 >
                   <button
@@ -440,10 +443,21 @@ export function StageHud({
                         onClick={() => setIsMobileHudMenuOpen(false)}
                       />
                       <div
-                        className={styles.hudMobileOverflowMenu}
+                        className={`${styles.hudMobileOverflowMenu} ${onAddToSetlist ? styles.hudCurationMenu : ''}`}
                         role="menu"
                         data-testid="hud-mobile-more-menu"
                       >
+                        {onAddToSetlist && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudAddToSetlist}`}
+                            aria-haspopup="dialog"
+                            onClick={(event) => onAddToSetlist(event.currentTarget)}
+                          >
+                            Add to Setlist
+                          </button>
+                        )}
                         {isHorizontalMode && isLandscape && (
                           <button
                             type="button"
@@ -478,7 +492,7 @@ export function StageHud({
                           <button
                             type="button"
                             role="menuitem"
-                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudCompactOnlyItem}`}
                             onClick={() => {
                               setIsMobileHudMenuOpen(false);
                               onToggleEditionPicker();
@@ -491,7 +505,7 @@ export function StageHud({
                           <button
                             type="button"
                             role="menuitem"
-                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudCompactOnlyItem}`}
                             onClick={() => {
                               setIsMobileHudMenuOpen(false);
                               onOpenFixPage();
@@ -504,7 +518,7 @@ export function StageHud({
                           <button
                             type="button"
                             role="menuitem"
-                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudCompactOnlyItem}`}
                             onClick={() => {
                               setIsMobileHudMenuOpen(false);
                               onToggleLabelDock();
@@ -517,7 +531,7 @@ export function StageHud({
                           <button
                             type="button"
                             role="menuitem"
-                            className={`${styles.hudMobileOverflowItem} ${styles.hudMobileOnlyItem}`}
+                            className={`${styles.hudMobileOverflowItem} ${styles.hudCompactOnlyItem}`}
                             onClick={() => {
                               setIsMobileHudMenuOpen(false);
                               onToggleFullscreen();

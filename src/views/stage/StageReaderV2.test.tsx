@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReelSlide } from '../../engine/stageReel';
 import type { Book, Chart, PdfFile, Setlist, Song } from '../../model/types';
+import * as setlistService from '../../services/setlistService';
 import {
   activeView,
   booksSignal,
@@ -2275,5 +2276,355 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
         'Setlist (2/4)',
       );
     });
+  });
+});
+
+describe('StageReaderV2 — Add to Setlist curation', () => {
+  let curationContainer: HTMLDivElement;
+
+  const renderReader = async (state: Partial<typeof readerState.value> = {}): Promise<void> => {
+    render(null, curationContainer);
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-1',
+      audibleChartId: null,
+      ...state,
+    };
+    render(<StageReaderV2 />, curationContainer);
+    await flushMicrotasks();
+  };
+
+  const ensureHudVisible = async (): Promise<void> => {
+    if (!curationContainer.querySelector('[data-testid="stage-hud"]')) {
+      const stage = curationContainer.querySelector(
+        '[data-testid="stage-reader-container"]',
+      ) as HTMLElement;
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 500, clientY: 300 }));
+      await flushMicrotasks();
+    }
+  };
+
+  const openOverflowMenu = async (): Promise<void> => {
+    await ensureHudVisible();
+    if (!curationContainer.querySelector('[data-testid="hud-mobile-more-menu"]')) {
+      const more = curationContainer.querySelector(
+        '[data-testid="hud-mobile-more-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(more).not.toBeNull();
+      more?.click();
+      await flushMicrotasks();
+    }
+  };
+
+  const findAddMenuItem = (): HTMLButtonElement | undefined =>
+    Array.from(curationContainer.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (item) => item.textContent?.trim() === 'Add to Setlist',
+    );
+
+  const openChooser = async (): Promise<HTMLDialogElement> => {
+    await openOverflowMenu();
+    const menuItem = findAddMenuItem();
+    expect(menuItem).toBeDefined();
+    menuItem?.click();
+    await flushMicrotasks();
+    const dialog = curationContainer.querySelector('dialog');
+    expect(dialog).not.toBeNull();
+    return dialog as HTMLDialogElement;
+  };
+
+  const selectDestination = async (dialog: HTMLElement, name: string): Promise<void> => {
+    const destination = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.includes(name),
+    );
+    expect(destination).toBeDefined();
+    destination?.click();
+    await flushMicrotasks();
+  };
+
+  const confirmAddButton = (dialog: HTMLElement): HTMLButtonElement => {
+    const button = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (candidate) => candidate.textContent?.includes('Add Chart'),
+    );
+    expect(button).toBeDefined();
+    return button as HTMLButtonElement;
+  };
+
+  beforeEach(async () => {
+    curationContainer = document.createElement('div');
+    document.body.appendChild(curationContainer);
+    setViewportSize(1024, 768);
+    await db.libraryControl.clear();
+    await db.setlists.clear();
+    await db.charts.clear();
+
+    const f = makeBaseFixtures();
+    booksSignal.value = [f.book1];
+    pdfFilesSignal.value = [f.pdfC, f.pdfBb, f.pdfStandalone];
+    songsSignal.value = [f.song1, f.song2, f.song3, f.song4];
+    chartsSignal.value = [
+      f.chart1,
+      f.chart1Standalone,
+      f.chart2,
+      f.chart3Chord,
+      f.chart4LibraryOnly,
+    ];
+    projectsSignal.value = [];
+    setlistsSignal.value = [f.setlist];
+    settingsSignal.value = {
+      ...settingsSignal.value,
+      activeInstrument: 'C',
+      readerMode: 'horizontal',
+      landscapeTurnStep: 1,
+      landscapeSpreadStep: 2,
+      autoCropMargins: false,
+      cueRotateForMultiPage: true,
+    };
+    readerState.value = {
+      setlistId: null,
+      itemIndex: 0,
+      chartId: 'chart-1',
+      audibleChartId: null,
+    };
+    activeView.value = 'reader';
+  });
+
+  afterEach(async () => {
+    render(null, curationContainer);
+    curationContainer.remove();
+    await db.setlists.clear();
+    await db.charts.clear();
+    await db.libraryControl.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('offers Add to Setlist while browsing Library and Book/Project queues', async () => {
+    await renderReader({ setlistId: null, chartId: 'chart-1' });
+    await openOverflowMenu();
+    expect(findAddMenuItem()).toBeDefined();
+
+    await renderReader({
+      setlistId: null,
+      chartId: 'chart-1',
+      fromBook: true,
+      originProjectId: 'proj-1',
+      queueChartIds: ['chart-1', 'chart-2'],
+      queueId: 'queue-book',
+      queueLabel: 'Real Book Vol 1',
+    });
+    const dialog = await openChooser();
+    expect(dialog.querySelector('header p')?.textContent).toContain(
+      'Autumn Leaves · Real Book Vol 1 · C · RealBook_C.pdf · Gm',
+    );
+  });
+
+  it('shows duplicate destinations by contents and update time, numbering only unresolved ties', async () => {
+    const setlist = { ...makeBaseFixtures().setlist, projectId: 'proj-1' };
+    projectsSignal.value = [{ id: 'proj-1', name: 'Quartet', color: '#3b82f6' }];
+    const updatedAt = new Date(2026, 5, 14, 19).getTime();
+    const chartItem = { id: 'slot-1', kind: 'chart', chartId: 'chart-1' } as const;
+    setlistsSignal.value = [
+      { ...setlist, id: 'a', items: [chartItem], updatedAt },
+      {
+        ...setlist,
+        id: 'b',
+        items: [{ id: 'slot-2', kind: 'placeholder', title: 'Encore Tune' }],
+        updatedAt,
+      },
+      { ...setlist, id: 'c', items: [chartItem], updatedAt: updatedAt + 86_400_000 },
+      { ...setlist, id: 'd', items: [], updatedAt: Number.MAX_SAFE_INTEGER },
+      { ...setlist, id: 'e', items: [], updatedAt: Number.MAX_SAFE_INTEGER },
+    ];
+    await renderReader();
+    const dialog = await openChooser();
+    const [first, encore, later, empty1, empty2] =
+      dialog.querySelectorAll<HTMLButtonElement>('li button');
+    expect(first.textContent).toContain('Quartet');
+    expect(first.textContent).toContain('1 tune: Autumn Leaves · Updated');
+    expect(encore.textContent).toContain('1 tune: Encore Tune · Updated');
+    expect(later.textContent).toContain('1 tune: Autumn Leaves · Updated');
+    expect(first.textContent).not.toBe(later.textContent);
+    for (const button of [first, encore, later]) expect(button.textContent).not.toContain('List ');
+    expect(empty1.textContent).toContain('No tunes · List 1');
+    expect(empty2.textContent).toContain('No tunes · List 2');
+    expect(empty1.textContent).not.toContain('Updated');
+
+    expect(encore.querySelector('svg')).toBeNull();
+    encore.click();
+    await flushMicrotasks();
+    expect(encore.getAttribute('aria-pressed')).toBe('true');
+    expect(encore.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('hides Add to Setlist during active setlist playback and Audible flows', async () => {
+    const hiddenStates: Array<Partial<typeof readerState.value>> = [
+      {
+        setlistId: 'setlist-1',
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: null,
+      },
+      {
+        setlistId: 'setlist-1',
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: 'chart-4-lib',
+      },
+      {
+        setlistId: null,
+        itemIndex: 0,
+        chartId: 'chart-1',
+        audibleChartId: 'chart-4-lib',
+      },
+    ];
+
+    for (const state of hiddenStates) {
+      await renderReader(state);
+      await openOverflowMenu();
+      expect(findAddMenuItem()).toBeUndefined();
+      expect(curationContainer.querySelector('dialog')).toBeNull();
+    }
+  });
+
+  it('appends the displayed edition after an edition switch, keeps the reader in place, and supports intentional repeats', async () => {
+    const f = makeBaseFixtures();
+    await db.charts.bulkPut(chartsSignal.value);
+    await db.setlists.put(f.setlist);
+    const originalItemCount = f.setlist.items.length;
+
+    await renderReader({ setlistId: null, chartId: 'chart-1' });
+    await ensureHudVisible();
+    const editionButton = curationContainer.querySelector(
+      '[data-testid="edition-picker-button"]',
+    ) as HTMLButtonElement | null;
+    expect(editionButton).not.toBeNull();
+    editionButton?.click();
+    await flushMicrotasks();
+    const ebVariant = curationContainer.querySelector(
+      '[data-testid="variant-row-chart-1-eb"]',
+    ) as HTMLButtonElement | null;
+    expect(ebVariant).not.toBeNull();
+    ebVariant?.click();
+    await flushMicrotasks();
+    expect(readerState.value.chartId).toBe('chart-1-eb');
+
+    const dialog = await openChooser();
+    expect(dialog.querySelector('header p')?.textContent).toContain(
+      'Autumn Leaves · Autumn Leaves (Eb Lead) · AutumnLeaves_Lead.pdf · Gm · E♭ instruments',
+    );
+    await selectDestination(dialog, 'Friday Gig');
+    confirmAddButton(dialog).click();
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get('setlist-1'))?.items).toHaveLength(originalItemCount + 1);
+      expect(curationContainer.querySelector('dialog')).toBeNull();
+    });
+    await vi.waitFor(() => {
+      expect(curationContainer.textContent).toContain('Added to Setlist');
+      expect(curationContainer.textContent).toContain('Friday Gig');
+    });
+
+    const afterFirst = await db.setlists.get('setlist-1');
+    expect(afterFirst?.items.slice(0, originalItemCount)).toEqual(f.setlist.items);
+    expect(afterFirst?.items.at(-1)).toMatchObject({ kind: 'chart', chartId: 'chart-1-eb' });
+    expect(readerState.value.chartId).toBe('chart-1-eb');
+    expect(activeView.value).toBe('reader');
+
+    await renderReader({ setlistId: null, chartId: 'chart-1-eb' });
+    const repeatDialog = await openChooser();
+    await selectDestination(repeatDialog, 'Friday Gig');
+    confirmAddButton(repeatDialog).click();
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get('setlist-1'))?.items).toHaveLength(originalItemCount + 2);
+      expect(curationContainer.querySelector('dialog')).toBeNull();
+    });
+
+    const afterSecond = await db.setlists.get('setlist-1');
+    const firstAdded = afterFirst?.items.at(-1);
+    const secondAdded = afterSecond?.items.at(-1);
+    expect(firstAdded).toMatchObject({ kind: 'chart', chartId: 'chart-1-eb' });
+    expect(secondAdded).toMatchObject({ kind: 'chart', chartId: 'chart-1-eb' });
+    expect(firstAdded?.id).not.toBe(secondAdded?.id);
+    expect(afterSecond?.name).toBe('Friday Gig');
+  });
+
+  it('guards against double submission while saving', async () => {
+    const f = makeBaseFixtures();
+    await db.charts.bulkPut([f.chart1]);
+    await db.setlists.put(f.setlist);
+    await renderReader({ setlistId: null, chartId: 'chart-1' });
+
+    const actualAppend = setlistService.appendChartToSetlist;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const appendSpy = vi
+      .spyOn(setlistService, 'appendChartToSetlist')
+      .mockImplementation(async (setlistId, chartId, targetDb) => {
+        await gate;
+        return await actualAppend(setlistId, chartId, targetDb);
+      });
+
+    const dialog = await openChooser();
+    await selectDestination(dialog, 'Friday Gig');
+    const confirm = confirmAddButton(dialog);
+    confirm.click();
+    await flushMicrotasks();
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    expect(confirm.textContent).toContain('Adding');
+
+    confirm.click();
+    await flushMicrotasks();
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+
+    release();
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get('setlist-1'))?.items).toHaveLength(f.setlist.items.length + 1);
+      expect(curationContainer.querySelector('dialog')).toBeNull();
+    });
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports failure without claiming success when the displayed chart disappears before confirmation', async () => {
+    const f = makeBaseFixtures();
+    await db.charts.bulkPut([f.chart1]);
+    await db.setlists.put(f.setlist);
+    await renderReader({ setlistId: null, chartId: 'chart-1' });
+
+    const dialog = await openChooser();
+    await selectDestination(dialog, 'Friday Gig');
+    await db.charts.delete('chart-1');
+    confirmAddButton(dialog).click();
+    await vi.waitFor(() => {
+      expect(curationContainer.querySelector('[role="alert"]')?.textContent).toBe(
+        'This chart no longer exists in your library.',
+      );
+    });
+
+    expect(curationContainer.querySelector('dialog')).not.toBeNull();
+    expect(curationContainer.textContent).not.toContain('Added to Setlist');
+    expect(await db.setlists.get('setlist-1')).toEqual(f.setlist);
+  });
+
+  it('reports failure when the destination setlist disappears before confirmation', async () => {
+    const f = makeBaseFixtures();
+    await db.charts.bulkPut([f.chart1]);
+    await db.setlists.put(f.setlist);
+    await renderReader({ setlistId: null, chartId: 'chart-1' });
+
+    const dialog = await openChooser();
+    await selectDestination(dialog, 'Friday Gig');
+    await db.setlists.delete('setlist-1');
+    confirmAddButton(dialog).click();
+    await vi.waitFor(() => {
+      expect(curationContainer.querySelector('[role="alert"]')?.textContent).toBe(
+        'That setlist no longer exists. Choose another setlist.',
+      );
+    });
+
+    expect(curationContainer.querySelector('dialog')).not.toBeNull();
+    expect(curationContainer.textContent).not.toContain('Added to Setlist');
+    expect(await db.setlists.get('setlist-1')).toBeUndefined();
+    expect(await db.charts.get('chart-1')).toEqual(f.chart1);
   });
 });

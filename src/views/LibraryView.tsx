@@ -322,6 +322,9 @@ export function LibraryView() {
   );
 
   const selectedBook = currentBookId ? (bookMap.get(currentBookId) ?? null) : null;
+  const bookProjectIds = selectedBook?.projectIds;
+  const originProjectId =
+    currentProjectId ?? (bookProjectIds?.length === 1 ? bookProjectIds[0] : undefined);
 
   const isSelectedBookChordBook = useMemo(() => {
     if (!selectedBook) return false;
@@ -584,7 +587,11 @@ export function LibraryView() {
       }
     }
     const queueIds = orderedIds.length > 0 ? orderedIds : Array.from(selectedChartIds);
-    openQueueInReader(queueIds, { openLabelDock: true, queueLabel: 'Selected Charts' });
+    openQueueInReader(queueIds, {
+      openLabelDock: true,
+      queueLabel: 'Selected Charts',
+      originProjectId,
+    });
   };
 
   const handleOpenBulkMetadata = () => {
@@ -683,10 +690,11 @@ export function LibraryView() {
       openQueueInReader(queueIds, {
         startIndex,
         fromBook: isBookFilterActive,
+        originProjectId,
         queueLabel,
       });
     } else {
-      openChartInReader(targetChartId, { fromBook: isBookFilterActive });
+      openChartInReader(targetChartId, { fromBook: isBookFilterActive, originProjectId });
     }
   };
 
