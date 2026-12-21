@@ -680,6 +680,7 @@
 
 .searchContainer {
   --search-clear-size: 44px;
+  --search-padding-x: var(--space-3);
 
   flex: 1;
   min-width: 180px;
@@ -695,7 +696,7 @@
 .searchInput {
   width: 100%;
   min-height: var(--control-height);
-  padding: 0 calc(var(--search-clear-size) + var(--space-1)) 0 var(--space-3);
+  padding: 0 var(--search-padding-x);
   background-color: var(--bg-input);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-sm);
@@ -719,6 +720,10 @@
     outline: 2px solid var(--accent-primary);
     outline-offset: -1px;
   }
+}
+
+.searchInputWithClear {
+  padding-right: calc(var(--search-clear-size) + var(--space-1));
 }
 
 .searchClearBtn {
@@ -1493,6 +1498,13 @@
     flex: 0 1 auto;
     min-width: 0;
     max-width: 52%;
+  }
+}
+
+/* On portrait tablets, truncate composer metadata before it crowds song titles. */
+@media (min-width: 641px) and (max-width: 960px) {
+  .titleCell > .metaText {
+    max-width: 30%;
   }
 }
 
@@ -2925,9 +2937,9 @@
 @media (max-width: 640px) {
   .topBar {
     flex-wrap: wrap;
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2);
     padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
-    gap: var(--space-2);
+    gap: var(--space-1);
   }
 
   .menuBtn {
@@ -2935,6 +2947,8 @@
   }
 
   .searchContainer {
+    --search-padding-x: var(--space-2);
+
     order: 2;
     flex: 1 1 0%;
     min-width: 0;
@@ -2945,15 +2959,21 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
+    width: auto;
     min-width: 44px;
-    padding: 0;
-    font-size: var(--font-size-xl);
+    min-height: 44px;
+    padding: 0 6px;
+    font-size: var(--font-size-sm);
     line-height: 1;
+    white-space: nowrap;
+  }
+
+  .importBtnIcon {
+    display: none;
   }
 
   .importBtnLabel {
-    display: none;
+    display: inline;
   }
 
   .editProjectIconBtn {
@@ -3105,6 +3125,13 @@
   .mobileSelectToggleBtnActive {
     color: var(--accent-primary);
     font-weight: var(--font-weight-bold);
+  }
+}
+
+@media (max-width: 359px) {
+  .importBtn {
+    padding: 0 var(--space-1);
+    font-size: var(--font-size-xs);
   }
 }
 

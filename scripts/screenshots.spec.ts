@@ -102,9 +102,16 @@ async function verifyCanvasHasPixels(page: Page) {
     .toBe(true);
 }
 
+function openSidebarCloseButton(page: Page) {
+  // The closed drawer can still be visible during its exit transition.
+  return page
+    .locator('aside[class*="sidebarOpen"]')
+    .getByRole('button', { name: 'Close sidebar', exact: true });
+}
+
 async function openSidebarIfMobile(page: Page) {
   const menuBtn = page.getByLabel('Open sidebar menu');
-  if (await menuBtn.isVisible()) {
+  if ((await menuBtn.isVisible()) && !(await openSidebarCloseButton(page).isVisible())) {
     await menuBtn.click();
   }
 }
@@ -122,7 +129,7 @@ async function ensureStageHudVisible(page: Page) {
 }
 
 async function closeSidebarIfMobile(page: Page) {
-  const closeBtn = page.getByLabel('Close sidebar menu');
+  const closeBtn = openSidebarCloseButton(page);
   if (await closeBtn.isVisible()) {
     await closeBtn.click();
   }
@@ -328,7 +335,7 @@ async function captureAllViewsForTheme(
   // =========================================================================
   await openSidebarIfMobile(page);
   // Capture mobile/tablet sidebar drawer if it overlays
-  if (await page.getByLabel('Close sidebar menu').isVisible()) {
+  if (await openSidebarCloseButton(page).isVisible()) {
     await snap('01a-library-sidebar-drawer');
   }
   await page
@@ -633,7 +640,34 @@ async function captureAllViewsForTheme(
     .first()
     .click();
   await closeSidebarIfMobile(page);
-  await page.getByTestId('chart-type-chords').click();
+  const search = page.getByTestId('library-search-input');
+  await search.fill('Autumn Leaves');
+  await expect(page.getByTestId('clear-search-btn')).toBeVisible();
+  await expect(page.getByTestId('song-row')).toHaveCount(1);
+  await snap('01f-library-search-query');
+
+  // Reuse the empty named project when taking the second theme's screenshots.
+  await openSidebarIfMobile(page);
+  const project = page.getByRole('button', { name: /Audit Quartet/ });
+  if (await project.isVisible()) {
+    await project.click();
+  } else {
+    await page.getByRole('button', { name: '+ New Project', exact: true }).click();
+    await page.getByPlaceholder('Project name...').fill('Audit Quartet');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+  }
+  await closeSidebarIfMobile(page);
+  await expect(search).toHaveValue('Autumn Leaves');
+  await expect(page.getByText('No matches in this project')).toBeVisible();
+  await expect(page.getByTestId('other-projects-section').getByText('Autumn Leaves')).toBeVisible();
+  await snap('01g-library-search-other-projects');
+
+  await openSidebarIfMobile(page);
+  await page
+    .getByRole('button', { name: /All Projects/i })
+    .first()
+    .click();
+  await closeSidebarIfMobile(page);
   const autumnLeavesRow = page
     .locator('[data-testid="song-row"]', { hasText: 'Autumn Leaves' })
     .first();
@@ -653,7 +687,8 @@ async function captureAllViewsForTheme(
   await expect(page.getByTestId('chord-key-popover')).toBeHidden();
   await ensureStageHudVisible(page);
   await page.getByTestId('close-reader-button').click();
-  await page.getByTestId('chart-type-all').click();
+  await page.getByTestId('clear-search-btn').click();
+  await expect(search).toBeEmpty();
 
   // =========================================================================
   // 06. SYSTEM VIEWS

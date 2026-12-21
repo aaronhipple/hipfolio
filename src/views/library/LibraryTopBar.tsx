@@ -54,7 +54,11 @@ export function LibraryTopBar({
           ref={searchInputRef}
           type="search"
           data-testid="library-search-input"
-          className={styles.searchInput}
+          className={
+            searchQuery.length > 0
+              ? `${styles.searchInput} ${styles.searchInputWithClear}`
+              : styles.searchInput
+          }
           placeholder="Search songs, composers, #tags, keys..."
           value={searchQuery}
           onInput={(e) => onSearchQueryChange(e.currentTarget.value)}
@@ -194,8 +198,10 @@ export function LibraryTopBar({
         aria-label="Import"
         title="Import PDFs, Chord Charts, or Bundles"
       >
-        <span aria-hidden="true">+</span>
-        <span className={styles.importBtnLabel}> Import</span>
+        <span aria-hidden="true" className={styles.importBtnIcon}>
+          +
+        </span>
+        <span className={styles.importBtnLabel}>Import</span>
       </button>
     </div>
   );

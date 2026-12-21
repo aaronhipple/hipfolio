@@ -896,6 +896,7 @@ export function ImportModal({
             <ProductionRestorePanel
               entry="library-import"
               onCancelPreview={() => setMode('idle')}
+              onDone={onClose}
               onOpenSetlist={onClose}
             />
           )}
@@ -948,14 +949,12 @@ export function ImportModal({
                 <IconUpload size={28} />
               </div>
               <h3 className={styles.dropzoneTitle} data-testid="import-modal-status">
-                {isLoading && importProgress
-                  ? importProgress
-                  : 'Drop PDFs, .gigbundle, .igbset, .csv, .html, or .zip here'}
+                {isLoading && importProgress ? importProgress : 'Drop files here'}
               </h3>
               <p className={styles.dropzoneHint}>
                 {isLoading && importProgress
                   ? 'Please keep this tab open while importing...'
-                  : 'Auto-detects HipFolio backups, chord-chart playlists (.html/.ireal), .igbset setlists, CSV indexes, and Project Book PDFs.'}
+                  : 'PDF, .gigbundle, .igbset, .csv, .html, .ireal, or .zip'}
               </p>
               <div className={styles.dropzoneActions}>
                 <button

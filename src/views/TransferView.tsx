@@ -746,7 +746,7 @@ export function TransferView({ onBack }: TransferViewProps) {
               </p>
             </div>
 
-            <ProductionRestorePanel entry="transfer" />
+            <ProductionRestorePanel entry="transfer" onDone={handleBack} />
 
             {/* Legacy JSON/QA import preview and summary */}
             {pendingImportFile && pendingInspection && (

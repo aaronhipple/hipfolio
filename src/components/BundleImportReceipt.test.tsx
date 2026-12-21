@@ -152,4 +152,66 @@ describe('BundleImportReceipt', () => {
     );
     expect(buttonLabels(receipt as HTMLElement)).toEqual(['Done']);
   });
+
+  it('renders a resumable restore receipt with reused PDFs, no merged count, and conditional missing guidance', () => {
+    const onDone = vi.fn();
+    const onOpenSetlist = vi.fn();
+    render(
+      <BundleImportReceipt
+        result={{
+          written: 2,
+          reused: 1,
+          missing: 2,
+          bundleLabel: 'Saturday Quartet',
+          primarySetlistId: 'setlist-saturday',
+        }}
+        testId="bundle-import-summary"
+        onDone={onDone}
+        doneTestId="bundle-import-done-btn"
+        onOpenSetlist={onOpenSetlist}
+        openSetlistTestId="bundle-open-setlist-btn"
+      />,
+      container,
+    );
+
+    const receipt = container.querySelector('[data-testid="bundle-import-summary"]');
+    expect(normalizedText(receipt?.querySelector('h3'))).toBe('Saturday Quartet restored.');
+    expect(normalizedText(receipt?.querySelector('[data-testid="bundle-receipt-counts"]'))).toBe(
+      '2 PDFs written, 1 PDFs reused.',
+    );
+    expect(normalizedText(receipt)).not.toContain('skipped');
+    expect(normalizedText(receipt)).not.toContain('merged');
+    expect(normalizedText(receipt?.querySelector('[data-testid="missing-pdf-warning"]'))).toContain(
+      '2 referenced PDFs are not stored on this device.',
+    );
+
+    const status = receipt?.querySelector('[role="status"]');
+    expect(status?.querySelector('[data-testid="bundle-receipt-counts"]')).not.toBeNull();
+    expect(status?.contains(receipt?.querySelector('button') ?? null)).toBe(false);
+    expect(buttonLabels(receipt as HTMLElement)).toEqual(['Done', 'Open Setlist']);
+
+    clickButton(receipt as HTMLElement, 'Open Setlist');
+    expect(onOpenSetlist).toHaveBeenCalledWith('setlist-saturday');
+    clickButton(receipt as HTMLElement, 'Done');
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to a generic restore title when inspection metadata is unavailable', () => {
+    render(
+      <BundleImportReceipt
+        result={{ written: 0, reused: 3, missing: 0 }}
+        testId="import-summary"
+        onDone={vi.fn()}
+      />,
+      container,
+    );
+
+    const receipt = container.querySelector('[data-testid="import-summary"]');
+    expect(normalizedText(receipt?.querySelector('h3'))).toBe('Backup restored.');
+    expect(normalizedText(receipt?.querySelector('[data-testid="bundle-receipt-counts"]'))).toBe(
+      '0 PDFs written, 3 PDFs reused.',
+    );
+    expect(receipt?.querySelector('[data-testid="missing-pdf-warning"]')).toBeNull();
+    expect(buttonLabels(receipt as HTMLElement)).toEqual(['Done']);
+  });
 });

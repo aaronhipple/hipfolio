@@ -2178,12 +2178,14 @@ describe('LibraryView - Bulk Project Creation & Selected Row Highlight', () => {
     ) as HTMLSelectElement;
     desktopProjectSelect.value = '__new__';
     desktopProjectSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 20));
-
-    const nameInput = container.querySelector(
-      '[data-testid="bulk-new-project-input"]',
-    ) as HTMLInputElement;
-    expect(document.activeElement).toBe(nameInput);
+    const nameInput = await vi.waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>(
+        '[data-testid="bulk-new-project-input"]',
+      );
+      if (!input) throw new Error('Bulk project input has not mounted');
+      expect(document.activeElement).toBe(input);
+      return input;
+    });
 
     nameInput.value = 'Atomic Band';
     nameInput.dispatchEvent(new Event('input', { bubbles: true }));

@@ -665,8 +665,13 @@ test.describe('Production default resumable restore', () => {
 
     const summary = page.getByTestId('bundle-import-summary');
     await expect(summary).toBeVisible({ timeout: 15_000 });
+    await expect(summary).toContainText('Full Library restored.');
     await expect(summary).toContainText(/2 PDFs written,\s*0 PDFs reused/);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.screenshot({
+      path: testInfo.outputPath('production-restore-library-receipt.png'),
+      fullPage: false,
+    });
+    await page.getByTestId('bundle-import-done-btn').click();
     await expect(dialog).toBeHidden();
     await expect(
       page.getByTestId('song-row').filter({ hasText: 'Synthetic Overture' }),
@@ -804,7 +809,9 @@ test.describe('Production default resumable restore', () => {
       fullPage: false,
     });
 
-    await page.getByRole('button', { name: /Back to Library/i }).click();
+    const backToLibrary = page.getByTestId('transfer-import-back-btn');
+    await expect(backToLibrary).toContainText('Back to Library');
+    await backToLibrary.click();
     const songRow = page.getByTestId('song-row').filter({ hasText: 'Synthetic Overture' });
     await expect(songRow).toBeVisible({ timeout: 15_000 });
     await songRow.click();

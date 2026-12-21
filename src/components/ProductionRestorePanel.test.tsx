@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BundleInspection } from '../services/bundleService';
 import * as bundleService from '../services/bundleService';
 import type { ExperimentalRestoreStatus } from '../services/restore/resumableRestore';
-import { checkRestoreStatus } from '../state/productionRestore';
+import { activeView, selectedSetlistId, setlistsSignal } from '../state/appState';
+import {
+  cancelRestoreSelection,
+  checkRestoreStatus,
+  selectRestoreBundle,
+} from '../state/productionRestore';
 import { TransferView } from '../views/TransferView';
 import { ImportModal } from './ImportModal';
 import { OnboardingGuide } from './OnboardingGuide';
@@ -76,6 +81,9 @@ const pick = (id: string, file: File) => {
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  setlistsSignal.value = [];
+  activeView.value = 'library';
+  selectedSetlistId.value = null;
   engine.status.mockResolvedValue(null);
   engine.inspect.mockImplementation(async (file: File) => ({ filename: file.name, inspection }));
   engine.start.mockResolvedValue(complete);
@@ -89,6 +97,9 @@ beforeEach(async () => {
 afterEach(() => {
   render(null, container);
   container.remove();
+  setlistsSignal.value = [];
+  activeView.value = 'library';
+  selectedSetlistId.value = null;
   vi.restoreAllMocks();
 });
 
@@ -393,5 +404,97 @@ describe('production backup restore entry points', () => {
     expect(engine.start).toHaveBeenCalledOnce();
     expect(engine.resume).not.toHaveBeenCalled();
     expect(legacyImport).not.toHaveBeenCalled();
+  });
+
+  it('reuses the shared receipt for Library completion with Done and Open Setlist for a restored setlist', async () => {
+    const withSetlist: BundleInspection = {
+      ...inspection,
+      bundleLabel: 'Festival Library',
+      primarySetlistId: 'setlist-festival',
+      primarySetlistName: 'Festival Set',
+    };
+    setlistsSignal.value = [
+      { id: 'setlist-festival', name: 'Festival Set', items: [], updatedAt: 1 },
+    ];
+    engine.inspect.mockImplementation(async (file: File) => ({
+      filename: file.name,
+      inspection: withSetlist,
+    }));
+    const onClose = vi.fn();
+    render(<ImportModal open defaultProjectId={null} onClose={onClose} />, container);
+    pick('import-file-input', backup);
+    await vi.waitFor(() => expect(byId('bundle-import-preview')).not.toBeNull());
+    button('bundle-preview-confirm-btn')?.click();
+    await vi.waitFor(() => expect(byId('bundle-import-summary')).not.toBeNull());
+
+    const receipt = byId('bundle-import-summary');
+    expect(receipt?.querySelector('h3')?.textContent).toBe('Festival Library restored.');
+    expect(byId('bundle-receipt-counts')?.textContent).toContain('1 PDFs written, 0 PDFs reused.');
+    expect(receipt?.textContent).not.toContain('skipped');
+    expect(receipt?.textContent).not.toContain('merged');
+    expect(byId('missing-pdf-warning')).toBeNull();
+
+    button('bundle-open-setlist-btn')?.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(activeView.value).toBe('setlist');
+    expect(selectedSetlistId.value).toBe('setlist-festival');
+    button('bundle-import-done-btn')?.click();
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Back to Library on Transfer completion, hides Open Setlist for a missing setlist, and warns about missing PDFs', async () => {
+    const withSetlist: BundleInspection = {
+      ...inspection,
+      bundleLabel: 'Festival Library',
+      primarySetlistId: 'setlist-not-restored',
+    };
+    engine.inspect.mockImplementation(async (file: File) => ({
+      filename: file.name,
+      inspection: withSetlist,
+    }));
+    engine.start.mockResolvedValue({
+      ...complete,
+      written: 2,
+      reused: 1,
+      missing: 2,
+    });
+    const onBack = vi.fn();
+    render(<TransferView onBack={onBack} />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+
+    const receipt = byId('import-summary');
+    expect(receipt?.querySelector('h3')?.textContent).toBe('Festival Library restored.');
+    expect(byId('bundle-receipt-counts')?.textContent).toContain('2 PDFs written, 1 PDFs reused.');
+    expect(byId('transfer-open-setlist-btn')).toBeNull();
+    expect(byId('missing-pdf-warning')?.textContent).toContain(
+      '2 referenced PDFs are not stored on this device.',
+    );
+    button('transfer-import-back-btn')?.click();
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a generic restore title when resuming without in-memory inspection metadata', async () => {
+    await selectRestoreBundle(
+      new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'reset.gigbundle'),
+      'transfer',
+    );
+    cancelRestoreSelection('transfer');
+    engine.inspect.mockClear();
+    engine.status.mockResolvedValue(paused);
+    engine.resume.mockResolvedValue({ ...complete, written: 0, reused: 1, missing: 0 });
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('restore-resume-btn')).not.toBeNull());
+    button('restore-resume-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+
+    const receipt = byId('import-summary');
+    expect(receipt?.querySelector('h3')?.textContent).toBe('Backup restored.');
+    expect(byId('bundle-receipt-counts')?.textContent).toContain('0 PDFs written, 1 PDFs reused.');
+    expect(byId('missing-pdf-warning')).toBeNull();
+    expect(byId('transfer-open-setlist-btn')).toBeNull();
   });
 });

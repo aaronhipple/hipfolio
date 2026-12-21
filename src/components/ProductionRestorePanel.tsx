@@ -16,6 +16,7 @@ import {
   selectRestoreBundle,
 } from '../state/productionRestore';
 import { BundleImportPreview } from './BundleImportPreview';
+import { BundleImportReceipt } from './BundleImportReceipt';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import styles from './ProductionRestorePanel.module.css';
 
@@ -47,10 +48,12 @@ function failureMessage(failure: 'invalid-backup' | 'quota' | 'storage'): string
 export function ProductionRestorePanel({
   entry,
   onCancelPreview,
+  onDone,
   onOpenSetlist,
 }: {
   entry: RestoreEntry;
   onCancelPreview?: () => void;
+  onDone?: () => void;
   onOpenSetlist?: () => void;
 }) {
   const current = productionRestoreView.value;
@@ -94,6 +97,7 @@ export function ProductionRestorePanel({
   const primarySetlistId = inspection?.primarySetlistId;
   const hasSetlist =
     primarySetlistId && setlistsSignal.value.some(({ id }) => id === primarySetlistId);
+  const openSetlistId = hasSetlist ? primarySetlistId : undefined;
   const failureText = !work && !uncertain && failure ? failureMessage(failure) : undefined;
   const statusText = work
     ? work.pausing
@@ -170,7 +174,7 @@ export function ProductionRestorePanel({
           {entry === 'library-import' && <DiagnosticsPanel />}
         </div>
       )}
-      {done && status && (
+      {done && status && entry === 'onboarding' && (
         <div role="status" data-testid={testIds.done}>
           <strong>{inspection ? `${inspection.bundleLabel} restored.` : 'Backup restored.'}</strong>{' '}
           {status.written.toLocaleString()} PDFs written, {status.reused.toLocaleString()} PDFs
@@ -183,6 +187,28 @@ export function ProductionRestorePanel({
             </p>
           )}
         </div>
+      )}
+      {done && status && entry !== 'onboarding' && (
+        <BundleImportReceipt
+          result={{
+            written: status.written,
+            reused: status.reused,
+            missing: status.missing,
+            bundleLabel: inspection?.bundleLabel,
+            primarySetlistId: openSetlistId,
+          }}
+          testId={testIds.done}
+          onDone={onDone}
+          doneLabel={entry === 'transfer' ? 'Back to Library' : 'Done'}
+          doneTestId={entry === 'transfer' ? 'transfer-import-back-btn' : 'bundle-import-done-btn'}
+          onOpenSetlist={(setlistId) => {
+            onOpenSetlist?.();
+            openSetlist(setlistId);
+          }}
+          openSetlistTestId={
+            entry === 'transfer' ? 'transfer-open-setlist-btn' : 'bundle-open-setlist-btn'
+          }
+        />
       )}
       {!work && blocked && (
         <p>
@@ -272,15 +298,13 @@ export function ProductionRestorePanel({
                 Use Selected Backup
               </button>
             )}
-            {done && hasSetlist && (
+            {done && entry === 'onboarding' && openSetlistId && (
               <button
                 type="button"
-                data-testid={
-                  entry === 'transfer' ? 'transfer-open-setlist-btn' : 'bundle-open-setlist-btn'
-                }
+                data-testid="bundle-open-setlist-btn"
                 onClick={() => {
                   onOpenSetlist?.();
-                  openSetlist(primarySetlistId);
+                  openSetlist(openSetlistId);
                 }}
               >
                 Open Setlist →
