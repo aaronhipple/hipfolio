@@ -1,5 +1,5 @@
 import type { Table } from 'dexie';
-import { startTransferTrace } from '../../../diagnostics/transferTrace';
+import { startTransferTrace, type TransferTrace } from '../../../diagnostics/transferTrace';
 import type { AppSettings } from '../../../model/types';
 import {
   type BlobSelection,
@@ -12,6 +12,7 @@ import {
   type RestoreReceipt,
   RestoreReceiptSchema,
   readLibraryControl,
+  readResetEpoch,
 } from '../../../storage/db';
 import {
   type LibraryControl,
@@ -22,7 +23,7 @@ import {
   RestoreStageSchema,
 } from '../../../storage/libraryPublicationSchema';
 import { withLibrary } from '../../../storage/libraryRepository';
-import { isRestoreHash, type RestoreJournal } from '../restoreJournal';
+import { isRestoreHash, type RestoreJournal, type RestoreJournalState } from '../restoreJournal';
 import type { RestoreRecovery } from '../restoreRecovery';
 import {
   BUNDLE_MERGE_PLAN_VERSION,
@@ -65,6 +66,8 @@ interface PublicationOptions {
   journal: RestoreJournal;
   execution: RestoreRecovery;
   onProgress?: (progress: RestorePublicationProgress) => void;
+  /** Optional correlated transfer trace for the whole restore operation. */
+  trace?: TransferTrace;
 }
 
 /** Historical commit lookup; publication also checks the current journal owner and fence. */
@@ -77,6 +80,25 @@ export async function readRestoreCommit(
   const commit = RestoreCommitSchema.parse(row);
   if (commit.ownerId !== ownerId) throw new Error('Restore commit owner mismatch');
   return commit;
+}
+
+/** Small, coherent publication lookup. Caller includes control, journal and commits in its read transaction. */
+export async function readRestorePublicationHeader(db: HipFolioDb, state: RestoreJournalState) {
+  const commit = await readRestoreCommit(db, state.ownerId);
+  if (state.phase !== 'published') {
+    if (commit) throw new Error('Restore commit does not match journal state');
+    return undefined;
+  }
+  const control = await readLibraryControl(db);
+  if (
+    !commit ||
+    commit.fence !== state.fence ||
+    control.bank !== commit.bank ||
+    control.revision < commit.revision
+  ) {
+    throw new Error('Restore commit does not match published session');
+  }
+  return { commit, resetEpoch: await readResetEpoch(db) };
 }
 
 function receiptPlan(
@@ -191,7 +213,7 @@ class LibraryRevisionChanged extends Error {}
 
 /** Caller holds the shared blob mutation lock for this entire operation, including retries. */
 export async function publishRestore(options: PublicationOptions): Promise<RestoreCommit> {
-  const trace = startTransferTrace('import');
+  const trace = options.trace ?? startTransferTrace('import');
   let phase: 'metadata-batch' | 'commit' = 'metadata-batch';
   let next = 0;
   trace.event(phase, 'started');

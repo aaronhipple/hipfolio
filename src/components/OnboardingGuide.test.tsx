@@ -163,8 +163,8 @@ describe('OnboardingGuide', () => {
     importBtn.click();
     expect(onOpenImport).toHaveBeenCalledTimes(1);
 
-    // Simulate selecting a .gigbundle file
-    const file = new File(['{}'], 'backup.gigbundle', { type: 'application/octet-stream' });
+    // Metadata-only selections continue to use the existing JSON restore path.
+    const file = new File(['{}'], 'backup.json', { type: 'application/json' });
     Object.defineProperty(restoreInput, 'files', {
       value: [file],
       configurable: true,

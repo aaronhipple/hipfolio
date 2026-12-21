@@ -4,6 +4,11 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+    inputs:
+      restore_rollback:
+        description: Deploy the schema-compatible build with new resumable restores disabled
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +53,14 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_DIAGNOSTICS_RECORDING: "1"
-        run: npm run build
+          RESTORE_ROLLBACK: ${{ inputs.restore_rollback }}
+        run: |
+          if [ "$RESTORE_ROLLBACK" = "true" ]; then
+            npm run build:restore-rollback
+            mv dist-restore-rollback dist
+          else
+            npm run build
+          fi
 
       - name: Verify bundle & SW precache budgets
         run: npm run check:budgets
@@ -60,7 +72,14 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_DIAGNOSTICS_RECORDING: "1"
-        run: npx playwright test --config=playwright.pwa.config.ts
+          RESTORE_ROLLBACK: ${{ inputs.restore_rollback }}
+        run: |
+          if [ "$RESTORE_ROLLBACK" = "true" ]; then
+            npx playwright test --config=playwright.pwa.config.ts e2e/pwa-offline.spec.ts
+            npx playwright test --config=playwright.restore-rollback.config.ts
+          else
+            npx playwright test --config=playwright.pwa.config.ts
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

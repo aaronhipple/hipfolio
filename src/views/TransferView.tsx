@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BundleImportPreview } from '../components/BundleImportPreview';
 import { BundleImportReceipt } from '../components/BundleImportReceipt';
 import { DiagnosticsPanel } from '../components/DiagnosticsPanel';
 import { ExportDeliveryCard } from '../components/ExportDeliveryCard';
 import { IconChevronLeft, IconPackage } from '../components/Icons';
+import { ProductionRestorePanel } from '../components/ProductionRestorePanel';
 import { startTransferTrace, type TransferTrace } from '../diagnostics/transferTrace';
 import type { BundleScope } from '../model/types';
 import {
@@ -25,8 +26,15 @@ import {
   setlistsSignal,
   songsSignal,
 } from '../state/appState';
+import {
+  cancelRestoreSelection,
+  productionRestoreView,
+  selectRestoreBundle,
+  USE_PRODUCTION_RESTORE,
+} from '../state/productionRestore';
 import { isWriteActive, runWithWriteActivity } from '../state/writeActivity';
 import { deliverPreparedExport, type PreparedExport } from '../utils/exportDelivery';
+import { isBundleCandidate, isZipBackup } from '../utils/isZipBackup';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { isRestoreLabRequested } from '../utils/restoreLab';
 import styles from './TransferView.module.css';
@@ -100,6 +108,13 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSummary, setImportSummary] = useState<ImportBundleResult | null>(null);
+  const productionRestore = productionRestoreView.value;
+  const productionBusy = Boolean(productionRestore.work);
+  const productionProgress =
+    productionRestore.entry === 'transfer' ? productionRestore.work?.label : undefined;
+  const productionPublished =
+    productionRestore.entry === 'transfer' && productionRestore.status?.phase === 'published';
+  useLayoutEffect(() => () => cancelRestoreSelection('transfer'), []);
 
   // Storage estimate state
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
@@ -198,7 +213,7 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   useEffect(() => {
     void refreshStorageInfo();
-  }, [refreshStorageInfo]);
+  }, [refreshStorageInfo, productionPublished]);
 
   const handleBack = () => {
     if (onBack) {
@@ -260,13 +275,42 @@ export function TransferView({ onBack }: TransferViewProps) {
   };
 
   const stageImportFile = async (file: File) => {
+    if (productionRestoreView.peek().work || isInspecting || isImporting) return;
     setImportError(null);
     setImportSummary(null);
     setPendingImportFile(null);
     setPendingInspection(null);
-    setIsInspecting(true);
     pendingImportTrace.current?.trace.event('preview', 'cancelled');
     pendingImportTrace.current = null;
+    if (!isBundleCandidate(file)) {
+      setImportError(
+        `Unsupported backup file "${file.name}". Only .gigbundle or .json backup files are supported here.`,
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setIsInspecting(true);
+    if (USE_PRODUCTION_RESTORE) {
+      let isZip: boolean;
+      try {
+        isZip = await isZipBackup(file);
+      } catch (err) {
+        setIsInspecting(false);
+        setImportError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read the selected file to verify whether it is a ZIP backup.',
+        );
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
+      if (isZip) {
+        setIsInspecting(false);
+        await selectRestoreBundle(file, 'transfer');
+        return;
+      }
+    }
+    cancelRestoreSelection('transfer');
     const trace = startTransferTrace('import', 'transfer');
     try {
       const inspection = await inspectBundle(file, { trace });
@@ -352,6 +396,7 @@ export function TransferView({ onBack }: TransferViewProps) {
   const handleFileChange = (event: Event) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
+    input.value = '';
     if (file) {
       stageImportFile(file);
     }
@@ -659,13 +704,18 @@ export function TransferView({ onBack }: TransferViewProps) {
               }}
               onDragLeave={() => setIsDragOver(false)}
               onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                if (!productionBusy && !isInspecting && !isImporting) fileInputRef.current?.click();
+              }}
               data-testid="transfer-import-dropzone"
               role="button"
+              aria-disabled={productionBusy || isInspecting || isImporting}
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
-                  fileInputRef.current?.click();
+                  e.preventDefault();
+                  if (!productionBusy && !isInspecting && !isImporting)
+                    fileInputRef.current?.click();
                 }
               }}
               aria-label="Drop .gigbundle or .json file here, or click to browse"
@@ -682,20 +732,23 @@ export function TransferView({ onBack }: TransferViewProps) {
                 <IconPackage size={28} />
               </div>
               <p className={styles.dropzoneTitle} data-testid="transfer-import-status">
-                {isInspecting
-                  ? 'Inspecting bundle...'
-                  : isImporting
-                    ? (importProgress ?? 'Importing bundle...')
-                    : 'Drop .gigbundle or .json here, or click to browse'}
+                {productionProgress ??
+                  (isInspecting
+                    ? 'Inspecting bundle...'
+                    : isImporting
+                      ? (importProgress ?? 'Importing bundle...')
+                      : 'Drop .gigbundle or .json here, or click to browse')}
               </p>
               <p className={styles.dropzoneHelp}>
-                {isImporting
+                {isImporting || productionProgress
                   ? 'Please keep this tab open while importing...'
                   : 'Accepts .gigbundle ZIP archives or JSON metadata exports'}
               </p>
             </div>
 
-            {/* Pending Import Confirmation (explicit validated BundleImportPreview) */}
+            <ProductionRestorePanel entry="transfer" />
+
+            {/* Legacy JSON/QA import preview and summary */}
             {pendingImportFile && pendingInspection && (
               <div data-testid="import-confirm-box">
                 <BundleImportPreview

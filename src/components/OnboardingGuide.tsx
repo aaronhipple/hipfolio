@@ -9,12 +9,20 @@ import {
   settingsSignal,
   updateSettings,
 } from '../state/appState';
+import {
+  cancelRestoreSelection,
+  productionRestoreView,
+  selectRestoreBundle,
+  USE_PRODUCTION_RESTORE,
+} from '../state/productionRestore';
+import { isBundleCandidate, isZipBackup } from '../utils/isZipBackup';
 import { createLazyComponent } from '../utils/lazyComponent';
 import { detectPwaEnvironment } from '../utils/pwaEnvironment';
 import { isRestoreLabRequested } from '../utils/restoreLab';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { IconBookOpen, IconCheck, IconChevronRight, IconPackage, IconUpload, IconX } from './Icons';
 import styles from './OnboardingGuide.module.css';
+import { ProductionRestorePanel } from './ProductionRestorePanel';
 
 const RestoreLab =
   import.meta.env.DEV ||
@@ -93,6 +101,7 @@ export function OnboardingGuide({
   onOpenImport,
 }: OnboardingGuideProps) {
   const settings = settingsSignal.value;
+  const productionRestore = productionRestoreView.value;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [restoreState, setRestoreState] = useState<RestoreState>({ status: 'idle' });
@@ -167,8 +176,36 @@ export function OnboardingGuide({
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || productionRestoreView.peek().work) return;
+    if (!isBundleCandidate(file)) {
+      setRestoreState({
+        status: 'error',
+        message: `Unsupported backup file "${file.name}". Only .gigbundle or .json backup files are supported here.`,
+      });
+      return;
+    }
+    if (USE_PRODUCTION_RESTORE) {
+      let isZip: boolean;
+      try {
+        isZip = await isZipBackup(file);
+      } catch (err) {
+        setRestoreState({
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Could not read the selected file to verify whether it is a ZIP backup.',
+        });
+        return;
+      }
+      if (isZip) {
+        setRestoreState({ status: 'idle' });
+        await selectRestoreBundle(file, 'onboarding');
+        return;
+      }
+    }
 
+    cancelRestoreSelection('onboarding');
     setRestoreState({ status: 'importing', message: `Reading ${file.name}...` });
     const trace = startTransferTrace('import', 'onboarding');
     let postCommitErrorClass:
@@ -291,7 +328,7 @@ export function OnboardingGuide({
             type="button"
             className={styles.actionRow}
             data-testid="onboarding-restore-btn"
-            disabled={restoreState.status === 'importing'}
+            disabled={restoreState.status === 'importing' || Boolean(productionRestore.work)}
             onClick={() => fileInputRef.current?.click()}
           >
             <span className={styles.rowIcon}>
@@ -334,6 +371,8 @@ export function OnboardingGuide({
               )}
             </span>
           </button>
+
+          <ProductionRestorePanel entry="onboarding" />
 
           <button
             type="button"

@@ -3,6 +3,7 @@ import {
   type RestoreArchiveFailure,
   type RestoreArchiveTrace,
   startTransferTrace,
+  type TransferTrace,
 } from '../../../diagnostics/transferTrace';
 import type { PortableBundleV1 } from '../../../model/types';
 import type { RestoreBackupIdentity } from '../../../storage/db';
@@ -30,6 +31,16 @@ export interface RestoreArchivePreview {
   readonly scope: PortableBundleV1['scope'];
   readonly embeddedBlobCount: number;
   readonly embeddedBlobBytes: number;
+}
+
+export interface RestoreArchiveTraceOptions {
+  /** Correlates preview/extraction with the caller's transfer operation when supplied. */
+  trace?: TransferTrace;
+  /**
+   * Wraps the accepted source for one operation's reads. The accepted archive
+   * keeps the original source; a replacement source is never accepted.
+   */
+  wrapSource?: (source: RestoreRangeSource) => RestoreRangeSource;
 }
 
 interface AcceptedArchive {
@@ -75,13 +86,20 @@ export interface RestoreArchiveResult {
   readonly presentUnverifiedPdfCount: number;
 }
 
+export class RestoreArchiveValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RestoreArchiveValidationError';
+  }
+}
+
 function fail(
   trace: RestoreArchiveTrace | undefined,
   operation: RestoreArchiveFailure,
   message: string,
 ): never {
   trace?.fail(operation);
-  throw new Error(message);
+  throw new RestoreArchiveValidationError(message);
 }
 
 async function step<T>(
@@ -171,9 +189,14 @@ async function validateArchive(
   input: RestoreArchiveInput,
   parseManifest: (text: string) => PortableBundleV1,
   trace?: RestoreArchiveTrace,
+  wrapSource?: RestoreArchiveTraceOptions['wrapSource'],
 ): Promise<AcceptedArchive> {
   const source = input instanceof Blob ? restoreRangeSource(input) : input;
-  const observed = traceSource(source, trace);
+  const readSource = wrapSource ? wrapSource(source) : source;
+  if (readSource.size !== source.size) {
+    fail(trace, 'index', 'Restore source size changed');
+  }
+  const observed = traceSource(readSource, trace);
   const entries = await step(trace, 'index', () => readRestoreZipIndex(observed));
   const manifests: RestoreZipEntry[] = [];
   const blobs = new Map<string, RestoreZipEntry[]>();
@@ -247,8 +270,9 @@ async function validateArchive(
 async function runTraced<T>(
   phase: 'preview' | 'extract-verify',
   run: (trace?: RestoreArchiveTrace) => Promise<T>,
+  transferTrace?: TransferTrace,
 ): Promise<T> {
-  const trace = createRestoreArchiveTrace(startTransferTrace('import'), phase);
+  const trace = createRestoreArchiveTrace(transferTrace ?? startTransferTrace('import'), phase);
   try {
     const result = await run(trace);
     trace?.finish('ok');
@@ -262,12 +286,17 @@ async function runTraced<T>(
 export function previewRestoreArchive(
   input: RestoreArchiveInput,
   parseManifest: (text: string) => PortableBundleV1,
+  options: RestoreArchiveTraceOptions = {},
 ): Promise<RestoreArchivePreview> {
-  return runTraced('preview', async (trace) => {
-    const archive = await validateArchive(input, parseManifest, trace);
-    acceptedPreviews.set(archive.preview, archive);
-    return archive.preview;
-  });
+  return runTraced(
+    'preview',
+    async (trace) => {
+      const archive = await validateArchive(input, parseManifest, trace, options.wrapSource);
+      acceptedPreviews.set(archive.preview, archive);
+      return archive.preview;
+    },
+    options.trace,
+  );
 }
 
 /** Derive the journal plan and identity from the same capability used to read payloads. */
@@ -326,17 +355,28 @@ type WriteArchiveObject = (
 export async function withArchiveExtraction<T>(
   preview: RestoreArchivePreview,
   run: (write: WriteArchiveObject) => Promise<T>,
+  options: RestoreArchiveTraceOptions = {},
 ): Promise<T> {
-  return await runTraced('extract-verify', async (trace) => {
-    const archive = acceptedPreviews.get(preview);
-    if (!archive) fail(trace, 'index', 'Unrecognized restore preview');
-    const source = traceSource(archive.source, trace);
-    return await run(async (hash, target) => {
-      const entries = archive.blobs.get(hash);
-      if (!entries) fail(trace, 'index', 'Unrecognized restore object');
-      await writeArchiveObject(source, hash, entries, target, trace);
-    });
-  });
+  return await runTraced(
+    'extract-verify',
+    async (trace) => {
+      const archive = acceptedPreviews.get(preview);
+      if (!archive) fail(trace, 'index', 'Unrecognized restore preview');
+      const extractionSource = options.wrapSource
+        ? options.wrapSource(archive.source)
+        : archive.source;
+      if (extractionSource.size !== archive.source.size) {
+        fail(trace, 'index', 'Restore source size changed');
+      }
+      const source = traceSource(extractionSource, trace);
+      return await run(async (hash, target) => {
+        const entries = archive.blobs.get(hash);
+        if (!entries) fail(trace, 'index', 'Unrecognized restore object');
+        await writeArchiveObject(source, hash, entries, target, trace);
+      });
+    },
+    options.trace,
+  );
 }
 
 async function writeArchiveObject(

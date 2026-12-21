@@ -1,11 +1,21 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { activeView, dbReadySignal, selectedSetlistId } from './state/appState';
+import { PortableBundleV1Schema, SongSchema } from './model/schemas';
+import { activeView, dbReadySignal, selectedSetlistId, songsSignal } from './state/appState';
+import { db, RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY } from './storage/db';
 
 const mockApplyUpdate = vi.fn();
 const mockDismissUpdate = vi.fn();
 const mockCheckForUpdates = vi.fn().mockResolvedValue('up-to-date');
+
+const restoreEngine = vi.hoisted(() => ({
+  status: vi.fn(),
+  refresh: vi.fn(),
+  peek: vi.fn(),
+  startDirect: vi.fn(),
+}));
+vi.mock('./services/restore/resumableRestore', () => ({ productionBundleRestore: restoreEngine }));
 
 let mockPwaState = {
   needRefresh: false,
@@ -150,6 +160,115 @@ describe('App', () => {
     expect(reloadBtn?.textContent?.trim()).toBe('Reloading…');
     expect(reloadBtn?.disabled).toBe(true);
     expect(laterBtn?.disabled).toBe(true);
+  });
+
+  it('discovers a committed restore on launch and opens refresh-only recovery on request', async () => {
+    const ownerId = 'restore-fixture';
+    await db.restoreJournal.bulkPut([
+      {
+        key: RESTORE_JOURNAL_KEY,
+        ownerId,
+        identity: {
+          version: 1,
+          size: 1,
+          manifestSha256: '1'.repeat(64),
+          descriptorsSha256: '2'.repeat(64),
+        },
+        manifest: PortableBundleV1Schema.parse({ schemaVersion: 1, scope: 'full', exportedAt: 0 }),
+        embedded: [],
+      },
+      {
+        schemaVersion: 1,
+        key: RESTORE_JOURNAL_STATE_KEY,
+        ownerId,
+        fence: 'restore-fence',
+        phase: 'published' as const,
+      },
+    ]);
+    const published = { phase: 'published', verified: 1, total: 1, written: 1, reused: 0 };
+    restoreEngine.status.mockResolvedValue({ ...published, phase: 'refresh-pending' });
+    restoreEngine.refresh.mockResolvedValue(published);
+    try {
+      render(<App />, container);
+      const button = (id: string) =>
+        container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+      await vi.waitFor(() => expect(button('restore-recovery-open-btn')).not.toBeNull());
+      expect(restoreEngine.status).toHaveBeenCalledOnce();
+      expect(button('restore-refresh-btn')).toBeNull();
+      button('restore-recovery-open-btn')?.click();
+      await vi.waitFor(() => expect(button('restore-refresh-btn')).not.toBeNull());
+      expect(button('restore-resume-btn')).toBeNull();
+      expect(button('restore-source-input')).toBeNull();
+      button('restore-refresh-btn')?.click();
+      await vi.waitFor(() => expect(button('restore-recovery-open-btn')).toBeNull());
+      expect(restoreEngine.refresh).toHaveBeenCalledOnce();
+    } finally {
+      await db.restoreJournal.bulkDelete([RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY]);
+    }
+  });
+
+  it('announces completion after a direct restore replaces inline Onboarding', async () => {
+    restoreEngine.status.mockResolvedValue(null);
+    restoreEngine.startDirect.mockImplementation(async () => {
+      songsSignal.value = [
+        SongSchema.parse({ id: 'one', title: 'One', normalizedTitle: 'one', updatedAt: 0 }),
+      ];
+      return { phase: 'published', verified: 1, total: 1, written: 1, reused: 0 };
+    });
+    try {
+      render(<App />, container);
+      const input = () => container.querySelector('[data-testid="onboarding-restore-input"]');
+      await vi.waitFor(() => expect(input()).not.toBeNull());
+      Object.defineProperty(input(), 'files', {
+        value: [new File([Uint8Array.of(0x50, 0x4b, 3, 4)], 'backup.gigbundle')],
+      });
+      input()?.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => {
+        expect(input()).toBeNull();
+        expect(
+          container.querySelector('[data-testid="onboarding-restore-done"]')?.textContent,
+        ).toContain('Backup restored.');
+        expect(
+          container.querySelector('[data-testid="onboarding-restore-done"]')?.textContent,
+        ).toContain('1 PDFs written, 0 PDFs reused.');
+      });
+    } finally {
+      songsSignal.value = [];
+    }
+  });
+
+  it('does not reopen a healthy completed restore on reload', async () => {
+    const ownerId = 'healthy-restore';
+    await db.restoreJournal.bulkPut([
+      {
+        key: RESTORE_JOURNAL_KEY,
+        ownerId,
+        identity: {
+          version: 1,
+          size: 1,
+          manifestSha256: '1'.repeat(64),
+          descriptorsSha256: '2'.repeat(64),
+        },
+        manifest: PortableBundleV1Schema.parse({ schemaVersion: 1, scope: 'full', exportedAt: 0 }),
+        embedded: [],
+      },
+      {
+        schemaVersion: 1,
+        key: RESTORE_JOURNAL_STATE_KEY,
+        ownerId,
+        fence: 'healthy-fence',
+        phase: 'published' as const,
+      },
+    ]);
+    restoreEngine.status.mockResolvedValue(null);
+    try {
+      render(<App />, container);
+      await vi.waitFor(() => expect(restoreEngine.status).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(container.querySelector('[data-testid="restore-recovery-open-btn"]')).toBeNull();
+    } finally {
+      await db.restoreJournal.bulkDelete([RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY]);
+    }
   });
 
   it('never renders PWA update banner in StageReaderView even when needRefresh is true', () => {

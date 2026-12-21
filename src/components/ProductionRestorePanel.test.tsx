@@ -1,0 +1,397 @@
+import { render } from 'preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BundleInspection } from '../services/bundleService';
+import * as bundleService from '../services/bundleService';
+import type { ExperimentalRestoreStatus } from '../services/restore/resumableRestore';
+import { checkRestoreStatus } from '../state/productionRestore';
+import { TransferView } from '../views/TransferView';
+import { ImportModal } from './ImportModal';
+import { OnboardingGuide } from './OnboardingGuide';
+
+const engine = vi.hoisted(() => ({
+  inspect: vi.fn(),
+  status: vi.fn(),
+  start: vi.fn(),
+  startDirect: vi.fn(),
+  resume: vi.fn(),
+  refresh: vi.fn(),
+  discard: vi.fn(),
+  peek: vi.fn(),
+}));
+vi.mock('../services/restore/resumableRestore', () => ({ productionBundleRestore: engine }));
+
+const inspection: BundleInspection = {
+  bundleKind: 'full-backup',
+  isLegacyInferred: false,
+  bundleLabel: 'Festival Library',
+  scope: 'full',
+  exportedAt: 0,
+  includesPdfBlobs: true,
+  counts: {
+    projects: 0,
+    books: 0,
+    songs: 1,
+    charts: 1,
+    chordCharts: 0,
+    setlists: 0,
+    pdfFiles: 1,
+    audioTracks: 0,
+    annotations: 0,
+  },
+  embeddedBlobCount: 1,
+  embeddedBlobBytes: 12,
+  matchedLocalPdfCount: 0,
+  missingLocalPdfFilenames: [],
+};
+
+type SessionStatus = ExperimentalRestoreStatus & { sessionToken?: string };
+const complete: SessionStatus = {
+  phase: 'published',
+  total: 1,
+  verified: 1,
+  written: 1,
+  reused: 0,
+};
+const paused: SessionStatus = {
+  ...complete,
+  phase: 'paused',
+  verified: 0,
+  written: 0,
+  sessionToken: 'session-a',
+};
+
+let container: HTMLDivElement;
+let backup: File;
+const byId = <T extends Element = HTMLElement>(id: string) =>
+  container.querySelector<T>(`[data-testid="${id}"]`);
+const button = (id: string) => byId<HTMLButtonElement>(id);
+const actionButton = (text: string) =>
+  Array.from(container.querySelectorAll('button')).find((el) => el.textContent === text);
+const pick = (id: string, file: File) => {
+  const input = byId<HTMLInputElement>(id);
+  if (!input) throw new Error(`Missing file input: ${id}`);
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  engine.status.mockResolvedValue(null);
+  engine.inspect.mockImplementation(async (file: File) => ({ filename: file.name, inspection }));
+  engine.start.mockResolvedValue(complete);
+  engine.startDirect.mockResolvedValue(complete);
+  container = document.createElement('div');
+  document.body.append(container);
+  backup = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'festival.GIGBUNDLE');
+  await checkRestoreStatus();
+});
+
+afterEach(() => {
+  render(null, container);
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+describe('production backup restore entry points', () => {
+  it('restores directly from Onboarding without a separate confirmation', async () => {
+    render(<OnboardingGuide variant="inline" />, container);
+    pick('onboarding-restore-input', backup);
+    await vi.waitFor(() => expect(byId('onboarding-restore-done')).not.toBeNull());
+    expect(engine.startDirect).toHaveBeenCalledOnce();
+    expect(engine.startDirect).toHaveBeenCalledWith(backup, 'onboarding', expect.any(AbortSignal));
+    expect(engine.inspect).not.toHaveBeenCalled();
+    expect(byId('bundle-import-preview')).toBeNull();
+    expect(byId('restore-source-input')).toBeNull();
+  });
+
+  it('uses the same validated preview and one confirmation in Transfer', async () => {
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() =>
+      expect(byId('bundle-preview-label')?.textContent).toBe('Festival Library'),
+    );
+    expect(engine.inspect).toHaveBeenCalledWith(backup, 'transfer');
+    expect(engine.start).not.toHaveBeenCalled();
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(engine.start).toHaveBeenCalledWith(
+      await engine.inspect.mock.results[0].value,
+      expect.any(AbortSignal),
+    );
+    expect(engine.start).toHaveBeenCalledOnce();
+    expect(engine.resume).not.toHaveBeenCalled();
+    expect(engine.refresh).not.toHaveBeenCalled();
+  });
+
+  it('uses the Library picker and ordinary confirmation for a .gigbundle', async () => {
+    render(<ImportModal open defaultProjectId={null} onClose={() => {}} />, container);
+    pick('import-file-input', backup);
+    await vi.waitFor(() => expect(byId('bundle-import-preview')).not.toBeNull());
+    expect(engine.inspect).toHaveBeenCalledWith(backup, 'library-import');
+    expect(engine.start).not.toHaveBeenCalled();
+    button('bundle-preview-confirm-btn')?.click();
+    await vi.waitFor(() => expect(byId('bundle-import-summary')).not.toBeNull());
+    expect(engine.start).toHaveBeenCalledOnce();
+    expect(byId('restore-source-input')).toBeNull();
+  });
+
+  it('shows a newly shared file instead of an in-flight local preview', async () => {
+    let finishInspection: (preview: { filename: string; inspection: BundleInspection }) => void =
+      () => {};
+    engine.inspect.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishInspection = resolve;
+        }),
+    );
+    const onClose = () => {};
+    render(<ImportModal open defaultProjectId={null} onClose={onClose} />, container);
+    pick('import-file-input', backup);
+    await vi.waitFor(() => expect(engine.inspect).toHaveBeenCalledOnce());
+
+    const shared = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'shared.gigbundle');
+    const consumed = vi.fn();
+    render(
+      <ImportModal
+        open
+        defaultProjectId={null}
+        onClose={onClose}
+        initialFiles={[shared]}
+        onInitialConsumed={consumed}
+      />,
+      container,
+    );
+    await vi.waitFor(() => expect(consumed).toHaveBeenCalled());
+    finishInspection({ filename: backup.name, inspection });
+    await vi.waitFor(() =>
+      expect(byId('bundle-import-preview')?.textContent).toContain(shared.name),
+    );
+    expect(engine.inspect).toHaveBeenLastCalledWith(shared, 'library-import');
+    expect(engine.start).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes a shared file in Library without silently replacing a saved restore', async () => {
+    engine.status.mockResolvedValue(paused);
+    const onInitialConsumed = vi.fn();
+    render(
+      <ImportModal
+        open
+        defaultProjectId={null}
+        onClose={() => {}}
+        initialFiles={[backup]}
+        onInitialConsumed={onInitialConsumed}
+      />,
+      container,
+    );
+    await vi.waitFor(() => expect(button('restore-resume-btn')).not.toBeNull());
+    expect(onInitialConsumed).toHaveBeenCalled();
+    expect(engine.inspect).not.toHaveBeenCalled();
+    expect(engine.start).not.toHaveBeenCalled();
+    expect(engine.discard).not.toHaveBeenCalled();
+
+    Array.from(container.querySelectorAll('button'))
+      .find((el) => el.textContent === 'Discard Saved Restore…')
+      ?.click();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).not.toBeNull());
+    engine.status.mockResolvedValue(null);
+    button('restore-discard-btn')?.click();
+    await vi.waitFor(() => expect(engine.discard).toHaveBeenCalledOnce());
+    expect(engine.discard).toHaveBeenCalledWith('session-a');
+    const useSelected = () =>
+      Array.from(container.querySelectorAll('button')).find(
+        (el) => el.textContent === 'Use Selected Backup',
+      );
+    await vi.waitFor(() => expect(useSelected()).toBeDefined());
+    useSelected()?.click();
+    await vi.waitFor(() => expect(byId('bundle-import-preview')).not.toBeNull());
+    expect(engine.inspect).toHaveBeenCalledWith(backup, 'library-import');
+    button('bundle-preview-confirm-btn')?.click();
+    await vi.waitFor(() => expect(byId('bundle-import-summary')).not.toBeNull());
+  });
+
+  it('pauses and continues with the in-memory source without another file selection', async () => {
+    engine.start.mockImplementation(
+      (_preview: unknown, abort: AbortSignal) =>
+        new Promise((resolve) => {
+          abort.addEventListener(
+            'abort',
+            () => {
+              engine.status.mockResolvedValue(paused);
+              resolve(paused);
+            },
+            { once: true },
+          );
+        }),
+    );
+    engine.resume.mockResolvedValue(complete);
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(engine.start).toHaveBeenCalledOnce());
+    button('restore-pause-btn')?.click();
+    await vi.waitFor(() => expect(button('restore-resume-btn')).not.toBeNull());
+    expect(byId('restore-source-input')).toBeNull();
+    button('restore-resume-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(engine.resume).toHaveBeenCalledWith(backup, expect.any(AbortSignal));
+  });
+
+  it('asks for the original source only after a fileless resume reports it is needed', async () => {
+    const original = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'original.gigbundle');
+    engine.status.mockResolvedValue(paused);
+    engine.resume
+      .mockResolvedValueOnce({ ...paused, phase: 'needs-source' })
+      .mockResolvedValueOnce(complete);
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('restore-resume-btn')).not.toBeNull());
+    expect(byId('restore-source-input')).toBeNull();
+    button('restore-resume-btn')?.click();
+    await vi.waitFor(() => expect(byId('restore-source-input')).not.toBeNull());
+    expect(engine.resume).toHaveBeenNthCalledWith(1, undefined, expect.any(AbortSignal));
+    pick('restore-source-input', original);
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(engine.resume).toHaveBeenNthCalledWith(2, original, expect.any(AbortSignal));
+    expect(engine.start).not.toHaveBeenCalled();
+  });
+
+  it('renders quota failure distinctly, keeps the resume path, and allows discard', async () => {
+    engine.status.mockResolvedValue({
+      ...paused,
+      total: 3,
+      verified: 1,
+      failure: 'quota',
+    });
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(byId('restore-failure')).not.toBeNull());
+    const failure = byId('restore-failure');
+    expect(failure?.getAttribute('data-failure')).toBe('quota');
+    expect(failure?.textContent).toContain('Free space on this device');
+    expect(failure?.textContent).toContain('1 of 3 files verified.');
+    expect(failure?.textContent).not.toContain('PDFs verified');
+    expect(button('restore-resume-btn')).not.toBeNull();
+    expect(button('restore-discard-btn')).toBeNull();
+
+    actionButton('Discard Saved Restore…')?.click();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).not.toBeNull());
+    engine.discard.mockResolvedValue(undefined);
+    button('restore-discard-btn')?.click();
+    await vi.waitFor(() => expect(engine.discard).toHaveBeenCalledOnce());
+  });
+
+  it('renders an invalid backup failure without a misleading retry and still allows discard', async () => {
+    engine.status.mockResolvedValue({
+      ...paused,
+      failure: 'invalid-backup',
+    });
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(byId('restore-failure')).not.toBeNull());
+    const failure = byId('restore-failure');
+    expect(failure?.getAttribute('data-failure')).toBe('invalid-backup');
+    expect(failure?.textContent).toContain('invalid or corrupted');
+    expect(button('restore-resume-btn')).toBeNull();
+    expect(button('restore-source-input')).toBeNull();
+
+    actionButton('Discard Saved Restore…')?.click();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).not.toBeNull());
+    engine.discard.mockResolvedValue(undefined);
+    button('restore-discard-btn')?.click();
+    await vi.waitFor(() => expect(engine.discard).toHaveBeenCalledOnce());
+  });
+
+  it('does not discard a replacement session when status changes before confirmation', async () => {
+    engine.status.mockResolvedValue({ ...paused, sessionToken: 'session-a' });
+    engine.discard.mockResolvedValue(undefined);
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(actionButton('Discard Saved Restore…')).toBeDefined());
+    actionButton('Discard Saved Restore…')?.click();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).not.toBeNull());
+    const staleDiscard = button('restore-discard-btn');
+
+    engine.status.mockResolvedValue({ ...paused, sessionToken: 'session-b' });
+    await checkRestoreStatus();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).toBeNull());
+    staleDiscard?.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(engine.discard).not.toHaveBeenCalled();
+
+    actionButton('Discard Saved Restore…')?.click();
+    await vi.waitFor(() => expect(button('restore-discard-btn')).not.toBeNull());
+    button('restore-discard-btn')?.click();
+    await vi.waitFor(() => expect(engine.discard).toHaveBeenCalledWith('session-b'));
+    expect(engine.discard).toHaveBeenCalledOnce();
+  });
+
+  it('renders storage failure distinctly from quota and invalid backup', async () => {
+    engine.status.mockResolvedValue({
+      ...paused,
+      failure: 'storage',
+    });
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(byId('restore-failure')).not.toBeNull());
+    const failure = byId('restore-failure');
+    expect(failure?.getAttribute('data-failure')).toBe('storage');
+    expect(failure?.textContent).toContain('Device storage is unavailable');
+    expect(failure?.textContent).not.toContain('Free space');
+    expect(failure?.textContent).not.toContain('invalid or corrupted');
+    expect(button('restore-resume-btn')).not.toBeNull();
+    expect(actionButton('Discard Saved Restore…')).toBeDefined();
+  });
+
+  it('labels total and verified progress as files and written/reused as PDFs', async () => {
+    engine.status.mockResolvedValue({
+      phase: 'paused',
+      total: 3,
+      verified: 2,
+      written: 1,
+      reused: 1,
+    });
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() =>
+      expect(byId('restore-status')?.textContent).toContain('2 of 3 files verified.'),
+    );
+    expect(byId('restore-status')?.textContent).not.toContain('PDFs verified');
+
+    engine.status.mockResolvedValue({
+      phase: 'published',
+      total: 3,
+      verified: 3,
+      written: 2,
+      reused: 1,
+      missing: 0,
+    });
+    await checkRestoreStatus();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(byId('import-summary')?.textContent).toContain('2 PDFs written, 1 PDFs reused.');
+  });
+
+  it('uses refresh only after a committed restore, even after an ambiguous action error', async () => {
+    const legacyImport = vi.spyOn(bundleService, 'importBundle');
+    engine.start.mockImplementation(async () => {
+      engine.status.mockResolvedValue({ ...complete, phase: 'refresh-pending' });
+      throw new Error('Connection closed before acknowledgement');
+    });
+    engine.refresh.mockResolvedValue(complete);
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(button('restore-refresh-btn')).not.toBeNull());
+    expect(byId('restore-source-input')).toBeNull();
+    expect(button('restore-resume-btn')).toBeNull();
+    expect(button('restore-discard-btn')).toBeNull();
+    expect(byId('import-summary')).toBeNull();
+    button('restore-refresh-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(engine.refresh).toHaveBeenCalledOnce();
+    expect(engine.start).toHaveBeenCalledOnce();
+    expect(engine.resume).not.toHaveBeenCalled();
+    expect(legacyImport).not.toHaveBeenCalled();
+  });
+});
