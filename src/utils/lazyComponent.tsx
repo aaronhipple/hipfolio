@@ -1,5 +1,6 @@
 import type { ComponentType, JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { LazyDialogPending } from '../components/LazyDialogPending';
 import { RecoveryFallback } from '../components/RecoveryBoundary';
 import { recordDiagnostic } from '../diagnostics/recorder';
 
@@ -10,6 +11,11 @@ export type LazyComponent<P> = ((props: P) => JSX.Element | null) & {
 export interface LazyComponentOptions {
   /** UI shown while the module is pending. */
   fallback?: JSX.Element | null;
+  /**
+   * Use the shared fixed, delayed status for lazily loaded dialogs instead of
+   * the default in-flow loader. Ignored when `fallback` is provided.
+   */
+  dialogPending?: boolean;
   /** Optional error-specific UI; the recovery fallback is used when omitted. */
   errorFallback?: JSX.Element | null;
   registerForTestPreload?: boolean;
@@ -116,7 +122,10 @@ export function createLazyComponent<P extends object>(
     if (rejected) {
       return options?.errorFallback ?? <RecoveryFallback subsystem="chunk" recoveryOverlay />;
     }
-    return options?.fallback ?? <div role="status">Loading…</div>;
+    return (
+      options?.fallback ??
+      (options?.dialogPending ? <LazyDialogPending /> : <div role="status">Loading…</div>)
+    );
   };
 
   LazyWrapper.preload = preload;

@@ -7,6 +7,7 @@ import {
   RecoveryFallback,
   type RecoverySubsystem,
 } from './components/RecoveryBoundary';
+import { StartupShell } from './components/StartupShell';
 import { initPwaUpdateListener, usePwaUpdate } from './hooks/usePwaUpdate';
 import { consumeSharedInbox, extractIrealLink } from './services/shareTargetService';
 import {
@@ -15,6 +16,7 @@ import {
   booksSignal,
   cacheThemePreference,
   hydrationFailedSignal,
+  isHydratedSignal,
   openLibrary,
   pendingLibraryModalSignal,
   pendingShareImportSignal,
@@ -38,24 +40,49 @@ function routeChunkFallback(destination: RecoveryDestination): JSX.Element {
 }
 
 const LazyLibraryView = createLazyComponent(
-  () => import('./views/LibraryView').then((m) => m.LibraryView),
-  { errorFallback: routeChunkFallback('settings') },
+  async () => {
+    const { LibraryView } = await import('./views/LibraryView');
+    // The lazy wrapper owns chunk loading/rejection. Once the chunk is
+    // resolved, keep the startup shell until IndexedDB hydration finishes so
+    // empty-library onboarding cannot flash before the first snapshot.
+    function HydratedLibraryView(): JSX.Element {
+      if (!isHydratedSignal.value) return <StartupShell />;
+      return <LibraryView />;
+    }
+    return HydratedLibraryView;
+  },
+  {
+    fallback: <StartupShell />,
+    errorFallback: routeChunkFallback('settings'),
+  },
 );
 const LazySetlistView = createLazyComponent(
   () => import('./views/SetlistView').then((m) => m.SetlistView),
-  { errorFallback: routeChunkFallback('library') },
+  {
+    fallback: <StartupShell label="Loading setlist…" />,
+    errorFallback: routeChunkFallback('library'),
+  },
 );
 const LazyStageReaderV2 = createLazyComponent(
   () => import('./views/stage/StageReaderV2').then((m) => m.StageReaderV2),
-  { errorFallback: routeChunkFallback('library') },
+  {
+    fallback: <StartupShell label="Loading stage…" />,
+    errorFallback: routeChunkFallback('library'),
+  },
 );
 const LazyTransferView = createLazyComponent(
   () => import('./views/TransferView').then((m) => m.TransferView),
-  { errorFallback: routeChunkFallback('library') },
+  {
+    fallback: <StartupShell label="Loading transfer…" />,
+    errorFallback: routeChunkFallback('library'),
+  },
 );
 const LazySettingsView = createLazyComponent(
   () => import('./views/SettingsView').then((m) => m.SettingsView),
-  { errorFallback: routeChunkFallback('library') },
+  {
+    fallback: <StartupShell label="Loading settings…" />,
+    errorFallback: routeChunkFallback('library'),
+  },
 );
 
 function renderActiveView(view: AppView): JSX.Element {
@@ -119,6 +146,11 @@ export function App(): JSX.Element {
   useEffect(() => {
     initPwaUpdateListener();
     const cleanup = startAppStateSync();
+    if (activeView.peek() === 'library') {
+      // Warm the initial Library chunk alongside hydration so the boot shell
+      // can hand off directly to populated or onboarding content.
+      void LazyLibraryView.preload().catch(() => {});
+    }
     let disposed = false;
     const openSharedImport = (payload: NonNullable<typeof pendingShareImportSignal.value>) => {
       if (disposed) return;
@@ -259,7 +291,7 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     const themeColor =
-      currentView === 'reader' ? '#000000' : resolvedTheme === 'light' ? '#f5f2eb' : '#0c0d0f';
+      currentView === 'reader' ? '#000000' : resolvedTheme === 'light' ? '#f6f5f0' : '#0c0d0f';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor);
   }, [currentView, resolvedTheme]);
 

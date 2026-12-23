@@ -77,8 +77,9 @@ import {
 
 export { renumberDefaultSections };
 
-const LazySetlistExportModal = createLazyComponent(() =>
-  import('../components/SetlistExportModal').then((m) => m.SetlistExportModal),
+const LazySetlistExportModal = createLazyComponent(
+  () => import('../components/SetlistExportModal').then((m) => m.SetlistExportModal),
+  { dialogPending: true },
 );
 
 type TuneItem = SetlistChartItem | SetlistPlaceholderItem;

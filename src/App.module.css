@@ -115,6 +115,18 @@
   flex-direction: column;
 }
 
+/* Reuse the static boot shell inside the app viewport so update/restore
+   banners stay above it instead of being overlapped by a 100dvh shell. */
+.viewContainer .startupShell {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  width: 100%;
+  /* The app shell already applies the horizontal safe-area inset. */
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .buildShaOverlay {
   position: fixed;
   left: max(8px, env(safe-area-inset-left, 0px));

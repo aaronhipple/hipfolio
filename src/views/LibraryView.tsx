@@ -70,17 +70,21 @@ import { useLibraryFilters } from './library/useLibraryFilters';
 import { useLibrarySelection } from './library/useLibrarySelection';
 import { useLibraryWindowing } from './library/useLibraryWindowing';
 
-const LazyImportModal = createLazyComponent(() =>
-  import('../components/ImportModal').then((m) => m.ImportModal),
+const LazyImportModal = createLazyComponent(
+  () => import('../components/ImportModal').then((m) => m.ImportModal),
+  { dialogPending: true },
 );
-const LazyMetadataModal = createLazyComponent(() =>
-  import('../components/MetadataModal').then((m) => m.MetadataModal),
+const LazyMetadataModal = createLazyComponent(
+  () => import('../components/MetadataModal').then((m) => m.MetadataModal),
+  { dialogPending: true },
 );
-const LazyBookManagerModal = createLazyComponent(() =>
-  import('../components/BookManagerModal').then((m) => m.BookManagerModal),
+const LazyBookManagerModal = createLazyComponent(
+  () => import('../components/BookManagerModal').then((m) => m.BookManagerModal),
+  { dialogPending: true },
 );
-const LazyDuplicateTriageModal = createLazyComponent(() =>
-  import('../components/DuplicateTriageModal').then((m) => m.DuplicateTriageModal),
+const LazyDuplicateTriageModal = createLazyComponent(
+  () => import('../components/DuplicateTriageModal').then((m) => m.DuplicateTriageModal),
+  { dialogPending: true },
 );
 
 function usePointerRowHeight(): number {

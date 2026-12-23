@@ -1,8 +1,17 @@
+import { effect } from '@preact/signals';
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { PortableBundleV1Schema, SongSchema } from './model/schemas';
-import { activeView, dbReadySignal, selectedSetlistId, songsSignal } from './state/appState';
+import {
+  activeView,
+  dbReadySignal,
+  hydrationFailedSignal,
+  isHydratedSignal,
+  selectedSetlistId,
+  settingsSignal,
+  songsSignal,
+} from './state/appState';
 import { db, RESTORE_JOURNAL_KEY, RESTORE_JOURNAL_STATE_KEY } from './storage/db';
 
 const mockApplyUpdate = vi.fn();
@@ -49,6 +58,9 @@ describe('App', () => {
     document.body.appendChild(container);
     activeView.value = 'library';
     selectedSetlistId.value = null;
+    dbReadySignal.value = false;
+    isHydratedSignal.value = true;
+    hydrationFailedSignal.value = false;
     mockPwaState = {
       needRefresh: false,
       applyingUpdate: false,
@@ -67,6 +79,62 @@ describe('App', () => {
   afterEach(() => {
     render(null, container);
     container.remove();
+  });
+
+  it('keeps the startup shell until initial library hydration replaces it with real content', async () => {
+    isHydratedSignal.value = false;
+
+    render(<App />, container);
+
+    const shell = container.querySelector('[data-testid="startup-shell"]');
+    expect(shell).not.toBeNull();
+    expect(shell?.textContent).toContain('Loading library…');
+    expect(container.querySelector('[data-testid="import-open-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="onboarding-guide"]')).toBeNull();
+
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="import-open-btn"]')).not.toBeNull(),
+    );
+    expect(container.querySelector('[data-testid="startup-shell"]')).toBeNull();
+  });
+
+  it('exposes Settings recovery after initial library hydration rejects', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const transactionSpy = vi
+      .spyOn(db, 'transaction')
+      .mockRejectedValue(new Error('metadata read failed'));
+    try {
+      isHydratedSignal.value = false;
+
+      render(<App />, container);
+
+      expect(container.querySelector('[data-testid="startup-shell"]')).not.toBeNull();
+      expect(container.textContent).not.toContain('The library could not be loaded.');
+
+      await vi.waitFor(
+        () => {
+          expect(hydrationFailedSignal.value).toBe(true);
+          expect(container.textContent).toContain('The library could not be loaded.');
+        },
+        { timeout: 3000 },
+      );
+
+      const settingsBtn = Array.from(container.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Open Settings'),
+      );
+      expect(settingsBtn).not.toBeNull();
+      settingsBtn?.click();
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('h1')?.textContent).toBe('Settings');
+        expect(container.querySelector('[aria-labelledby="section-stage-reader"]')).not.toBeNull();
+      });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelector('[data-testid="startup-shell"]')).toBeNull();
+    } finally {
+      transactionSpy.mockRestore();
+      consoleError.mockRestore();
+    }
   });
 
   it('renders HipFolio title and Import button in LibraryView by default', () => {
@@ -208,6 +276,12 @@ describe('App', () => {
   });
 
   it('announces completion after a direct restore replaces inline Onboarding', async () => {
+    isHydratedSignal.value = false;
+    let snapshotCount = 0;
+    const stopSnapshotEffect = effect(() => {
+      void settingsSignal.value;
+      snapshotCount += 1;
+    });
     restoreEngine.status.mockResolvedValue(null);
     restoreEngine.startDirect.mockImplementation(async () => {
       songsSignal.value = [
@@ -219,6 +293,9 @@ describe('App', () => {
       render(<App />, container);
       const input = () => container.querySelector('[data-testid="onboarding-restore-input"]');
       await vi.waitFor(() => expect(input()).not.toBeNull());
+      // Wait for both the initial hydration snapshot and the follow-up
+      // liveQuery snapshot so it cannot overwrite the mocked restore.
+      await vi.waitFor(() => expect(snapshotCount).toBeGreaterThanOrEqual(3));
       Object.defineProperty(input(), 'files', {
         value: [new File([Uint8Array.of(0x50, 0x4b, 3, 4)], 'backup.gigbundle')],
       });
@@ -233,6 +310,7 @@ describe('App', () => {
         ).toContain('1 PDFs written, 0 PDFs reused.');
       });
     } finally {
+      stopSnapshotEffect();
       songsSignal.value = [];
     }
   });
