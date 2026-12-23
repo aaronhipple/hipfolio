@@ -13,6 +13,24 @@
   }
 }
 
+/* Keep the active status and its actions in place as counts appear or change. */
+.activeStatus {
+  min-block-size: 2lh;
+  font-variant-numeric: tabular-nums;
+
+  & span {
+    display: block;
+  }
+}
+
+.restoreRunStatus {
+  min-block-size: 3lh;
+
+  @media (max-width: 400px) {
+    min-block-size: 4lh;
+  }
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

@@ -63,7 +63,8 @@ function formatBytes(bytes: number): string {
 export interface BundleImportPreviewProps {
   filename: string;
   inspection: BundleInspection;
-  isImporting: boolean;
+  /** Omit when progress is shown outside this preview. */
+  isImporting?: boolean;
   progressMessage?: string;
   confirmTestId?: string;
   onCancel: () => void;
@@ -187,24 +188,31 @@ export function BundleImportPreview({
       ) : null}
 
       <div className={styles.actionsRow}>
-        <button
-          type="button"
-          className={styles.cancelBtn}
-          data-testid="bundle-preview-cancel-btn"
-          disabled={isImporting}
-          onClick={onCancel}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          className={styles.confirmBtn}
-          data-testid={confirmTestId}
-          disabled={isImporting}
-          onClick={onConfirm}
-        >
-          {isImporting ? progressMessage || 'Importing…' : meta.actionLabel}
-        </button>
+        {isImporting !== undefined && (
+          <p role="status" className={styles.progress}>
+            {isImporting ? progressMessage || 'Importing…' : ''}
+          </p>
+        )}
+        <div className={styles.buttons}>
+          <button
+            type="button"
+            className={styles.cancelBtn}
+            data-testid="bundle-preview-cancel-btn"
+            disabled={isImporting}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={styles.confirmBtn}
+            data-testid={confirmTestId}
+            disabled={isImporting}
+            onClick={onConfirm}
+          >
+            {meta.actionLabel}
+          </button>
+        </div>
       </div>
     </div>
   );

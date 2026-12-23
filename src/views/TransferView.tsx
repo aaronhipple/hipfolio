@@ -110,8 +110,9 @@ export function TransferView({ onBack }: TransferViewProps) {
   const [importSummary, setImportSummary] = useState<ImportBundleResult | null>(null);
   const productionRestore = productionRestoreView.value;
   const productionBusy = Boolean(productionRestore.work);
-  const productionProgress =
-    productionRestore.entry === 'transfer' ? productionRestore.work?.label : undefined;
+  // The production panel owns ZIP restore progress; the legacy preview owns import progress.
+  const showPickerProgress =
+    isInspecting && !(productionRestore.entry === 'transfer' && productionBusy);
   const productionPublished =
     productionRestore.entry === 'transfer' && productionRestore.status?.phase === 'published';
   useLayoutEffect(() => () => cancelRestoreSelection('transfer'), []);
@@ -732,19 +733,19 @@ export function TransferView({ onBack }: TransferViewProps) {
                 <IconPackage size={28} />
               </div>
               <p className={styles.dropzoneTitle} data-testid="transfer-import-status">
-                {productionProgress ??
-                  (isInspecting
-                    ? 'Inspecting bundle...'
-                    : isImporting
-                      ? (importProgress ?? 'Importing bundle...')
-                      : 'Drop .gigbundle or .json here, or click to browse')}
+                Drop .gigbundle or .json here, or click to browse
               </p>
-              <p className={styles.dropzoneHelp}>
-                {isImporting || productionProgress
-                  ? 'Please keep this tab open while importing...'
-                  : 'Accepts .gigbundle ZIP archives or JSON metadata exports'}
-              </p>
+              <div className={styles.dropzoneDetail}>
+                <p className={showPickerProgress ? styles.dropzoneHelpHidden : undefined}>
+                  Accepts .gigbundle ZIP archives or JSON metadata exports
+                </p>
+                <p aria-hidden="true">{showPickerProgress ? 'Inspecting bundle...' : ''}</p>
+              </div>
             </div>
+            {/* The picker has button semantics, so its live region lives outside it. */}
+            <p className={styles.pickerAnnouncement} role="status">
+              {showPickerProgress ? 'Inspecting bundle...' : ''}
+            </p>
 
             <ProductionRestorePanel entry="transfer" onDone={handleBack} />
 

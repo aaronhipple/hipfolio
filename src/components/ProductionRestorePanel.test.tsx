@@ -115,15 +115,54 @@ describe('production backup restore entry points', () => {
     expect(byId('restore-source-input')).toBeNull();
   });
 
-  it('uses the same validated preview and one confirmation in Transfer', async () => {
+  it('uses one Transfer preview and one live status through deferred restore phases', async () => {
+    const inspecting = Promise.withResolvers<{ filename: string; inspection: BundleInspection }>();
+    const restoring = Promise.withResolvers<SessionStatus>();
+    engine.inspect.mockReturnValueOnce(inspecting.promise);
+    engine.start.mockReturnValueOnce(restoring.promise);
     render(<TransferView />, container);
+    const picker = byId('transfer-import-dropzone');
+    const pickerTitle = byId('transfer-import-status')?.textContent;
+    const pickerStatus = picker?.nextElementSibling;
     pick('transfer-import-input', backup);
+    await vi.waitFor(() =>
+      expect(byId('restore-progress')?.textContent).toBe('Inspecting bundle…'),
+    );
+    expect(picker?.getAttribute('aria-disabled')).toBe('true');
+    expect(pickerStatus?.textContent).toBe('');
+    expect(byId('transfer-import-status')?.textContent).toBe(pickerTitle);
+
+    inspecting.resolve({ filename: backup.name, inspection });
     await vi.waitFor(() =>
       expect(byId('bundle-preview-label')?.textContent).toBe('Festival Library'),
     );
     expect(engine.inspect).toHaveBeenCalledWith(backup, 'transfer');
     expect(engine.start).not.toHaveBeenCalled();
     button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(byId('restore-progress')?.textContent).toBe('Restoring backup…'));
+    const status = byId('restore-progress');
+    const pause = button('restore-pause-btn');
+    expect(status?.getAttribute('role')).toBe('status');
+    expect(status?.nextElementSibling?.contains(pause)).toBe(true);
+
+    engine.peek.mockReturnValue({ ...paused, phase: 'prepared', total: 250, verified: 9 });
+    await vi.waitFor(() => expect(status?.textContent).toContain('9 of 250 files verified.'));
+    engine.peek.mockReturnValue({
+      ...complete,
+      phase: 'publishing',
+      total: 250,
+      verified: 250,
+      progress: { phase: 'staging', next: 900, total: 999 },
+    } satisfies SessionStatus);
+    await vi.waitFor(() => expect(status?.textContent).toContain('900 of 999 changes staged.'));
+    expect(status?.textContent).toContain('Publishing library…');
+    expect(status?.textContent).toContain('250 of 250 files verified.');
+    expect(byId('restore-progress')).toBe(status);
+    expect(button('restore-pause-btn')).toBe(pause);
+    expect(pickerStatus?.textContent).toBe('');
+    expect(byId('transfer-import-status')?.textContent).toBe(pickerTitle);
+
+    restoring.resolve(complete);
     await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
     expect(engine.start).toHaveBeenCalledWith(
       await engine.inspect.mock.results[0].value,

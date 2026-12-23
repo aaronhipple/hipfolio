@@ -26,8 +26,69 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     vi.restoreAllMocks();
   });
 
+  function pickFile(file: File) {
+    const input = container.querySelector('[data-testid="import-file-input"]');
+    if (!input) throw new Error('Missing import file input');
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  it('keeps the idle picker mounted while reading a file and updates one polite status', async () => {
+    const read = Promise.withResolvers<ArrayBuffer>();
+    const file = new File([], 'playlist.html');
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise);
+    const importing = Promise.withResolvers<importService.ImportIrealResult>();
+    vi.spyOn(importService, 'importIrealPlaylist').mockReturnValue(importing.promise);
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+
+    const title = container.querySelector('h3');
+    const browse = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Browse Files',
+    );
+    const folder = container.querySelector<HTMLButtonElement>('[data-testid="import-folder-btn"]');
+    const status = container.querySelector('[data-testid="import-modal-status"]');
+    expect(status?.getAttribute('role')).toBe('status');
+    expect(status?.textContent).toBe('');
+    expect(title?.textContent).toBe('Drop files here');
+    expect(browse?.disabled).toBe(false);
+    expect(folder?.disabled).toBe(false);
+
+    pickFile(file);
+    await vi.waitFor(() => {
+      expect(status?.textContent).toBe('Reading selected files... Keep this tab open.');
+      expect(browse?.disabled).toBe(true);
+      expect(folder?.disabled).toBe(true);
+    });
+    expect(container.querySelector('h3')).toBe(title);
+    expect(title?.textContent).toBe('Drop files here');
+    expect(container.textContent).toContain(
+      'PDF, .gigbundle, .igbset, .csv, .html, .ireal, or .zip',
+    );
+    expect(browse?.textContent).toBe('Browse Files');
+    expect(folder?.textContent).toBe('Select Folder');
+
+    read.resolve(new TextEncoder().encode('<a href="irealb://playlist">Playlist</a>').buffer);
+    await vi.waitFor(() => {
+      expect(status?.textContent).toBe('Importing chord charts... Keep this tab open.');
+    });
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+
+    importing.resolve({
+      playlistCount: 1,
+      songCount: 1,
+      matchedExistingSongs: 0,
+      newSongs: 1,
+      bookTitles: ['Playlist'],
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain('Chord Charts Imported'));
+  });
+
   it('does not render Project selector dropdown in CSV Fakebook Index mode and omits projectId on import', async () => {
-    const importCsvSpy = vi.spyOn(bookIndexService, 'importFakebookFromCsv').mockResolvedValue({
+    const pending = Promise.withResolvers<bookIndexService.ImportFakebookFromCsvResult>();
+    const importCsvSpy = vi
+      .spyOn(bookIndexService, 'importFakebookFromCsv')
+      .mockReturnValue(pending.promise);
+    const result = {
       book: {
         id: 'book:test',
         title: 'Test Fakebook',
@@ -37,23 +98,12 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       createdCharts: 10,
       createdSongs: 10,
       reusedSongs: 0,
-    });
+    };
 
     render(<ImportModal open={true} onClose={vi.fn()} defaultProjectId="proj-1" />, container);
 
-    const input = container.querySelector('[data-testid="import-file-input"]') as HTMLInputElement;
-
     const csvContent = 'title,page\nSong 1,1\nSong 2,2';
-    const csvFile = new File([new TextEncoder().encode(csvContent)], 'test-fakebook.csv', {
-      type: 'text/csv',
-    });
-
-    Object.defineProperty(input, 'files', {
-      value: [csvFile],
-      writable: true,
-    });
-
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    pickFile(new File([csvContent], 'test-fakebook.csv', { type: 'text/csv' }));
 
     await vi.waitFor(() => {
       // Header switches to CSV Fakebook Index
@@ -68,16 +118,24 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     const submitBtn = container.querySelector(
       '[data-testid="import-submit-btn"]',
     ) as HTMLButtonElement;
-    expect(submitBtn).not.toBeNull();
+    expect(submitBtn.textContent).toBe('Import Fakebook Index');
+    expect(submitBtn.getAttribute('aria-busy')).toBe('false');
     submitBtn.click();
 
     await vi.waitFor(() => {
-      expect(importCsvSpy).toHaveBeenCalled();
+      expect(submitBtn.getAttribute('aria-busy')).toBe('true');
+      expect(submitBtn.disabled).toBe(true);
     });
-
+    expect(submitBtn.textContent).toBe('Import Fakebook Index');
     const calledParams = importCsvSpy.mock.calls[0][0];
-    expect(calledParams.projectId).toBeUndefined();
+    expect(calledParams).not.toHaveProperty('projectId');
     expect(calledParams.bookTitle).toBe('test-fakebook');
+
+    pending.resolve(result);
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Fakebook Index Imported');
+      expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    });
   });
 
   it('renders "Select Folder" button and triggers folder input', () => {
@@ -96,6 +154,58 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     const clickSpy = vi.spyOn(folderInput, 'click');
     folderBtn.click();
     expect(clickSpy).toHaveBeenCalled();
+  });
+
+  it('shows a busy indicator only for the invoked Project Book action, not PDF analysis', async () => {
+    const analysis = Promise.withResolvers<importService.ProjectBookDiffPlan>();
+    const bookmarkRead =
+      Promise.withResolvers<Awaited<ReturnType<typeof pdfJsRenderer.openDocument>>>();
+    const apply =
+      Promise.withResolvers<Awaited<ReturnType<typeof importService.applyProjectBookImport>>>();
+    vi.spyOn(importService, 'analyzeProjectBookImport').mockReturnValue(analysis.promise);
+    vi.spyOn(pdfJsRenderer, 'openDocument').mockReturnValue(bookmarkRead.promise);
+    vi.spyOn(importService, 'applyProjectBookImport').mockReturnValue(apply.promise);
+
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+    pickFile(new File(['%PDF'], 'single.pdf'));
+
+    const applySelector = '[data-testid="import-submit-btn"]';
+    const bookmarkSelector = '[data-testid="import-fakebook-bookmarks-btn"]';
+    await vi.waitFor(() => expect(container.querySelector(bookmarkSelector)).not.toBeNull());
+    const applyButton = container.querySelector(applySelector) as HTMLButtonElement;
+    const bookmarkButton = container.querySelector(bookmarkSelector) as HTMLButtonElement;
+
+    function expectActions(busy: HTMLButtonElement | null, disabled: boolean) {
+      const busyButtons = Array.from(container.querySelectorAll('button[aria-busy="true"]'));
+      expect(busyButtons).toEqual(busy ? [busy] : []);
+      expect(applyButton.disabled).toBe(disabled);
+      expect(bookmarkButton.disabled).toBe(disabled);
+      expect(applyButton.textContent).toBe('Apply All');
+      expect(bookmarkButton.textContent).toBe('Import as Fakebook (from PDF Bookmarks)');
+    }
+
+    expectActions(null, true);
+    analysis.resolve({ entries: [], summary: { unchanged: 0, stale: 0, updated: 0, new: 0 } });
+    await vi.waitFor(() => expectActions(null, false));
+
+    bookmarkButton.click();
+    await vi.waitFor(() => expectActions(bookmarkButton, true));
+    bookmarkRead.resolve({
+      pageCount: 1,
+      renderPage: vi.fn(),
+      getPageDimensions: vi.fn(),
+      getOutline: vi.fn().mockResolvedValue([]),
+      dispose: vi.fn(),
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('contains no document bookmarks');
+      expectActions(null, false);
+    });
+
+    applyButton.click();
+    await vi.waitFor(() => expectActions(applyButton, true));
+    apply.resolve({ added: 0, replaced: 0, skipped: 0 });
+    await vi.waitFor(() => expect(container.textContent).toContain('Batch Import Applied'));
   });
 
   it('groups multi-transposition loose PDFs by cleanTitle, renders trans chips, allows inline edit, and passes edited entries to applyProjectBookImport', async () => {

@@ -72,6 +72,8 @@ const RestoreLab =
       )
     : null;
 
+type ImportAction = 'igbset' | 'csv' | 'project-book' | 'bookmarks';
+
 export interface ImportModalProps {
   open: boolean;
   onClose: () => void;
@@ -91,6 +93,7 @@ export function ImportModal({
 }: ImportModalProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState<ImportAction | null>(null);
   useEscapeKey(onClose, open && !isLoading);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +184,7 @@ export function ImportModal({
     if (!open) {
       setIsDragging(false);
       setIsLoading(false);
+      setBusyAction(null);
       setImportProgress(null);
       setError(null);
       setMode('idle');
@@ -747,6 +751,7 @@ export function ImportModal({
   const handleImportIgbset = async () => {
     if (!igbsetFile) return;
     setIsLoading(true);
+    setBusyAction('igbset');
     setError(null);
     try {
       const igbsetText = new TextDecoder().decode(igbsetFile.bytes);
@@ -763,6 +768,7 @@ export function ImportModal({
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {
       setIsLoading(false);
+      setBusyAction(null);
     }
   };
 
@@ -770,6 +776,7 @@ export function ImportModal({
     const activeProjId = activeTargetProjectId;
     if (!diffPlan || !activeProjId) return;
     setIsLoading(true);
+    setBusyAction('project-book');
     setError(null);
     try {
       const planToApply: ProjectBookDiffPlan = {
@@ -787,6 +794,7 @@ export function ImportModal({
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {
       setIsLoading(false);
+      setBusyAction(null);
     }
   };
 
@@ -794,6 +802,7 @@ export function ImportModal({
     if (projectBookPdfs.length !== 1) return;
     const singlePdf = projectBookPdfs[0];
     setIsLoading(true);
+    setBusyAction('bookmarks');
     setError(null);
     try {
       const handle = await pdfJsRenderer.openDocument(singlePdf.bytes);
@@ -808,7 +817,6 @@ export function ImportModal({
         setError(
           `"${singlePdf.name}" contains no document bookmarks with page destinations. You can import it as a standard project chart instead.`,
         );
-        setIsLoading(false);
         return;
       }
 
@@ -825,12 +833,14 @@ export function ImportModal({
       setError(err instanceof Error ? err.message : 'Bookmark import failed');
     } finally {
       setIsLoading(false);
+      setBusyAction(null);
     }
   };
 
   const handleImportCsv = async () => {
     if (!csvFile) return;
     setIsLoading(true);
+    setBusyAction('csv');
     setError(null);
     try {
       const csvText = new TextDecoder().decode(csvFile.bytes);
@@ -850,6 +860,7 @@ export function ImportModal({
       setError(err instanceof Error ? err.message : 'CSV import failed');
     } finally {
       setIsLoading(false);
+      setBusyAction(null);
     }
   };
 
@@ -948,13 +959,9 @@ export function ImportModal({
               <div className={styles.dropzoneIcon} aria-hidden="true">
                 <IconUpload size={28} />
               </div>
-              <h3 className={styles.dropzoneTitle} data-testid="import-modal-status">
-                {isLoading && importProgress ? importProgress : 'Drop files here'}
-              </h3>
+              <h3 className={styles.dropzoneTitle}>Drop files here</h3>
               <p className={styles.dropzoneHint}>
-                {isLoading && importProgress
-                  ? 'Please keep this tab open while importing...'
-                  : 'PDF, .gigbundle, .igbset, .csv, .html, .ireal, or .zip'}
+                PDF, .gigbundle, .igbset, .csv, .html, .ireal, or .zip
               </p>
               <div className={styles.dropzoneActions}>
                 <button
@@ -975,6 +982,15 @@ export function ImportModal({
                   Select Folder
                 </button>
               </div>
+              <p
+                className={styles.dropzoneProgress}
+                role="status"
+                data-testid="import-modal-status"
+              >
+                {isLoading
+                  ? `${importProgress ?? 'Reading selected files...'} Keep this tab open.`
+                  : ''}
+              </p>
             </div>
           )}
 
@@ -1480,11 +1496,18 @@ export function ImportModal({
                 </div>
 
                 {projectBookPdfs.length === 1 && (
-                  <div className={styles.bookmarkHintBox}>
-                    <span>
-                      <strong>Single PDF:</strong> Sync as a chart, or use{' '}
-                      <strong>Import as Fakebook (from PDF Bookmarks)</strong> below.
-                    </span>
+                  <div className={styles.bookmarkOptions}>
+                    <span>Use Apply All to import this PDF as a project chart.</span>
+                    <button
+                      type="button"
+                      data-testid="import-fakebook-bookmarks-btn"
+                      className={`${styles.secondaryButton} ${styles.importAction}`}
+                      onClick={handleImportFromBookmarks}
+                      disabled={isLoading}
+                      aria-busy={busyAction === 'bookmarks'}
+                    >
+                      Import as Fakebook (from PDF Bookmarks)
+                    </button>
                   </div>
                 )}
 
@@ -1742,12 +1765,11 @@ export function ImportModal({
                 <button
                   type="button"
                   data-testid="import-submit-btn"
-                  className={styles.primaryButton}
-                  style={{ minHeight: '52px' }}
+                  className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleImportIgbset}
                   disabled={isLoading}
+                  aria-busy={busyAction === 'igbset'}
                 >
-                  {isLoading ? <span className={styles.spinner} /> : null}
                   Import Setlist
                 </button>
               </>
@@ -1776,12 +1798,11 @@ export function ImportModal({
                 <button
                   type="button"
                   data-testid="import-submit-btn"
-                  className={styles.primaryButton}
-                  style={{ minHeight: '52px' }}
+                  className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleImportCsv}
                   disabled={isLoading}
+                  aria-busy={busyAction === 'csv'}
                 >
-                  {isLoading ? <span className={styles.spinner} /> : null}
                   Import Fakebook Index
                 </button>
               </>
@@ -1807,28 +1828,14 @@ export function ImportModal({
                 >
                   Back
                 </button>
-                {projectBookPdfs.length === 1 && (
-                  <button
-                    type="button"
-                    data-testid="import-fakebook-bookmarks-btn"
-                    className={styles.secondaryButton}
-                    style={{ minHeight: '52px' }}
-                    onClick={handleImportFromBookmarks}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? <span className={styles.spinner} /> : null}
-                    Import as Fakebook (from PDF Bookmarks)
-                  </button>
-                )}
                 <button
                   type="button"
                   data-testid="import-submit-btn"
-                  className={styles.primaryButton}
-                  style={{ minHeight: '52px' }}
+                  className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleApplyProjectBook}
                   disabled={isLoading || !diffPlan}
+                  aria-busy={busyAction === 'project-book'}
                 >
-                  {isLoading ? <span className={styles.spinner} /> : null}
                   Apply All
                 </button>
               </>

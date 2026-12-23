@@ -80,7 +80,6 @@ export function ProductionRestorePanel({
         filename={preview.bundle.filename}
         inspection={preview.bundle.inspection}
         confirmTestId={entry === 'transfer' ? 'confirm-import-bundle-btn' : undefined}
-        isImporting={false}
         onCancel={() => {
           cancelRestoreSelection(entry);
           onCancelPreview?.();
@@ -119,12 +118,9 @@ export function ProductionRestorePanel({
                 ? 'Restore is paused. Continue from saved progress.'
                 : undefined;
   const progressText =
-    status && status.total > 0 && (pending || work) ? (
-      <>
-        {' '}
-        {status.verified.toLocaleString()} of {status.total.toLocaleString()} files verified.
-      </>
-    ) : null;
+    status && status.total > 0 && (pending || work)
+      ? ` ${status.verified.toLocaleString()} of ${status.total.toLocaleString()} files verified.`
+      : null;
 
   if (!statusText && !failureText && !error && !done && !blocked) return null;
   return (
@@ -151,20 +147,37 @@ export function ProductionRestorePanel({
             {progressText}
           </p>
         </div>
+      ) : work ? (
+        <p
+          role="status"
+          className={`${styles.activeStatus} ${work.controller ? styles.restoreRunStatus : ''}`}
+          data-testid={testIds.progress}
+        >
+          {statusText}
+          {progressText && <span>{progressText}</span>}
+          {progress?.phase === 'staging' && (
+            <span>{` ${progress.next.toLocaleString()} of ${progress.total.toLocaleString()} changes staged.`}</span>
+          )}
+        </p>
       ) : (
         statusText && (
-          <p role="status" data-testid={work ? testIds.progress : 'restore-status'}>
+          <p role="status" data-testid="restore-status">
             {statusText}
             {progressText}
-            {work && progress?.phase === 'staging' && (
-              <>
-                {' '}
-                {progress.next.toLocaleString()} of {progress.total.toLocaleString()} changes
-                staged.
-              </>
-            )}
           </p>
         )
+      )}
+      {work?.controller && phase !== 'refresh-pending' && phase !== 'published' && (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            data-testid="restore-pause-btn"
+            disabled={work.pausing}
+            onClick={pauseRestore}
+          >
+            Pause
+          </button>
+        </div>
       )}
       {error && (
         <div className={styles.error}>
@@ -218,16 +231,6 @@ export function ProductionRestorePanel({
         </p>
       )}
       <div className={styles.actions}>
-        {work?.controller && phase !== 'refresh-pending' && phase !== 'published' && (
-          <button
-            type="button"
-            data-testid="restore-pause-btn"
-            disabled={work.pausing}
-            onClick={pauseRestore}
-          >
-            {work.pausing ? 'Pausing…' : 'Pause'}
-          </button>
-        )}
         {!work && (
           <>
             {!uncertain && canResumeRestore(status) && (

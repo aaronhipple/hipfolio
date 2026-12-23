@@ -33,15 +33,7 @@ function inspectionFor(result: ImportBundleResult): BundleInspection {
   };
 }
 
-async function completeImport(
-  container: HTMLElement,
-  result: ImportBundleResult,
-  onBack: () => void,
-): Promise<void> {
-  vi.spyOn(bundleService, 'inspectBundle').mockResolvedValue(inspectionFor(result));
-  vi.spyOn(bundleService, 'importBundle').mockResolvedValue(result);
-  render(<TransferView onBack={onBack} />, container);
-
+function pickBackup(container: HTMLElement) {
   const input = container.querySelector(
     '[data-testid="transfer-import-input"]',
   ) as HTMLInputElement;
@@ -50,6 +42,17 @@ async function completeImport(
     configurable: true,
   });
   input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function completeImport(
+  container: HTMLElement,
+  result: ImportBundleResult,
+  onBack: () => void,
+): Promise<void> {
+  vi.spyOn(bundleService, 'inspectBundle').mockResolvedValue(inspectionFor(result));
+  vi.spyOn(bundleService, 'importBundle').mockResolvedValue(result);
+  render(<TransferView onBack={onBack} />, container);
+  pickBackup(container);
 
   await vi.waitFor(() => {
     expect(container.querySelector('[data-testid="confirm-import-bundle-btn"]')).not.toBeNull();
@@ -77,6 +80,62 @@ describe('TransferView bundle import receipt', () => {
     vi.restoreAllMocks();
     activeView.value = 'library';
     selectedSetlistId.value = null;
+  });
+
+  it('keeps the picker and legacy confirm labels stable through deferred progress', async () => {
+    const result: ImportBundleResult = {
+      importedBlobs: 0,
+      skippedBlobs: 0,
+      mergedEntities: 1,
+      bundleKind: 'full-backup',
+      bundleLabel: 'Test library',
+      missingPdfCount: 0,
+    };
+    const inspection = Promise.withResolvers<BundleInspection>();
+    const imported = Promise.withResolvers<ImportBundleResult>();
+    vi.spyOn(bundleService, 'inspectBundle').mockReturnValue(inspection.promise);
+    const importSpy = vi.spyOn(bundleService, 'importBundle').mockReturnValue(imported.promise);
+    render(<TransferView />, container);
+    const picker = container.querySelector('[data-testid="transfer-import-dropzone"]');
+    const title = picker?.querySelector('[data-testid="transfer-import-status"]');
+    const pickerTitle = title?.textContent;
+    expect(pickerTitle).toContain('click to browse');
+    const pickerStatus = picker?.nextElementSibling;
+    expect(pickerStatus?.getAttribute('role')).toBe('status');
+    expect(pickerStatus?.textContent).toBe('');
+
+    pickBackup(container);
+    await vi.waitFor(() => expect(pickerStatus?.textContent).toBe('Inspecting bundle...'));
+    expect(title?.textContent).toBe(pickerTitle);
+    expect(picker?.getAttribute('aria-disabled')).toBe('true');
+    inspection.resolve(inspectionFor(result));
+    const confirm = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="confirm-import-bundle-btn"]');
+    await vi.waitFor(() => expect(confirm()?.textContent).toBe('Import Full Backup'));
+    const preview = container.querySelector('[data-testid="bundle-import-preview"]');
+    const previewStatus = preview?.querySelector('[role="status"]');
+    expect(previewStatus?.textContent).toBe('');
+    confirm()?.click();
+    await vi.waitFor(() => expect(previewStatus?.textContent).toBe('Reading backup file...'));
+    expect(confirm()?.disabled).toBe(true);
+    expect(
+      preview?.querySelector<HTMLButtonElement>('[data-testid="bundle-preview-cancel-btn"]')
+        ?.disabled,
+    ).toBe(true);
+
+    const progress = 'Reconnecting to local database...';
+    importSpy.mock.calls[0][1]?.onProgress?.(progress);
+    await vi.waitFor(() => expect(previewStatus?.textContent).toBe(progress));
+    expect(confirm()?.textContent).toBe('Import Full Backup');
+    expect(title?.textContent).toBe(pickerTitle);
+    expect(pickerStatus?.textContent).toBe('');
+    expect(picker?.textContent).not.toContain(progress);
+
+    imported.resolve(result);
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="import-summary"]')).not.toBeNull(),
+    );
+    expect(picker?.getAttribute('aria-disabled')).toBe('false');
   });
 
   it('preserves import-summary and offers Back to Library instead of Open Setlist for a full backup', async () => {
