@@ -1,4 +1,5 @@
 import { isBookPageMissingInPdf } from '../../engine/bookPageResolver';
+import { resolveChartWrittenFor } from '../../engine/chartWrittenFor';
 import type { Book, Chart, PdfFile } from '../../model/types';
 import type { FlatRow, SongGroup } from './libraryModel';
 
@@ -279,8 +280,7 @@ function buildSubchartRow(
         : `Edition ${idx + 1}`);
   const standaloneWrittenFor =
     !chart.bookId && !chart.chordChart
-      ? (chart.writtenFor ??
-        (chart.pdfId ? ctx.pdfMap.get(chart.pdfId)?.writtenFor : undefined) ??
+      ? (resolveChartWrittenFor(chart, chart.pdfId ? ctx.pdfMap.get(chart.pdfId) : undefined) ??
         'C')
       : undefined;
   const detailParts: string[] = [];

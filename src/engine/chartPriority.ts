@@ -1,5 +1,6 @@
 import type { Chart, InstrumentTransposition, PdfFile } from '../model/types';
 import { isBookPageMissingInPdf } from './bookPageResolver';
+import { resolveChartWrittenFor } from './chartWrittenFor';
 
 const titleCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -103,9 +104,7 @@ function buildSortKey(
       // Live chord charts transpose on the fly to any instrument (C/Bb/Eb/Bass)
       instrumentRank = 0;
     } else {
-      const effectiveWrittenFor = chart.bookId
-        ? (resolvedPdf?.writtenFor ?? chart.writtenFor)
-        : (chart.writtenFor ?? resolvedPdf?.writtenFor);
+      const effectiveWrittenFor = resolveChartWrittenFor(chart, resolvedPdf);
       instrumentRank = effectiveWrittenFor === options.activeInstrument ? 0 : 1;
     }
   }

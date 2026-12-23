@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { formatChordChartKeyLabels } from '../../components/ChordChartCanvas';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../../engine/bookPageResolver';
 import { buildBookPdfsByBookId, sortChartsByPreference } from '../../engine/chartPriority';
+import { resolveChartWrittenFor } from '../../engine/chartWrittenFor';
 import { resolveChartPdfPages, upsertPageAnchor } from '../../engine/pageResolver';
 import { buildStageReel, findSlideIndexForPosition } from '../../engine/stageReel';
 import { useWakeLock } from '../../hooks/useWakeLock';
@@ -616,26 +617,33 @@ export function StageReaderV2(): JSX.Element {
     if (isChordChart) {
       return activeInstrumentOverride ?? settings.activeInstrument;
     }
-    return currentPdfFile?.writtenFor ?? currentChart?.writtenFor ?? settings.activeInstrument;
+    return (
+      resolveChartWrittenFor(currentChart, currentPdfFile) ??
+      (currentChart?.bookId ? settings.activeInstrument : 'C')
+    );
   }, [
     isChordChart,
     activeInstrumentOverride,
     settings.activeInstrument,
     currentPdfFile?.writtenFor,
     currentChart?.writtenFor,
+    currentChart?.bookId,
   ]);
 
-  // Resolved PDF pages (for Paged mode, rotate cue, and Fix Page calibration)
+  // Resolved PDF pages (for Paged mode, rotate cue, and Fix Page calibration).
+  // Use the physical scan's instrument for 12-key page selection, not the display label.
   const baseResolvedPages = useMemo<number[]>(() => {
     if (!currentChart || isChordChart || !currentPdfFile) return [];
     if (currentChart.bookId && isBookPageMissingInPdf(currentChart.bookPage, currentPdfFile)) {
       return [];
     }
+    const pageWrittenFor =
+      currentPdfFile.writtenFor ?? currentChart.writtenFor ?? settings.activeInstrument;
     return resolveChartPdfPages(currentChart, currentPdfFile, {
       targetKey: activeKey ?? undefined,
-      activeInstrument: activeWrittenFor,
+      activeInstrument: pageWrittenFor,
     });
-  }, [currentChart, isChordChart, currentPdfFile, activeKey, activeWrittenFor]);
+  }, [currentChart, isChordChart, currentPdfFile, activeKey, settings.activeInstrument]);
 
   const resolvedStartPage = baseResolvedPages[0] ?? 1;
   const fixPageMaxPdfPage = Math.max(1, currentPdfFile?.pageCount || resolvedStartPage);
@@ -819,7 +827,7 @@ export function StageReaderV2(): JSX.Element {
         }
       } else {
         const pdfFile = c.pdfId ? pdfFiles.find((p) => p.id === c.pdfId) : undefined;
-        const writtenFor: InstrumentTransposition = c.writtenFor ?? pdfFile?.writtenFor ?? 'C';
+        const writtenFor: InstrumentTransposition = resolveChartWrittenFor(c, pdfFile) ?? 'C';
         const title = c.label || pdfFile?.filename?.replace(/\.pdf$/i, '') || 'Standalone Chart';
         variants.push({
           id: c.id,

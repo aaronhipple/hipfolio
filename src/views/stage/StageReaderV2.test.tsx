@@ -1,12 +1,20 @@
 import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReelSlide } from '../../engine/stageReel';
-import type { Book, Chart, PdfFile, Setlist, Song } from '../../model/types';
+import type {
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PdfFile,
+  Setlist,
+  Song,
+} from '../../model/types';
 import * as setlistService from '../../services/setlistService';
 import {
   activeView,
   booksSignal,
   chartsSignal,
+  openQueueInReader,
   pdfFilesSignal,
   projectsSignal,
   readerState,
@@ -18,6 +26,7 @@ import * as dbModule from '../../storage/db';
 import { db } from '../../storage/db';
 import { StageReaderV2 } from './StageReaderV2';
 import { buildVerticalRows, computeHystereticSlideIndex } from './StageRibbonViewport';
+import { INSTRUMENT_LONG_LABELS, INSTRUMENT_OPTIONS, INSTRUMENT_SHORT_LABELS } from './stageTypes';
 
 vi.mock('../../pdf/docCache', () => ({
   sharedDocCache: {
@@ -1492,6 +1501,128 @@ describe('StageReaderV2 - Behavioral Parity Suite', () => {
       expect(chartsSignal.value.find((c) => c.id === 'chart-1')?.key?.display).toBe('Fm');
       expect(dock.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe('2 / 4');
     });
+
+    it.each(['paged', 'horizontal'] as const)(
+      'Quick Label resolves standalone Bb override and Eb PDF fallback in $readerMode flow without leaking writes',
+      async (readerMode) => {
+        const f = makeBaseFixtures();
+        const chart = (
+          id: string,
+          songId: string,
+          pdfId: string,
+          extra: Partial<Chart> = {},
+        ): Chart => ({
+          ...f.chart1Standalone,
+          id,
+          songId,
+          pdfId,
+          label: undefined,
+          writtenFor: undefined,
+          key: undefined,
+          pageCount: 1,
+          ...extra,
+        });
+        const charts = [
+          chart('chart-q-c-start', f.song1.id, f.pdfC.id),
+          chart('chart-q-c-skip', f.song2.id, f.pdfC.id, {
+            key: { pitchClass: 0, display: 'C', quality: 'maj' },
+          }),
+          chart('chart-q-bb', f.song3.id, f.pdfC.id, { writtenFor: 'Bb' }),
+          chart('chart-q-eb', f.song4.id, f.pdfStandalone.id),
+        ];
+        const [, , targetChart, fallbackChart] = charts;
+        const putChartSpy = vi.spyOn(dbModule, 'putChart').mockResolvedValue(targetChart.id);
+
+        booksSignal.value = [];
+        pdfFilesSignal.value = [f.pdfC, f.pdfStandalone];
+        songsSignal.value = [f.song1, f.song2, f.song3, f.song4];
+        chartsSignal.value = charts;
+        setlistsSignal.value = [];
+        settingsSignal.value = {
+          ...settingsSignal.value,
+          activeInstrument: 'C',
+          readerMode,
+          landscapeTurnStep: 1,
+          landscapeSpreadStep: 2,
+        };
+        openQueueInReader(
+          charts.map((c) => c.id),
+          { openLabelDock: true },
+        );
+
+        render(<StageReaderV2 />, container);
+        await flushMicrotasks();
+        const stage = container.querySelector(
+          '[data-testid="stage-reader-container"]',
+        ) as HTMLElement;
+        stage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await flushMicrotasks();
+
+        const dock = container.querySelector('[data-testid="quick-label-dock"]') as HTMLElement;
+        expect(dock.querySelector('[data-testid="label-dock-progress"]')?.textContent).toBe(
+          '1 / 4',
+        );
+        (
+          dock.querySelector('[data-testid="label-skip-with-key-toggle"]') as HTMLInputElement
+        ).click();
+        await flushMicrotasks();
+        (dock.querySelector('[data-testid="label-next-btn"]') as HTMLButtonElement).click();
+        await flushMicrotasks();
+        expect(readerState.value.chartId).toBe(targetChart.id);
+
+        const expectInstrumentUi = async (
+          chartId: string,
+          instrument: InstrumentTransposition,
+        ): Promise<void> => {
+          const trigger = container.querySelector(
+            '[data-testid="transposition-edition-btn"]',
+          ) as HTMLButtonElement;
+          expect(trigger.getAttribute('aria-label')).toContain(INSTRUMENT_LONG_LABELS[instrument]);
+          expect(trigger.textContent).toContain(INSTRUMENT_SHORT_LABELS[instrument]);
+
+          const currentDock = container.querySelector(
+            '[data-testid="quick-label-dock"]',
+          ) as HTMLElement;
+          const pressed = INSTRUMENT_OPTIONS.filter(
+            (option) =>
+              currentDock
+                .querySelector(`[data-testid="label-inst-btn-${option}"]`)
+                ?.getAttribute('aria-pressed') === 'true',
+          );
+          expect(pressed).toEqual([instrument]);
+
+          trigger.click();
+          await flushMicrotasks();
+          const activeRow = container.querySelector(
+            `[data-testid="variant-row-${chartId}"]`,
+          ) as HTMLButtonElement;
+          expect(activeRow.dataset.variantWrittenFor).toBe(instrument);
+          expect(activeRow.textContent).toContain('Active');
+
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await flushMicrotasks();
+        };
+
+        await expectInstrumentUi(targetChart.id, 'Bb');
+
+        (container.querySelector('[data-testid="label-inst-btn-C"]') as HTMLButtonElement).click();
+        await flushMicrotasks();
+        expect(putChartSpy).toHaveBeenCalledTimes(1);
+        expect(putChartSpy.mock.calls[0]?.[0]).toMatchObject({
+          id: targetChart.id,
+          writtenFor: 'C',
+        });
+        expect(
+          chartsSignal.value.find((c) => c.id === fallbackChart.id)?.writtenFor,
+        ).toBeUndefined();
+
+        (container.querySelector('[data-testid="label-next-btn"]') as HTMLButtonElement).click();
+        await flushMicrotasks();
+        expect(readerState.value.chartId).toBe(fallbackChart.id);
+        await expectInstrumentUi(fallbackChart.id, 'Eb');
+        expect(putChartSpy).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it('hides Fix Page and Label in Setlist and Audible modes, and blocks L shortcut', async () => {
       // 1. Setlist mode (default in beforeEach)
