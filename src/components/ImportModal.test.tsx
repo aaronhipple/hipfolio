@@ -1,15 +1,18 @@
+import { zipSync } from 'fflate';
 import { render } from 'preact';
+import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pdfJsRenderer } from '../pdf/pdfJsRenderer';
 import * as bookIndexService from '../services/bookIndexService';
 import * as bundleService from '../services/bundleService';
+import type { ProjectBookDiffEntry, ProjectBookDiffPlan } from '../services/importService';
 import * as importService from '../services/importService';
 import { projectsSignal, songsSignal } from '../state/appState';
 import { db, putChart, putPdfFile, putSong } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import { ImportModal } from './ImportModal';
 
-describe('ImportModal - Fakebooks outside Projects', () => {
+describe('ImportModal', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
@@ -17,7 +20,9 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     document.body.appendChild(container);
     projectsSignal.value = [
       { id: 'proj-1', name: 'Gig Project', color: '#38bdf8', updatedAt: Date.now() },
+      { id: 'proj-2', name: 'Rehearsal', color: '#38bdf8', updatedAt: Date.now() },
     ];
+    songsSignal.value = [];
   });
 
   afterEach(() => {
@@ -29,8 +34,29 @@ describe('ImportModal - Fakebooks outside Projects', () => {
   function pickFile(file: File) {
     const input = container.querySelector('[data-testid="import-file-input"]');
     if (!input) throw new Error('Missing import file input');
-    Object.defineProperty(input, 'files', { value: [file] });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function element<T extends HTMLElement>(selector: string): T {
+    const found = container.querySelector<T>(selector);
+    if (!found) throw new Error(`Missing ${selector}`);
+    return found;
+  }
+
+  const submit = () => element<HTMLButtonElement>('[data-testid="import-submit-btn"]');
+  const destination = () => element<HTMLSelectElement>('#projbook-target-project');
+
+  function changeSelect(select: HTMLSelectElement, value: string) {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function previewPlan(file: ProjectBookDiffEntry['file'], title: string): ProjectBookDiffPlan {
+    return {
+      entries: [{ file, filename: file.name, hash: file.name, status: 'new', cleanTitle: title }],
+      summary: { unchanged: 0, stale: 0, updated: 0, new: 1 },
+    };
   }
 
   it('keeps the idle picker mounted while reading a file and updates one polite status', async () => {
@@ -208,12 +234,137 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('Batch Import Applied'));
   });
 
-  it('groups multi-transposition loose PDFs by cleanTitle, renders trans chips, allows inline edit, and passes edited entries to applyProjectBookImport', async () => {
+  it('requires a visible choice for a PDF ZIP even when All Projects has a single project', async () => {
+    projectsSignal.value = projectsSignal.value.slice(0, 1);
+    const analyze = vi
+      .spyOn(importService, 'analyzeProjectBookImport')
+      .mockImplementation(async ({ files: [file] }) => previewPlan(file, 'Review me'));
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId={null} />, container);
+    const zip = zipSync({ 'Charts/Review me.pdf': new TextEncoder().encode('%PDF') }, { level: 0 });
+    pickFile(new File([new Uint8Array(zip)], 'Charts.zip'));
+
+    await vi.waitFor(() => expect(destination().value).toBe(''));
+    expect(analyze).not.toHaveBeenCalled();
+    expect(submit().disabled).toBe(true);
+    expect(container.textContent).toContain('Choose a destination project to review these PDFs.');
+
+    changeSelect(destination(), 'proj-1');
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    expect(analyze).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ projectId: 'proj-1' }),
+    );
+  });
+
+  it('does not create a project and offers a separate Fakebook import when there are no projects', async () => {
+    projectsSignal.value = [];
+    const projectCount = await db.projects.count();
+    const analyze = vi.spyOn(importService, 'analyzeProjectBookImport');
+    vi.spyOn(pdfJsRenderer, 'openDocument').mockResolvedValue({
+      pageCount: 1,
+      renderPage: vi.fn(),
+      getPageDimensions: vi.fn(),
+      getOutline: vi.fn().mockResolvedValue([{ title: 'Song', pageNumber: 1 }]),
+      dispose: vi.fn(),
+    });
+    const importFakebook = vi.spyOn(bookIndexService, 'importFakebookFromOutline');
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId={null} />, container);
+    pickFile(new File(['%PDF'], 'Fakebook.pdf'));
+
+    await vi.waitFor(() => expect(destination().disabled).toBe(true));
+    expect(container.textContent).toContain('choose + New Project in the Library sidebar');
+    expect(submit().disabled).toBe(true);
+    expect(analyze).not.toHaveBeenCalled();
+    expect(await db.projects.count()).toBe(projectCount);
+    expect(container.textContent).toContain('This does not use the project destination');
+    element<HTMLButtonElement>('[data-testid="import-fakebook-bookmarks-btn"]').click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain('Fakebook Created from PDF Bookmarks'),
+    );
+    expect(importFakebook.mock.calls[0][0]).not.toHaveProperty('projectId');
+  });
+
+  it('only applies the latest destination and default analysis, ignoring stale successes and failures', async () => {
+    const first = Promise.withResolvers<ProjectBookDiffPlan>();
+    const second = Promise.withResolvers<ProjectBookDiffPlan>();
+    const latest = Promise.withResolvers<ProjectBookDiffPlan>();
+    const analyze = vi
+      .spyOn(importService, 'analyzeProjectBookImport')
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(latest.promise);
+    const apply = vi
+      .spyOn(importService, 'applyProjectBookImport')
+      .mockResolvedValue({ added: 1, replaced: 0, skipped: 0 });
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+    pickFile(new File(['%PDF'], 'Race.pdf'));
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
+    expect(destination().value).toBe('proj-1');
+    changeSelect(destination(), 'proj-2');
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(2));
+    expect(submit().disabled).toBe(true);
+    element<HTMLButtonElement>('[data-testid="transposition-pill-Eb"]').click();
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(3));
+
+    await act(async () => {
+      second.reject(new Error('Outdated analysis error'));
+      await second.promise.catch(() => undefined);
+    });
+    expect(container.textContent).not.toContain('Outdated analysis error');
+    expect(submit().disabled).toBe(true);
+
+    const file = analyze.mock.calls[0][0].files[0];
+    const latestPlan = previewPlan(file, 'Latest review');
+    latest.resolve(latestPlan);
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    await act(async () => {
+      first.resolve(previewPlan(file, 'Outdated review'));
+      await first.promise;
+    });
+    expect(container.textContent).toContain('Latest review');
+    expect(container.textContent).not.toContain('Outdated review');
+    submit().click();
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce());
+    expect(apply.mock.calls[0][0]).toMatchObject({ projectId: 'proj-2', plan: latestPlan });
+  });
+
+  it('discards an in-flight analysis across close/reopen and previews only the new files', async () => {
+    const old = Promise.withResolvers<ProjectBookDiffPlan>();
+    const analyze = vi
+      .spyOn(importService, 'analyzeProjectBookImport')
+      .mockReturnValueOnce(old.promise)
+      .mockImplementation(async ({ files: [file] }) => previewPlan(file, 'New review'));
+    const onClose = vi.fn();
+    const show = (open: boolean) =>
+      render(<ImportModal open={open} onClose={onClose} defaultProjectId="proj-1" />, container);
+    show(true);
+    pickFile(new File(['%PDF-old'], 'Old.pdf'));
+    await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
+    show(false);
+    show(true);
+    pickFile(new File(['%PDF-new'], 'New.pdf'));
+    await vi.waitFor(() => expect(container.textContent).toContain('New review'));
+    await act(async () => {
+      old.resolve(previewPlan(analyze.mock.calls[0][0].files[0], 'Old review'));
+      await old.promise;
+    });
+    expect(container.textContent).not.toContain('Old review');
+    expect(submit().disabled).toBe(false);
+  });
+
+  it('keeps title overrides and explicit file transposition across default and destination changes', async () => {
     songsSignal.value = [
       {
         id: 'song-existing-1',
         title: 'Autumn Leaves',
         normalizedTitle: 'autumn leaves',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'song-renamed-1',
+        title: 'Early Autumn',
+        normalizedTitle: 'early autumn',
         aliases: [],
         tags: [],
         updatedAt: 1,
@@ -225,10 +376,17 @@ describe('ImportModal - Fakebooks outside Projects', () => {
         {
           filename: 'Autumn Leaves.pdf',
           hash: 'hash-c',
-          status: 'new',
+          status: 'updated',
           cleanTitle: 'Autumn Leaves',
           transposition: 'C',
           detectedBy: 'folder',
+          candidate: {
+            existingChartId: 'old-chart',
+            existingTitle: 'Autumn Leaves',
+            similarity: 1,
+          },
+          existingChartId: 'old-chart',
+          existingTitle: 'Autumn Leaves',
           matchedExistingSongId: 'song-existing-1',
           file: {
             name: 'Autumn Leaves.pdf',
@@ -254,8 +412,8 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       summary: {
         unchanged: 0,
         stale: 0,
-        updated: 0,
-        new: 2,
+        updated: 1,
+        new: 1,
       },
     };
 
@@ -306,6 +464,27 @@ describe('ImportModal - Fakebooks outside Projects', () => {
       expect(container.textContent).toContain('Merges into existing song');
     });
 
+    const oldAction = element<HTMLSelectElement>('[aria-label="Action for Autumn Leaves.pdf"]');
+    expect(oldAction.value).toBe('replace');
+    act(() => changeSelect(oldAction, 'skip'));
+    element<HTMLButtonElement>('[aria-label="Rename Autumn Leaves"]').click();
+    await vi.waitFor(() => expect(submit().disabled).toBe(true));
+    expect(container.textContent).toContain('Save or cancel the title edit before applying.');
+    submit().click();
+    expect(applySpy).not.toHaveBeenCalled();
+
+    const draft = element<HTMLInputElement>('[aria-label="Rename song"]');
+    act(() => {
+      draft.value = 'EARLY AUTUMN';
+      draft.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    element<HTMLButtonElement>('[aria-label="Save song title"]').click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('[aria-label="Rename EARLY AUTUMN"]')).not.toBeNull();
+      expect(container.querySelector('[aria-label="Action for Autumn Leaves.pdf"]')).toBeNull();
+      expect(submit().disabled).toBe(false);
+    });
+
     const chips = Array.from(container.querySelectorAll('[class*="transChip"]')).map((el) =>
       el.textContent?.trim(),
     );
@@ -340,25 +519,42 @@ describe('ImportModal - Fakebooks outside Projects', () => {
     secondSelect.value = 'Eb';
     secondSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
-    // Wait until submit button is enabled and state reflects the 'Eb' edit
-    let submitBtn!: HTMLButtonElement;
     await vi.waitFor(() => {
-      submitBtn = container.querySelector('[data-testid="import-submit-btn"]') as HTMLButtonElement;
-      expect(submitBtn).not.toBeNull();
-      expect(submitBtn.disabled).toBe(false);
-      expect(
-        (container.querySelectorAll('[class*="transSelect"]')[1] as HTMLSelectElement).value,
-      ).toBe('Eb');
+      expect(container.querySelector('[class*="transChips"]')?.textContent).toContain('Eb');
+      expect(submit().disabled).toBe(false);
     });
 
-    submitBtn.click();
-
+    changeSelect(destination(), 'proj-2');
     await vi.waitFor(() => {
-      expect(applySpy).toHaveBeenCalled();
+      expect(analyzeSpy).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'proj-2' }));
+      expect(container.textContent).toContain('Destination: Rehearsal');
+      expect(container.querySelector('[aria-label="Rename EARLY AUTUMN"]')).not.toBeNull();
+      expect(submit().disabled).toBe(false);
     });
+    element<HTMLButtonElement>('[data-testid="transposition-pill-C"]').click();
+    await vi.waitFor(() => {
+      expect(analyzeSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectId: 'proj-2', defaultTransposition: 'C' }),
+      );
+      expect(submit().disabled).toBe(false);
+    });
+    expect(destination().value).toBe('proj-2');
+    submit().click();
 
-    const appliedEntries = applySpy.mock.calls[0][0].plan.entries;
-    expect(appliedEntries[1].transposition).toBe('Eb');
+    await vi.waitFor(() => expect(applySpy).toHaveBeenCalledOnce());
+    const applied = applySpy.mock.calls[0][0];
+    expect(applied.projectId).toBe('proj-2');
+    expect(applied.plan.entries.map((entry) => entry.cleanTitle)).toEqual([
+      'EARLY AUTUMN',
+      'EARLY AUTUMN',
+    ]);
+    expect(applied.plan.entries.map((entry) => entry.matchedExistingSongId)).toEqual([
+      'song-renamed-1',
+      'song-renamed-1',
+    ]);
+    expect(applied.decisions).toEqual({});
+    expect(applied.plan.entries[0]).toMatchObject({ status: 'new', candidate: undefined });
+    expect(applied.plan.entries[1].transposition).toBe('Eb');
   });
 
   it('updates staged transposition to Bb on pill switch, merges into existing song without UPDATED/Replace, and commits Bb preserving C PDF', async () => {

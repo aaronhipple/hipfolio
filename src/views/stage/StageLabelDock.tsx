@@ -4,7 +4,8 @@ import { IconChevronLeft, IconChevronRight, IconX } from '../../components/Icons
 import { ChartSchema, SongSchema } from '../../model/schemas';
 import type { Chart, InstrumentTransposition, MusicalKey, Song } from '../../model/types';
 import { chartsSignal, songsSignal } from '../../state/appState';
-import { putChart, putSong } from '../../storage/db';
+import { db, putChart, putSong } from '../../storage/db';
+import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
 import {
   INSTRUMENT_LONG_LABELS,
@@ -13,6 +14,34 @@ import {
   QUICK_LABEL_TAGS,
   TRANSPOSITION_LABELS,
 } from './stageTypes';
+
+type CreditFieldPatch = {
+  composer?: string;
+  lyricist?: string;
+};
+
+type PendingCreditSave = {
+  draftGeneration: number;
+  patch: CreditFieldPatch;
+  done: Promise<void>;
+};
+
+async function writeLatestSong(
+  songId: string,
+  fallbackSong: Song,
+  build: (latest: Song) => Song | null,
+): Promise<Song | null> {
+  return await withLibrary(db, 'rw', ['songs'], async ({ songs }) => {
+    const existing = await songs.get(songId);
+    const latest = existing ?? (fallbackSong.id === songId ? fallbackSong : null);
+    if (!latest) return null;
+    const next = build(latest);
+    if (!next) return null;
+    const updated = SongSchema.parse(next);
+    await putSong(updated);
+    return updated;
+  });
+}
 
 export interface StageLabelDockProps {
   topBarTitle: string;
@@ -51,6 +80,38 @@ export function StageLabelDock({
   const [labelNewTag, setLabelNewTag] = useState('');
   const [labelComposer, setLabelComposer] = useState(() => currentSong?.composer ?? '');
   const [labelLyricist, setLabelLyricist] = useState(() => currentSong?.lyricist ?? '');
+  const labelComposerRef = useRef(currentSong?.composer ?? '');
+  const labelLyricistRef = useRef(currentSong?.lyricist ?? '');
+  const draftSongIdRef = useRef<string | null>(currentSong?.id ?? null);
+  const activeSongIdRef = useRef<string | null>(currentSong?.id ?? null);
+  const activeChartIdRef = useRef<string>(currentChart.id);
+  const syncedComposerRef = useRef(currentSong?.composer ?? '');
+  const syncedLyricistRef = useRef(currentSong?.lyricist ?? '');
+  const composerRevisionRef = useRef(0);
+  const lyricistRevisionRef = useRef(0);
+  const newTagRevisionRef = useRef(0);
+  const draftGenerationRef = useRef(0);
+  const creditSavesRef = useRef(new Map<string, PendingCreditSave>());
+
+  activeSongIdRef.current = currentSong?.id ?? null;
+  activeChartIdRef.current = currentChart.id;
+
+  const updateLabelComposer = useCallback((value: string) => {
+    composerRevisionRef.current += 1;
+    labelComposerRef.current = value;
+    setLabelComposer(value);
+  }, []);
+
+  const updateLabelLyricist = useCallback((value: string) => {
+    lyricistRevisionRef.current += 1;
+    labelLyricistRef.current = value;
+    setLabelLyricist(value);
+  }, []);
+
+  const updateLabelNewTag = useCallback((value: string) => {
+    newTagRevisionRef.current += 1;
+    setLabelNewTag(value);
+  }, []);
 
   const prevLabelChartIdRef = useRef<string>(currentChart.id);
   useEffect(() => {
@@ -63,10 +124,47 @@ export function StageLabelDock({
   }, [currentChart.id, currentChart.key?.quality]);
 
   useEffect(() => {
-    setLabelComposer(currentSong?.composer ?? '');
-    setLabelLyricist(currentSong?.lyricist ?? '');
-    setLabelNewTag('');
-  }, [currentSong?.id, currentSong?.composer, currentSong?.lyricist]);
+    const songId = currentSong?.id ?? null;
+    const storedComposer = currentSong?.composer ?? '';
+    const storedLyricist = currentSong?.lyricist ?? '';
+
+    if (draftSongIdRef.current !== songId) {
+      draftSongIdRef.current = songId;
+      draftGenerationRef.current += 1;
+      syncedComposerRef.current = storedComposer;
+      syncedLyricistRef.current = storedLyricist;
+      updateLabelComposer(storedComposer);
+      updateLabelLyricist(storedLyricist);
+      updateLabelNewTag('');
+      return;
+    }
+
+    const pending = songId ? creditSavesRef.current.get(songId) : undefined;
+    const pendingPatch =
+      pending?.draftGeneration === draftGenerationRef.current ? pending.patch : undefined;
+    if (storedComposer !== syncedComposerRef.current) {
+      const wasPristine =
+        pendingPatch?.composer === undefined &&
+        labelComposerRef.current === syncedComposerRef.current;
+      syncedComposerRef.current = storedComposer;
+      if (wasPristine) updateLabelComposer(storedComposer);
+    }
+
+    if (storedLyricist !== syncedLyricistRef.current) {
+      const wasPristine =
+        pendingPatch?.lyricist === undefined &&
+        labelLyricistRef.current === syncedLyricistRef.current;
+      syncedLyricistRef.current = storedLyricist;
+      if (wasPristine) updateLabelLyricist(storedLyricist);
+    }
+  }, [
+    currentSong?.id,
+    currentSong?.composer,
+    currentSong?.lyricist,
+    updateLabelComposer,
+    updateLabelLyricist,
+    updateLabelNewTag,
+  ]);
 
   const libraryComposers = useMemo(() => {
     const set = new Set<string>();
@@ -86,39 +184,108 @@ export function StageLabelDock({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [allSongs]);
 
-  const handleQuickSaveCredits = useCallback(async () => {
-    if (!currentSong) return;
-    const nextComposer = labelComposer.trim();
-    const nextLyricist = labelLyricist.trim();
-    if (
-      nextComposer === (currentSong.composer ?? '') &&
-      nextLyricist === (currentSong.lyricist ?? '')
-    ) {
+  const handleQuickSaveCredits = useCallback(() => {
+    const song = currentSong;
+    if (!song) return;
+    const songId = song.id;
+    if (activeSongIdRef.current !== songId || draftSongIdRef.current !== songId) {
       return;
     }
-    const { composer: _oldC, lyricist: _oldL, ...rest } = currentSong;
-    const updated = SongSchema.parse({
-      ...rest,
-      ...(nextComposer ? { composer: nextComposer } : {}),
-      ...(nextLyricist ? { lyricist: nextLyricist } : {}),
-      updatedAt: Date.now(),
+    const previous = creditSavesRef.current.get(songId);
+    const draftGeneration = draftGenerationRef.current;
+    const pendingPatch = previous?.draftGeneration === draftGeneration ? previous.patch : undefined;
+    const patch: CreditFieldPatch = {};
+    // An input equal to the last synced value can still be a revert of a pending save.
+    if (
+      pendingPatch?.composer !== undefined ||
+      labelComposerRef.current !== syncedComposerRef.current
+    ) {
+      patch.composer = labelComposerRef.current.trim();
+    }
+    if (
+      pendingPatch?.lyricist !== undefined ||
+      labelLyricistRef.current !== syncedLyricistRef.current
+    ) {
+      patch.lyricist = labelLyricistRef.current.trim();
+    }
+    if (patch.composer === undefined && patch.lyricist === undefined) return previous?.done;
+
+    const composerRevision = composerRevisionRef.current;
+    const lyricistRevision = lyricistRevisionRef.current;
+    const save = async () => {
+      const updated = await writeLatestSong(songId, song, (latest) => {
+        const { composer, lyricist, ...rest } = latest;
+        const nextComposer = patch.composer ?? composer ?? '';
+        const nextLyricist = patch.lyricist ?? lyricist ?? '';
+        if (nextComposer === (composer ?? '') && nextLyricist === (lyricist ?? '')) return null;
+        return {
+          ...rest,
+          ...(nextComposer ? { composer: nextComposer } : {}),
+          ...(nextLyricist ? { lyricist: nextLyricist } : {}),
+          updatedAt: Date.now(),
+        };
+      });
+      if (!updated) return;
+
+      if (activeSongIdRef.current === songId && draftGenerationRef.current === draftGeneration) {
+        const committedComposer = updated.composer ?? '';
+        const committedLyricist = updated.lyricist ?? '';
+        syncedComposerRef.current = committedComposer;
+        syncedLyricistRef.current = committedLyricist;
+        if (
+          composerRevisionRef.current === composerRevision &&
+          labelComposerRef.current !== committedComposer
+        ) {
+          updateLabelComposer(committedComposer);
+        }
+        if (
+          lyricistRevisionRef.current === lyricistRevision &&
+          labelLyricistRef.current !== committedLyricist
+        ) {
+          updateLabelLyricist(committedLyricist);
+        }
+      }
+      songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
+      onShowToast('Saved credits');
+    };
+    // Preserve submission order for this song, even if an earlier save fails.
+    const done = (previous ? previous.done.then(save, save) : save()).finally(() => {
+      if (creditSavesRef.current.get(songId)?.done === done) creditSavesRef.current.delete(songId);
     });
-    await putSong(updated);
-    songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
-    onShowToast('Saved credits');
-  }, [currentSong, labelComposer, labelLyricist, onShowToast]);
+    creditSavesRef.current.set(songId, { draftGeneration, patch, done });
+    return done;
+  }, [currentSong, onShowToast, updateLabelComposer, updateLabelLyricist]);
 
   const stepLabelTune = useCallback(
     async (dir: 1 | -1) => {
-      // Flush unsaved Composer/Lyricist edits before navigating (iPadOS Safari tap doesn't blur inputs)
+      const songId = currentSong?.id ?? null;
+      const chartId = currentChart.id;
+      // Flush unsaved Composer/Lyricist edits before navigating (iPadOS Safari tap doesn't blur inputs).
       await handleQuickSaveCredits();
+      // Another blur or Enter may have submitted a newer snapshot while Next was waiting.
+      if (songId) {
+        let pending = creditSavesRef.current.get(songId);
+        while (
+          pending &&
+          activeSongIdRef.current === songId &&
+          activeChartIdRef.current === chartId
+        ) {
+          await pending.done;
+          pending = creditSavesRef.current.get(songId);
+        }
+      }
+      if (activeSongIdRef.current !== songId || activeChartIdRef.current !== chartId) {
+        return;
+      }
       onStepTune(dir, labelSkipWithKey);
     },
-    [handleQuickSaveCredits, onStepTune, labelSkipWithKey],
+    [currentChart.id, currentSong?.id, handleQuickSaveCredits, onStepTune, labelSkipWithKey],
   );
 
   const handleQuickSetKey = useCallback(
     async (pc: MusicalKey['pitchClass'], quality: 'maj' | 'min', skipAutoAdvance = false) => {
+      const chartId = currentChart.id;
+      const songId = currentSong?.id ?? null;
       const rootLabel = PITCH_CLASS_OPTIONS.find((p) => p.pc === pc)?.label ?? 'C';
       const display = quality === 'min' ? `${rootLabel}m` : rootLabel;
       const nextKey: MusicalKey = { pitchClass: pc, quality, display };
@@ -130,11 +297,16 @@ export function StageLabelDock({
       await putChart(updated);
       chartsSignal.value = chartsSignal.value.map((c) => (c.id === updated.id ? updated : c));
       onShowToast(`Key set to ${display}`);
-      if (labelAutoAdvance && !skipAutoAdvance) {
+      if (
+        labelAutoAdvance &&
+        !skipAutoAdvance &&
+        activeSongIdRef.current === songId &&
+        activeChartIdRef.current === chartId
+      ) {
         await stepLabelTune(1);
       }
     },
-    [currentChart, onShowToast, labelAutoAdvance, stepLabelTune],
+    [currentChart, currentSong?.id, onShowToast, labelAutoAdvance, stepLabelTune],
   );
 
   const handleQuickClearKey = useCallback(async () => {
@@ -151,19 +323,23 @@ export function StageLabelDock({
 
   const handleQuickToggleTag = useCallback(
     async (tag: string) => {
-      if (!currentSong) return;
+      const song = currentSong;
+      if (!song) return;
       const normalized = tag.trim().toLowerCase();
       if (!normalized) return;
-      const exists = currentSong.tags.includes(normalized);
-      const nextTags = exists
-        ? currentSong.tags.filter((t) => t !== normalized)
-        : [...currentSong.tags, normalized];
-      const updated = SongSchema.parse({
-        ...currentSong,
-        tags: nextTags,
-        updatedAt: Date.now(),
+      const updated = await writeLatestSong(song.id, song, (latest) => {
+        const currentTags = latest.tags ?? [];
+        const exists = currentTags.includes(normalized);
+        const nextTags = exists
+          ? currentTags.filter((t) => t !== normalized)
+          : [...currentTags, normalized];
+        return {
+          ...latest,
+          tags: nextTags,
+          updatedAt: Date.now(),
+        };
       });
-      await putSong(updated);
+      if (!updated) return;
       songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
     },
     [currentSong],
@@ -171,22 +347,30 @@ export function StageLabelDock({
 
   const handleQuickAddTag = useCallback(async () => {
     const raw = labelNewTag.trim().toLowerCase();
-    if (!raw || !currentSong) return;
+    const song = currentSong;
+    if (!raw || !song) return;
     const additions = raw
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
     if (additions.length === 0) return;
-    const nextTags = Array.from(new Set([...currentSong.tags, ...additions]));
-    const updated = SongSchema.parse({
-      ...currentSong,
-      tags: nextTags,
+    const songId = song.id;
+    const tagRevision = newTagRevisionRef.current;
+    const updated = await writeLatestSong(songId, song, (latest) => ({
+      ...latest,
+      tags: Array.from(new Set([...(latest.tags ?? []), ...additions])),
       updatedAt: Date.now(),
-    });
-    await putSong(updated);
+    }));
+    if (!updated) return;
     songsSignal.value = songsSignal.value.map((s) => (s.id === updated.id ? updated : s));
-    setLabelNewTag('');
-  }, [labelNewTag, currentSong]);
+    if (
+      activeSongIdRef.current === songId &&
+      draftSongIdRef.current === songId &&
+      newTagRevisionRef.current === tagRevision
+    ) {
+      updateLabelNewTag('');
+    }
+  }, [labelNewTag, currentSong, updateLabelNewTag]);
 
   const handleQuickSetWrittenFor = useCallback(
     async (inst: InstrumentTransposition) => {
@@ -328,7 +512,7 @@ export function StageLabelDock({
                 data-testid="label-add-tag-input"
                 placeholder="+ Add tag (Enter)"
                 value={labelNewTag}
-                onInput={(e) => setLabelNewTag(e.currentTarget.value)}
+                onInput={(e) => updateLabelNewTag(e.currentTarget.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -361,7 +545,7 @@ export function StageLabelDock({
               data-testid="label-composer-input"
               placeholder="Composer"
               value={labelComposer}
-              onInput={(e) => setLabelComposer(e.currentTarget.value)}
+              onInput={(e) => updateLabelComposer(e.currentTarget.value)}
               onBlur={() => void handleQuickSaveCredits()}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -383,7 +567,7 @@ export function StageLabelDock({
               data-testid="label-lyricist-input"
               placeholder="Lyricist"
               value={labelLyricist}
-              onInput={(e) => setLabelLyricist(e.currentTarget.value)}
+              onInput={(e) => updateLabelLyricist(e.currentTarget.value)}
               onBlur={() => void handleQuickSaveCredits()}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

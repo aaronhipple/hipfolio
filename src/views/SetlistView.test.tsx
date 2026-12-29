@@ -374,6 +374,302 @@ describe('SetlistView - Section Editing and Renaming', () => {
       expect((current?.items[1] as SetlistSectionItem)?.title).toBe('Encore');
     });
   });
+
+  it('keeps a section title draft through debounce and failed save, then retries on blur', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-section-failure',
+      name: 'Gig with section failure',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'ph-1', kind: 'placeholder', title: 'Tune 1' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+
+    const firstSave = Promise.withResolvers<Setlist>();
+    const actualSave = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(() => firstSave.promise)
+      .mockImplementation((...args) => actualSave(...args));
+    render(<SetlistView />, container);
+
+    const sectionInput = container.querySelector(
+      'input[aria-label="Section title"]',
+    ) as HTMLInputElement;
+    sectionInput.focus();
+    sectionInput.value = 'Set 2';
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    const liveSection = setlistsSignal.value.find((s) => s.id === setlistWithSection.id)
+      ?.items[0] as SetlistSectionItem | undefined;
+    expect(liveSection?.title).toBe('Set 1');
+    expect(sectionInput.value).toBe('Set 2');
+
+    firstSave.reject(new Error('Write failed'));
+    await vi.waitFor(() => {
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+      expect(sectionInput.value).toBe('Set 2');
+    });
+
+    sectionInput.blur();
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get(setlistWithSection.id))?.items[0]).toEqual({
+        id: 'sec-1',
+        kind: 'section',
+        title: 'Set 2',
+      });
+    });
+    expect(sectionInput.value).toBe('Set 2');
+    saveSpy.mockRestore();
+  });
+
+  it('keeps newer section typing when an older renumbered preset echoes', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-section-newer-typing',
+      name: 'Gig with section echo',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'sec-2', kind: 'section', title: 'Extras' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+
+    const firstSave = Promise.withResolvers<void>();
+    const secondSave = Promise.withResolvers<void>();
+    const actualSave = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(async (...args) => {
+        await firstSave.promise;
+        return actualSave(...args);
+      })
+      .mockImplementationOnce(async (...args) => {
+        await secondSave.promise;
+        return actualSave(...args);
+      })
+      .mockImplementation((...args) => actualSave(...args));
+    render(<SetlistView />, container);
+
+    const sectionInput = container.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Section title"]',
+    )[1];
+    container
+      .querySelectorAll<HTMLButtonElement>('button[title="Convert to Set marker"]')[1]
+      .click();
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+    sectionInput.value = 'Late Set';
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const liveSection = () =>
+      setlistsSignal.value.find(({ id }) => id === setlistWithSection.id)?.items[1];
+    firstSave.resolve();
+    await vi.waitFor(() => {
+      expect(liveSection()).toEqual({ id: 'sec-2', kind: 'section', title: 'Set 2' });
+      expect(sectionInput.value).toBe('Late Set');
+    });
+
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2));
+    secondSave.resolve();
+    await vi.waitFor(() => {
+      expect(liveSection()).toEqual({ id: 'sec-2', kind: 'section', title: 'Late Set' });
+      expect(sectionInput.value).toBe('Late Set');
+    });
+    saveSpy.mockRestore();
+  });
+
+  it('saves a reverted section title after an older in-flight save even when live data still matches', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-section-revert',
+      name: 'Gig with section revert',
+      items: [{ id: 'sec-1', kind: 'section', title: 'Set 1' }],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+
+    const firstSave = Promise.withResolvers<void>();
+    const actualSave = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(async (...args) => {
+        await firstSave.promise;
+        return actualSave(...args);
+      })
+      .mockImplementation((...args) => actualSave(...args));
+    render(<SetlistView />, container);
+
+    const encoreChip = container.querySelector<HTMLButtonElement>(
+      'button[title="Convert to Encore"]',
+    );
+    expect(encoreChip).not.toBeNull();
+    encoreChip?.click();
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1), { timeout: 1500 });
+
+    const sectionInput = container.querySelector(
+      'input[aria-label="Section title"]',
+    ) as HTMLInputElement;
+    sectionInput.value = 'Set 1';
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    firstSave.resolve();
+
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get(setlistWithSection.id))?.items[0]).toEqual({
+        id: 'sec-1',
+        kind: 'section',
+        title: 'Set 1',
+      });
+    });
+    expect(sectionInput.value).toBe('Set 1');
+    saveSpy.mockRestore();
+  });
+
+  it('keeps a queued newer section title when an older save fails', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-section-queued-failure',
+      name: 'Gig with queued section failure',
+      items: [{ id: 'sec-1', kind: 'section', title: 'Set 1' }],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+
+    const firstSave = Promise.withResolvers<void>();
+    const actualSave = setlistEdits.saveSetlistEdit;
+    const saveSpy = vi
+      .spyOn(setlistEdits, 'saveSetlistEdit')
+      .mockImplementationOnce(async () => {
+        await firstSave.promise;
+        throw new Error('Older write failed');
+      })
+      .mockImplementation((...args) => actualSave(...args));
+    render(<SetlistView />, container);
+
+    const sectionInput = container.querySelector(
+      'input[aria-label="Section title"]',
+    ) as HTMLInputElement;
+    sectionInput.value = 'Encore';
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1), { timeout: 1500 });
+
+    sectionInput.value = 'Set 2';
+    sectionInput.dispatchEvent(new Event('input', { bubbles: true }));
+    firstSave.resolve();
+
+    await vi.waitFor(async () => {
+      expect((await db.setlists.get(setlistWithSection.id))?.items[0]).toEqual({
+        id: 'sec-1',
+        kind: 'section',
+        title: 'Set 2',
+      });
+    });
+    expect(sectionInput.value).toBe('Set 2');
+    saveSpy.mockRestore();
+  });
+
+  it('renumbers default section presets while leaving typed section titles unrenumbered', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-preset-renumber',
+      name: 'Gig with preset numbering',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'sec-2', kind: 'section', title: 'Set 5' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+
+    const setChips = container.querySelectorAll<HTMLButtonElement>(
+      'button[title="Convert to Set marker"]',
+    );
+    const sectionInputs = container.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Section title"]',
+    );
+    setChips[1].click();
+    await vi.waitFor(() => {
+      const live = setlistsSignal.value.find(({ id }) => id === setlistWithSection.id);
+      expect(live?.items[1]).toEqual({ id: 'sec-2', kind: 'section', title: 'Set 2' });
+      expect(Array.from(sectionInputs, (input) => input.value)).toEqual(['Set 1', 'Set 2']);
+    });
+
+    sectionInputs[0].value = 'Set 7';
+    sectionInputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(async () => {
+      const saved = await db.setlists.get(setlistWithSection.id);
+      expect(saved?.items.map((item) => (item.kind === 'section' ? item.title : ''))).toEqual([
+        'Set 7',
+        'Set 2',
+      ]);
+    });
+
+    // The confirmed preset no longer shadows a later renumbering of the same row.
+    await setlistEdits.saveSetlistEdit(setlistWithSection.id, { type: 'remove', itemId: 'sec-1' });
+    await vi.waitFor(() => {
+      expect(sectionInputs[0].isConnected).toBe(false);
+      expect(sectionInputs[1].value).toBe('Set 1');
+    });
+  });
+
+  it('restricts section row drag initiation to its grip and still reorders sections', async () => {
+    const setlistWithSection: Setlist = {
+      id: 'setlist-test-section-drag',
+      name: 'Gig with section drag',
+      items: [
+        { id: 'sec-1', kind: 'section', title: 'Set 1' },
+        { id: 'ph-1', kind: 'placeholder', title: 'Tune 1' },
+      ],
+      updatedAt: 1,
+    };
+    setlistsSignal.value = [setlistWithSection];
+    selectedSetlistId.value = setlistWithSection.id;
+    await persistSignalsAndSync();
+    render(<SetlistView />, container);
+
+    const rows = container.querySelectorAll<HTMLElement>('[data-testid="setlist-item-row"]');
+    const sectionRow = rows[0];
+    const placeholderRow = rows[1];
+    expect(sectionRow.getAttribute('draggable')).not.toBe('true');
+
+    const blockedDrag = new Event('dragstart', { bubbles: true, cancelable: true });
+    sectionRow.dispatchEvent(blockedDrag);
+    expect(blockedDrag.defaultPrevented).toBe(true);
+
+    const grip = sectionRow.querySelector<HTMLElement>('span[title="Drag to reorder"]');
+    expect(grip).not.toBeNull();
+    grip?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await vi.waitFor(() => expect(sectionRow.getAttribute('draggable')).toBe('true'));
+
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    const dragStart = new Event('dragstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(dragStart, 'dataTransfer', { value: dataTransfer });
+    sectionRow.dispatchEvent(dragStart);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const dragOver = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(dragOver, 'dataTransfer', { value: dataTransfer });
+    placeholderRow.dispatchEvent(dragOver);
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer });
+    placeholderRow.dispatchEvent(drop);
+
+    await vi.waitFor(async () => {
+      const saved = await db.setlists.get(setlistWithSection.id);
+      expect(saved?.items.map((item) => item.id)).toEqual(['ph-1', 'sec-1']);
+    });
+  });
 });
 
 describe('SetlistView - Single-Line Rows, Inline Details Drawer, Auto-Match & Manual Link', () => {
@@ -1588,7 +1884,7 @@ describe('SetlistView - Chart Preview and Curation', () => {
       items: [item, { id: 'next', kind: 'placeholder', title: 'Next Tune' }],
     });
     await persistSignalsAndSync();
-    const firstSave = Promise.withResolvers<void>();
+    const firstSave = Promise.withResolvers<Setlist>();
     const retry = Promise.withResolvers<void>();
     const save = setlistEdits.saveSetlistEdit;
     const saveSpy = vi
@@ -1596,7 +1892,7 @@ describe('SetlistView - Chart Preview and Curation', () => {
       .mockImplementationOnce(() => firstSave.promise)
       .mockImplementationOnce(async (...args) => {
         await retry.promise;
-        await save(...args);
+        return save(...args);
       });
     render(<SetlistView />, container);
 
@@ -1657,7 +1953,7 @@ describe('SetlistView - Chart Preview and Curation', () => {
 
   it('locks paste text, priority and dismissal during a delayed save and preserves the draft on failure', async () => {
     await persistSignalsAndSync();
-    const firstSave = Promise.withResolvers<void>();
+    const firstSave = Promise.withResolvers<Setlist>();
     const retry = Promise.withResolvers<void>();
     const save = setlistEdits.saveSetlistEdit;
     const saveSpy = vi
@@ -1665,7 +1961,7 @@ describe('SetlistView - Chart Preview and Curation', () => {
       .mockImplementationOnce(() => firstSave.promise)
       .mockImplementationOnce(async (...args) => {
         await retry.promise;
-        await save(...args);
+        return save(...args);
       });
     render(<SetlistView />, container);
 

@@ -137,6 +137,63 @@ describe('saveSetlistEdit', () => {
     ]);
   });
 
+  it('preserves an explicitly typed Set N title on patch while structural moves still renumber', async () => {
+    await saveSetlistEdit(
+      'gig',
+      { type: 'patch', itemId: 'one', patch: { kind: 'section', fields: { title: 'Set 5' } } },
+      db,
+    );
+    expect((await db.setlists.get('gig'))?.items[0]).toEqual(section('one', 'Set 5'));
+
+    await saveSetlistEdit(
+      'gig',
+      { type: 'move', itemId: 'two', anchorId: 'one', position: 'before' },
+      db,
+    );
+    expect((await db.setlists.get('gig'))?.items.slice(0, 2)).toEqual([
+      section('two', 'Set 1'),
+      section('one', 'Set 2'),
+    ]);
+  });
+
+  it('renumbers default sections for a section preset but not for typed patches', async () => {
+    await saveSetlistEdit(
+      'gig',
+      { type: 'patch', itemId: 'one', patch: { kind: 'section', fields: { title: 'Set 5' } } },
+      db,
+    );
+    expect((await db.setlists.get('gig'))?.items[0]).toEqual(section('one', 'Set 5'));
+
+    await saveSetlistEdit('gig', { type: 'sectionPreset', itemId: 'two', title: 'Set 1' }, db);
+    expect((await db.setlists.get('gig'))?.items.slice(0, 3)).toEqual([
+      section('one', 'Set 1'),
+      tune,
+      section('two', 'Set 2'),
+    ]);
+
+    await saveSetlistEdit(
+      'gig',
+      { type: 'patch', itemId: 'two', patch: { kind: 'section', fields: { title: 'Set 9' } } },
+      db,
+    );
+    expect((await db.setlists.get('gig'))?.items.slice(0, 3)).toEqual([
+      section('one', 'Set 1'),
+      tune,
+      section('two', 'Set 9'),
+    ]);
+  });
+
+  it('skips writing a no-op section patch inside the transaction', async () => {
+    const before = await db.setlists.get('gig');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await saveSetlistEdit(
+      'gig',
+      { type: 'patch', itemId: 'one', patch: { kind: 'section', fields: { title: 'Set 1' } } },
+      db,
+    );
+    expect(await db.setlists.get('gig')).toEqual(before);
+  });
+
   it('keeps the last explicit project choice, including a return to the stale snapshot value', async () => {
     await Promise.all([
       saveSetlistEdit('gig', { type: 'project', projectId: 'new' }, db),

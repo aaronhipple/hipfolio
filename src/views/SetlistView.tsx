@@ -84,6 +84,15 @@ const LazySetlistExportModal = createLazyComponent(
 
 type TuneItem = SetlistChartItem | SetlistPlaceholderItem;
 type EditSurface = 'editor' | 'details' | 'paste' | 'link';
+type SectionDraft = {
+  setlistId: string;
+  itemId: string;
+  value: string;
+  revision: number;
+  action: 'patch' | 'sectionPreset';
+  acknowledged?: { revision: number; value: string };
+};
+const sectionDraftKey = (setlistId: string, itemId: string) => `${setlistId}\u0000${itemId}`;
 
 export function SetlistView() {
   const selectedId = selectedSetlistId.value;
@@ -121,6 +130,7 @@ export function SetlistView() {
   // Drag and drop state
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [dragArmedItemId, setDragArmedItemId] = useState<string | null>(null);
   const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
 
   // On-demand inline details editor state
@@ -244,8 +254,11 @@ export function SetlistView() {
   const setlistName = setlist?.name;
 
   // Local draft state & debounce timers for inline section title editing
-  const [sectionDrafts, setSectionDrafts] = useState<Record<string, string>>({});
+  const [sectionDrafts, setSectionDrafts] = useState<Record<string, SectionDraft>>({});
   const sectionCommitTimersRef = useRef<Map<string, number>>(new Map());
+  const sectionDraftEntriesRef = useRef<Map<string, SectionDraft>>(new Map());
+  const sectionSaveRunsRef = useRef<Map<string, { rerun: boolean }>>(new Map());
+  const sectionRevisionRef = useRef(0);
 
   useEffect(() => {
     const timers = sectionCommitTimersRef.current;
@@ -256,6 +269,44 @@ export function SetlistView() {
       timers.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!dragArmedItemId) return;
+    const clearArmed = () => setDragArmedItemId(null);
+    window.addEventListener('pointerup', clearArmed);
+    window.addEventListener('pointercancel', clearArmed);
+    window.addEventListener('mouseup', clearArmed);
+    return () => {
+      window.removeEventListener('pointerup', clearArmed);
+      window.removeEventListener('pointercancel', clearArmed);
+      window.removeEventListener('mouseup', clearArmed);
+    };
+  }, [dragArmedItemId]);
+
+  useEffect(() => {
+    if (!liveSetlist) return;
+    const confirmedKeys: string[] = [];
+    for (const [key, draft] of sectionDraftEntriesRef.current) {
+      if (draft.setlistId !== liveSetlist.id) continue;
+      const item = liveSetlist.items.find((candidate) => candidate.id === draft.itemId);
+      if (
+        item?.kind !== 'section' ||
+        (draft.acknowledged?.revision === draft.revision && draft.acknowledged.value === item.title)
+      ) {
+        confirmedKeys.push(key);
+      }
+    }
+    if (!confirmedKeys.length) return;
+    for (const key of confirmedKeys) {
+      const timerId = sectionCommitTimersRef.current.get(key);
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+        sectionCommitTimersRef.current.delete(key);
+      }
+      sectionDraftEntriesRef.current.delete(key);
+    }
+    setSectionDrafts(Object.fromEntries(sectionDraftEntriesRef.current));
+  }, [liveSetlist, sectionDrafts]);
 
   useEffect(() => {
     if (setlistName) {
@@ -476,17 +527,20 @@ export function SetlistView() {
     );
   }
 
-  const saveSetlist = async (edit: SetlistEdit, surface: EditSurface = 'editor') => {
+  const saveSetlist = async (
+    edit: SetlistEdit,
+    surface: EditSurface = 'editor',
+    setlistId = setlist.id,
+  ) => {
     // Keep draft submissions single-flight, but enqueue every explicit project change.
     const guardDraft = surface !== 'editor' && edit.type !== 'project';
     if (guardDraft && isDraftSaving(surface)) return false;
     if (guardDraft) pendingDraftSaves.value = new Set(pendingDraftSaves.value).add(surface);
     clearEditError(surface);
     try {
-      await saveSetlistEdit(setlist.id, edit);
-      return true;
+      return await saveSetlistEdit(setlistId, edit);
     } catch (error) {
-      if (selectedSetlistId.value === setlist.id) {
+      if (selectedSetlistId.value === setlistId) {
         const message =
           surface === 'editor'
             ? 'Could not save the setlist edit. Reopen the setlist and try again.'
@@ -981,39 +1035,99 @@ export function SetlistView() {
     }
   };
 
-  const clearSectionDraft = (itemId: string) => {
-    const existingTimer = sectionCommitTimersRef.current.get(itemId);
+  const clearSectionTimer = (key: string) => {
+    const existingTimer = sectionCommitTimersRef.current.get(key);
     if (existingTimer !== undefined) {
       window.clearTimeout(existingTimer);
-      sectionCommitTimersRef.current.delete(itemId);
+      sectionCommitTimersRef.current.delete(key);
     }
-    setSectionDrafts((prev) => {
-      if (!(itemId in prev)) return prev;
-      const next = { ...prev };
-      delete next[itemId];
-      return next;
+  };
+
+  const setSectionDraft = (
+    setlistId: string,
+    itemId: string,
+    value: string,
+    action: SectionDraft['action'],
+  ) => {
+    const key = sectionDraftKey(setlistId, itemId);
+    sectionDraftEntriesRef.current.set(key, {
+      setlistId,
+      itemId,
+      value,
+      revision: ++sectionRevisionRef.current,
+      action,
     });
+    setSectionDrafts(Object.fromEntries(sectionDraftEntriesRef.current));
   };
 
-  const commitSectionTitle = (itemId: string, title: string) => {
-    if (!sectionCommitTimersRef.current.has(itemId)) return;
-    clearSectionDraft(itemId);
-    void saveSetlist({ type: 'patch', itemId, patch: { kind: 'section', fields: { title } } });
-  };
-
-  const handleSectionTitleInput = (itemId: string, value: string) => {
-    setSectionDrafts((prev) => ({ ...prev, [itemId]: value }));
-    const existingTimer = sectionCommitTimersRef.current.get(itemId);
-    if (existingTimer !== undefined) {
-      window.clearTimeout(existingTimer);
+  const saveSectionTitleNow = async (setlistId: string, itemId: string) => {
+    const key = sectionDraftKey(setlistId, itemId);
+    const running = sectionSaveRunsRef.current.get(key);
+    if (running) {
+      running.rerun = true;
+      return;
     }
-    const timerId = window.setTimeout(() => commitSectionTitle(itemId, value), 200);
-    sectionCommitTimersRef.current.set(itemId, timerId);
+    const run = { rerun: true };
+    sectionSaveRunsRef.current.set(key, run);
+    try {
+      while (run.rerun) {
+        run.rerun = false;
+        const draft = sectionDraftEntriesRef.current.get(key);
+        if (!draft) break;
+        if (draft.acknowledged?.revision === draft.revision) break;
+        const { value, revision, action } = draft;
+        const edit: SetlistEdit =
+          action === 'sectionPreset'
+            ? { type: 'sectionPreset', itemId, title: value }
+            : { type: 'patch', itemId, patch: { kind: 'section', fields: { title: value } } };
+        const saved = await saveSetlist(edit, 'editor', setlistId);
+        const current = sectionDraftEntriesRef.current.get(key);
+        if (!current) break;
+        if (current.revision !== revision) {
+          run.rerun = true;
+          continue;
+        }
+        if (!saved) break;
+        const savedSection = saved.items.find((item) => item.id === itemId);
+        if (savedSection?.kind !== 'section') break;
+        current.acknowledged = { revision, value: savedSection.title };
+        setSectionDrafts(Object.fromEntries(sectionDraftEntriesRef.current));
+        break;
+      }
+    } finally {
+      if (sectionSaveRunsRef.current.get(key) === run) {
+        sectionSaveRunsRef.current.delete(key);
+      }
+    }
   };
 
-  const handleSectionPreset = (itemId: string, title: string) => {
-    clearSectionDraft(itemId);
-    void saveSetlist({ type: 'patch', itemId, patch: { kind: 'section', fields: { title } } });
+  const commitSectionTitle = (setlistId: string, itemId: string) => {
+    const key = sectionDraftKey(setlistId, itemId);
+    clearSectionTimer(key);
+    const draft = sectionDraftEntriesRef.current.get(key);
+    if (!draft || draft.acknowledged?.revision === draft.revision) return;
+    void saveSectionTitleNow(setlistId, itemId);
+  };
+
+  const handleSectionTitleInput = (setlistId: string, itemId: string, value: string) => {
+    const key = sectionDraftKey(setlistId, itemId);
+    clearEditError('editor');
+    setSectionDraft(setlistId, itemId, value, 'patch');
+    const running = sectionSaveRunsRef.current.get(key);
+    if (running) running.rerun = true;
+    clearSectionTimer(key);
+    const timerId = window.setTimeout(() => {
+      sectionCommitTimersRef.current.delete(key);
+      void saveSectionTitleNow(setlistId, itemId);
+    }, 200);
+    sectionCommitTimersRef.current.set(key, timerId);
+  };
+
+  const handleSectionPreset = (setlistId: string, itemId: string, title: string) => {
+    const key = sectionDraftKey(setlistId, itemId);
+    clearSectionTimer(key);
+    setSectionDraft(setlistId, itemId, title, 'sectionPreset');
+    void saveSectionTitleNow(setlistId, itemId);
   };
 
   // Drag and drop handlers
@@ -1040,11 +1154,13 @@ export function SetlistView() {
     const fromIndex = setlist.items.findIndex(({ id }) => id === draggedItemId);
     if (fromIndex !== -1) handleMove(fromIndex, targetIdx);
     setDraggedItemId(null);
+    setDragArmedItemId(null);
   };
 
   const handleDragEnd = () => {
     setDraggedItemId(null);
     setDragOverIndex(null);
+    setDragArmedItemId(null);
   };
 
   const availableTags = useMemo(() => {
@@ -2109,9 +2225,11 @@ export function SetlistView() {
                     const isSection = item.kind === 'section';
                     const isPlaceholder = item.kind === 'placeholder';
                     const isChart = item.kind === 'chart';
+                    const sectionKey = isSection ? sectionDraftKey(setlist.id, item.id) : '';
                     const sectionTitleValue = isSection
-                      ? (sectionDrafts[item.id] ?? item.title)
+                      ? (sectionDrafts[sectionKey]?.value ?? item.title)
                       : '';
+                    const canDragItem = !isSection || dragArmedItemId === item.id;
                     const isSectionEmpty = isSection && sectionTitleValue.trim() === '';
                     const itemNumber = isSection ? null : ++tuneCounter;
                     const draft = editingItem?.id === item.id ? editingItem : null;
@@ -2147,8 +2265,14 @@ export function SetlistView() {
                           className={`${styles.itemRow} ${isSection ? styles.sectionRow : isPlaceholder ? styles.placeholderRow : styles.chartRow} ${isSectionEmpty ? styles.sectionRowEmpty : ''} ${draggedItemId === item.id ? styles.dragging : ''} ${dragOverIndex === idx ? styles.dragOver : ''} ${openMenuIndex === idx ? styles.activeRowMenu : ''} ${isLinkingThisRow ? styles.linkingRow : ''} ${isEditing ? styles.editingRow : ''}`}
                           data-testid={idx < setlist.items.length ? 'setlist-item-row' : undefined}
                           style={idx >= setlist.items.length ? { display: 'none' } : undefined}
-                          draggable
-                          onDragStart={(e) => handleDragStart(e, item.id)}
+                          draggable={canDragItem}
+                          onDragStart={(e) => {
+                            if (isSection && dragArmedItemId !== item.id) {
+                              e.preventDefault();
+                              return;
+                            }
+                            handleDragStart(e, item.id);
+                          }}
                           onDragOver={(e) => handleDragOver(e, idx)}
                           onDrop={(e) => handleDrop(e, idx)}
                           onDragEnd={handleDragEnd}
@@ -2157,6 +2281,12 @@ export function SetlistView() {
                             className={styles.dragHandle}
                             title="Drag to reorder"
                             aria-hidden="true"
+                            onPointerDown={() => {
+                              if (isSection) setDragArmedItemId(item.id);
+                            }}
+                            onMouseDown={() => {
+                              if (isSection) setDragArmedItemId(item.id);
+                            }}
                           >
                             <IconGripVertical size={14} />
                           </span>
@@ -2172,9 +2302,13 @@ export function SetlistView() {
                                 className={styles.sectionTitleInput}
                                 value={sectionTitleValue}
                                 onInput={(e) =>
-                                  handleSectionTitleInput(item.id, e.currentTarget.value)
+                                  handleSectionTitleInput(
+                                    setlist.id,
+                                    item.id,
+                                    e.currentTarget.value,
+                                  )
                                 }
-                                onBlur={(e) => commitSectionTitle(item.id, e.currentTarget.value)}
+                                onBlur={() => commitSectionTitle(setlist.id, item.id)}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') e.currentTarget.blur();
                                 }}
@@ -2186,7 +2320,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, 'Set 1')}
+                                  onClick={() => handleSectionPreset(setlist.id, item.id, 'Set 1')}
                                   title="Convert to Set marker"
                                 >
                                   Set
@@ -2195,7 +2329,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, 'Encore')}
+                                  onClick={() => handleSectionPreset(setlist.id, item.id, 'Encore')}
                                   title="Convert to Encore"
                                 >
                                   Encore
@@ -2204,7 +2338,7 @@ export function SetlistView() {
                                   type="button"
                                   className={styles.presetChip}
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSectionPreset(item.id, 'Extras')}
+                                  onClick={() => handleSectionPreset(setlist.id, item.id, 'Extras')}
                                   title="Convert to Extras"
                                 >
                                   Extras

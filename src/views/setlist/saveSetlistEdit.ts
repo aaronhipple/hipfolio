@@ -1,5 +1,10 @@
 import { SetlistSchema } from '../../model/schemas';
-import type { SetlistChartItem, SetlistItem, SetlistPlaceholderItem } from '../../model/types';
+import type {
+  Setlist,
+  SetlistChartItem,
+  SetlistItem,
+  SetlistPlaceholderItem,
+} from '../../model/types';
 import { db, type HipFolioDb } from '../../storage/db';
 import { withLibrary } from '../../storage/libraryRepository';
 import { renumberDefaultSections } from './setlistModel';
@@ -29,6 +34,7 @@ export type SetlistEdit =
   | { type: 'project'; projectId: string | undefined }
   | { type: 'append'; items: SetlistItem[] }
   | { type: 'patch'; itemId: string; patch: ItemPatch }
+  | { type: 'sectionPreset'; itemId: string; title: string }
   | { type: 'link'; links: ChartLink[] }
   | { type: 'unlink'; itemId: string; expectedChartId: string; title: string }
   | { type: 'remove'; itemId: string }
@@ -36,13 +42,18 @@ export type SetlistEdit =
 
 export class SetlistEditError extends Error {}
 
-/** Apply only the requested change to the latest row in the active library. */
+function hasFieldChanges(item: object, fields: object): boolean {
+  const record = item as unknown as Record<string, unknown>;
+  return Object.entries(fields).some(([key, value]) => record[key] !== value);
+}
+
+/** Apply only the requested change to the latest row and return the resulting persisted setlist. */
 export async function saveSetlistEdit(
   setlistId: string,
   edit: SetlistEdit,
   targetDb: HipFolioDb = db,
-): Promise<void> {
-  await withLibrary(targetDb, 'rw', ['setlists', 'charts'], async ({ setlists, charts }) => {
+): Promise<Setlist> {
+  return withLibrary(targetDb, 'rw', ['setlists', 'charts'], async ({ setlists, charts }) => {
     const saved = await setlists.get(setlistId);
     if (!saved) throw new SetlistEditError('This setlist no longer exists.');
 
@@ -62,15 +73,15 @@ export async function saveSetlistEdit(
 
     switch (edit.type) {
       case 'rename':
-        if (saved.name === edit.name) return;
+        if (saved.name === edit.name) return saved;
         saved.name = edit.name;
         break;
       case 'project':
-        if (saved.projectId === edit.projectId) return;
+        if (saved.projectId === edit.projectId) return saved;
         saved.projectId = edit.projectId;
         break;
       case 'append':
-        if (!edit.items.length) return;
+        if (!edit.items.length) return saved;
         await requireCharts(
           edit.items.flatMap((item) => (item.kind === 'chart' ? [item.chartId] : [])),
         );
@@ -81,18 +92,30 @@ export async function saveSetlistEdit(
         const item = items[index];
         const patch = edit.patch;
         if (item.kind === 'chart' && patch.kind === 'chart') {
+          if (!hasFieldChanges(item, patch.fields)) return saved;
           items[index] = { ...item, ...patch.fields };
         } else if (item.kind === 'placeholder' && patch.kind === 'placeholder') {
+          if (!hasFieldChanges(item, patch.fields)) return saved;
           items[index] = { ...item, ...patch.fields };
         } else if (item.kind === 'section' && patch.kind === 'section') {
+          if (item.title === patch.fields.title) return saved;
           items[index] = { ...item, title: patch.fields.title };
         } else {
           throw incompatible();
         }
         break;
       }
+      case 'sectionPreset': {
+        const index = indexOf(edit.itemId);
+        const item = items[index];
+        if (item.kind !== 'section') throw incompatible();
+        if (item.title !== edit.title) {
+          items[index] = { ...item, title: edit.title };
+        }
+        break;
+      }
       case 'link':
-        if (!edit.links.length) return;
+        if (!edit.links.length) return saved;
         await requireCharts(edit.links.map(({ chartId }) => chartId));
         for (const { itemId, kind, chartId, matchTitle } of edit.links) {
           const index = indexOf(itemId);
@@ -136,7 +159,7 @@ export async function saveSetlistEdit(
         break;
       case 'move': {
         const from = indexOf(edit.itemId);
-        if (edit.itemId === edit.anchorId) return;
+        if (edit.itemId === edit.anchorId) return saved;
         const [item] = items.splice(from, 1);
         items.splice(indexOf(edit.anchorId) + (edit.position === 'after' ? 1 : 0), 0, item);
         break;
@@ -148,11 +171,19 @@ export async function saveSetlistEdit(
         edit.type === 'move' ||
         edit.type === 'remove' ||
         edit.type === 'append' ||
-        (edit.type === 'patch' && edit.patch.kind === 'section');
-      saved.items = renumber ? renumberDefaultSections(items) : items;
+        edit.type === 'sectionPreset';
+      const nextItems = renumber ? renumberDefaultSections(items) : items;
+      if (
+        nextItems.length === saved.items.length &&
+        nextItems.every((item, index) => item === saved.items[index])
+      ) {
+        return saved;
+      }
+      saved.items = nextItems;
     }
     saved.updatedAt = Date.now();
     SetlistSchema.parse(saved);
     await setlists.put(saved);
+    return saved;
   });
 }

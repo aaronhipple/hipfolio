@@ -40,8 +40,6 @@ import {
   selectRestoreBundle,
   USE_PRODUCTION_RESTORE,
 } from '../state/productionRestore';
-import { db, putProject } from '../storage/db';
-import { withLibrary } from '../storage/libraryRepository';
 import { extractFilesFromDataTransfer } from '../utils/droppedFiles';
 import { isBundleCandidate, isZipBackup } from '../utils/isZipBackup';
 import { createLazyComponent } from '../utils/lazyComponent';
@@ -57,6 +55,11 @@ import {
   hasValidBookmarks,
   type LoadedFile,
 } from './import/importUtils';
+import {
+  applyPdfPreviewOverrides,
+  type PdfPreviewOverride,
+  pdfPreviewEntryKey,
+} from './import/pdfPreviewOverrides';
 import { ProductionRestorePanel } from './ProductionRestorePanel';
 
 const RestoreLab =
@@ -73,6 +76,17 @@ const RestoreLab =
     : null;
 
 type ImportAction = 'igbset' | 'csv' | 'project-book' | 'bookmarks';
+type DefaultTransposition = 'auto' | InstrumentTransposition;
+type PdfDecision = 'replace' | 'separate' | 'new' | 'skip';
+
+interface PdfReview {
+  projectId: string;
+  defaultTransposition: DefaultTransposition;
+  baseEntries: ProjectBookDiffEntry[];
+  entries: ProjectBookDiffEntry[];
+}
+
+const noEntries: ProjectBookDiffEntry[] = [];
 
 export interface ImportModalProps {
   open: boolean;
@@ -118,31 +132,41 @@ export function ImportModal({
   >(null);
   const [irealLinkInput, setIrealLinkInput] = useState('');
   const [irealResult, setIrealResult] = useState<ImportIrealResult | null>(null);
-  const [targetProjectId, setTargetProjectId] = useState<string>(
-    defaultProjectId ?? projectsSignal.value[0]?.id ?? '',
-  );
+  const projects = projectsSignal.value;
+  const [targetProjectId, setTargetProjectId] = useState('');
+  const targetProject = projects.find((project) => project.id === targetProjectId);
+  const selectedProjectId = targetProject?.id;
+  const wasOpen = useRef(false);
+  const fileRequest = useRef(0);
+  const consumedInitialFiles = useRef<File[] | undefined>(undefined);
+  const consumedInitialLink = useRef<string | undefined>(undefined);
 
   // iGigBook state
   const [igbsetFile, setIgbsetFile] = useState<LoadedFile | null>(null);
   const [companionPdfs, setCompanionPdfs] = useState<LoadedFile[]>([]);
   const [setlistName, setSetlistName] = useState('');
   const [igbsetResult, setIgbsetResult] = useState<ImportIgbsetResult | null>(null);
+  const [igbsetProjectId, setIgbsetProjectId] = useState<string | null>(null);
+  const setlistProjectId = igbsetProjectId ?? defaultProjectId ?? projects[0]?.id ?? '';
 
   // Project Book state
-  const projectBookFilesRef = useRef<LoadedFile[]>([]);
   const [projectBookPdfs, setProjectBookPdfs] = useState<LoadedFile[]>([]);
-  const [diffPlan, setDiffPlan] = useState<ProjectBookDiffPlan | null>(null);
-  const [entries, setEntries] = useState<ProjectBookDiffEntry[]>([]);
-  const [defaultTransposition, setDefaultTransposition] = useState<
-    'auto' | InstrumentTransposition
-  >('auto');
-  const [decisions, setDecisions] = useState<
-    Record<string, 'replace' | 'separate' | 'new' | 'skip'>
-  >({});
+  const [review, setReview] = useState<PdfReview | null>(null);
+  const [reviewPending, setReviewPending] = useState(false);
+  const reviewRequest = useRef(0);
+  const previewOverrides = useRef(new Map<string, PdfPreviewOverride>());
+  const [defaultTransposition, setDefaultTransposition] = useState<DefaultTransposition>('auto');
+  const [decisions, setDecisions] = useState<Record<string, PdfDecision>>({});
+  const currentReview =
+    review?.projectId === selectedProjectId && review?.defaultTransposition === defaultTransposition
+      ? review
+      : null;
+  const entries = currentReview?.entries ?? noEntries;
   const [applyResult, setApplyResult] = useState<{
     added: number;
     replaced: number;
     skipped: number;
+    projectName: string;
   } | null>(null);
   const [outlineResult, setOutlineResult] = useState<ImportFakebookFromOutlineResult | null>(null);
   const [editingGroupNorm, setEditingGroupNorm] = useState<string | null>(null);
@@ -161,26 +185,36 @@ export function ImportModal({
   const companionPdfInputRef = useRef<HTMLInputElement>(null);
   const igbsetCompanionPdfInputRef = useRef<HTMLInputElement>(null);
 
-  const activeTargetProjectId =
-    targetProjectId ||
-    defaultProjectId ||
-    (projectsSignal.value.length > 0 ? projectsSignal.value[0].id : '');
-
-  // Synchronize targetProjectId if defaultProjectId changes or projects signal loads
-  useEffect(() => {
-    if (defaultProjectId) {
-      setTargetProjectId(defaultProjectId);
-    } else if (!targetProjectId && projectsSignal.value.length > 0) {
-      setTargetProjectId(projectsSignal.value[0].id);
-    }
-  }, [defaultProjectId, targetProjectId, projectsSignal.value]);
+  const resetPdfPreview = useCallback(() => {
+    reviewRequest.current++;
+    previewOverrides.current = new Map();
+    setProjectBookPdfs([]);
+    setReview(null);
+    setReviewPending(false);
+    setDecisions({});
+    setApplyResult(null);
+    setOutlineResult(null);
+    setEditingGroupNorm(null);
+    setRenameGroupTitle('');
+  }, []);
 
   useLayoutEffect(() => {
-    if (open) return () => cancelRestoreSelection('library-import');
+    if (open && !wasOpen.current) setTargetProjectId(defaultProjectId ?? '');
+    wasOpen.current = open;
+  }, [open, defaultProjectId]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      return () => {
+        fileRequest.current++;
+        reviewRequest.current++;
+        cancelRestoreSelection('library-import');
+      };
+    }
   }, [open]);
 
-  // Reset state on open / close
-  useEffect(() => {
+  // Reset state on close, before any pending preview can be shown on reopen.
+  useLayoutEffect(() => {
     if (!open) {
       setIsDragging(false);
       setIsLoading(false);
@@ -195,16 +229,11 @@ export function ImportModal({
       setCompanionPdfs([]);
       setSetlistName('');
       setIgbsetResult(null);
-      projectBookFilesRef.current = [];
-      setProjectBookPdfs([]);
-      setDiffPlan(null);
-      setEntries([]);
+      setIgbsetProjectId(null);
       setDefaultTransposition('auto');
-      setDecisions({});
-      setApplyResult(null);
-      setOutlineResult(null);
-      setEditingGroupNorm(null);
-      setRenameGroupTitle('');
+      consumedInitialFiles.current = undefined;
+      consumedInitialLink.current = undefined;
+      resetPdfPreview();
       setCsvFile(null);
       setCsvCompanionPdf(null);
       setCsvBookTitle('');
@@ -212,149 +241,96 @@ export function ImportModal({
       setCsvWrittenFor('C');
       setCsvResult(null);
     }
-  }, [open]);
+  }, [open, resetPdfPreview]);
 
-  const analyzePdfsForProject = useCallback(
-    async (
-      pdfs: LoadedFile[],
-      projId: string,
-      defTrans: 'auto' | InstrumentTransposition = defaultTransposition,
-    ) => {
-      if (!projId || pdfs.length === 0) return;
-      setIsLoading(true);
-      setError(null);
-      try {
-        const plan = await analyzeProjectBookImport({
-          files: pdfs,
-          projectId: projId,
-          defaultTransposition: defTrans,
-        });
-        setDiffPlan(plan);
-        setEntries(plan.entries);
-        const initDecisions: Record<string, 'replace' | 'separate' | 'new' | 'skip'> = {};
-        for (const entry of plan.entries) {
-          if (entry.status === 'unchanged' || entry.status === 'stale') {
-            initDecisions[entry.hash] = 'skip';
-          } else if (entry.status === 'updated') {
-            initDecisions[entry.hash] = 'replace';
-          } else {
-            initDecisions[entry.hash] = 'new';
-          }
-        }
-        setDecisions(initDecisions);
-      } catch (err) {
-        console.error('Project book analysis error:', err);
-        setError(err instanceof Error ? err.message : 'Analysis failed');
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [defaultTransposition],
-  );
-
-  const handleTranspositionPillChange = async (trans: 'auto' | InstrumentTransposition) => {
-    setDefaultTransposition(trans);
-    const projId = activeTargetProjectId;
-    if (!targetProjectId && projId) {
-      setTargetProjectId(projId);
-    }
-    const rawFiles =
-      projectBookFilesRef.current.length > 0 ? projectBookFilesRef.current : projectBookPdfs;
-    if (rawFiles.length > 0 && projId) {
-      await analyzePdfsForProject(rawFiles, projId, trans);
-    }
-  };
-
-  const handleCommitGroupRename = (
-    group: { items: Array<{ entry: ProjectBookDiffEntry; originalIndex: number }> },
-    newTitle: string,
-  ) => {
-    const trimmed = newTitle.trim();
-    if (!trimmed) {
+  useLayoutEffect(() => {
+    const request = ++reviewRequest.current;
+    setReview(null);
+    setDecisions({});
+    if (!open || !selectedProjectId || projectBookPdfs.length === 0) {
+      setReviewPending(false);
       setEditingGroupNorm(null);
       return;
     }
-    const norm = normalizeTitle(trimmed);
-    const matched = songsSignal.value.find(
-      (s) => s.normalizedTitle === norm || normalizeTitle(s.title) === norm,
-    );
-    setEntries((prev) => {
-      const next = [...prev];
-      for (const item of group.items) {
-        next[item.originalIndex] = {
-          ...next[item.originalIndex],
-          cleanTitle: trimmed,
-          matchedExistingSongId: matched?.id,
-        };
-      }
-      return next;
-    });
-    setEditingGroupNorm(null);
-  };
 
-  const handleEntryTranspositionChange = async (
-    index: number,
-    newTrans: LoosePdfTranspositionChoice,
-  ) => {
-    const entry = entries[index];
-    if (!entry) return;
-
-    let newStatus: ProjectBookDiffEntry['status'] = entry.status;
-    let matchedChartId = entry.existingChartId;
-
-    if (newTrans === 'edition') {
-      newStatus = 'new';
-    } else {
-      const songCharts = await withLibrary(db, 'r', ['charts'], async ({ charts }) => {
-        const songId =
-          entry.matchedExistingSongId ??
-          (entry.existingChartId ? (await charts.get(entry.existingChartId))?.songId : undefined);
-        return songId ? charts.where('songId').equals(songId).toArray() : undefined;
-      });
-
-      if (songCharts) {
-        const sameTransChart = songCharts.find(
-          (c) =>
-            !c.bookId &&
-            (!activeTargetProjectId || c.projectIds.includes(activeTargetProjectId)) &&
-            (c.writtenFor ?? 'C') === newTrans &&
-            c.pdfId &&
-            c.pdfId !== entry.hash,
+    const projectId = selectedProjectId;
+    setReviewPending(true);
+    setError(null);
+    void (async () => {
+      try {
+        const plan = await analyzeProjectBookImport({
+          files: projectBookPdfs,
+          projectId,
+          defaultTransposition,
+        });
+        if (request !== reviewRequest.current) return;
+        const entries = await applyPdfPreviewOverrides(
+          plan.entries,
+          previewOverrides.current,
+          projectId,
+          songsSignal.value,
         );
-        if (sameTransChart) {
-          newStatus = 'updated';
-          matchedChartId = sameTransChart.id;
-        } else {
-          newStatus = 'new';
+        if (request === reviewRequest.current) {
+          setReview({ projectId, defaultTransposition, baseEntries: plan.entries, entries });
         }
+      } catch (err) {
+        if (request === reviewRequest.current) {
+          console.error('Project book analysis error:', err);
+          setError(err instanceof Error ? err.message : 'Analysis failed');
+        }
+      } finally {
+        if (request === reviewRequest.current) setReviewPending(false);
       }
+    })();
+    return () => {
+      reviewRequest.current++;
+    };
+  }, [open, selectedProjectId, projectBookPdfs, defaultTransposition]);
+
+  const updatePreviewEntries = async (
+    affectedEntries: ProjectBookDiffEntry[],
+    override: PdfPreviewOverride,
+  ) => {
+    if (!currentReview || reviewPending || isLoading) return;
+    const request = ++reviewRequest.current;
+    setReviewPending(true);
+    setError(null);
+    try {
+      const overrides = new Map(previewOverrides.current);
+      for (const entry of affectedEntries) {
+        const key = pdfPreviewEntryKey(entry);
+        overrides.set(key, { ...overrides.get(key), ...override });
+      }
+      const updatedEntries = await applyPdfPreviewOverrides(
+        currentReview.baseEntries,
+        overrides,
+        currentReview.projectId,
+        songsSignal.value,
+      );
+      if (request !== reviewRequest.current) return;
+      previewOverrides.current = overrides;
+      setReview({ ...currentReview, entries: updatedEntries });
+      setDecisions((previous) => {
+        const next = { ...previous };
+        for (const [index, entry] of updatedEntries.entries()) {
+          const before = entries[index];
+          if (
+            before.status !== entry.status ||
+            before.candidate?.existingChartId !== entry.candidate?.existingChartId
+          ) {
+            delete next[entry.hash];
+          }
+        }
+        return next;
+      });
+      if (override.title !== undefined) setEditingGroupNorm(null);
+    } catch (err) {
+      if (request === reviewRequest.current) {
+        setError(err instanceof Error ? err.message : 'Could not update the PDF preview');
+      }
+    } finally {
+      if (request === reviewRequest.current) setReviewPending(false);
     }
-
-    setEntries((prev) => {
-      const next = [...prev];
-      if (next[index]) {
-        next[index] = {
-          ...next[index],
-          transposition: newTrans,
-          status: newStatus,
-          existingChartId: matchedChartId,
-          candidate:
-            newStatus === 'updated' && matchedChartId
-              ? {
-                  existingChartId: matchedChartId,
-                  existingTitle: next[index].existingTitle ?? next[index].cleanTitle ?? '',
-                  similarity: next[index].similarity ?? 1.0,
-                }
-              : next[index].candidate,
-        };
-      }
-      return next;
-    });
-
-    setDecisions((prev) => ({
-      ...prev,
-      [entry.hash]: newStatus === 'updated' ? 'replace' : 'new',
-    }));
   };
 
   const summaryCounts = useMemo(() => {
@@ -377,14 +353,15 @@ export function ImportModal({
       displayTitle: string;
       hasExistingMatch: boolean;
       transpositions: string[];
-      items: Array<{ entry: ProjectBookDiffEntry; originalIndex: number }>;
+      items: ProjectBookDiffEntry[];
     }> = [];
 
     const map = new Map<string, (typeof groups)[0]>();
 
-    entries.forEach((entry, idx) => {
+    for (const entry of entries) {
       const cleanTitle = entry.cleanTitle || stripFilenameNoise(entry.filename);
       const norm = normalizeTitle(cleanTitle);
+      const explicitTitle = previewOverrides.current.get(pdfPreviewEntryKey(entry))?.title;
       let group = map.get(norm);
       if (!group) {
         group = {
@@ -397,6 +374,7 @@ export function ImportModal({
         map.set(norm, group);
         groups.push(group);
       }
+      if (explicitTitle !== undefined) group.displayTitle = explicitTitle;
       if (entry.matchedExistingSongId) {
         group.hasExistingMatch = true;
       }
@@ -405,15 +383,20 @@ export function ImportModal({
       if (!group.transpositions.includes(transLabel)) {
         group.transpositions.push(transLabel);
       }
-      group.items.push({ entry, originalIndex: idx });
-    });
+      group.items.push(entry);
+    }
 
     return groups;
   }, [entries]);
 
   const processFileList = useCallback(
     async (fileList: FileList | File[], options?: { fromExternalLaunch?: boolean }) => {
+      const request = ++fileRequest.current;
+      const isCurrent = () => request === fileRequest.current;
+      resetPdfPreview();
       setIsLoading(true);
+      setBusyAction(null);
+      setImportProgress(null);
       setError(null);
       try {
         // Fast-path manifest inspection for HipFolio .gigbundle / .json backups (never load blobs into RAM)
@@ -423,7 +406,9 @@ export function ImportModal({
           let isZip: boolean;
           try {
             isZip = await isZipBackup(bundleFile);
+            if (!isCurrent()) return;
           } catch (err) {
+            if (!isCurrent()) return;
             setError(
               err instanceof Error
                 ? err.message
@@ -447,6 +432,7 @@ export function ImportModal({
           const trace = startTransferTrace('import', 'library-import');
           setImportProgress('Inspecting HipFolio bundle...');
           const inspection = await inspectBundle(bundleFile, { trace });
+          if (!isCurrent()) return;
           setPendingBundle({ file: bundleFile, inspection, trace });
           setMode('bundle-preview');
           setImportProgress(null);
@@ -458,10 +444,12 @@ export function ImportModal({
         for (let i = 0; i < filesArr.length; i++) {
           const file = filesArr[i];
           const buffer = await file.arrayBuffer();
+          if (!isCurrent()) return;
           const bytes = new Uint8Array(buffer);
 
           if (file.name.toLowerCase().endsWith('.zip')) {
             const unzipped = await asyncUnzip(bytes);
+            if (!isCurrent()) return;
             for (const [path, ubytes] of Object.entries(unzipped)) {
               if (path.endsWith('/') || path.startsWith('__MACOSX') || path.includes('/.')) {
                 continue;
@@ -522,6 +510,7 @@ export function ImportModal({
             const res = await importIrealPlaylist(combinedText, {
               projectId: defaultProjectId ?? null,
             });
+            if (!isCurrent()) return;
             setIrealResult(res);
             setMode('ireal');
             setImportProgress(null);
@@ -563,37 +552,18 @@ export function ImportModal({
           setIsLoading(false);
         } else if (pdfs.length > 0) {
           setMode('project-book');
-          projectBookFilesRef.current = pdfs;
           setProjectBookPdfs(pdfs);
-
-          let activeProjId = targetProjectId || activeTargetProjectId;
-          if (!activeProjId) {
-            if (projectsSignal.value.length > 0) {
-              activeProjId = projectsSignal.value[0].id;
-              setTargetProjectId(activeProjId);
-            } else {
-              const defaultProj = {
-                id: crypto.randomUUID(),
-                name: 'Default Project',
-                color: '#38bdf8',
-                updatedAt: Date.now(),
-              };
-              await putProject(defaultProj);
-              activeProjId = defaultProj.id;
-              setTargetProjectId(activeProjId);
-            }
-          }
-
-          await analyzePdfsForProject(pdfs, activeProjId, defaultTransposition);
+          setIsLoading(false);
         }
       } catch (err) {
+        if (!isCurrent()) return;
         console.error('File parsing error:', err);
         setError(err instanceof Error ? err.message : 'Failed to read files');
         setImportProgress(null);
         setIsLoading(false);
       }
     },
-    [targetProjectId, activeTargetProjectId, analyzePdfsForProject, defaultTransposition],
+    [defaultProjectId, resetPdfPreview],
   );
 
   const handleImportIrealLink = useCallback(async () => {
@@ -621,15 +591,17 @@ export function ImportModal({
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
+      if (isLoading) return;
       // Extract entries synchronously before the drop event completes
+      const request = ++fileRequest.current;
       const filesPromise = extractFilesFromDataTransfer(e.dataTransfer);
       void filesPromise.then((droppedFiles) => {
-        if (droppedFiles.length > 0) {
+        if (request === fileRequest.current && droppedFiles.length > 0) {
           void processFileList(droppedFiles);
         }
       });
     },
-    [processFileList],
+    [processFileList, isLoading],
   );
 
   const handleDragOver = (e: TargetedDragEvent<HTMLDivElement>) => {
@@ -654,16 +626,24 @@ export function ImportModal({
 
   useEffect(() => {
     if (!open) return;
-    if (initialFiles && initialFiles.length > 0) {
+    if (initialFiles?.length) {
+      if (initialFiles === consumedInitialFiles.current) return;
+      consumedInitialFiles.current = initialFiles;
       void processFileList(initialFiles, { fromExternalLaunch: true });
       onInitialConsumed?.();
-    } else if (initialIrealLink) {
+    } else if (initialIrealLink && initialIrealLink !== consumedInitialLink.current) {
+      consumedInitialLink.current = initialIrealLink;
+      fileRequest.current++;
+      resetPdfPreview();
       cancelRestoreSelection('library-import');
       setMode('idle');
+      setIsLoading(false);
       setIrealLinkInput(initialIrealLink);
       onInitialConsumed?.();
     }
-  }, [open, initialFiles, initialIrealLink, onInitialConsumed, processFileList]);
+    if (!initialFiles?.length) consumedInitialFiles.current = undefined;
+    if (!initialIrealLink) consumedInitialLink.current = undefined;
+  }, [open, initialFiles, initialIrealLink, onInitialConsumed, processFileList, resetPdfPreview]);
 
   const existingPdfFiles = pdfFilesSignal.value;
   const productionRestore = productionRestoreView.value;
@@ -740,13 +720,11 @@ export function ImportModal({
     e.currentTarget.value = '';
   };
 
-  const handleProjectChange = async (e: TargetedEvent<HTMLSelectElement>) => {
-    const newProjId = e.currentTarget.value;
-    setTargetProjectId(newProjId);
-    if (mode === 'project-book' && projectBookPdfs.length > 0 && newProjId) {
-      await analyzePdfsForProject(projectBookPdfs, newProjId, defaultTransposition);
-    }
-  };
+  const hasTitleDraft = editingGroupNorm !== null;
+  const reviewSettingsLocked =
+    isLoading || hasTitleDraft || Boolean(currentReview && reviewPending);
+  const canApplyProjectBook =
+    Boolean(currentReview && targetProject) && !isLoading && !reviewPending && !hasTitleDraft;
 
   const handleImportIgbset = async () => {
     if (!igbsetFile) return;
@@ -759,7 +737,7 @@ export function ImportModal({
         igbsetText,
         igbsetFilename: igbsetFile.name,
         pdfFiles: companionPdfs,
-        projectId: targetProjectId || undefined,
+        projectId: setlistProjectId || undefined,
         setlistName: setlistName.trim() || undefined,
       });
       setIgbsetResult(res);
@@ -773,33 +751,35 @@ export function ImportModal({
   };
 
   const handleApplyProjectBook = async () => {
-    const activeProjId = activeTargetProjectId;
-    if (!diffPlan || !activeProjId) return;
+    if (!canApplyProjectBook || !currentReview || !targetProject) return;
+    const request = fileRequest.current;
     setIsLoading(true);
     setBusyAction('project-book');
     setError(null);
     try {
-      const planToApply: ProjectBookDiffPlan = {
-        ...diffPlan,
-        entries,
-      };
+      const planToApply: ProjectBookDiffPlan = { entries, summary: summaryCounts };
       const res = await applyProjectBookImport({
         plan: planToApply,
         decisions,
-        projectId: activeProjId,
+        projectId: currentReview.projectId,
       });
-      setApplyResult(res);
+      if (request === fileRequest.current)
+        setApplyResult({ ...res, projectName: targetProject.name });
     } catch (err) {
+      if (request !== fileRequest.current) return;
       console.error('Apply project book error:', err);
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {
-      setIsLoading(false);
-      setBusyAction(null);
+      if (request === fileRequest.current) {
+        setIsLoading(false);
+        setBusyAction(null);
+      }
     }
   };
 
   const handleImportFromBookmarks = async () => {
-    if (projectBookPdfs.length !== 1) return;
+    if (projectBookPdfs.length !== 1 || isLoading || reviewPending || hasTitleDraft) return;
+    const request = fileRequest.current;
     const singlePdf = projectBookPdfs[0];
     setIsLoading(true);
     setBusyAction('bookmarks');
@@ -813,6 +793,7 @@ export function ImportModal({
         await handle.dispose();
       }
 
+      if (request !== fileRequest.current) return;
       if (!outline || outline.length === 0 || !hasValidBookmarks(outline)) {
         setError(
           `"${singlePdf.name}" contains no document bookmarks with page destinations. You can import it as a standard project chart instead.`,
@@ -827,13 +808,16 @@ export function ImportModal({
         pdfFilename: singlePdf.name,
         writtenFor: 'C',
       });
-      setOutlineResult(res);
+      if (request === fileRequest.current) setOutlineResult(res);
     } catch (err) {
+      if (request !== fileRequest.current) return;
       console.error('Import bookmarks fakebook error:', err);
       setError(err instanceof Error ? err.message : 'Bookmark import failed');
     } finally {
-      setIsLoading(false);
-      setBusyAction(null);
+      if (request === fileRequest.current) {
+        setIsLoading(false);
+        setBusyAction(null);
+      }
     }
   };
 
@@ -1233,8 +1217,8 @@ export function ImportModal({
                   <select
                     id="target-project-select"
                     className={styles.select}
-                    value={targetProjectId}
-                    onChange={(e) => setTargetProjectId(e.currentTarget.value)}
+                    value={setlistProjectId}
+                    onChange={(e) => setIgbsetProjectId(e.currentTarget.value)}
                   >
                     <option value="">No Project (Unassigned)</option>
                     {projectsSignal.value.map((p) => (
@@ -1426,6 +1410,7 @@ export function ImportModal({
                   <IconCheck size={16} />
                   Batch Import Applied
                 </h3>
+                <p className={styles.previewHint}>Destination: {applyResult.projectName}</p>
                 <div className={styles.summaryStats}>
                   <div className={styles.statBox}>
                     <div className={styles.statValue}>{applyResult.added}</div>
@@ -1443,75 +1428,76 @@ export function ImportModal({
               </div>
             ) : (
               <>
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="projbook-target-project" className={styles.fieldLabel}>
-                    Target Project
+                <div className={`${styles.fieldGroup} ${styles.destination}`}>
+                  <label htmlFor="projbook-target-project" className={styles.destinationLabel}>
+                    Destination Project
                   </label>
                   <select
                     id="projbook-target-project"
                     className={styles.select}
-                    value={targetProjectId}
-                    onChange={handleProjectChange}
+                    value={selectedProjectId ?? ''}
+                    onChange={(e) => {
+                      setError(null);
+                      setTargetProjectId(e.currentTarget.value);
+                    }}
+                    disabled={!projects.length || reviewSettingsLocked}
+                    aria-describedby="projbook-project-hint"
+                    required
                   >
-                    {projectsSignal.value.map((p) => (
+                    <option value="">Choose a project</option>
+                    {projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
                     ))}
                   </select>
+                  <p id="projbook-project-hint" className={styles.previewHint}>
+                    {projects.length === 0
+                      ? 'No projects yet. Close this dialog, choose + New Project in the Library sidebar, then import the PDFs again.'
+                      : projectBookPdfs.length === 1
+                        ? projectBookPdfs[0].name
+                        : `${projectBookPdfs.length} PDFs selected`}
+                  </p>
                 </div>
 
-                <div className={styles.fieldGroup}>
-                  <label className={styles.fieldLabel}>Transposition</label>
-                  <div
-                    className={styles.pillGroup}
-                    role="radiogroup"
-                    aria-label="Transposition"
-                    data-testid="transposition-pill-group"
-                  >
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto-detect' },
-                        { id: 'C', label: 'C' },
-                        { id: 'Bb', label: 'Bb' },
-                        { id: 'Eb', label: 'Eb' },
-                        { id: 'Bass', label: 'Bass' },
-                      ] as const
-                    ).map(({ id, label }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="radio"
-                        aria-checked={defaultTransposition === id}
-                        data-testid={`transposition-pill-${id}`}
-                        className={`${styles.pill} ${
-                          defaultTransposition === id ? styles.pillActive : ''
-                        }`}
-                        onClick={() => handleTranspositionPillChange(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {projectBookPdfs.length === 1 && (
-                  <div className={styles.bookmarkOptions}>
-                    <span>Use Apply All to import this PDF as a project chart.</span>
-                    <button
-                      type="button"
-                      data-testid="import-fakebook-bookmarks-btn"
-                      className={`${styles.secondaryButton} ${styles.importAction}`}
-                      onClick={handleImportFromBookmarks}
-                      disabled={isLoading}
-                      aria-busy={busyAction === 'bookmarks'}
+                {selectedProjectId && (
+                  <div className={styles.fieldGroup}>
+                    <span className={styles.fieldLabel}>Default transposition</span>
+                    <div
+                      className={styles.pillGroup}
+                      role="radiogroup"
+                      aria-label="Default transposition"
+                      data-testid="transposition-pill-group"
                     >
-                      Import as Fakebook (from PDF Bookmarks)
-                    </button>
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto-detect' },
+                          { id: 'C', label: 'C' },
+                          { id: 'Bb', label: 'Bb' },
+                          { id: 'Eb', label: 'Eb' },
+                          { id: 'Bass', label: 'Bass' },
+                        ] as const
+                      ).map(({ id, label }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={defaultTransposition === id}
+                          data-testid={`transposition-pill-${id}`}
+                          className={`${styles.pill} ${
+                            defaultTransposition === id ? styles.pillActive : ''
+                          }`}
+                          disabled={reviewSettingsLocked}
+                          onClick={() => setDefaultTransposition(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
-                {diffPlan && (
+                {currentReview && (
                   <>
                     <div className={styles.diffSummaryBar}>
                       <span className={`${styles.diffChip} ${styles.diffChipUnchanged}`}>
@@ -1542,12 +1528,18 @@ export function ImportModal({
                                   value={renameGroupTitle}
                                   aria-label="Rename song"
                                   autoFocus
+                                  disabled={reviewPending}
                                   onInput={(e) => setRenameGroupTitle(e.currentTarget.value)}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                       e.preventDefault();
-                                      handleCommitGroupRename(group, renameGroupTitle);
+                                      if (renameGroupTitle.trim()) {
+                                        void updatePreviewEntries(group.items, {
+                                          title: renameGroupTitle.trim(),
+                                        });
+                                      }
                                     } else if (e.key === 'Escape') {
+                                      e.stopPropagation();
                                       setEditingGroupNorm(null);
                                     }
                                   }}
@@ -1555,7 +1547,12 @@ export function ImportModal({
                                 <button
                                   type="button"
                                   className={styles.groupRenameSaveBtn}
-                                  onClick={() => handleCommitGroupRename(group, renameGroupTitle)}
+                                  disabled={reviewPending || !renameGroupTitle.trim()}
+                                  onClick={() =>
+                                    void updatePreviewEntries(group.items, {
+                                      title: renameGroupTitle.trim(),
+                                    })
+                                  }
                                   title="Save song title"
                                   aria-label="Save song title"
                                 >
@@ -1564,6 +1561,7 @@ export function ImportModal({
                                 <button
                                   type="button"
                                   className={styles.groupRenameCancelBtn}
+                                  disabled={reviewPending}
                                   onClick={() => setEditingGroupNorm(null)}
                                   title="Cancel renaming"
                                   aria-label="Cancel renaming"
@@ -1579,6 +1577,7 @@ export function ImportModal({
                                 <button
                                   type="button"
                                   className={styles.renameBtn}
+                                  disabled={reviewSettingsLocked}
                                   onClick={() => {
                                     setEditingGroupNorm(group.normTitle);
                                     setRenameGroupTitle(group.displayTitle);
@@ -1605,7 +1604,7 @@ export function ImportModal({
                           </div>
 
                           <div className={styles.stagingGroupItems}>
-                            {group.items.map(({ entry, originalIndex }) => {
+                            {group.items.map((entry) => {
                               const transLabel =
                                 entry.transposition === 'edition'
                                   ? 'Edition'
@@ -1619,7 +1618,7 @@ export function ImportModal({
                                     ? 'replace'
                                     : 'new');
 
-                              const rowKey = `${entry.hash}-${entry.file.relativePath || entry.filename}`;
+                              const rowKey = pdfPreviewEntryKey(entry);
 
                               return (
                                 <div key={rowKey} className={styles.stagingRow}>
@@ -1648,11 +1647,16 @@ export function ImportModal({
                                       className={styles.transSelect}
                                       value={entry.transposition ?? 'C'}
                                       aria-label={`Transposition for ${entry.filename}`}
+                                      disabled={
+                                        reviewSettingsLocked ||
+                                        entry.status === 'unchanged' ||
+                                        entry.status === 'stale'
+                                      }
                                       onChange={(e) =>
-                                        handleEntryTranspositionChange(
-                                          originalIndex,
-                                          e.currentTarget.value as LoosePdfTranspositionChoice,
-                                        )
+                                        void updatePreviewEntries([entry], {
+                                          transposition: e.currentTarget
+                                            .value as LoosePdfTranspositionChoice,
+                                        })
                                       }
                                     >
                                       <option value="C">C</option>
@@ -1685,6 +1689,7 @@ export function ImportModal({
                                           className={styles.actionSelect}
                                           value={currentDecision}
                                           aria-label={`Action for ${entry.filename}`}
+                                          disabled={reviewSettingsLocked}
                                           onChange={(e) => {
                                             const val = e.currentTarget.value as
                                               | 'replace'
@@ -1722,6 +1727,26 @@ export function ImportModal({
                       ))}
                     </div>
                   </>
+                )}
+
+                {projectBookPdfs.length === 1 && (
+                  <div className={styles.bookmarkOptions}>
+                    <p className={styles.previewHint} id="projbook-fakebook-hint">
+                      Or create a standalone Fakebook in the Library. This does not use the project
+                      destination or chart preview edits.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="import-fakebook-bookmarks-btn"
+                      className={`${styles.secondaryButton} ${styles.importAction}`}
+                      onClick={handleImportFromBookmarks}
+                      disabled={isLoading || reviewPending || hasTitleDraft}
+                      aria-busy={busyAction === 'bookmarks'}
+                      aria-describedby="projbook-fakebook-hint"
+                    >
+                      Import as Fakebook (from PDF Bookmarks)
+                    </button>
+                  </div>
                 )}
               </>
             ))}
@@ -1820,10 +1845,25 @@ export function ImportModal({
               </button>
             ) : (
               <>
+                <p id="projbook-apply-hint" role="status" className={styles.applyHint}>
+                  {hasTitleDraft
+                    ? 'Save or cancel the title edit before applying.'
+                    : reviewPending && !currentReview
+                      ? `Analyzing PDFs for ${targetProject?.name}…`
+                      : currentReview
+                        ? `Destination: ${targetProject?.name}`
+                        : !selectedProjectId && projects.length > 0
+                          ? 'Choose a destination project to review these PDFs.'
+                          : ''}
+                </p>
                 <button
                   type="button"
                   className={styles.secondaryButton}
-                  onClick={() => setMode('idle')}
+                  onClick={() => {
+                    resetPdfPreview();
+                    setError(null);
+                    setMode('idle');
+                  }}
                   disabled={isLoading}
                 >
                   Back
@@ -1833,7 +1873,8 @@ export function ImportModal({
                   data-testid="import-submit-btn"
                   className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleApplyProjectBook}
-                  disabled={isLoading || !diffPlan}
+                  disabled={!canApplyProjectBook}
+                  aria-describedby="projbook-apply-hint"
                   aria-busy={busyAction === 'project-book'}
                 >
                   Apply All

@@ -272,6 +272,7 @@
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
   flex: 1;
+  min-width: 0;
   max-width: 320px;
   box-sizing: border-box;
 
@@ -466,6 +467,33 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--text-secondary);
+}
+
+.destination {
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.destinationLabel {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.previewHint,
+.applyHint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.applyHint {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+
+  &:empty {
+    display: none;
+  }
 }
 
 .input,
@@ -750,6 +778,8 @@
 }
 
 .bookmarkOptions {
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block-start: var(--space-3);
   display: flex;
   flex-direction: column;
   align-items: flex-start;

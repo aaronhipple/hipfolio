@@ -1211,6 +1211,9 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 
   &:hover {
     border-color: var(--border-subtle);
@@ -2273,4 +2276,21 @@
 /* Add a small buffer before the destructive Remove [x] button on desktop/tablet rows */
 .removeBtn {
   margin-left: 6px;
+}
+
+@media (pointer: coarse) {
+  .dragHandle {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+
+  .sectionTitleInput {
+    min-height: var(--touch-min);
+  }
+
+  .presetChip {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding: 0 var(--space-2);
+  }
 }
