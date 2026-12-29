@@ -6,7 +6,11 @@ import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../../engine/bookP
 import { buildBookPdfsByBookId, sortChartsByPreference } from '../../engine/chartPriority';
 import { resolveChartWrittenFor } from '../../engine/chartWrittenFor';
 import { resolveChartPdfPages, upsertPageAnchor } from '../../engine/pageResolver';
-import { buildStageReel, findSlideIndexForPosition } from '../../engine/stageReel';
+import {
+  buildStageReel,
+  findSlideIndexForPosition,
+  isSlideInRenderWindow,
+} from '../../engine/stageReel';
 import { useWakeLock } from '../../hooks/useWakeLock';
 import type {
   Chart,
@@ -30,6 +34,7 @@ import {
   switchChartInReader,
   updateSettings,
 } from '../../state/appState';
+import { isStageAnnotationsEnabled } from '../../state/experimentalFeatures';
 import { db, putChart, putPdfFile, putSetlist } from '../../storage/db';
 import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
@@ -54,6 +59,7 @@ import {
   TRANSPOSITION_LABELS,
   TRANSPOSITION_ORDER,
 } from './stageTypes';
+import { useStageAnnotationGestures, useStageMarks } from './useStageAnnotations';
 
 const clampPan = (
   newPan: { x: number; y: number },
@@ -1790,6 +1796,118 @@ export function StageReaderV2(): JSX.Element {
 
   const canLabel = Boolean(currentChart && !currentSetlist && !isAudible);
 
+  const pagedPdf =
+    !isSectionLanding &&
+    !isPlaceholder &&
+    !isChordChart &&
+    currentPdfFile &&
+    resolvedPages[chartPageIndex] !== undefined;
+  const activePdf = isRibbonMode
+    ? activeReelSlide?.kind === 'pdf-pages'
+      ? activeReelSlide
+      : null
+    : null;
+  const pdfChartId = isRibbonMode ? activePdf?.chartId : pagedPdf ? currentChart?.id : undefined;
+  const pageScope = JSON.stringify([
+    settings.readerMode,
+    effectiveItemIndex,
+    pdfChartId,
+    isRibbonMode ? activePdf?.pdfId : currentPdfFile?.id,
+    isRibbonMode ? activePdf?.pageOffset : chartPageIndex,
+    isRibbonMode ? activePdf?.pdfPages[0] : resolvedPages[chartPageIndex],
+    isLandscape,
+  ]);
+  const [failedPdfScope, setFailedPdfScope] = useState<string | null>(null);
+  const onActivePdfError = useCallback(
+    (failed: boolean) => {
+      setFailedPdfScope((previous) =>
+        failed ? pageScope : previous === pageScope ? null : previous,
+      );
+    },
+    [pageScope],
+  );
+  const [annotationsEnabled] = useState(isStageAnnotationsEnabled);
+  const annotationChartId =
+    annotationsEnabled && failedPdfScope !== pageScope ? (pdfChartId ?? null) : null;
+  const startAnnotationPinch = useCallback(() => {
+    const initialZoom = zoomRef.current;
+    const initialPan = panRef.current;
+    let wasZoomed = initialZoom > 1.05;
+    return (ratio: number, delta: { x: number; y: number }) => {
+      const el = stageContainerRef.current;
+      if (!el) return;
+      const nextZoom = Math.max(1, Math.min(3, initialZoom * ratio));
+      if (nextZoom <= 1.05) {
+        wasZoomed = false;
+        resetZoom();
+      } else {
+        if (isRibbonMode && !wasZoomed)
+          ribbonHandleRef.current?.snapToSlide(activeSlideIndexRef.current);
+        wasZoomed = true;
+        setZoom(nextZoom);
+        setPan(
+          clampPan(
+            { x: initialPan.x + delta.x, y: initialPan.y + delta.y },
+            nextZoom,
+            el.clientWidth,
+            el.clientHeight,
+          ),
+        );
+      }
+    };
+  }, [isRibbonMode, resetZoom]);
+  const onAnnotationSaveError = useCallback(() => showToast('Annotation not saved'), [showToast]);
+  const {
+    drawingChartId,
+    draft,
+    cancelDraft,
+    exit: exitAnnotations,
+    enter: enterAnnotations,
+    ownsContacts: annotationOwnsContacts,
+    suppressClick: suppressAnnotationClick,
+  } = useStageAnnotationGestures({
+    stageRef: stageContainerRef,
+    chartId: annotationChartId,
+    tuneScope: String(activePdf?.setlistItemIndex ?? effectiveItemIndex),
+    pageScope,
+    blocked:
+      isDrawerOpen ||
+      isEditionPickerOpen ||
+      isFixPageOpen ||
+      isLabelDockOpen ||
+      Boolean(addToSetlistChart),
+    startPinch: startAnnotationPinch,
+    onSaveError: onAnnotationSaveError,
+  });
+  const isAnnotating = drawingChartId !== null;
+  const annotationChartIds = useMemo(() => {
+    if (!annotationsEnabled) return [];
+    if (!isRibbonMode) return pdfChartId ? [pdfChartId] : [];
+    const ids = new Set<string>();
+    for (
+      let index = Math.max(0, clampedActiveSlideIndex - 1);
+      index < reelSlides.length &&
+      isSlideInRenderWindow(index, clampedActiveSlideIndex, isLandscape);
+      index++
+    ) {
+      const slide = reelSlides[index];
+      if (slide.kind === 'pdf-pages') ids.add(slide.chartId);
+    }
+    return [...ids].sort();
+  }, [
+    annotationsEnabled,
+    isRibbonMode,
+    pdfChartId,
+    reelSlides,
+    clampedActiveSlideIndex,
+    isLandscape,
+  ]);
+  const marks = useStageMarks(annotationChartIds);
+  const annotationOverlay = useMemo(
+    () => ({ marks, draft, drawingChartId }),
+    [marks, draft, drawingChartId],
+  );
+
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
   useLayoutEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1818,6 +1936,8 @@ export function StageReaderV2(): JSX.Element {
           setIsLabelDockOpen(false);
         } else if (isDrawerOpen) {
           setIsDrawerOpen(false);
+        } else if (isAnnotating) {
+          if (!cancelDraft()) exitAnnotations();
         } else if (isFullscreen && typeof document !== 'undefined' && document.fullscreenElement) {
           void document.exitFullscreen();
         } else {
@@ -1861,6 +1981,9 @@ export function StageReaderV2(): JSX.Element {
     isChordKeyPickerOpen,
     isDrawerOpen,
     isFullscreen,
+    isAnnotating,
+    cancelDraft,
+    exitAnnotations,
     canLabel,
     settings.pedalNextKeys,
     settings.pedalPrevKeys,
@@ -1893,6 +2016,7 @@ export function StageReaderV2(): JSX.Element {
     const handleWheel = (e: WheelEvent) => {
       if (addToSetlistOpenerRef.current || (!e.ctrlKey && !e.metaKey)) return;
       e.preventDefault();
+      cancelDraft();
       const delta = -e.deltaY * 0.005;
       const nextZoom = Math.max(1, Math.min(3, zoomRef.current + delta));
       if (nextZoom < 1.05) {
@@ -1909,7 +2033,7 @@ export function StageReaderV2(): JSX.Element {
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [isZoomableSlide, isRibbonMode]);
+  }, [isZoomableSlide, isRibbonMode, cancelDraft]);
 
   // 2) Touch gestures:
   //    - When `isRibbonMode && zoom <= 1.05`: ZERO permanent `{ passive: false }` touchmove!
@@ -1919,7 +2043,7 @@ export function StageReaderV2(): JSX.Element {
 
   useLayoutEffect(() => {
     const el = stageContainerRef.current;
-    if (!el) return;
+    if (!el || isAnnotating) return;
 
     let isPinching = false;
     let hasDynamicTouchMove = false;
@@ -1958,7 +2082,12 @@ export function StageReaderV2(): JSX.Element {
     };
 
     const handleTouchStart = (e: TouchEvent) => {
-      if (addToSetlistOpenerRef.current || isInteractiveTarget(e.target)) return;
+      if (
+        annotationOwnsContacts.current ||
+        addToSetlistOpenerRef.current ||
+        isInteractiveTarget(e.target)
+      )
+        return;
 
       if (e.touches.length === 2 && isZoomableSlideRef.current) {
         isPinching = true;
@@ -2173,6 +2302,8 @@ export function StageReaderV2(): JSX.Element {
     };
   }, [
     isCustomSingleTouchMode,
+    isAnnotating,
+    annotationOwnsContacts,
     isRibbonMode,
     isVerticalMode,
     goToNextPage,
@@ -2189,9 +2320,21 @@ export function StageReaderV2(): JSX.Element {
   const lastClickTimeRef = useRef(0);
   const lastClickPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  useLayoutEffect(() => {
+    void isAnnotating;
+    lastTapTimeRef.current = 0;
+    lastClickTimeRef.current = 0;
+  }, [isAnnotating]);
+
   const handleViewportClick = useCallback(
     (e: MouseEvent) => {
-      if (addToSetlistOpenerRef.current || justDraggedRef.current) return;
+      if (
+        addToSetlistOpenerRef.current ||
+        justDraggedRef.current ||
+        isAnnotating ||
+        (e.detail > 0 && suppressAnnotationClick.current)
+      )
+        return;
       const target = e.target as Element | null;
       if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
         lastClickTimeRef.current = 0;
@@ -2261,7 +2404,15 @@ export function StageReaderV2(): JSX.Element {
         setIsHudVisible((v) => !v);
       }
     },
-    [goToPrevPage, goToNextPage, isRibbonMode, isVerticalMode, resetZoom],
+    [
+      goToPrevPage,
+      goToNextPage,
+      isRibbonMode,
+      isVerticalMode,
+      resetZoom,
+      isAnnotating,
+      suppressAnnotationClick,
+    ],
   );
 
   const openAddToSetlist = (opener: HTMLButtonElement) => {
@@ -2384,6 +2535,8 @@ export function StageReaderV2(): JSX.Element {
           onGoToPrev={goToPrevPage}
           onGoToNext={goToNextPage}
           onRegisterHandle={handleRegisterRibbon}
+          annotationOverlay={annotationOverlay}
+          onActivePdfError={onActivePdfError}
         />
       ) : null,
     [
@@ -2402,6 +2555,8 @@ export function StageReaderV2(): JSX.Element {
       goToPrevPage,
       goToNextPage,
       handleRegisterRibbon,
+      annotationOverlay,
+      onActivePdfError,
     ],
   );
 
@@ -2412,6 +2567,7 @@ export function StageReaderV2(): JSX.Element {
       data-testid="stage-reader-container"
       tabIndex={isBrowsing ? -1 : undefined}
       data-reader-engine="v2"
+      data-annotating={isAnnotating ? '' : undefined}
       onClickCapture={(e) => {
         const target = e.target as Element | null;
         if (target?.closest('[data-interactive="true"], button, a, input, select, textarea')) {
@@ -2463,14 +2619,23 @@ export function StageReaderV2(): JSX.Element {
           zoom={zoom}
           pan={pan}
           nextChartPrefetch={nextChartPrefetch}
+          annotationOverlay={annotationOverlay}
+          onActivePdfError={onActivePdfError}
         />
       )}
 
       {/* 2. Stage HUD + Persistent Alert Bar + Reset Zoom Pill + Rotate Cue + Toast */}
       <StageHud
-        isHudVisible={isHudVisible}
+        isHudVisible={isHudVisible || isAnnotating}
+        isAnnotating={isAnnotating}
+        onToggleAnnotations={
+          annotationChartId ? (isAnnotating ? exitAnnotations : enterAnnotations) : undefined
+        }
         zoom={zoom}
-        onResetZoom={resetZoom}
+        onResetZoom={() => {
+          cancelDraft();
+          resetZoom();
+        }}
         showRotateCue={showRotateCue}
         resolvedPageCount={resolvedPages.length}
         onDismissRotateCue={() => setRotateCueDismissed(true)}

@@ -98,6 +98,7 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 - **Deferred for now:** [Local reference audio](./specs/05-reference-audio.md) import, attachments, and playback. Existing legacy audio records and bundle fields remain; no new local audio workflow is planned.
 - **Quick-Label Dock (`Label` or `L`):** Available when reading from the Library or a Book; lets you assign keys, tags, credits, and horn transpositions while stepping through charts.
 - **Bluetooth Pedals:** Open **Settings → Page-Turn Pedals** and use **Learn** to bind any Bluetooth foot pedal or keyboard key.
+- **Stage Annotations preview:** Opt in under **Settings → Experimental Features → Stage Annotations**, then open a PDF chart and choose **Annotate** in the Stage HUD. The preview supports freehand ink only. It is off by default; enable it separately in Safari and the installed PWA if they don’t share site storage. Turning it off hides existing marks without erasing them.
 
 ### Keyboard Shortcuts
 | Key | Action |

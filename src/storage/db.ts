@@ -1,5 +1,6 @@
 import Dexie, { type DBCore, type Middleware, type Table } from 'dexie';
 import * as z from 'zod/mini';
+import { isSupportedPageAnnotation } from '../model/annotationPayloads';
 import {
   AppSettingsSchema,
   AudioTrackSchema,
@@ -542,10 +543,27 @@ export async function putAudioTrack(
 export async function putAnnotation(
   annotation: z.input<typeof PageAnnotationSchema>,
   targetDb: HipFolioDb = db,
+  expectedResetEpoch?: number,
 ): Promise<string> {
   const validated = PageAnnotationSchema.parse(annotation);
-  return await withLibrary(targetDb, 'rw', ['annotations'], ({ annotations }) =>
-    annotations.put(validated),
+  if (!isSupportedPageAnnotation(validated)) {
+    throw new Error('Invalid page annotation: expected a supported v1 payload');
+  }
+  return await withLibrary(
+    targetDb,
+    'rw',
+    ['annotations', 'charts'],
+    async ({ annotations, charts }) => {
+      if (expectedResetEpoch !== undefined) {
+        await assertResetEpoch(expectedResetEpoch, targetDb);
+      }
+      const chart = await charts.get(validated.chartId);
+      if (!chart) {
+        throw new Error(`Chart not found for annotation: ${validated.chartId}`);
+      }
+      return annotations.put(validated);
+    },
+    expectedResetEpoch === undefined ? [] : [targetDb.control],
   );
 }
 

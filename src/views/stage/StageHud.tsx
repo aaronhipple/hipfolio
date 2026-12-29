@@ -15,6 +15,8 @@ import { INSTRUMENT_LONG_LABELS, INSTRUMENT_SHORT_LABELS, type ToastMessage } fr
 
 export interface StageHudProps {
   isHudVisible: boolean;
+  isAnnotating: boolean;
+  onToggleAnnotations?: () => void;
   zoom: number;
   onResetZoom: () => void;
 
@@ -73,6 +75,8 @@ export interface StageHudProps {
 
 export function StageHud({
   isHudVisible,
+  isAnnotating,
+  onToggleAnnotations,
   zoom,
   onResetZoom,
   showRotateCue,
@@ -240,7 +244,9 @@ export function StageHud({
           data-interactive="true"
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape') e.stopPropagation();
+            if (e.key !== 'Escape' && (!isAnnotating || e.key === 'Enter' || e.key === ' ')) {
+              e.stopPropagation();
+            }
           }}
           role="toolbar"
           aria-label="Stage HUD"
@@ -291,6 +297,16 @@ export function StageHud({
 
             {/* Top Right: Search, Unified Chart/Variant Pill & Fix Page */}
             <div className={styles.hudRightGroup}>
+              {onToggleAnnotations && (
+                <button
+                  type="button"
+                  className={`${styles.hudButton} ${isAnnotating ? styles.hudButtonActive : ''}`}
+                  onClick={onToggleAnnotations}
+                  data-testid="annotation-mode-toggle"
+                >
+                  {isAnnotating ? 'Done' : 'Annotate'}
+                </button>
+              )}
               <button
                 type="button"
                 className={styles.hudButton}

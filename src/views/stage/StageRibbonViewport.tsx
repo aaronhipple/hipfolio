@@ -12,9 +12,9 @@ import { sharedDocCache, sharedPageCache } from '../../pdf/docCache';
 import { PageCache } from '../../pdf/pageCache';
 import { blobStore } from '../../storage/blobStore';
 import styles from '../StageReaderView.module.css';
+import type { PageGeometry } from './annotationGeometry';
 import {
-  applyCanvasSizing,
-  blitCroppedCanvas,
+  blitStagePage,
   computeSafeRenderScale,
   contentBoundsCache,
   delayWithAbort,
@@ -35,6 +35,7 @@ import {
   VIRTUAL_VERTICAL_ROW_THRESHOLD,
   VIRTUAL_WINDOW_RADIUS,
 } from './ribbonLayout';
+import { type AnnotationOverlay, StageAnnotationLayer } from './StageAnnotationLayer';
 
 export type { VerticalSpreadRow };
 export { buildVerticalRows, computeHystereticSlideIndex };
@@ -48,6 +49,8 @@ export interface RibbonViewportHandle {
 }
 
 export interface StageRibbonViewportProps {
+  annotationOverlay: AnnotationOverlay;
+  onActivePdfError: (failed: boolean) => void;
   axis?: 'horizontal' | 'vertical';
   slides: ReelSlide[];
   activeSlideIndex: number;
@@ -93,6 +96,8 @@ export function getVerticalRowStepPx(container: HTMLElement): number {
 }
 
 interface ReelPdfSlideProps {
+  annotationOverlay: AnnotationOverlay;
+  onActivePdfError?: (failed: boolean) => void;
   slide: ReelSlidePdfPages;
   tileWidth: number;
   tileHeight: number;
@@ -100,6 +105,8 @@ interface ReelPdfSlideProps {
 }
 
 function ReelPdfSlide({
+  annotationOverlay,
+  onActivePdfError,
   slide,
   tileWidth,
   tileHeight,
@@ -109,6 +116,16 @@ function ReelPdfSlide({
   const [ready, setReady] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
   const pageNum = slide.pdfPages[0];
+  const [paint, setPaint] = useState<{
+    pdfId: string;
+    pageNum: number;
+    geometry: PageGeometry;
+  } | null>(null);
+  const hasError = Boolean(renderError);
+  useLayoutEffect(() => {
+    onActivePdfError?.(hasError);
+    return () => onActivePdfError?.(false);
+  }, [onActivePdfError, hasError]);
 
   // Release the backing store synchronously when the render window evicts this slide.
   useLayoutEffect(() => {
@@ -149,8 +166,8 @@ function ReelPdfSlide({
       const cached = sharedPageCache.get(cacheKey);
       if (cached && cached.width > 0 && cached.height > 0) {
         const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, cached, autoCropMargins);
-        blitCroppedCanvas(cached, canvas, bounds);
-        applyCanvasSizing(canvas, targetPageW, targetPageH);
+        const geometry = blitStagePage(cached, canvas, bounds, targetPageW, targetPageH);
+        if (pageNum !== undefined) setPaint(geometry && { pdfId: slide.pdfId, pageNum, geometry });
         setReady(true);
         return true;
       }
@@ -203,8 +220,8 @@ function ReelPdfSlide({
         if (!offscreen || !isActive || signal.aborted) return;
 
         const bounds = getOrDetectContentBounds(slide.pdfId, pageNum, offscreen, autoCropMargins);
-        blitCroppedCanvas(offscreen, canvas, bounds);
-        applyCanvasSizing(canvas, targetPageW, targetPageH);
+        const geometry = blitStagePage(offscreen, canvas, bounds, targetPageW, targetPageH);
+        setPaint(geometry && { pdfId: slide.pdfId, pageNum, geometry });
         setReady(true);
       } catch (err) {
         if (!isActive || signal.aborted) return;
@@ -244,11 +261,21 @@ function ReelPdfSlide({
 
   return (
     <div className={styles.reelPdfTile}>
-      <canvas
-        ref={canvasRef}
-        data-testid="pdf-page-canvas"
-        className={`${styles.horizontalCanvas} ${ready ? styles.horizontalCanvasReady : ''}`}
-      />
+      <div className={styles.annotationPage}>
+        <canvas
+          ref={canvasRef}
+          data-testid="pdf-page-canvas"
+          className={`${styles.horizontalCanvas} ${ready ? styles.horizontalCanvasReady : ''}`}
+        />
+        {ready && paint && paint.pdfId === slide.pdfId && paint.pageNum === pageNum && (
+          <StageAnnotationLayer
+            overlay={annotationOverlay}
+            chartId={slide.chartId}
+            pageIndex={slide.pageOffset}
+            geometry={paint.geometry}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -292,6 +319,8 @@ function MemoChordSlide({ slide, chart }: MemoChordSlideProps): JSX.Element {
 }
 
 export function StageRibbonViewport({
+  annotationOverlay,
+  onActivePdfError,
   axis = 'horizontal',
   slides,
   activeSlideIndex,
@@ -751,6 +780,8 @@ export function StageRibbonViewport({
         return (
           <div className={styles.zoomPanWrapper} style={zoomStyle}>
             <ReelPdfSlide
+              annotationOverlay={annotationOverlay}
+              onActivePdfError={isActiveSlide ? onActivePdfError : undefined}
               slide={slide}
               tileWidth={tileWidth}
               tileHeight={tileHeight}
@@ -859,6 +890,8 @@ export function StageRibbonViewport({
       tileWidth,
       tileHeight,
       autoCropMargins,
+      annotationOverlay,
+      onActivePdfError,
       chartsById,
       songsById,
       setlist,

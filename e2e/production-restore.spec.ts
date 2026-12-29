@@ -33,6 +33,7 @@ interface BackupMetadata {
   songs?: unknown[];
   charts?: unknown[];
   setlists?: unknown[];
+  annotations?: unknown[];
   pdfProjectIds?: string[];
 }
 
@@ -194,6 +195,35 @@ function buildPublishedBackup(pdfs: SyntheticPdf[], exportedAt: number, projectC
           },
         ],
         updatedAt: 2,
+      },
+    ],
+    annotations: [
+      {
+        id: 'annotation-restored-supported',
+        chartId: 'chart-restored',
+        pageIndex: 0,
+        kind: 'highlight',
+        data: {
+          points: [
+            { x: 0.1, y: 0.2 },
+            { x: 0.8, y: 0.9 },
+          ],
+          color: '#facc15',
+          width: 0.02,
+        },
+        updatedAt: 2,
+        payloadVersion: 1,
+        extraTopLevelField: { key: 'Bb' },
+      },
+      {
+        id: 'annotation-restored-opaque',
+        chartId: 'chart-restored',
+        pageIndex: 1,
+        kind: 'legacy-freeform',
+        data: { arbitrary: [1, { nested: true }] },
+        updatedAt: 2,
+        payloadVersion: 9,
+        extraOpaqueField: 'preserved',
       },
     ],
     pdfProjectIds: [primaryProjectId],
@@ -408,12 +438,17 @@ async function readStorage(page: Page): Promise<StorageSnapshot> {
             const files: Array<{ name: string; size: number; sha256: string }> = [];
             for await (const [name, handle] of directory.entries()) {
               if (handle.kind !== 'file') continue;
-              const file = await (handle as FileSystemFileHandle).getFile();
-              const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-              const hex = [...new Uint8Array(digest)]
-                .map((byte) => byte.toString(16).padStart(2, '0'))
-                .join('');
-              files.push({ name, size: file.size, sha256: hex });
+              try {
+                const file = await (handle as FileSystemFileHandle).getFile();
+                const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+                const hex = [...new Uint8Array(digest)]
+                  .map((byte) => byte.toString(16).padStart(2, '0'))
+                  .join('');
+                files.push({ name, size: file.size, sha256: hex });
+              } catch (error) {
+                // A temporary object can disappear between enumeration and read while polling.
+                if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
+              }
             }
             return files.sort((a, b) => a.name.localeCompare(b.name));
           };
@@ -577,9 +612,28 @@ test.describe('Production default resumable restore', () => {
       charts: 1,
       projects: 1,
       setlists: 1,
+      annotations: 2,
       blobCatalog: 2,
       blobs: 0,
     });
+    expect(published.bankCounts.A.annotations).toBe(0);
+    expect(published.activeRows.annotations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'annotation-restored-supported',
+          chartId: 'chart-restored',
+          payloadVersion: 1,
+          extraTopLevelField: { key: 'Bb' },
+        }),
+        expect.objectContaining({
+          id: 'annotation-restored-opaque',
+          chartId: 'chart-restored',
+          kind: 'legacy-freeform',
+          payloadVersion: 9,
+          extraOpaqueField: 'preserved',
+        }),
+      ]),
+    );
     expect(published.stage).toBeNull();
     expect(published.opfs).toMatchObject({ available: true });
     if (published.opfs.available) {
@@ -598,12 +652,26 @@ test.describe('Production default resumable restore', () => {
     ]);
 
     // No secondary confirmation was required on onboarding, and the restored
-    // chart opens through the ordinary Stage reader with painted pages.
+    // chart opens through the ordinary Stage reader with its restored ink.
     const songRow = page.getByTestId('song-row').filter({ hasText: 'Synthetic Overture' });
     await expect(songRow).toBeVisible({ timeout: 15_000 });
     await songRow.click();
     await expect(page.getByTestId('stage-reader-container')).toBeVisible({ timeout: 15_000 });
     await expectVisiblePdfCanvasPainted(page);
+    await expect(page.getByTestId('stage-annotation-layer')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('stage-reader-container')).toBeHidden();
+    await page.getByTestId('nav-settings-btn').click();
+    const preview = page.getByRole('button', { name: 'Stage Annotations' });
+    await expect(preview).toHaveAttribute('aria-pressed', 'false');
+    await preview.click();
+    await expect(preview).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Back to Library' }).click();
+    await songRow.click();
+    await expect(
+      page.locator('[data-annotation-id="annotation-restored-supported"]'),
+    ).toBeVisible();
+    await expect(page.locator('[data-annotation-id="annotation-restored-opaque"]')).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath('production-restore-onboarding-reader.png'),
       fullPage: false,

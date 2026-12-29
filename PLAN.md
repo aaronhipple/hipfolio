@@ -20,7 +20,7 @@
 - **Binary PDF Storage:** OPFS (Origin Private File System), keyed by `sha256` hash (with IndexedDB fallback)
 - **ZIP Bundles:** `fflate` for `.gigbundle` import/extraction and Project Book ZIP drops; native `CompressionStream` in the export worker for ZIP creation
 - **PDF Rendering:** `pdfjs-dist` (Web Worker) wrapped behind a `PdfRenderer` interface
-- **Annotations (planned; schema/bundle foundation only):** Normalized (`0.0–1.0`) transparent SVG overlay, finger-friendly stamps, and freehand ink. `perfect-freehand` is a candidate, not an installed dependency; no annotation UI is shipped.
+- **Annotations (MVP in progress):** Native SVG and CSS Modules, with coordinates normalized (`0.0–1.0`) to the uncropped PDF page. No drawing dependency. The current spike renders supported marks and prototypes freehand input behind a default-off, device-local toggle in Settings → Experimental Features. The full editing workflow is not shipped.
 - **PDF Merging / Export (shipped):** `pdf-lib` plus the repository's custom `src/workers/minimalTtfFontkit.ts` for chord-chart TTF embedding
 - **Drag & Drop (shipped):** Native HTML drag-and-drop in the Setlist Editor; no drag-and-drop framework dependency
 - **PWA / Offline:** `vite-plugin-pwa` (Workbox, `registerType: 'prompt'`)
@@ -191,15 +191,16 @@ interface AudioTrack {
   createdAt: number;
 }
 
-// 8. Annotations (storage/bundle foundation only — annotation UI planned, not shipped)
+// 8. Annotations (bundle v1 transfer record; editing MVP in progress)
 interface PageAnnotation {
   id: string;
-  chartId: string;            // Intended to survive PDF scan upgrades
+  chartId: string;            // Survives PDF replacement; no automatic realignment
   pageIndex: number;          // 0-indexed page within the chart, not the absolute PDF page
-  kind: 'stroke' | 'highlight' | 'text' | 'stamp';
-  // Coordinates normalized 0.0–1.0 relative to page width/height
+  kind: string;               // V1: stroke, highlight, text, stamp
   data: Record<string, unknown>;
   updatedAt: number;
+  payloadVersion?: number;    // New writes require a valid v1 payload
+  [key: string]: unknown;     // Preserve opaque transfer fields, kinds, and versions
 }
 ```
 
@@ -244,7 +245,7 @@ interface PageAnnotation {
 3. **Stage Chart Reader View (Finger-First):**
    - **Reading Modes:** Horizontal Scroll (default), Vertical Scroll, and Paged; for PDF reading, the HUD mode control cycles Horizontal → Vertical → Paged (hidden on chord charts).
    - **Portrait:** 1-page fit with an optional, dismissible *"Rotate for 2-page spread"* cue on 2+ page charts.
-   - **Landscape:** 2-page side-by-side PDF spreads. Pinch/double-tap zoom and pan already ship; a future annotation mode must coexist with them.
+   - **Landscape:** 2-page side-by-side PDF spreads. Pinch/double-tap zoom and pan already ship. The annotation spike renders ink in Paged and both Ribbon layouts and hands off a discarded one-finger draft to two-finger pinch/pan; physical iPad QA is still required.
    - **Multi-page (>2 pages):** Horizontal or Vertical continuous scroll, or Paged advancement with configurable landscape turn/spread steps.
    - **Chartless Placeholders:** Placeholder items render high-contrast **Stage Cards** with title, key, tempo, and notes. Paged presents a full-stage card; ribbon layouts can use half-width landscape tiles. Turns activate each item in both directions across reading modes. Multi-page horizontal turns traverse consecutive PDF pages of the same item and stop on the first boundary slide they reach. Vertical turns activate each tile, including the second tile of a paired row.
    - **HUD & Audibles:** Context-dependent tap-zone HUD with Setlist Drawer, quick library search and "Return to Setlist", live 12-key picker for chord charts, sibling-edition picker and called-key guidance for static PDFs, direct-Book **Fix Page** calibration, and Screen Wake Lock.
@@ -259,7 +260,7 @@ Implementation handoff specs for every roadmap item and the parallel component r
 - **Phase 2 — Stage Polish (In Progress):**
   - **SHIPPED:** [Spec 11 setlist curation](./docs/specs/archive/11-setlist-curation.md): preview exact editions in the Setlist Editor and send the displayed chart from the browsing reader to a saved setlist without losing your page.
   - **SHIPPED:** Bluetooth HID pedal "Learn" mode; CSV & PDF-outline fakebook index importers; curated versioned `public/indexes/` catalog with non-destructive updates; `PageAnchor` / missing-page calibration UI; margin auto-crop; scoped/full `.gigbundle` transfer; Horizontal, Vertical, and Paged reading modes.
-  - **ACTIVE, NOT SHIPPED:** Stage annotations ([Spec 04](./docs/specs/04-stage-annotations.md)) have schema/DB/bundle plumbing only. Chart arrangement notes and arbitrary external HTTP(S) reference links ([Spec 07](./docs/specs/07-chart-arrangement-notes-links.md)), including music-service links, are planned; links are the lightweight alternative to local audio.
+  - **ACTIVE, NOT SHIPPED:** Stage annotations ([Spec 04](./docs/specs/04-stage-annotations.md)) have a validated v1 write boundary, lossless opaque transfer, and a page-alignment/gesture spike. The full editing tools, selection/delete, session Undo, and export warnings remain pending. Chart arrangement notes and arbitrary external HTTP(S) reference links ([Spec 07](./docs/specs/07-chart-arrangement-notes-links.md)), including music-service links, are planned; links are the lightweight alternative to local audio.
   - **CLOSED — WON'T DO:** [Spec 08 live setlist tracking](./docs/specs/archive/08-live-setlist-tracking.md). Use Stage backtracking and direct slot jumps, or rearrange the saved list and restart at the desired row from the Setlist Editor. No played markers or temporary Stage draft order are planned.
   - **DEFERRED — WON'T DO for now:** Local reference-audio import, attachments, and playback ([Spec 05](./docs/specs/05-reference-audio.md)); preserve existing legacy records and bundle fields without conversion. Further static 12-key PDF work ([Spec 06](./docs/specs/06-static-twelve-key-pdf-stage.md)) is blocked by encrypted-source, circumvention, and other IP concerns; the MusicXML spike is larger than desired. Existing layout metadata and limited resolver/export behavior remain intact. Live 12-key Stage transposition for chord charts and sibling editions for static PDFs are already shipped.
 - **Phase 3 — Ecosystem & Sync:** Portable `.igbset` and merged/PDF exports are **complete (shipped)**. Optional pure-client incremental cloud backup & sync behind a pluggable **`RemoteSyncStore`** adapter (`listRemoteBlobs`, `getBlob`, `putBlob`, `getManifest`, `putManifest`) is **not started**; the adapters below are options, not current capabilities. Because PDF and existing legacy audio blobs are immutable and SHA-256 content-addressed (`blobs/<sha256>.bin`), sync would transfer only new blobs plus the compact `manifest.json` (~250 KB gzipped) and reuse `bundleService.ts`'s non-destructive merge engine. Candidate adapters (zero backend server, user owns their storage):
@@ -314,4 +315,4 @@ Implementation handoff specs for every roadmap item and the parallel component r
 | **Cold-Page PDF Speed** | `pdf.js` can be slower than native `PDFKit` on huge 500-page scanned fakebooks. | Web Worker rendering + background pre-render of `[page-1, page, page+1]` & next-tune page 1. Keep all rendering behind a pluggable **`PdfRenderer`** interface so we can swap to **PDFium-WASM** in-browser or native **`PDFKit` / Android `PdfRenderer`** if ever wrapped in a thin Capacitor/WKWebView shell. |
 | **Bluetooth / MIDI** | No Web MIDI or proprietary BLE (e.g. AirTurn *AirDirect*) on iPadOS Safari; HID pedals may hide the virtual keyboard. | Support standard Bluetooth/USB **HID keyboard** pedals via `keydown` + "Learn Pedal" mapping. |
 | **Orientation Lock** | iPadOS Safari ignores `screen.orientation.lock()`. | Respect physical rotation + show an optional non-blocking *"Rotate for 2-page spread"* cue on 2+ page charts. |
-| **Apple Pencil Feel** | Pointer Events + `perfect-freehand` won't match native `PencilKit` sub-frame ink prediction. | Primary annotation UX is planned to be finger-first (stamps, highlights, typed notes); freehand ink is a planned addition once annotations ship. |
+| **Apple Pencil Feel** | The Pointer Events spike does not implement native `PencilKit` prediction or pressure-sensitive ink. | Annotation tools are designed for finger-first input; validate native multi-touch handoff separately in Safari and the installed PWA. |

@@ -3,7 +3,21 @@ import { blitCroppedCanvas, type ContentBounds, detectContentBounds } from '../.
 import { isDesktopNonTouch } from '../../pdf/pageCache';
 import type { PdfDocumentHandle } from '../../pdf/types';
 
-export { blitCroppedCanvas, type ContentBounds };
+import { paintedPageGeometry } from './annotationGeometry';
+
+export type { ContentBounds };
+
+export function blitStagePage(
+  source: HTMLCanvasElement,
+  target: HTMLCanvasElement,
+  bounds: ContentBounds | null,
+  targetW: number,
+  targetH: number,
+) {
+  blitCroppedCanvas(source, target, bounds);
+  applyCanvasSizing(target, targetW, targetH);
+  return paintedPageGeometry(source.width, source.height, bounds, target.width, target.height);
+}
 
 const MAX_CONTENT_BOUNDS_CACHE = 500;
 

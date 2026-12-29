@@ -20,6 +20,7 @@ import {
 } from '../state/appState';
 import { detectPwaEnvironment } from '../utils/pwaEnvironment';
 import styles from './SettingsView.module.css';
+import { ExperimentalFeaturesSection } from './settings/ExperimentalFeaturesSection';
 import { GigSafetySection } from './settings/GigSafetySection';
 import { LibrarySettingsSection } from './settings/LibrarySettingsSection';
 import { PedalSettingsSection } from './settings/PedalSettingsSection';
@@ -424,6 +425,8 @@ export function SettingsView({ onBack }: SettingsViewProps) {
             onOpenOnboarding={() => setIsOnboardingOpen(true)}
             onUpdateSettings={handleUpdateSettings}
           />
+          <ExperimentalFeaturesSection />
+
           {isDiagnosticsRecordingAvailable() && (
             <section className={styles.section} aria-label="Local diagnostics">
               <DiagnosticsPanel variant="inline" />

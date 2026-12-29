@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ChordChartCanvas } from '../../components/ChordChartCanvas';
 import { IconChevronLeft, IconChevronRight } from '../../components/Icons';
 import type {
@@ -14,9 +14,10 @@ import { sharedDocCache, sharedPageCache } from '../../pdf/docCache';
 import { PageCache } from '../../pdf/pageCache';
 import { blobStore } from '../../storage/blobStore';
 import styles from '../StageReaderView.module.css';
+import type { PageGeometry } from './annotationGeometry';
 import {
-  applyCanvasSizing,
-  blitCroppedCanvas,
+  blitStagePage,
+  type ContentBounds,
   clearCanvas,
   clearCanvasPixels,
   computeSafeRenderScale,
@@ -28,7 +29,13 @@ import {
   renderPageToOffscreenAndCache,
 } from './pdfCanvasHelpers';
 
+import { type AnnotationOverlay, StageAnnotationLayer } from './StageAnnotationLayer';
+
+type PaintedPage = { pdfId: string; pageNum: number; geometry: PageGeometry };
+
 export interface StagePagedViewportProps {
+  annotationOverlay?: AnnotationOverlay;
+  onActivePdfError?: (failed: boolean) => void;
   currentItem?: SetlistItem;
   isSectionLanding: boolean;
   currentChart?: Chart | null;
@@ -80,6 +87,8 @@ export function StagePagedViewport({
   pan,
   onContainerClick,
   nextChartPrefetch,
+  annotationOverlay,
+  onActivePdfError,
 }: StagePagedViewportProps): JSX.Element {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvas1Ref = useRef<HTMLCanvasElement | null>(null);
@@ -91,6 +100,24 @@ export function StagePagedViewport({
   const [canvas1Ready, setCanvas1Ready] = useState(false);
   const [canvas2Ready, setCanvas2Ready] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [paint1, setPaint1] = useState<PaintedPage | null>(null);
+  const [paint2, setPaint2] = useState<PaintedPage | null>(null);
+  const paintPage = useCallback(
+    (
+      source: HTMLCanvasElement,
+      target: HTMLCanvasElement,
+      bounds: ContentBounds | null,
+      targetW: number,
+      targetH: number,
+      pdfId: string,
+      pageNum: number,
+    ) => {
+      const geometry = blitStagePage(source, target, bounds, targetW, targetH);
+      const setPaint = target === canvas1Ref.current ? setPaint1 : setPaint2;
+      setPaint(geometry && { pdfId, pageNum, geometry });
+    },
+    [],
+  );
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
     height: typeof window !== 'undefined' ? window.innerHeight : 768,
@@ -131,6 +158,10 @@ export function StagePagedViewport({
 
   const hasPage2 = page2Num !== undefined;
   const hasError = Boolean(errorMsg);
+  useLayoutEffect(() => {
+    onActivePdfError?.(hasError);
+    return () => onActivePdfError?.(false);
+  }, [hasError, onActivePdfError]);
 
   // Strict iPadOS WebKit GPU canvas cleanup on unmount or canvas remount (orientation, spread, error)
   useEffect(() => {
@@ -195,8 +226,7 @@ export function StagePagedViewport({
       const cached = sharedPageCache.get(PageCache.createKey(currentPdfFile.id, pageNum, bucket));
       if (!cached || cached.width === 0 || cached.height === 0) return false;
       const bounds = getOrDetectContentBounds(currentPdfFile.id, pageNum, cached, autoCropMargins);
-      blitCroppedCanvas(cached, target, bounds);
-      applyCanvasSizing(target, targetPageW, targetPageH);
+      paintPage(cached, target, bounds, targetPageW, targetPageH, currentPdfFile.id, pageNum);
       return true;
     };
 
@@ -275,10 +305,24 @@ export function StagePagedViewport({
             if (!isEffectActive || signal.aborted) return;
 
             if (canvas1Ref.current && canvas2Ref.current) {
-              blitCroppedCanvas(p1Res.offscreen, canvas1Ref.current, p1Res.bounds);
-              applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
-              blitCroppedCanvas(p2Res.offscreen, canvas2Ref.current, p2Res.bounds);
-              applyCanvasSizing(canvas2Ref.current, targetPageW, targetPageH);
+              paintPage(
+                p1Res.offscreen,
+                canvas1Ref.current,
+                p1Res.bounds,
+                targetPageW,
+                targetPageH,
+                currentPdfFile.id,
+                page1Num,
+              );
+              paintPage(
+                p2Res.offscreen,
+                canvas2Ref.current,
+                p2Res.bounds,
+                targetPageW,
+                targetPageH,
+                currentPdfFile.id,
+                page2Num,
+              );
               lastPaintedChartKeyRef.current = currentChartKey;
               isZoomUpgradedRef.current = false;
               setCanvas1Ready(true);
@@ -336,8 +380,15 @@ export function StagePagedViewport({
                   offscreen,
                   autoCropMargins,
                 );
-                blitCroppedCanvas(offscreen, canvas1Ref.current, bounds);
-                applyCanvasSizing(canvas1Ref.current, targetPageW, targetPageH);
+                paintPage(
+                  offscreen,
+                  canvas1Ref.current,
+                  bounds,
+                  targetPageW,
+                  targetPageH,
+                  currentPdfFile.id,
+                  page1Num,
+                );
                 lastPaintedChartKeyRef.current = currentChartKey;
                 isZoomUpgradedRef.current = false;
                 setCanvas1Ready(true);
@@ -481,6 +532,7 @@ export function StagePagedViewport({
     isSectionLanding,
     autoCropMargins,
     nextChartPrefetch,
+    paintPage,
   ]);
 
   // Debounced vector-sharp post-zoom re-render (> 1.15x) & instant 1x restore on zoom reset
@@ -511,8 +563,7 @@ export function StagePagedViewport({
               cached,
               autoCropMargins,
             );
-            blitCroppedCanvas(cached, target, bounds);
-            applyCanvasSizing(target, targetPageW, targetPageH);
+            paintPage(cached, target, bounds, targetPageW, targetPageH, currentPdfFile.id, pageNum);
           }
         };
         restore(page1Num, canvas1Ref.current);
@@ -564,8 +615,15 @@ export function StagePagedViewport({
                 offscreen,
                 autoCropMargins,
               );
-              blitCroppedCanvas(offscreen, targetCanvas, bounds);
-              applyCanvasSizing(targetCanvas, targetPageW, targetPageH);
+              paintPage(
+                offscreen,
+                targetCanvas,
+                bounds,
+                targetPageW,
+                targetPageH,
+                currentPdfFile.id,
+                pageNum,
+              );
               isZoomUpgradedRef.current = true;
             } finally {
               offscreen.width = 0;
@@ -608,6 +666,7 @@ export function StagePagedViewport({
     containerSize.width,
     containerSize.height,
     autoCropMargins,
+    paintPage,
   ]);
 
   const zoomStyle =
@@ -620,6 +679,35 @@ export function StagePagedViewport({
 
   const isPdfSheetView =
     !isSectionLanding && !isPlaceholder && !isChordChart && !isMissingPdf && !errorMsg;
+
+  const renderPage = (pane: 1 | 2) => {
+    const first = pane === 1;
+    const ready = first ? canvas1Ready : canvas2Ready;
+    const paint = first ? paint1 : paint2;
+    const pageNum = first ? page1Num : page2Num;
+    return (
+      <div className={styles.annotationPage} key={`${pane}-${isLandscape}`}>
+        <canvas
+          ref={first ? canvas1Ref : canvas2Ref}
+          data-testid="pdf-page-canvas"
+          className={`${styles.pageCanvas} ${ready ? styles.pageCanvasReady : ''}`}
+        />
+        {annotationOverlay &&
+          ready &&
+          currentChart &&
+          paint &&
+          paint.pdfId === currentPdfFile?.id &&
+          paint.pageNum === pageNum && (
+            <StageAnnotationLayer
+              overlay={annotationOverlay}
+              chartId={currentChart.id}
+              pageIndex={chartPageIndex + pane - 1}
+              geometry={paint.geometry}
+            />
+          )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -718,30 +806,11 @@ export function StagePagedViewport({
         <div className={styles.zoomPanWrapper} style={zoomStyle} data-testid="zoom-pan-wrapper">
           {isLandscape ? (
             <div className={styles.landscapeSpread} data-testid="landscape-spread">
-              <canvas
-                ref={canvas1Ref}
-                key="p1-landscape"
-                data-testid="pdf-page-canvas"
-                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
-              />
-              {isLandscapeSpread && page2Num !== undefined && (
-                <canvas
-                  ref={canvas2Ref}
-                  key="p2-landscape"
-                  data-testid="pdf-page-canvas"
-                  className={`${styles.pageCanvas} ${canvas2Ready ? styles.pageCanvasReady : ''}`}
-                />
-              )}
+              {renderPage(1)}
+              {isLandscapeSpread && page2Num !== undefined && renderPage(2)}
             </div>
           ) : (
-            <div className={styles.singlePageContainer}>
-              <canvas
-                ref={canvas1Ref}
-                key="p1-portrait"
-                data-testid="pdf-page-canvas"
-                className={`${styles.pageCanvas} ${canvas1Ready ? styles.pageCanvasReady : ''}`}
-              />
-            </div>
+            <div className={styles.singlePageContainer}>{renderPage(1)}</div>
           )}
         </div>
       )}

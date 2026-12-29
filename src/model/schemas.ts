@@ -174,15 +174,20 @@ export const AudioTrackSchema = z.object({
   createdAt: z.number(),
 });
 
-export const PageAnnotationKindSchema = z.enum(['stroke', 'highlight', 'text', 'stamp']);
+export const SupportedPageAnnotationKindSchema = z.enum(['stroke', 'highlight', 'text', 'stamp']);
 
-export const PageAnnotationSchema = z.object({
+// Legacy/unknown kinds remain valid canonical records so opaque annotations can
+// round-trip through storage and bundles without loss.
+export const PageAnnotationKindSchema = z.string();
+
+export const PageAnnotationSchema = z.looseObject({
   id: z.string(),
   chartId: z.string(),
   pageIndex: z.int().check(z.nonnegative()),
   kind: PageAnnotationKindSchema,
   data: z.record(z.string(), z.unknown()),
   updatedAt: z.number(),
+  payloadVersion: z.optional(z.number()),
 });
 
 export const AppSettingsSchema = z.object({

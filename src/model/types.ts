@@ -29,6 +29,7 @@ import type {
   SetlistSectionItemSchema,
   SongCopyrightStatusSchema,
   SongSchema,
+  SupportedPageAnnotationKindSchema,
   TwelveKeyLayoutSchema,
 } from './schemas';
 
@@ -52,6 +53,7 @@ export type SetlistItem = z.infer<typeof SetlistItemSchema>;
 export type Setlist = z.infer<typeof SetlistSchema>;
 export type AudioTrack = z.infer<typeof AudioTrackSchema>;
 export type PageAnnotationKind = z.infer<typeof PageAnnotationKindSchema>;
+export type SupportedPageAnnotationKind = z.infer<typeof SupportedPageAnnotationKindSchema>;
 export type PageAnnotation = z.infer<typeof PageAnnotationSchema>;
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 export type CuratedIndexEntry = z.infer<typeof CuratedIndexEntrySchema>;

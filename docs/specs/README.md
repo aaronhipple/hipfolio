@@ -7,7 +7,7 @@ Handoff specs for the roadmap in [`docs/USE_CASES.md`](../USE_CASES.md). Active 
 | # | Spec | Priority | Dependencies |
 | :--- | :--- | :--- | :--- |
 | 13 | [Local crash and error diagnostics](./13-local-crash-and-error-diagnostics.md) | **Shipped opt-in on Pages; separate device checks** | [Device checklist](../qa/local-diagnostics-device-checklist.md) |
-| 04 | [Stage annotations](./04-stage-annotations.md) | Next feature | 03 for browser E2E |
+| 04 | [Stage annotations](./04-stage-annotations.md) | In progress — transfer contract and alignment/gesture spike; editing MVP not shipped | 03 for browser E2E |
 | 05 | [Reference audio](./05-reference-audio.md) | **Deferred — WON'T DO for now**; use Spec 07 external links instead of a local audio workflow | None active; no active dependents |
 | 06 | [Static 12-key PDF Stage support](./06-static-twelve-key-pdf-stage.md) | **Deferred — WON'T DO for now**; encrypted-source/circumvention/IP concerns and a larger-than-desired MusicXML spike | None active; no active dependents |
 | 07 | [Chart arrangement notes and links](./07-chart-arrangement-notes-links.md) | Next feature | 04 for v2 cutover; 03 for browser verification; required by 09 |
