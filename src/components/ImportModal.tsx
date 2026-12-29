@@ -34,7 +34,13 @@ import {
   importIgbsetWithPdfs,
   importIrealPlaylist,
 } from '../services/importService';
-import { openSetlist, pdfFilesSignal, projectsSignal, songsSignal } from '../state/appState';
+import {
+  openSetlist,
+  pdfFilesSignal,
+  projectsSignal,
+  runWithLibraryImportWrite,
+  songsSignal,
+} from '../state/appState';
 import {
   cancelRestoreSelection,
   productionRestoreView,
@@ -96,7 +102,8 @@ export interface ImportModalProps {
   defaultProjectId: string | null;
   initialFiles?: File[];
   initialIrealLink?: string;
-  onInitialConsumed?: () => void;
+  /** Return false if the queued payload is no longer ready to hand off. */
+  onInitialConsumed?: () => boolean | undefined;
 }
 
 export function ImportModal({
@@ -110,7 +117,6 @@ export function ImportModal({
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<ImportAction | null>(null);
-  useEscapeKey(onClose, open && !isLoading);
   const [importProgress, setImportProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -140,6 +146,10 @@ export function ImportModal({
   const selectedProjectId = targetProject?.id;
   const wasOpen = useRef(false);
   const fileRequest = useRef(0);
+  const sessionOpen = useRef(false);
+  const writeInFlight = useRef(false);
+  const companionReadInFlight = useRef(false);
+  const [readingCompanion, setReadingCompanion] = useState(false);
   const consumedInitialFiles = useRef<File[] | undefined>(undefined);
   const consumedInitialLink = useRef<string | undefined>(undefined);
 
@@ -206,15 +216,23 @@ export function ImportModal({
     wasOpen.current = open;
   }, [open, defaultProjectId]);
 
+  const invalidateDraft = useCallback(() => {
+    fileRequest.current++;
+    reviewRequest.current++;
+    companionReadInFlight.current = false;
+  }, []);
+
   useLayoutEffect(() => {
+    sessionOpen.current = open;
     if (open) {
       return () => {
-        fileRequest.current++;
-        reviewRequest.current++;
+        sessionOpen.current = false;
+        writeInFlight.current = false;
+        invalidateDraft();
         cancelRestoreSelection('library-import');
       };
     }
-  }, [open]);
+  }, [open, invalidateDraft]);
 
   // Reset state on close, before any pending preview can be shown on reopen.
   useLayoutEffect(() => {
@@ -225,6 +243,8 @@ export function ImportModal({
       setImportProgress(null);
       setError(null);
       setMode('idle');
+      setReadingCompanion(false);
+      setPendingBundle(null);
       setBundleResult(null);
       setIrealLinkInput('');
       setIrealResult(null);
@@ -298,7 +318,7 @@ export function ImportModal({
     affectedEntries: ProjectBookDiffEntry[],
     override: PdfPreviewOverride,
   ) => {
-    if (!currentReview || reviewPending || isLoading) return;
+    if (!currentReview || reviewPending || isLoading || writeInFlight.current) return;
     const request = ++reviewRequest.current;
     setReviewPending(true);
     setError(null);
@@ -386,13 +406,103 @@ export function ImportModal({
     return groups;
   }, [entries]);
 
-  const processFileList = useCallback(
-    async (fileList: FileList | File[], options?: { fromExternalLaunch?: boolean }) => {
+  const confirmDiscardTitle = () => {
+    const hasRename =
+      editingGroupNorm !== null ||
+      Array.from(previewOverrides.current.values()).some(
+        (override) => override.title !== undefined,
+      );
+    return (
+      !hasRename ||
+      applyResult !== null ||
+      outlineResult !== null ||
+      window.confirm('Discard the PDF title changes?')
+    );
+  };
+
+  const requestClose = () => {
+    if (!sessionOpen.current || writeInFlight.current || !confirmDiscardTitle()) return;
+    sessionOpen.current = false;
+    invalidateDraft();
+    onClose();
+  };
+  useEscapeKey(requestClose, open);
+
+  const returnToPicker = () => {
+    if (!sessionOpen.current || writeInFlight.current || !confirmDiscardTitle()) return;
+    invalidateDraft();
+    resetPdfPreview();
+    setReadingCompanion(false);
+    setPendingBundle(null);
+    setError(null);
+    setMode('idle');
+  };
+
+  const runImportWrite = useCallback(
+    async (
+      action: ImportAction | null,
+      operation: (isCurrent: () => boolean) => Promise<void>,
+      onError: (err: unknown) => void,
+      progress?: string,
+    ) => {
+      if (!sessionOpen.current || writeInFlight.current || companionReadInFlight.current) return;
+      writeInFlight.current = true;
       const request = ++fileRequest.current;
       const isCurrent = () => request === fileRequest.current;
-      resetPdfPreview();
       setIsLoading(true);
-      setBusyAction(null);
+      setBusyAction(action);
+      setError(null);
+      setImportProgress(progress ?? null);
+      try {
+        await runWithLibraryImportWrite(() => operation(isCurrent));
+      } catch (err) {
+        if (isCurrent()) onError(err);
+      } finally {
+        if (isCurrent()) {
+          writeInFlight.current = false;
+          setBusyAction(null);
+          setIsLoading(false);
+          setImportProgress(null);
+        }
+      }
+    },
+    [],
+  );
+
+  const importIreal = useCallback(
+    (link: string) =>
+      runImportWrite(
+        null,
+        async (isCurrent) => {
+          const res = await importIrealPlaylist(link, { projectId: defaultProjectId ?? null });
+          if (!isCurrent()) return;
+          setIrealResult(res);
+          setMode('ireal');
+        },
+        (err) => {
+          setError(err instanceof Error ? err.message : 'Failed to import chord chart link');
+        },
+        'Importing chord charts...',
+      ),
+    [defaultProjectId, runImportWrite],
+  );
+
+  const processFileList = useCallback(
+    async (fileList: FileList | File[], options?: { fromExternalLaunch?: boolean }) => {
+      if (!sessionOpen.current || writeInFlight.current) return;
+      const request = ++fileRequest.current;
+      const isCurrent = () => request === fileRequest.current;
+      companionReadInFlight.current = false;
+      setReadingCompanion(false);
+      resetPdfPreview();
+      setPendingBundle(null);
+      setBundleResult(null);
+      setIrealResult(null);
+      setCsvResult(null);
+      setIgbsetResult(null);
+      setIgbsetProjectId(null);
+      setMode('idle');
+      setIsLoading(true);
       setImportProgress(null);
       setError(null);
       try {
@@ -424,7 +534,6 @@ export function ImportModal({
           }
         }
         cancelRestoreSelection('library-import');
-        if (options?.fromExternalLaunch) setMode('idle');
         if (bundleFile) {
           const trace = startTransferTrace('import', 'library-import');
           setImportProgress('Inspecting HipFolio bundle...');
@@ -503,15 +612,7 @@ export function ImportModal({
               setIsLoading(false);
               return;
             }
-            setImportProgress('Importing chord charts...');
-            const res = await importIrealPlaylist(combinedText, {
-              projectId: defaultProjectId ?? null,
-            });
-            if (!isCurrent()) return;
-            setIrealResult(res);
-            setMode('ireal');
-            setImportProgress(null);
-            setIsLoading(false);
+            await importIreal(combinedText);
             return;
           }
           if (irealFiles.length === extracted.length) {
@@ -560,43 +661,34 @@ export function ImportModal({
         setIsLoading(false);
       }
     },
-    [defaultProjectId, resetPdfPreview],
+    [importIreal, resetPdfPreview],
   );
 
-  const handleImportIrealLink = useCallback(async () => {
+  const handleImportIrealLink = () => {
     const trimmed = irealLinkInput.trim();
-    if (!trimmed) return;
-    setIsLoading(true);
-    setError(null);
-    setImportProgress('Importing chord charts...');
-    try {
-      const res = await importIrealPlaylist(trimmed, {
-        projectId: defaultProjectId ?? null,
-      });
-      setIrealResult(res);
-      setMode('ireal');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import chord chart link');
-    } finally {
-      setImportProgress(null);
-      setIsLoading(false);
-    }
-  }, [irealLinkInput, defaultProjectId]);
+    if (trimmed && !isLoading) void importIreal(trimmed);
+  };
 
   const handleDrop = useCallback(
     (e: TargetedDragEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
-      if (isLoading) return;
+      if (!sessionOpen.current || writeInFlight.current || isLoading) return;
       // Extract entries synchronously before the drop event completes
       const request = ++fileRequest.current;
       const filesPromise = extractFilesFromDataTransfer(e.dataTransfer);
-      void filesPromise.then((droppedFiles) => {
-        if (request === fileRequest.current && droppedFiles.length > 0) {
-          void processFileList(droppedFiles);
-        }
-      });
+      void filesPromise
+        .then((droppedFiles) => {
+          if (request === fileRequest.current && droppedFiles.length > 0) {
+            void processFileList(droppedFiles);
+          }
+        })
+        .catch((err: unknown) => {
+          if (request === fileRequest.current) {
+            setError(err instanceof Error ? err.message : 'Failed to read dropped files');
+          }
+        });
     },
     [processFileList, isLoading],
   );
@@ -615,32 +707,42 @@ export function ImportModal({
 
   const handleFileInputChange = (e: TargetedEvent<HTMLInputElement>) => {
     const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
-    if (files.length > 0) {
-      processFileList(files);
+    if (files.length > 0 && !isLoading) {
+      void processFileList(files);
     }
     e.currentTarget.value = '';
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !sessionOpen.current || writeInFlight.current) return;
     if (initialFiles?.length) {
-      if (initialFiles === consumedInitialFiles.current) return;
+      if (initialFiles === consumedInitialFiles.current || onInitialConsumed?.() === false) return;
       consumedInitialFiles.current = initialFiles;
       void processFileList(initialFiles, { fromExternalLaunch: true });
-      onInitialConsumed?.();
     } else if (initialIrealLink && initialIrealLink !== consumedInitialLink.current) {
+      if (onInitialConsumed?.() === false) return;
       consumedInitialLink.current = initialIrealLink;
-      fileRequest.current++;
+      invalidateDraft();
+      setReadingCompanion(false);
       resetPdfPreview();
       cancelRestoreSelection('library-import');
       setMode('idle');
       setIsLoading(false);
+      setError(null);
+      setImportProgress(null);
       setIrealLinkInput(initialIrealLink);
-      onInitialConsumed?.();
     }
     if (!initialFiles?.length) consumedInitialFiles.current = undefined;
     if (!initialIrealLink) consumedInitialLink.current = undefined;
-  }, [open, initialFiles, initialIrealLink, onInitialConsumed, processFileList, resetPdfPreview]);
+  }, [
+    open,
+    initialFiles,
+    initialIrealLink,
+    onInitialConsumed,
+    processFileList,
+    resetPdfPreview,
+    invalidateDraft,
+  ]);
 
   const existingPdfFiles = pdfFilesSignal.value;
   const productionRestore = productionRestoreView.value;
@@ -687,34 +789,38 @@ export function ImportModal({
     }
   }, [mode, igbsetFile, igbsetResult, companionPdfs, existingPdfFiles]);
 
-  const handleIgbsetCompanionPdfChange = async (e: TargetedEvent<HTMLInputElement>) => {
-    const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
-    const addedPdfs: LoadedFile[] = [];
-    for (const file of files) {
-      if (file.name.toLowerCase().endsWith('.pdf')) {
-        const buffer = await file.arrayBuffer();
-        addedPdfs.push({
-          name: file.name,
-          bytes: new Uint8Array(buffer),
-        });
+  const readCompanionPdfs = async (e: TargetedEvent<HTMLInputElement>, multiple: boolean) => {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (!sessionOpen.current || writeInFlight.current || companionReadInFlight.current) return;
+    if (!files.length) return;
+    const pdfs = (multiple ? files : files.slice(0, 1)).filter((file) => /\.pdf$/i.test(file.name));
+    if (!pdfs.length) {
+      setError('Select a PDF file to attach.');
+      return;
+    }
+    const request = fileRequest.current;
+    companionReadInFlight.current = true;
+    setReadingCompanion(true);
+    setError(null);
+    try {
+      const added: LoadedFile[] = [];
+      for (const file of pdfs) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (request !== fileRequest.current) return;
+        added.push({ name: file.name, bytes });
+      }
+      if (multiple) setCompanionPdfs((previous) => [...previous, ...added]);
+      else setCsvCompanionPdf(added[0]);
+    } catch {
+      if (request === fileRequest.current)
+        setError('Could not read the companion PDF. Try attaching it again.');
+    } finally {
+      if (request === fileRequest.current) {
+        companionReadInFlight.current = false;
+        setReadingCompanion(false);
       }
     }
-    if (addedPdfs.length > 0) {
-      setCompanionPdfs((prev) => [...prev, ...addedPdfs]);
-    }
-    e.currentTarget.value = '';
-  };
-
-  const handleCompanionPdfChange = async (e: TargetedEvent<HTMLInputElement>) => {
-    const files = e.currentTarget.files ? Array.from<File>(e.currentTarget.files) : [];
-    if (files.length > 0 && files[0].name.toLowerCase().endsWith('.pdf')) {
-      const buffer = await files[0].arrayBuffer();
-      setCsvCompanionPdf({
-        name: files[0].name,
-        bytes: new Uint8Array(buffer),
-      });
-    }
-    e.currentTarget.value = '';
   };
 
   const hasTitleDraft = editingGroupNorm !== null;
@@ -755,131 +861,123 @@ export function ImportModal({
     reviewHint = 'Choose a destination project to review these PDFs.';
   }
 
-  const handleImportIgbset = async () => {
-    if (!igbsetFile) return;
-    setIsLoading(true);
-    setBusyAction('igbset');
-    setError(null);
-    try {
-      const igbsetText = new TextDecoder().decode(igbsetFile.bytes);
-      const res = await importIgbsetWithPdfs({
-        igbsetText,
-        igbsetFilename: igbsetFile.name,
-        pdfFiles: companionPdfs,
-        projectId: setlistProjectId || undefined,
-        setlistName: setlistName.trim() || undefined,
-      });
-      setIgbsetResult(res);
-    } catch (err) {
-      console.error('Import .igbset error:', err);
-      setError(err instanceof Error ? err.message : 'Import failed');
-    } finally {
-      setIsLoading(false);
-      setBusyAction(null);
-    }
+  const handleImportIgbset = () => {
+    if (!igbsetFile || igbsetResult || isLoading) return;
+    void runImportWrite(
+      'igbset',
+      async (isCurrent) => {
+        const igbsetText = new TextDecoder().decode(igbsetFile.bytes);
+        const res = await importIgbsetWithPdfs({
+          igbsetText,
+          igbsetFilename: igbsetFile.name,
+          pdfFiles: companionPdfs,
+          projectId: setlistProjectId || undefined,
+          setlistName: setlistName.trim() || undefined,
+        });
+        if (isCurrent()) setIgbsetResult(res);
+      },
+      (err) => {
+        console.error('Import .igbset error:', err);
+        setError(err instanceof Error ? err.message : 'Import failed');
+      },
+    );
   };
 
-  const handleApplyProjectBook = async () => {
-    if (!canApplyProjectBook || !currentReview || !targetProject) return;
-    const request = fileRequest.current;
-    setIsLoading(true);
-    setBusyAction('project-book');
-    setError(null);
-    try {
-      const planToApply: ProjectBookDiffPlan = {
-        entries: entries.filter(
-          (entry) => entry.status !== 'updated' || applyDecisions[entry.hash],
-        ),
-        summary: { ...summaryCounts, updated: summaryCounts.updated - unresolved },
-      };
-      const res = await applyProjectBookImport({
-        plan: planToApply,
-        decisions: applyDecisions,
-        projectId: currentReview.projectId,
-      });
-      if (request === fileRequest.current)
-        setApplyResult({ ...res, unresolved, projectName: targetProject.name });
-    } catch (err) {
-      if (request !== fileRequest.current) return;
-      console.error('Apply project book error:', err);
-      setError(err instanceof Error ? err.message : 'Import failed');
-    } finally {
-      if (request === fileRequest.current) {
-        setIsLoading(false);
-        setBusyAction(null);
-      }
-    }
+  const handleApplyProjectBook = () => {
+    if (!canApplyProjectBook || !currentReview || !targetProject || applyResult || outlineResult)
+      return;
+    void runImportWrite(
+      'project-book',
+      async (isCurrent) => {
+        const planToApply: ProjectBookDiffPlan = {
+          entries: entries.filter(
+            (entry) => entry.status !== 'updated' || applyDecisions[entry.hash],
+          ),
+          summary: { ...summaryCounts, updated: summaryCounts.updated - unresolved },
+        };
+        const res = await applyProjectBookImport({
+          plan: planToApply,
+          decisions: applyDecisions,
+          projectId: currentReview.projectId,
+        });
+        if (isCurrent()) setApplyResult({ ...res, unresolved, projectName: targetProject.name });
+      },
+      (err) => {
+        console.error('Apply project book error:', err);
+        setError(err instanceof Error ? err.message : 'Import failed');
+      },
+    );
   };
 
-  const handleImportFromBookmarks = async () => {
-    if (projectBookPdfs.length !== 1 || isLoading || reviewPending || hasTitleDraft) return;
-    const request = fileRequest.current;
+  const handleImportFromBookmarks = () => {
+    if (
+      projectBookPdfs.length !== 1 ||
+      isLoading ||
+      reviewPending ||
+      hasTitleDraft ||
+      applyResult ||
+      outlineResult
+    )
+      return;
     const singlePdf = projectBookPdfs[0];
-    setIsLoading(true);
-    setBusyAction('bookmarks');
-    setError(null);
-    try {
-      const handle = await pdfJsRenderer.openDocument(singlePdf.bytes);
-      let outline: PdfOutlineItem[] = [];
-      try {
-        outline = await handle.getOutline();
-      } finally {
-        await handle.dispose();
-      }
+    void runImportWrite(
+      'bookmarks',
+      async (isCurrent) => {
+        const handle = await pdfJsRenderer.openDocument(singlePdf.bytes);
+        let outline: PdfOutlineItem[] = [];
+        try {
+          outline = await handle.getOutline();
+        } finally {
+          await handle.dispose();
+        }
 
-      if (request !== fileRequest.current) return;
-      if (!outline || outline.length === 0 || !hasValidBookmarks(outline)) {
-        setError(
-          `"${singlePdf.name}" contains no document bookmarks with page destinations. You can import it as a standard project chart instead.`,
-        );
-        return;
-      }
+        if (!isCurrent()) return;
+        if (!outline || outline.length === 0 || !hasValidBookmarks(outline)) {
+          setError(
+            `"${singlePdf.name}" contains no document bookmarks with page destinations. You can import it as a standard project chart instead.`,
+          );
+          return;
+        }
 
-      const bookTitle = singlePdf.name.replace(/\.pdf$/i, '');
-      const res = await importFakebookFromOutline({
-        bookTitle,
-        pdfBytes: singlePdf.bytes,
-        pdfFilename: singlePdf.name,
-        writtenFor: 'C',
-      });
-      if (request === fileRequest.current) setOutlineResult(res);
-    } catch (err) {
-      if (request !== fileRequest.current) return;
-      console.error('Import bookmarks fakebook error:', err);
-      setError(err instanceof Error ? err.message : 'Bookmark import failed');
-    } finally {
-      if (request === fileRequest.current) {
-        setIsLoading(false);
-        setBusyAction(null);
-      }
-    }
+        const bookTitle = singlePdf.name.replace(/\.pdf$/i, '');
+        const res = await importFakebookFromOutline({
+          bookTitle,
+          pdfBytes: singlePdf.bytes,
+          pdfFilename: singlePdf.name,
+          writtenFor: 'C',
+        });
+        if (isCurrent()) setOutlineResult(res);
+      },
+      (err) => {
+        console.error('Import bookmarks fakebook error:', err);
+        setError(err instanceof Error ? err.message : 'Bookmark import failed');
+      },
+    );
   };
 
-  const handleImportCsv = async () => {
-    if (!csvFile) return;
-    setIsLoading(true);
-    setBusyAction('csv');
-    setError(null);
-    try {
-      const csvText = new TextDecoder().decode(csvFile.bytes);
-      const title = csvBookTitle.trim() || csvFile.name.replace(/\.csv$/i, '');
-      const res = await importFakebookFromCsv({
-        bookTitle: title,
-        csvText,
-        igbBookCode: csvIgbBookCode.trim() || undefined,
-        pdfFile: csvCompanionPdf
-          ? { name: csvCompanionPdf.name, bytes: csvCompanionPdf.bytes }
-          : undefined,
-        writtenFor: csvWrittenFor,
-      });
-      setCsvResult(res);
-    } catch (err) {
-      console.error('Import CSV fakebook error:', err);
-      setError(err instanceof Error ? err.message : 'CSV import failed');
-    } finally {
-      setIsLoading(false);
-      setBusyAction(null);
-    }
+  const handleImportCsv = () => {
+    if (!csvFile || csvResult || isLoading) return;
+    void runImportWrite(
+      'csv',
+      async (isCurrent) => {
+        const csvText = new TextDecoder().decode(csvFile.bytes);
+        const title = csvBookTitle.trim() || csvFile.name.replace(/\.csv$/i, '');
+        const res = await importFakebookFromCsv({
+          bookTitle: title,
+          csvText,
+          igbBookCode: csvIgbBookCode.trim() || undefined,
+          pdfFile: csvCompanionPdf
+            ? { name: csvCompanionPdf.name, bytes: csvCompanionPdf.bytes }
+            : undefined,
+          writtenFor: csvWrittenFor,
+        });
+        if (isCurrent()) setCsvResult(res);
+      },
+      (err) => {
+        console.error('Import CSV fakebook error:', err);
+        setError(err instanceof Error ? err.message : 'CSV import failed');
+      },
+    );
   };
 
   if (!open) return null;
@@ -888,14 +986,19 @@ export function ImportModal({
     <div
       className={styles.backdrop}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
       tabIndex={-1}
     >
-      <dialog className={styles.dialog} open aria-labelledby="import-dialog-title">
+      <dialog
+        className={styles.dialog}
+        open
+        aria-labelledby="import-dialog-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          requestClose();
+        }}
+      >
         <header className={styles.header}>
           <h2 id="import-dialog-title" className={styles.title}>
             {mode === 'igbset'
@@ -910,7 +1013,13 @@ export function ImportModal({
                       : 'Import Project Book PDFs'
                   : 'Import Music'}
           </h2>
-          <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className={styles.closeButton}
+            onClick={requestClose}
+            disabled={writeInFlight.current}
+            aria-label="Close"
+          >
             <IconX size={18} />
           </button>
         </header>
@@ -921,6 +1030,12 @@ export function ImportModal({
               {error}
               <DiagnosticsPanel />
             </div>
+          )}
+
+          {readingCompanion && (
+            <p role="status" className={styles.diffItemDetail}>
+              Reading companion PDF…
+            </p>
           )}
 
           {showProductionRestore && (
@@ -1086,7 +1201,7 @@ export function ImportModal({
                 </div>
               </div>
               <div className={styles.summaryActions}>
-                <button type="button" className={styles.primaryButton} onClick={onClose}>
+                <button type="button" className={styles.primaryButton} onClick={requestClose}>
                   Done
                 </button>
               </div>
@@ -1100,41 +1215,39 @@ export function ImportModal({
               isImporting={isLoading}
               progressMessage={importProgress ?? undefined}
               onCancel={() => {
+                if (writeInFlight.current) return;
                 pendingBundle.trace?.event('preview', 'cancelled');
-                setPendingBundle(null);
-                setMode('idle');
-                setError(null);
+                returnToPicker();
               }}
-              onConfirm={async () => {
-                setIsLoading(true);
-                setError(null);
-                setImportProgress('Importing bundle...');
-                try {
-                  const res = await importBundle(pendingBundle.file, {
-                    onProgress: (message) => setImportProgress(message),
-                    trace: pendingBundle.trace ?? startTransferTrace('import', 'library-import'),
-                  });
-                  setBundleResult({ ...res, filename: pendingBundle.file.name });
-                  setPendingBundle(null);
-                  setMode('bundle');
-                } catch (err) {
-                  if (err instanceof BundlePostCommitError) setPendingBundle(null);
-                  else
-                    setPendingBundle((current) =>
-                      current === pendingBundle ? { ...current, trace: undefined } : current,
+              onConfirm={() =>
+                void runImportWrite(
+                  null,
+                  async (isCurrent) => {
+                    const res = await importBundle(pendingBundle.file, {
+                      onProgress: (message) => {
+                        if (isCurrent()) setImportProgress(message);
+                      },
+                      trace: pendingBundle.trace ?? startTransferTrace('import', 'library-import'),
+                    });
+                    if (!isCurrent()) return;
+                    setBundleResult({ ...res, filename: pendingBundle.file.name });
+                    setPendingBundle(null);
+                    setMode('bundle');
+                  },
+                  (err) => {
+                    if (err instanceof BundlePostCommitError) setPendingBundle(null);
+                    else setPendingBundle({ ...pendingBundle, trace: undefined });
+                    setError(
+                      err instanceof BundlePostCommitError
+                        ? 'The restore committed, but HipFolio could not finish checking the restored library. Review the library before attempting another restore.'
+                        : err instanceof Error
+                          ? err.message
+                          : String(err),
                     );
-                  setError(
-                    err instanceof BundlePostCommitError
-                      ? 'The restore committed, but HipFolio could not finish checking the restored library. Review the library before attempting another restore.'
-                      : err instanceof Error
-                        ? err.message
-                        : String(err),
-                  );
-                } finally {
-                  setIsLoading(false);
-                  setImportProgress(null);
-                }
-              }}
+                  },
+                  'Importing bundle...',
+                )
+              }
             />
           )}
 
@@ -1143,11 +1256,11 @@ export function ImportModal({
               result={bundleResult}
               testId="bundle-import-summary"
               className={styles.bundleReceipt}
-              onDone={onClose}
+              onDone={requestClose}
               doneTestId="bundle-import-done-btn"
               onOpenSetlist={(setlistId) => {
-                onClose();
                 openSetlist(setlistId);
+                requestClose();
               }}
               openSetlistTestId="bundle-open-setlist-btn"
             />
@@ -1220,12 +1333,14 @@ export function ImportModal({
                       multiple
                       data-testid="igbset-companion-pdf-input"
                       className={styles.fileInput}
-                      onChange={handleIgbsetCompanionPdfChange}
+                      disabled={isLoading || readingCompanion}
+                      onChange={(e) => void readCompanionPdfs(e, true)}
                     />
                     <button
                       type="button"
                       className={styles.secondaryButton}
                       style={{ minHeight: '44px' }}
+                      disabled={isLoading || readingCompanion}
                       onClick={() => igbsetCompanionPdfInputRef.current?.click()}
                     >
                       Add Companion PDF…
@@ -1242,6 +1357,7 @@ export function ImportModal({
                     type="text"
                     className={styles.input}
                     value={setlistName}
+                    disabled={isLoading}
                     onInput={(e) => setSetlistName(e.currentTarget.value)}
                   />
                 </div>
@@ -1254,6 +1370,7 @@ export function ImportModal({
                     id="target-project-select"
                     className={styles.select}
                     value={setlistProjectId}
+                    disabled={isLoading}
                     onChange={(e) => setIgbsetProjectId(e.currentTarget.value)}
                   >
                     <option value="">No Project (Unassigned)</option>
@@ -1327,6 +1444,7 @@ export function ImportModal({
                     className={styles.input}
                     placeholder="e.g. The Real Book 6th Edition"
                     value={csvBookTitle}
+                    disabled={isLoading}
                     onInput={(e) => setCsvBookTitle(e.currentTarget.value)}
                   />
                 </div>
@@ -1341,6 +1459,7 @@ export function ImportModal({
                     className={styles.input}
                     placeholder="e.g. rb1, jazzltd (enables index linking)"
                     value={csvIgbBookCode}
+                    disabled={isLoading}
                     onInput={(e) => setCsvIgbBookCode(e.currentTarget.value)}
                   />
                 </div>
@@ -1353,6 +1472,7 @@ export function ImportModal({
                     id="csv-written-for-select"
                     className={styles.select}
                     value={csvWrittenFor}
+                    disabled={isLoading}
                     onChange={(e) =>
                       setCsvWrittenFor(e.currentTarget.value as InstrumentTransposition)
                     }
@@ -1379,6 +1499,7 @@ export function ImportModal({
                         type="button"
                         className={styles.secondaryButton}
                         style={{ minHeight: '44px' }}
+                        disabled={isLoading || readingCompanion}
                         onClick={() => setCsvCompanionPdf(null)}
                       >
                         Remove PDF
@@ -1394,12 +1515,14 @@ export function ImportModal({
                         type="file"
                         accept=".pdf"
                         className={styles.fileInput}
-                        onChange={handleCompanionPdfChange}
+                        disabled={isLoading || readingCompanion}
+                        onChange={(e) => void readCompanionPdfs(e, false)}
                       />
                       <button
                         type="button"
                         className={styles.secondaryButton}
                         style={{ minHeight: '44px' }}
+                        disabled={isLoading || readingCompanion}
                         onClick={() => companionPdfInputRef.current?.click()}
                       >
                         Attach PDF Scan
@@ -1799,7 +1922,12 @@ export function ImportModal({
 
         <footer className={styles.footer}>
           {mode === 'idle' && (
-            <button type="button" className={styles.secondaryButton} onClick={onClose}>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={requestClose}
+              disabled={writeInFlight.current}
+            >
               Cancel
             </button>
           )}
@@ -1807,7 +1935,7 @@ export function ImportModal({
           {mode === 'igbset' &&
             (igbsetResult ? (
               <>
-                <button type="button" className={styles.secondaryButton} onClick={onClose}>
+                <button type="button" className={styles.secondaryButton} onClick={requestClose}>
                   Close
                 </button>
                 <button
@@ -1816,7 +1944,7 @@ export function ImportModal({
                   style={{ minHeight: '52px' }}
                   onClick={() => {
                     openSetlist(igbsetResult.setlist.id);
-                    onClose();
+                    requestClose();
                   }}
                 >
                   Open Setlist
@@ -1827,7 +1955,7 @@ export function ImportModal({
                 <button
                   type="button"
                   className={styles.secondaryButton}
-                  onClick={() => setMode('idle')}
+                  onClick={returnToPicker}
                   disabled={isLoading}
                 >
                   Back
@@ -1837,7 +1965,7 @@ export function ImportModal({
                   data-testid="import-submit-btn"
                   className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleImportIgbset}
-                  disabled={isLoading}
+                  disabled={isLoading || readingCompanion}
                   aria-busy={busyAction === 'igbset'}
                 >
                   Import Setlist
@@ -1851,7 +1979,7 @@ export function ImportModal({
                 type="button"
                 className={styles.primaryButton}
                 style={{ minHeight: '52px' }}
-                onClick={onClose}
+                onClick={requestClose}
               >
                 Done
               </button>
@@ -1860,7 +1988,7 @@ export function ImportModal({
                 <button
                   type="button"
                   className={styles.secondaryButton}
-                  onClick={() => setMode('idle')}
+                  onClick={returnToPicker}
                   disabled={isLoading}
                 >
                   Back
@@ -1870,7 +1998,7 @@ export function ImportModal({
                   data-testid="import-submit-btn"
                   className={`${styles.primaryButton} ${styles.importAction}`}
                   onClick={handleImportCsv}
-                  disabled={isLoading}
+                  disabled={isLoading || readingCompanion}
                   aria-busy={busyAction === 'csv'}
                 >
                   Import Fakebook Index
@@ -1884,7 +2012,7 @@ export function ImportModal({
                 type="button"
                 className={styles.primaryButton}
                 style={{ minHeight: '52px' }}
-                onClick={onClose}
+                onClick={requestClose}
               >
                 Done
               </button>
@@ -1896,11 +2024,7 @@ export function ImportModal({
                 <button
                   type="button"
                   className={styles.secondaryButton}
-                  onClick={() => {
-                    resetPdfPreview();
-                    setError(null);
-                    setMode('idle');
-                  }}
+                  onClick={returnToPicker}
                   disabled={isLoading}
                 >
                   Back

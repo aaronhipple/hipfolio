@@ -2,26 +2,41 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book, Chart, PdfFile, Project, Song } from '../model/types';
+import type { BundleInspection } from '../services/bundleService';
+import * as importService from '../services/importService';
 import * as integrityService from '../services/integrityService';
 import * as metadataService from '../services/metadataService';
+import type { ExperimentalRestoreStatus } from '../services/restore/resumableRestore';
 import {
   activeView,
   booksSignal,
   chartsSignal,
+  enqueueSharedImport,
   isHydratedSignal,
   pdfFilesSignal,
+  pendingShareImportsSignal,
   projectsSignal,
   readerState,
   resetNavigationState,
   selectedBookId,
   selectedProjectId,
+  selectedSetlistId,
   setlistsSignal,
   settingsSignal,
   songsSignal,
 } from '../state/appState';
+import { productionRestoreView } from '../state/productionRestore';
 import * as dbModule from '../storage/db';
 import * as libraryRepository from '../storage/libraryRepository';
 import { LibraryView } from './LibraryView';
+
+const restoreEngine = vi.hoisted(() => ({
+  status: vi.fn(),
+  inspect: vi.fn(),
+  start: vi.fn(),
+  peek: vi.fn(),
+}));
+vi.mock('../services/restore/resumableRestore', () => ({ productionBundleRestore: restoreEngine }));
 
 function mockLibraryTransaction() {
   return vi
@@ -30,6 +45,187 @@ function mockLibraryTransaction() {
       callback(dbModule.libraryBank(db, 'A'), { id: 'library', bank: 'A', revision: 0 }),
     );
 }
+
+describe('LibraryView - shared import lifecycle', () => {
+  let container: HTMLDivElement;
+  const firstSet = () => new File(['<plist><array/></plist>'], 'first.igbset');
+  const csv = (name: string) => new File(['title,page\nTune,1'], name);
+  const result: importService.ImportIgbsetResult = {
+    setlist: { id: 'saved-first', name: 'Saved First', items: [], updatedAt: 1 },
+    importedPdfs: 0,
+    reusedPdfs: 0,
+    createdCharts: 0,
+    createdSongs: 0,
+    unmatchedEntries: [],
+  };
+
+  function RoutedLibrary() {
+    return activeView.value === 'library' ? <LibraryView /> : null;
+  }
+
+  function click(selector: string) {
+    const target = container.querySelector<HTMLButtonElement>(selector);
+    if (!target) throw new Error(`Missing button: ${selector}`);
+    target.click();
+  }
+
+  async function expectReview(text: string) {
+    await vi.waitFor(() => expect(container.querySelector('dialog')?.textContent).toContain(text));
+  }
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    resetNavigationState();
+    pendingShareImportsSignal.value = [];
+    isHydratedSignal.value = true;
+  });
+
+  afterEach(() => {
+    render(null, container);
+    container.remove();
+    pendingShareImportsSignal.value = [];
+    resetNavigationState();
+    vi.restoreAllMocks();
+  });
+
+  it('queues rapid file and link deliveries behind an active draft, write and receipt', async () => {
+    const write = Promise.withResolvers<importService.ImportIgbsetResult>();
+    const save = vi.spyOn(importService, 'importIgbsetWithPdfs').mockReturnValue(write.promise);
+    render(<RoutedLibrary />, container);
+    enqueueSharedImport({ files: [firstSet()] });
+    await expectReview('first.igbset');
+    const name = container.querySelector<HTMLInputElement>('#setlist-name-input');
+    if (!name) throw new Error('Missing setlist name input');
+    name.value = 'Edited Draft';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    enqueueSharedImport({ files: [csv('second.csv')], irealLink: 'irealb://mixed-share-link' });
+    await expectReview('first.igbset');
+    expect(container.querySelector<HTMLInputElement>('#setlist-name-input')?.value).toBe(
+      'Edited Draft',
+    );
+    click('[data-testid="import-submit-btn"]');
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ setlistName: 'Edited Draft' }));
+    enqueueSharedImport({ files: [csv('third.csv')] });
+    expect(container.querySelector('dialog')?.textContent).toContain('first.igbset');
+    write.resolve(result);
+    await expectReview('Setlist Imported Successfully');
+    enqueueSharedImport({ files: [], irealLink: 'irealb://receipt-share-link' });
+    await expectReview('Setlist Imported Successfully');
+
+    const open = [...container.querySelectorAll('dialog button')].find(
+      (button) => button.textContent === 'Open Setlist',
+    );
+    if (!(open instanceof HTMLButtonElement)) throw new Error('Missing Open Setlist');
+    open.click();
+    expect(selectedSetlistId.value).toBe('saved-first');
+    await vi.waitFor(() => expect(container.querySelector('dialog')).toBeNull());
+    expect(pendingShareImportsSignal.value).toHaveLength(4);
+
+    activeView.value = 'library';
+    await expectReview('second.csv');
+    click('dialog [aria-label="Close"]');
+    await vi.waitFor(() =>
+      expect(container.querySelector<HTMLInputElement>('#ireal-link-input')?.value).toBe(
+        'irealb://mixed-share-link',
+      ),
+    );
+    click('dialog [aria-label="Close"]');
+    await expectReview('third.csv');
+    click('dialog [aria-label="Close"]');
+    await vi.waitFor(() =>
+      expect(container.querySelector<HTMLInputElement>('#ireal-link-input')?.value).toBe(
+        'irealb://receipt-share-link',
+      ),
+    );
+    expect(pendingShareImportsSignal.value).toEqual([]);
+  });
+
+  it('keeps the next backup queued until a closed production restore receipt is reopened and dismissed', async () => {
+    const backup = (name: string) => new File([Uint8Array.of(0x50, 0x4b, 3, 4)], name);
+    const first = backup('first.gigbundle');
+    const second = backup('second.gigbundle');
+    const restore = Promise.withResolvers<ExperimentalRestoreStatus>();
+    const inspection: BundleInspection = {
+      bundleKind: 'full-backup',
+      isLegacyInferred: false,
+      bundleLabel: 'First Backup',
+      scope: 'full',
+      exportedAt: 0,
+      includesPdfBlobs: true,
+      counts: {
+        projects: 0,
+        books: 0,
+        songs: 0,
+        charts: 0,
+        chordCharts: 0,
+        setlists: 0,
+        pdfFiles: 0,
+        audioTracks: 0,
+        annotations: 0,
+      },
+      embeddedBlobCount: 0,
+      embeddedBlobBytes: 0,
+      matchedLocalPdfCount: 0,
+      missingLocalPdfFilenames: [],
+    };
+    restoreEngine.status.mockResolvedValue(null);
+    restoreEngine.inspect.mockImplementation(async (file: File) => ({
+      filename: file.name,
+      inspection,
+    }));
+    restoreEngine.start.mockReturnValue(restore.promise);
+    render(<RoutedLibrary />, container);
+    enqueueSharedImport({ files: [first] });
+    await expectReview(first.name);
+    click('[data-testid="bundle-preview-confirm-btn"]');
+    await vi.waitFor(() => expect(restoreEngine.start).toHaveBeenCalledOnce());
+    enqueueSharedImport({ files: [second] });
+    await act(() => click('dialog [aria-label="Close"]'));
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(pendingShareImportsSignal.peek()).toEqual([{ files: [second] }]);
+
+    await act(async () => {
+      restore.resolve({ phase: 'published', verified: 1, total: 1, written: 1, reused: 0 });
+    });
+    expect(productionRestoreView.peek().entry).toBe('library-import');
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(pendingShareImportsSignal.peek()).toEqual([{ files: [second] }]);
+    expect(restoreEngine.inspect).toHaveBeenCalledTimes(1);
+
+    click('[data-testid="import-open-btn"]');
+    await vi.waitFor(() =>
+      expect(
+        container.querySelector('[data-testid="bundle-import-summary"]')?.textContent,
+      ).toContain('First Backup'),
+    );
+    expect(pendingShareImportsSignal.peek()).toEqual([{ files: [second] }]);
+    click('[data-testid="bundle-import-done-btn"]');
+    await expectReview(second.name);
+    expect(restoreEngine.inspect).toHaveBeenCalledTimes(2);
+    expect(pendingShareImportsSignal.peek()).toEqual([]);
+  });
+
+  it('does not publish an old write into a remounted Library import', async () => {
+    const write = Promise.withResolvers<importService.ImportIgbsetResult>();
+    vi.spyOn(importService, 'importIgbsetWithPdfs').mockReturnValue(write.promise);
+    render(<RoutedLibrary />, container);
+    enqueueSharedImport({ files: [firstSet()] });
+    await expectReview('first.igbset');
+    click('[data-testid="import-submit-btn"]');
+    enqueueSharedImport({ files: [csv('after-remount.csv')] });
+    activeView.value = 'settings';
+    await vi.waitFor(() => expect(container.querySelector('dialog')).toBeNull());
+    activeView.value = 'library';
+    await expectReview('after-remount.csv');
+    await act(async () => {
+      write.resolve(result);
+    });
+    expect(container.querySelector('dialog')?.textContent).toContain('after-remount.csv');
+    expect(container.querySelector('dialog')?.textContent).not.toContain('Open Setlist');
+    expect(selectedSetlistId.value).toBeNull();
+  });
+});
 
 describe('LibraryView - Phase 2 Wave 2C features', () => {
   let container: HTMLDivElement;

@@ -15,11 +15,12 @@ import {
   activeView,
   booksSignal,
   cacheThemePreference,
+  enqueueSharedImport,
   hydrationFailedSignal,
   isHydratedSignal,
+  libraryImportWriteCountSignal,
   openLibrary,
   pendingLibraryModalSignal,
-  pendingShareImportSignal,
   settingsSignal,
   songsSignal,
   startAppStateSync,
@@ -152,11 +153,23 @@ export function App(): JSX.Element {
       void LazyLibraryView.preload().catch(() => {});
     }
     let disposed = false;
-    const openSharedImport = (payload: NonNullable<typeof pendingShareImportSignal.value>) => {
+    const captureSharedImportOrigin = (): AppView | null => {
+      const view = activeView.peek();
+      // A delivery that arrived in Library (or during a background import) belongs in
+      // the queue, even if the user opens a setlist before its files finish reading.
+      return view === 'library' ||
+        libraryImportWriteCountSignal.peek() > 0 ||
+        (USE_PRODUCTION_RESTORE && productionRestoreView.peek().work)
+        ? null
+        : view;
+    };
+    const deliverSharedImport = (
+      payload: Parameters<typeof enqueueSharedImport>[0],
+      origin: AppView | null,
+    ) => {
       if (disposed) return;
-      pendingShareImportSignal.value = payload;
-      pendingLibraryModalSignal.value = 'import';
-      if (activeView.value !== 'library') openLibrary();
+      enqueueSharedImport(payload);
+      if (origin !== null && activeView.peek() === origin) openLibrary();
     };
     // Discovery is passive: a saved restore never opens a modal over an incoming file.
     const stopRestoreDiscovery = USE_PRODUCTION_RESTORE
@@ -165,11 +178,15 @@ export function App(): JSX.Element {
     void import('./services/bookIndexService')
       .then((m) => m.syncInstalledCuratedIndexes())
       .catch(() => {});
+    const inboxOrigin = captureSharedImportOrigin();
     void consumeSharedInbox().then((shared) => {
       if (!shared) return;
       const irealLink = extractIrealLink(shared);
       if (shared.files.length > 0 || irealLink) {
-        openSharedImport({ files: shared.files, ...(irealLink ? { irealLink } : {}) });
+        deliverSharedImport(
+          { files: shared.files, ...(irealLink ? { irealLink } : {}) },
+          inboxOrigin,
+        );
       }
     });
 
@@ -184,16 +201,21 @@ export function App(): JSX.Element {
       }
     ).launchQueue;
     if (launchQueue && typeof launchQueue.setConsumer === 'function') {
+      let delivery = Promise.resolve();
       launchQueue.setConsumer((launchParams) => {
         const handles = launchParams.files;
-        if (!handles || handles.length === 0) return;
-        void Promise.all(handles.map((h) => h.getFile()))
-          .then((files) => {
-            if (files.length > 0) openSharedImport({ files });
-          })
-          .catch((err) => {
-            console.error('Failed to read launched file:', err);
-          });
+        if (disposed || !handles?.length) return;
+        const origin = captureSharedImportOrigin();
+        const reads = Promise.allSettled(handles.map(async (handle) => handle.getFile()));
+        // Start reads immediately, but deliver launches in event order even if a later read wins.
+        delivery = delivery.then(async () => {
+          const files: File[] = [];
+          for (const read of await reads) {
+            if (read.status === 'fulfilled') files.push(read.value);
+            else console.error('Failed to read launched file:', read.reason);
+          }
+          if (files.length > 0) deliverSharedImport({ files }, origin);
+        });
       });
     }
     let stage1Timer: ReturnType<typeof setTimeout> | undefined;
@@ -366,6 +388,7 @@ export function App(): JSX.Element {
             type="button"
             className={styles.updateDismissBtn}
             data-testid="restore-recovery-open-btn"
+            disabled={libraryImportWriteCountSignal.value > 0}
             onClick={() => {
               reopenRestoreInLibrary();
               pendingLibraryModalSignal.value = 'import';

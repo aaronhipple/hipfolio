@@ -29,13 +29,19 @@ describe('ImportModal', () => {
     render(null, container);
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  function pickFile(file: File) {
-    const input = container.querySelector('[data-testid="import-file-input"]');
-    if (!input) throw new Error('Missing import file input');
+  function pickFile(file: File, selector = '[data-testid="import-file-input"]') {
+    const input = element<HTMLInputElement>(selector);
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function button(label: string): HTMLButtonElement {
+    const found = [...container.querySelectorAll('button')].find((el) => el.textContent === label);
+    if (!found) throw new Error(`Missing button: ${label}`);
+    return found;
   }
 
   function element<T extends HTMLElement>(selector: string): T {
@@ -162,6 +168,190 @@ describe('ImportModal', () => {
       expect(container.textContent).toContain('Fakebook Index Imported');
       expect(container.querySelector('[aria-busy="true"]')).toBeNull();
     });
+  });
+
+  it.each(['csv', 'igbset'] as const)(
+    'blocks immediate %s submit until a companion PDF is staged',
+    async (kind) => {
+      const csv = vi.spyOn(bookIndexService, 'importFakebookFromCsv').mockResolvedValue({
+        book: { id: 'book:test', title: 'Index', projectIds: [], updatedAt: 1 },
+        createdCharts: 1,
+        createdSongs: 1,
+        reusedSongs: 0,
+      });
+      const igbset = vi.spyOn(importService, 'importIgbsetWithPdfs').mockResolvedValue({
+        setlist: { id: 'set:test', name: 'Set', items: [], updatedAt: 1 },
+        importedPdfs: 1,
+        reusedPdfs: 0,
+        createdCharts: 0,
+        createdSongs: 0,
+        unmatchedEntries: [],
+      });
+      const file = new File([], 'scan.pdf');
+      const read = Promise.withResolvers<ArrayBuffer>();
+      vi.spyOn(file, 'arrayBuffer').mockReturnValue(read.promise);
+      render(<ImportModal open onClose={vi.fn()} defaultProjectId={null} />, container);
+      pickFile(
+        kind === 'csv'
+          ? new File(['title,page\nTune,1'], 'index.csv')
+          : new File(
+              ['<plist><array><string>1~0~scan.pdf~0~0~0~1~Tune</string></array></plist>'],
+              'gig.igbset',
+            ),
+      );
+      await vi.waitFor(() => expect(submit().disabled).toBe(false));
+      pickFile(
+        file,
+        kind === 'csv' ? 'input[accept=".pdf"]' : '[data-testid="igbset-companion-pdf-input"]',
+      );
+      submit().click();
+      expect(csv).not.toHaveBeenCalled();
+      expect(igbset).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(submit().disabled).toBe(true));
+      expect(container.textContent).toContain('Reading companion PDF');
+      expect(submit().getAttribute('aria-busy')).toBe('false');
+
+      read.resolve(new Uint8Array([1, 2, 3]).buffer);
+      await vi.waitFor(() => expect(submit().disabled).toBe(false));
+      submit().click();
+      const attached = { name: 'scan.pdf', bytes: new Uint8Array([1, 2, 3]) };
+      if (kind === 'csv')
+        expect(csv).toHaveBeenCalledWith(expect.objectContaining({ pdfFile: attached }));
+      else expect(igbset).toHaveBeenCalledWith(expect.objectContaining({ pdfFiles: [attached] }));
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain(
+          kind === 'csv' ? 'Fakebook Index Imported' : 'Setlist Imported Successfully',
+        ),
+      );
+    },
+  );
+
+  it('ignores a late companion read after Back and handles retryable errors in the next draft', async () => {
+    const oldRead = Promise.withResolvers<ArrayBuffer>();
+    const oldPdf = new File([], 'old-scan.pdf');
+    vi.spyOn(oldPdf, 'arrayBuffer').mockReturnValue(oldRead.promise);
+    const badPdf = new File([], 'bad-scan.pdf');
+    vi.spyOn(badPdf, 'arrayBuffer').mockRejectedValueOnce(new Error('Read failed'));
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId={null} />, container);
+    pickFile(new File(['title,page\nTune,1'], 'old.csv'));
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    pickFile(oldPdf, 'input[accept=".pdf"]');
+    button('Back').click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Browse Files'));
+    pickFile(new File(['title,page\nTune,1'], 'new.csv'));
+    await vi.waitFor(() => expect(container.textContent).toContain('new.csv'));
+    await act(async () => {
+      oldRead.resolve(new ArrayBuffer(4));
+    });
+    expect(container.textContent).not.toContain('old-scan.pdf');
+    pickFile(badPdf, 'input[accept=".pdf"]');
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain('Could not read the companion PDF'),
+    );
+    expect(submit().disabled).toBe(false);
+    pickFile(badPdf, 'input[accept=".pdf"]');
+    await vi.waitFor(() => expect(container.textContent).toContain('bad-scan.pdf'));
+    expect(container.textContent).not.toContain('Could not read the companion PDF');
+  });
+
+  it('locks dismissal and duplicate submit during a write, then resets a same-mode draft', async () => {
+    const pending = Promise.withResolvers<bookIndexService.ImportFakebookFromCsvResult>();
+    const save = vi
+      .spyOn(bookIndexService, 'importFakebookFromCsv')
+      .mockReturnValue(pending.promise);
+    const close = vi.fn();
+    const result = {
+      book: { id: 'book:test', title: 'Index', projectIds: [], updatedAt: 1 },
+      createdCharts: 1,
+      createdSongs: 1,
+      reusedSongs: 0,
+    };
+    const first = [new File(['title,page\nTune,1'], 'first.csv')];
+    render(
+      <ImportModal open onClose={close} defaultProjectId={null} initialFiles={first} />,
+      container,
+    );
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    const submitButton = submit();
+    submitButton.click();
+    submitButton.click();
+    element<HTMLButtonElement>('[aria-label="Close"]').click();
+    button('Back').click();
+    element('dialog').parentElement?.click();
+    element('dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    element('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(element<HTMLInputElement>('#csv-book-title-input').disabled).toBe(true),
+    );
+    expect(element<HTMLButtonElement>('[aria-label="Close"]').disabled).toBe(true);
+    expect(button('Back').disabled).toBe(true);
+    pending.resolve(result);
+    await vi.waitFor(() => expect(container.textContent).toContain('Fakebook Index Imported'));
+
+    const second = [new File(['title,page\nOther,2'], 'second.csv')];
+    render(
+      <ImportModal open onClose={close} defaultProjectId={null} initialFiles={second} />,
+      container,
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain('second.csv'));
+    expect(container.textContent).not.toContain('Fakebook Index Imported');
+    expect(submit().disabled).toBe(false);
+  });
+
+  it('does not publish an old setlist receipt into a reopened same-mode draft', async () => {
+    const write = Promise.withResolvers<importService.ImportIgbsetResult>();
+    vi.spyOn(importService, 'importIgbsetWithPdfs').mockReturnValue(write.promise);
+    const initialFiles = [new File(['<plist><array/></plist>'], 'old.igbset')];
+    const close = vi.fn();
+    render(
+      <ImportModal open onClose={close} defaultProjectId={null} initialFiles={initialFiles} />,
+      container,
+    );
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    submit().click();
+    render(<ImportModal open={false} onClose={close} defaultProjectId={null} />, container);
+    render(<ImportModal open onClose={close} defaultProjectId={null} />, container);
+    pickFile(new File(['<plist><array/></plist>'], 'new.igbset'));
+    await vi.waitFor(() => expect(container.textContent).toContain('new.igbset'));
+    await act(async () => {
+      write.resolve({
+        setlist: { id: 'old-set', name: 'Old Set', items: [], updatedAt: 1 },
+        importedPdfs: 0,
+        reusedPdfs: 0,
+        createdCharts: 0,
+        createdSongs: 0,
+        unmatchedEntries: [],
+      });
+    });
+    expect(container.textContent).not.toContain('Open Setlist');
+    expect(submit().disabled).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('requires explicit discard of an unsaved PDF title edit on Back or Close', async () => {
+    vi.spyOn(importService, 'analyzeProjectBookImport').mockImplementation(async ({ files }) =>
+      previewPlan(files[0], 'Original'),
+    );
+    const confirm = vi.fn().mockReturnValue(false);
+    vi.stubGlobal('confirm', confirm);
+    const close = vi.fn();
+    render(<ImportModal open onClose={close} defaultProjectId="proj-1" />, container);
+    pickFile(new File(['%PDF'], 'original.pdf'));
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    element<HTMLButtonElement>('[aria-label="Rename Original"]').click();
+    await vi.waitFor(() =>
+      expect(element<HTMLInputElement>('[aria-label="Rename song"]')).toBeTruthy(),
+    );
+    button('Back').click();
+    element<HTMLButtonElement>('[aria-label="Close"]').click();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+    expect(element<HTMLInputElement>('[aria-label="Rename song"]').value).toBe('Original');
+    confirm.mockReturnValue(true);
+    button('Back').click();
+    await vi.waitFor(() => expect(container.textContent).toContain('Browse Files'));
   });
 
   it('renders "Select Folder" button and triggers folder input', () => {

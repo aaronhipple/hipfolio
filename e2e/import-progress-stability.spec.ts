@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { SYNTHETIC_IGBSET_PATH } from '../src/test/checkSyntheticE2eFixtures';
+import { SYNTHETIC_IGBSET_PATH, SYNTHETIC_PDF_PATH } from '../src/test/checkSyntheticE2eFixtures';
 
 interface Rect {
   x: number;
@@ -243,6 +243,58 @@ test.describe('Import progress geometry stability', () => {
 
     await runLibraryPickerReadScenario(page);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('a slow Library import preserves the browser Forward path to Setlist and Stage', async ({
+    page,
+  }) => {
+    await openFreshLibrary(page);
+    await installFileReadGate(page);
+    const openImport = page.getByTestId('import-open-btn');
+    const dialog = page.locator('dialog[open]');
+    const picker = dialog.getByTestId('import-file-input');
+    await openImport.click();
+    await picker.setInputFiles([SYNTHETIC_IGBSET_PATH, SYNTHETIC_PDF_PATH]);
+    await dialog.getByTestId('import-submit-btn').click();
+    await dialog.getByRole('button', { name: 'Open Setlist' }).click();
+    await page.getByTestId('play-setlist-btn').click();
+    const stage = page.getByTestId('stage-reader-container');
+    await expect(stage).toBeVisible();
+
+    const traverse = (direction: 'back' | 'forward') =>
+      page.evaluate((step) => {
+        return new Promise<string>((resolve) => {
+          window.addEventListener('popstate', (event) => resolve(event.state.view), { once: true });
+          history[step]();
+        });
+      }, direction);
+    expect(await traverse('back')).toBe('setlist');
+    expect(await traverse('back')).toBe('library');
+    const length = await page.evaluate(() => history.length);
+    await openImport.click();
+    await picker.setInputFiles({
+      name: SYNTHETIC_METADATA_FILENAME,
+      mimeType: 'application/json',
+      buffer: SYNTHETIC_METADATA_JSON,
+    });
+    const confirm = dialog.getByTestId('bundle-preview-confirm-btn');
+    await expect(confirm).toBeEnabled();
+    await armReadGate(page, SYNTHETIC_METADATA_FILENAME);
+    await confirm.click();
+    await expectReadGateStarted(page);
+
+    expect(await traverse('forward')).toBe('setlist');
+    await expect.poll(() => page.evaluate(() => history.state.view)).toBe('library');
+    expect(await page.evaluate(() => history.length)).toBe(length);
+    await expect(confirm).toBeDisabled();
+    await expect(stage).toBeHidden();
+
+    await releaseReadGate(page);
+    await dialog.getByTestId('bundle-import-done-btn').click();
+    expect(await traverse('forward')).toBe('setlist');
+    await expect(page.getByTestId('play-setlist-btn')).toBeVisible();
+    expect(await traverse('forward')).toBe('reader');
+    await expect(stage).toBeVisible();
   });
 
   test('Transfer picker and legacy confirm controls keep bounds while reading synthetic metadata JSON', async ({

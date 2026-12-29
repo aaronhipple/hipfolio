@@ -11,15 +11,17 @@ import { usePwaUpdate } from '../hooks/usePwaUpdate';
 import type { Book, Chart, PageAnchor, PdfFile, Project, Song } from '../model/types';
 import { isPublicDomainUS } from '../services/metadataService';
 import {
+  activeView,
   booksSignal,
   buildBookProjectMap,
   chartsSignal,
   isHydratedSignal,
   openChartInReader,
   openQueueInReader,
+  type PendingShareImport,
   pdfFilesSignal,
   pendingLibraryModalSignal,
-  pendingShareImportSignal,
+  pendingShareImportsSignal,
   projectsSignal,
   searchIndexSignal,
   selectedBookId,
@@ -27,6 +29,7 @@ import {
   settingsSignal,
   songsSignal,
 } from '../state/appState';
+import { productionRestoreView, USE_PRODUCTION_RESTORE } from '../state/productionRestore';
 import { createLazyComponent } from '../utils/lazyComponent';
 import styles from './LibraryView.module.css';
 import { BookViewBanner } from './library/BookViewBanner';
@@ -116,6 +119,17 @@ function usePointerRowHeight(): number {
   return isFinePointer ? ROW_HEIGHT_FINE : ROW_HEIGHT_COARSE;
 }
 
+function deferSharedReview(restore: typeof productionRestoreView.value): boolean {
+  // Work can outlive the modal. The Library owner can still present its receipt after
+  // reopening; leave subsequent payloads in the FIFO until that receipt is dismissed.
+  return (
+    USE_PRODUCTION_RESTORE &&
+    Boolean(
+      restore.work || (restore.entry === 'library-import' && restore.status?.phase === 'published'),
+    )
+  );
+}
+
 export function LibraryView() {
   const rowHeight = usePointerRowHeight();
   const { offlineReady, cachingOffline } = usePwaUpdate();
@@ -137,36 +151,33 @@ export function LibraryView() {
     setOpenDialog((current) => (current?.kind === kind ? null : current));
   }, []);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
-  const [isImportOpen, setIsImportOpen] = useState(false);
-  const [sharedImportPayload, setSharedImportPayload] = useState<{
-    files: File[];
-    irealLink?: string;
-  } | null>(null);
+  const [importSession, setImportSession] = useState<PendingShareImport | 'local' | null>(null);
+  const sharedReviewDeferred = deferSharedReview(productionRestoreView.value);
+  const sharedImportPayload =
+    importSession === 'local' || sharedReviewDeferred ? null : importSession;
+  const isImportOpen = importSession === 'local' || sharedImportPayload !== null;
+  const openImport = useCallback(() => {
+    setImportSession((current) =>
+      deferSharedReview(productionRestoreView.peek()) ? 'local' : (current ?? 'local'),
+    );
+  }, []);
   const [isBookManagerOpen, setIsBookManagerOpen] = useState(false);
   const [isDuplicateTriageOpen, setIsDuplicateTriageOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
     isOnboardingDismissed(),
   );
   const pendingLibraryModal = pendingLibraryModalSignal.value;
-  const pendingShareImport = pendingShareImportSignal.value;
-
-  useEffect(() => {
-    if (pendingShareImport) {
-      setSharedImportPayload(pendingShareImport);
-      pendingShareImportSignal.value = null;
-      setIsImportOpen(true);
-    }
-  }, [pendingShareImport]);
+  const nextSharedImport = pendingShareImportsSignal.value[0];
 
   useEffect(() => {
     if (pendingLibraryModal === 'import') {
-      setIsImportOpen(true);
+      openImport();
       pendingLibraryModalSignal.value = null;
     } else if (pendingLibraryModal === 'bookManager') {
       setIsBookManagerOpen(true);
       pendingLibraryModalSignal.value = null;
     }
-  }, [pendingLibraryModal]);
+  }, [pendingLibraryModal, openImport]);
   const [editingTarget, setEditingTarget] = useState<{
     songId: string | null;
     chartId: string | null;
@@ -255,6 +266,13 @@ export function LibraryView() {
     isDuplicateTriageOpen ||
     editingTarget !== null ||
     isDrawerOpen;
+
+  useEffect(() => {
+    if (hasActiveOverlay || pendingLibraryModal || sharedReviewDeferred) return;
+    if (activeView.peek() !== 'library' || deferSharedReview(productionRestoreView.peek())) return;
+    if (!nextSharedImport || pendingShareImportsSignal.peek()[0] !== nextSharedImport) return;
+    setImportSession((current) => current ?? nextSharedImport);
+  }, [hasActiveOverlay, pendingLibraryModal, sharedReviewDeferred, nextSharedImport]);
 
   useEscapeKey(
     () => handleClearSelection(),
@@ -736,21 +754,23 @@ export function LibraryView() {
 
   return (
     <div className={styles.container}>
-      <LibrarySidebar
-        isDrawerOpen={isDrawerOpen}
-        onCloseDrawer={() => setIsDrawerOpen(false)}
-        selectedPacketPdfId={selectedPacketPdfId}
-        onSelectPacket={setSelectedPacketPdfId}
-        onBookSortModeChange={setBookSortMode}
-        onOpenBookManager={() => setIsBookManagerOpen(true)}
-        onOpenDuplicateTriage={() => setIsDuplicateTriageOpen(true)}
-        onRequestDeletePacket={(pdfId) => setOpenDialog({ kind: 'deletePacket', pdfId })}
-        offlineReady={offlineReady}
-        cachingOffline={cachingOffline}
-      />
+      <div inert={isImportOpen} style={{ display: 'contents' }}>
+        <LibrarySidebar
+          isDrawerOpen={isDrawerOpen}
+          onCloseDrawer={() => setIsDrawerOpen(false)}
+          selectedPacketPdfId={selectedPacketPdfId}
+          onSelectPacket={setSelectedPacketPdfId}
+          onBookSortModeChange={setBookSortMode}
+          onOpenBookManager={() => setIsBookManagerOpen(true)}
+          onOpenDuplicateTriage={() => setIsDuplicateTriageOpen(true)}
+          onRequestDeletePacket={(pdfId) => setOpenDialog({ kind: 'deletePacket', pdfId })}
+          offlineReady={offlineReady}
+          cachingOffline={cachingOffline}
+        />
+      </div>
 
       {/* Main Area */}
-      <main className={styles.mainArea}>
+      <main className={styles.mainArea} inert={isImportOpen}>
         {/* Top Bar */}
         <LibraryTopBar
           searchQuery={searchQuery}
@@ -765,7 +785,7 @@ export function LibraryView() {
           activeProject={activeProject}
           showEditProject={showEditProject}
           onEditProject={handleOpenEditProject}
-          onOpenImport={() => setIsImportOpen(true)}
+          onOpenImport={openImport}
           cachingOffline={cachingOffline}
         />
 
@@ -854,7 +874,7 @@ export function LibraryView() {
                   setOnboardingDismissed(true);
                 }}
                 onOpenBookManager={() => setIsBookManagerOpen(true)}
-                onOpenImport={() => setIsImportOpen(true)}
+                onOpenImport={openImport}
               />
             ) : (
               <div className={styles.emptyState}>
@@ -873,11 +893,7 @@ export function LibraryView() {
                       : 'Import PDF charts, chord charts, or a .igbset setlist to get started.'}
                 </p>
                 {!q && !selectedBook && (
-                  <button
-                    type="button"
-                    className={styles.importBtn}
-                    onClick={() => setIsImportOpen(true)}
-                  >
+                  <button type="button" className={styles.importBtn} onClick={openImport}>
                     + Import Music
                   </button>
                 )}
@@ -1026,15 +1042,26 @@ export function LibraryView() {
       {/* Import Modal */}
       {isImportOpen && (
         <LazyImportModal
-          open={isImportOpen}
-          onClose={() => {
-            setIsImportOpen(false);
-            setSharedImportPayload(null);
-          }}
+          open
+          onClose={() => setImportSession(null)}
           defaultProjectId={currentProjectId}
           initialFiles={sharedImportPayload?.files}
           initialIrealLink={sharedImportPayload?.irealLink}
-          onInitialConsumed={() => setSharedImportPayload(null)}
+          onInitialConsumed={() => {
+            // A lazy dialog can mount after a restore has taken the slot. Don't
+            // hand off or dequeue the payload until the mounted dialog can use it.
+            const pending = pendingShareImportsSignal.peek();
+            if (
+              !sharedImportPayload ||
+              pending[0] !== sharedImportPayload ||
+              activeView.peek() !== 'library' ||
+              deferSharedReview(productionRestoreView.peek())
+            )
+              return false;
+            pendingShareImportsSignal.value = pending.slice(1);
+            setImportSession((current) => (current === sharedImportPayload ? 'local' : current));
+            return true;
+          }}
         />
       )}
 

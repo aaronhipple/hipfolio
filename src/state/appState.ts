@@ -24,6 +24,7 @@ import {
 } from '../storage/db';
 import type { LibraryControl } from '../storage/libraryPublicationSchema';
 import { withLibrary } from '../storage/libraryRepository';
+import { runWithWriteActivity } from './writeActivity';
 
 const THEME_STORAGE_KEY = 'hipfolio.theme';
 
@@ -107,11 +108,34 @@ export const selectedSetlistId = signal<string | null>(null);
 export type PendingLibraryModal = 'import' | 'bookManager' | null;
 export const pendingLibraryModalSignal = signal<PendingLibraryModal>(null);
 
-export interface PendingShareImport {
+export type PendingShareImport =
+  { files: File[]; irealLink?: never } | { files?: never; irealLink: string };
+export const pendingShareImportsSignal = signal<PendingShareImport[]>([]);
+
+export function enqueueSharedImport({
+  files,
+  irealLink,
+}: {
   files: File[];
   irealLink?: string;
+}): void {
+  const reviews = [...pendingShareImportsSignal.peek()];
+  // Keep file batches intact (e.g. a setlist with companion PDFs), but review a link separately.
+  if (files.length) reviews.push({ files });
+  if (irealLink) reviews.push({ irealLink });
+  pendingShareImportsSignal.value = reviews;
 }
-export const pendingShareImportSignal = signal<PendingShareImport | null>(null);
+
+export const libraryImportWriteCountSignal = signal(0);
+
+export async function runWithLibraryImportWrite(operation: () => Promise<void>): Promise<void> {
+  libraryImportWriteCountSignal.value++;
+  try {
+    await runWithWriteActivity(operation);
+  } finally {
+    libraryImportWriteCountSignal.value--;
+  }
+}
 
 export interface ReaderState {
   setlistId: string | null;
@@ -180,11 +204,23 @@ export const currentSnapshot = currentNavigationSnapshot;
 
 let isRestoringHistory = false;
 let historySyncInitialized = false;
+let historyPosition = 0;
+let returningToImport = false;
+
+type HistoryEntry = NavigationHistoryState & { hipfolioPosition: number };
+
+function entryPosition(state: Partial<HistoryEntry> | null | undefined): number | undefined {
+  const position = state?.hipfolioPosition;
+  return Number.isSafeInteger(position) ? position : undefined;
+}
 
 function pushHistoryState(): void {
   if (isRestoringHistory || typeof window === 'undefined') return;
   try {
-    window.history.pushState(currentNavigationSnapshot(), '');
+    const next = historyPosition + 1;
+    window.history.pushState({ ...currentNavigationSnapshot(), hipfolioPosition: next }, '');
+    historyPosition = next;
+    returningToImport = false;
   } catch {
     // ignore in restricted environments
   }
@@ -193,7 +229,10 @@ function pushHistoryState(): void {
 function replaceHistoryState(): void {
   if (isRestoringHistory || typeof window === 'undefined') return;
   try {
-    window.history.replaceState(currentNavigationSnapshot(), '');
+    window.history.replaceState(
+      { ...currentNavigationSnapshot(), hipfolioPosition: historyPosition },
+      '',
+    );
   } catch {
     // ignore in restricted environments
   }
@@ -212,9 +251,25 @@ function isValidView(val: unknown): val is AppView {
 }
 
 function handlePopState(event: PopStateEvent): void {
+  const raw = event.state as Partial<HistoryEntry> | null | undefined;
+  const position = entryPosition(raw);
+  if (
+    position !== undefined &&
+    (returningToImport ||
+      (activeView.peek() === 'library' && libraryImportWriteCountSignal.peek() > 0))
+  ) {
+    // popstate follows traversal. Move the cursor back without rewriting either branch.
+    // Keep ignoring route changes until the return event, even if the write finishes first.
+    const delta = historyPosition - position;
+    returningToImport = delta !== 0;
+    if (returningToImport) window.history.go(delta);
+    return;
+  }
+  // Unknown entries cannot be compensated safely. Follow the browser without rewriting them.
+  historyPosition = position ?? 0;
+  returningToImport = false;
   isRestoringHistory = true;
   try {
-    const raw = event.state as Partial<NavigationHistoryState> | null | undefined;
     if (raw && typeof raw === 'object' && isValidView(raw.view)) {
       activeView.value = raw.view;
       selectedSetlistId.value = raw.activeSetlistId ?? null;
@@ -256,11 +311,9 @@ export function initHistorySync(): () => void {
   }
   if (!historySyncInitialized) {
     historySyncInitialized = true;
-    try {
-      window.history.replaceState(currentNavigationSnapshot(), '');
-    } catch {
-      // ignore in restricted environments
-    }
+    historyPosition = entryPosition(window.history.state) ?? 0;
+    returningToImport = false;
+    replaceHistoryState();
     window.addEventListener('popstate', handlePopState);
   }
   return () => {

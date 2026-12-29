@@ -3,11 +3,14 @@ import { render } from 'preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { PortableBundleV1Schema, SongSchema } from './model/schemas';
+import * as importService from './services/importService';
 import {
   activeView,
   dbReadySignal,
   hydrationFailedSignal,
   isHydratedSignal,
+  openLibrary,
+  pendingShareImportsSignal,
   selectedSetlistId,
   settingsSignal,
   songsSignal,
@@ -180,6 +183,63 @@ describe('App', () => {
     render(<App />, container);
     const stageContainer = container.querySelector('[data-testid="stage-reader-container"]');
     expect(stageContainer).not.toBeNull();
+  });
+
+  it('queues a file launch received during an import even if its read finishes after Open Setlist', async () => {
+    type Consumer = (params: { files: Array<{ getFile: () => Promise<File> }> }) => void;
+    const launchQueue = { setConsumer: vi.fn<(consumer: Consumer) => void>() };
+    vi.stubGlobal('launchQueue', launchQueue);
+    const write = Promise.withResolvers<importService.ImportIgbsetResult>();
+    const read = Promise.withResolvers<File>();
+    const save = vi.spyOn(importService, 'importIgbsetWithPdfs').mockReturnValue(write.promise);
+    const lateFile = new File(['title,page\nTune,1'], 'late-launch.csv');
+    try {
+      render(<App />, container);
+      await vi.waitFor(() => expect(launchQueue.setConsumer).toHaveBeenCalledOnce());
+      const deliver = launchQueue.setConsumer.mock.calls[0][0];
+      deliver({
+        files: [{ getFile: async () => new File(['<plist><array/></plist>'], 'first.igbset') }],
+      });
+      const submit = () =>
+        container.querySelector<HTMLButtonElement>('[data-testid="import-submit-btn"]');
+      await vi.waitFor(() => expect(submit()?.disabled).toBe(false));
+      submit()?.click();
+      expect(save).toHaveBeenCalledOnce();
+
+      deliver({ files: [{ getFile: () => read.promise }] });
+      write.resolve({
+        setlist: { id: 'opened-set', name: 'Opened Set', items: [], updatedAt: 1 },
+        importedPdfs: 0,
+        reusedPdfs: 0,
+        createdCharts: 0,
+        createdSongs: 0,
+        unmatchedEntries: [],
+      });
+      const openSet = () =>
+        Array.from(container.querySelectorAll<HTMLButtonElement>('dialog button')).find(
+          (button) => button.textContent === 'Open Setlist',
+        );
+      await vi.waitFor(() => expect(openSet()).toBeDefined());
+      openSet()?.click();
+      await vi.waitFor(() => expect(container.querySelector('dialog')).toBeNull());
+      read.resolve(lateFile);
+      await vi.waitFor(() =>
+        expect(pendingShareImportsSignal.peek()).toEqual([{ files: [lateFile] }]),
+      );
+      expect(activeView.peek()).toBe('setlist');
+      expect(selectedSetlistId.peek()).toBe('opened-set');
+      expect(container.querySelector('dialog')).toBeNull();
+
+      openLibrary();
+      await vi.waitFor(() =>
+        expect(container.querySelector('dialog')?.textContent).toContain(lateFile.name),
+      );
+      expect(pendingShareImportsSignal.peek()).toEqual([]);
+    } finally {
+      save.mockRestore();
+      vi.unstubAllGlobals();
+      pendingShareImportsSignal.value = [];
+    }
   });
 
   it('renders PWA update banner when needRefresh is true in non-reader views', () => {
