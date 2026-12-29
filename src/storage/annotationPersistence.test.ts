@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteChartsAtomically, repairDatabaseIntegrity } from '../services/integrityService';
 import { resetLocalAppData } from '../services/resetService';
 import { IdbBlobStore } from './blobStore';
@@ -7,12 +7,16 @@ import {
   advanceResetEpoch,
   createDb,
   deleteStageAnnotation,
+  deleteStageAnnotations,
   type HipFolioDb,
   libraryBank,
   putAnnotation,
   putChart,
   putSong,
+  readLibraryControl,
   readResetEpoch,
+  replaceStageTextAnnotation,
+  restoreStageAnnotations,
 } from './db';
 
 let testDb: HipFolioDb;
@@ -55,6 +59,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await testDb.delete();
 });
 
@@ -186,6 +191,179 @@ describe('Stage annotation edits', () => {
     await addStageAnnotation(selected, afterReset, testDb);
     await expect(deleteStageAnnotation(selected, epoch, testDb)).rejects.toThrow(/reset/);
     expect(await libraryBank(testDb, 'A').annotations.get(selected.id)).toEqual(selected);
+  });
+});
+
+describe('Stage text updates', () => {
+  it('preserves metadata and advances the revision on move, edit and Undo even on a slow clock', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(99);
+    await testDb.libraryControl.put({ id: 'library', bank: 'B', revision: 5 });
+    await seedChartAndSong(testDb);
+    const epoch = await readResetEpoch(testDb);
+    const initial = validAnnotation({ layout: { key: 'Bb' } });
+    const retired = validAnnotation({ updatedAt: 1 });
+    const bankA = libraryBank(testDb, 'A').annotations;
+    const bankB = libraryBank(testDb, 'B').annotations;
+    const stored = { ...initial, future: { imported: true } };
+    await bankA.add(retired);
+    await bankB.add(stored);
+
+    const move = await replaceStageTextAnnotation(
+      {
+        before: initial,
+        after: { ...initial, updatedAt: 101, data: { ...initial.data, x: 0.7, y: 0.2 } },
+      },
+      epoch,
+      testDb,
+    );
+    expect(move.before).toEqual(stored);
+    expect(move.after).toEqual({
+      ...stored,
+      updatedAt: 101,
+      data: { ...initial.data, x: 0.7, y: 0.2 },
+    });
+    const edit = await replaceStageTextAnnotation(
+      {
+        before: move.after,
+        after: {
+          ...move.after,
+          updatedAt: 102,
+          data: { ...move.after.data, text: 'Repeat', color: '#000', fontSize: 0.1 },
+        },
+      },
+      epoch,
+      testDb,
+    );
+    expect(edit.after).toEqual({
+      ...move.after,
+      updatedAt: 102,
+      data: { ...move.after.data, text: 'Repeat' },
+    });
+    expect(await bankB.get(initial.id)).toEqual(edit.after);
+    const undoEdit = await replaceStageTextAnnotation(
+      { before: edit.after, after: edit.before },
+      epoch,
+      testDb,
+    );
+    expect(undoEdit.after).toEqual({ ...move.after, updatedAt: 103 });
+    expect(await bankB.get(initial.id)).toEqual(undoEdit.after);
+    await expect(deleteStageAnnotation(move.after, epoch, testDb)).rejects.toThrow(/changed/);
+    const undoMove = await replaceStageTextAnnotation(
+      { before: undoEdit.after, after: move.before },
+      epoch,
+      testDb,
+    );
+    expect(await bankB.get(initial.id)).toEqual({ ...stored, updatedAt: 104 });
+    await deleteStageAnnotation(undoMove.after, epoch, testDb);
+    expect(await bankB.count()).toBe(0);
+    expect(await bankA.toArray()).toEqual([retired]);
+  });
+
+  it('rejects stale, opaque, invalid, relocated and reset updates without overwriting records', async () => {
+    await seedChartAndSong(testDb);
+    const epoch = await readResetEpoch(testDb);
+    const before = validAnnotation();
+    const after = { ...before, data: { ...before.data, text: 'New' }, updatedAt: 101 };
+    const { annotations } = libraryBank(testDb, 'A');
+    const expectRejected = async (
+      record: typeof before,
+      replacement: typeof before,
+      message: RegExp,
+    ) => {
+      await annotations.put(record);
+      const revision = await readLibraryControl(testDb);
+      await expect(
+        replaceStageTextAnnotation({ before, after: replacement }, epoch, testDb),
+      ).rejects.toThrow(message);
+      expect(await annotations.get(before.id)).toEqual(record);
+      expect(await readLibraryControl(testDb)).toEqual(revision);
+    };
+    await expectRejected(
+      { ...before, data: { ...before.data, text: 'Same timestamp import' } },
+      after,
+      /changed/,
+    );
+    await expectRejected({ ...before, payloadVersion: 2 }, after, /changed/);
+    await expectRejected(before, { ...after, data: { ...after.data, x: 2 } }, /invalid/i);
+    await expectRejected(before, { ...after, pageIndex: 1 }, /identity/);
+    await advanceResetEpoch(testDb);
+    await expectRejected(before, after, /reset/);
+  });
+});
+
+describe('Stage eraser groups', () => {
+  const first = validAnnotation({ layout: { key: 'Bb' } });
+  const second = validAnnotation({ id: 'ann-2', pageIndex: 1, future: ['keep'] });
+
+  it('deletes a group in the active bank and restores its full stored snapshots', async () => {
+    await testDb.libraryControl.put({ id: 'library', bank: 'B', revision: 5 });
+    await seedChartAndSong(testDb);
+    const bankA = libraryBank(testDb, 'A').annotations;
+    const bankB = libraryBank(testDb, 'B').annotations;
+    const neighbor = validAnnotation({ id: 'neighbor' });
+    const storedFirst = { ...first, extraTopLevel: ['retain from storage'] };
+    await bankA.bulkAdd([first, second]);
+    await bankB.bulkAdd([storedFirst, second, neighbor]);
+    const epoch = await readResetEpoch(testDb);
+
+    const { records, revision } = await deleteStageAnnotations([second, first], epoch, testDb);
+    expect(records).toEqual([second, storedFirst]);
+    expect((await readLibraryControl(testDb)).revision).toBe(revision);
+    expect(await bankA.toArray()).toEqual([first, second]);
+    expect(await bankB.toArray()).toEqual([neighbor]);
+    await restoreStageAnnotations(records, epoch, testDb);
+    expect(await bankB.toArray()).toEqual([storedFirst, second, neighbor]);
+  });
+
+  it('leaves every row untouched when even one sweep target is missing, changed or opaque', async () => {
+    await seedChartAndSong(testDb);
+    const { annotations } = libraryBank(testDb, 'A');
+    const epoch = await readResetEpoch(testDb);
+    await annotations.add(first);
+    const before = await readLibraryControl(testDb);
+
+    for (const replacement of [
+      undefined,
+      { ...second, data: { ...second.data, text: 'Concurrent edit' } },
+      { ...second, payloadVersion: 2 },
+    ]) {
+      if (replacement) await annotations.put(replacement);
+      await expect(deleteStageAnnotations([first, second], epoch, testDb)).rejects.toThrow(
+        /changed/,
+      );
+      expect(await annotations.toArray()).toEqual(replacement ? [first, replacement] : [first]);
+      expect(await readLibraryControl(testDb)).toEqual(before);
+    }
+  });
+
+  it('rolls back an Undo group on an ID collision and requires every chart', async () => {
+    await seedChartAndSong(testDb);
+    const { annotations } = libraryBank(testDb, 'A');
+    const existing = { ...second, payloadVersion: 2 };
+    await annotations.add(existing);
+    const epoch = await readResetEpoch(testDb);
+    const before = await readLibraryControl(testDb);
+
+    await expect(restoreStageAnnotations([first, second], epoch, testDb)).rejects.toThrow();
+    await expect(
+      restoreStageAnnotations([first, { ...second, chartId: 'missing' }], epoch, testDb),
+    ).rejects.toThrow(/Chart not found/);
+    expect(await annotations.toArray()).toEqual([existing]);
+    expect(await readLibraryControl(testDb)).toEqual(before);
+  });
+
+  it('fences batch deletion and batch restore against a stale reset epoch', async () => {
+    await seedChartAndSong(testDb);
+    const { annotations } = libraryBank(testDb, 'A');
+    await annotations.bulkAdd([first, second]);
+    const epoch = await readResetEpoch(testDb);
+    await advanceResetEpoch(testDb);
+
+    await expect(deleteStageAnnotations([first, second], epoch, testDb)).rejects.toThrow(/reset/);
+    expect(await annotations.toArray()).toEqual([first, second]);
+    await annotations.clear();
+    await expect(restoreStageAnnotations([first, second], epoch, testDb)).rejects.toThrow(/reset/);
+    expect(await annotations.count()).toBe(0);
   });
 });
 

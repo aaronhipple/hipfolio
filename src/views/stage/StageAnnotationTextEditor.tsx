@@ -1,53 +1,120 @@
 import type { JSX } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import styles from '../StageReaderView.module.css';
-import { pageToClient } from './annotationGeometry';
-import { surfaceCrop, type TextDraft } from './StageAnnotationLayer';
-import { annotationTextBackground } from './stageAnnotationColors';
+import { intersectInkBounds, pageToClient } from './annotationGeometry';
+import { surfaceCrop, type TextDraft, visibleSurfaceBounds } from './StageAnnotationLayer';
+
+const pageShift = '--annotation-editor-shift';
+const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
 
 export function StageAnnotationTextEditor({
   draft,
+  preview,
   confirm,
   cancel,
 }: {
   draft: TextDraft;
+  preview?: (draft: TextDraft, text: string) => void;
   confirm: (draft: TextDraft, text: string) => void;
   cancel: (draft: TextDraft) => void;
 }): JSX.Element {
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const schedulePlace = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     const form = formRef.current;
     const viewport = form?.parentElement;
     const svg = draft.surface.svg;
-    if (!form || !viewport) return;
+    const page = svg.closest<HTMLElement>(`.${styles.zoomPanWrapper}`);
+    if (!form || !viewport || !page) return;
 
+    let dx = 0;
+    let dy = 0;
+    let frame = 0;
+    const screen = window.visualViewport;
     function place() {
-      if (!form || !viewport || !svg.isConnected) return;
+      if (!form || !viewport || !page || !svg.isConnected) return;
       const crop = surfaceCrop(svg);
       if (!crop) return;
       const bounds = viewport.getBoundingClientRect();
-      const screen = window.visualViewport;
-      // Keep the editor near its page anchor without clipping touch targets at a
-      // pane edge, or under the virtual keyboard when the visual viewport shrinks.
-      const left = Math.max(bounds.left, screen?.offsetLeft ?? 0);
-      const top = Math.max(bounds.top, screen?.offsetTop ?? 0);
-      const right = Math.min(
-        bounds.right,
-        screen ? screen.offsetLeft + screen.width : bounds.right,
-      );
-      const bottom = Math.min(
-        bounds.bottom,
-        screen ? screen.offsetTop + screen.height : bounds.bottom,
-      );
+      const screenBounds = {
+        left: screen?.offsetLeft ?? 0,
+        top: screen?.offsetTop ?? 0,
+        right: screen ? screen.offsetLeft + screen.width : window.innerWidth,
+        bottom: screen ? screen.offsetTop + screen.height : window.innerHeight,
+      };
+      const available = intersectInkBounds(bounds, screenBounds);
+      // Exclude the moving page itself when measuring the pane's clip window.
+      const pane = available && (visibleSurfaceBounds(svg, available, true) ?? available);
+      const rect = svg.getBoundingClientRect();
+      const anchor = pageToClient(draft.data, rect, crop);
+      const ink = svg.querySelector('[data-annotation-text-preview] text');
+      const label = ink?.getBoundingClientRect();
+      const fontHeight = (draft.data.fontSize * rect.height) / crop.height;
+      // Subtract our previous translation; never accumulate displacement or
+      // use the shifted position as a new saved anchor.
+      const labelTop = (label?.height ? label.top : anchor.y - fontHeight) - dy;
+      const labelBottom = (label?.height ? label.bottom : anchor.y) - dy;
+      const x = anchor.x - dx;
+      const gap = 8;
+      const height = labelBottom - labelTop;
+      const left = Math.max(bounds.left, screenBounds.left);
+      const right = Math.min(bounds.right, screenBounds.right);
       form.style.maxWidth = `${Math.max(0, right - left)}px`;
-      const point = pageToClient(draft.point, svg.getBoundingClientRect(), crop);
-      form.style.left = `${Math.max(left, Math.min(point.x, right - form.offsetWidth)) - bounds.left}px`;
-      form.style.top = `${Math.max(top, Math.min(point.y, bottom - form.offsetHeight)) - bounds.top}px`;
+      const paneHeight = pane ? pane.bottom - pane.top : 0;
+      form.removeAttribute('data-editor-compact');
+      if (paneHeight < form.offsetHeight + height + gap) form.dataset.editorCompact = '';
+      const editorHeight = form.offsetHeight;
+      if (!available || !pane || paneHeight < editorHeight + height + gap) {
+        // The keyboard can leave only a sliver of score below the HUD. In
+        // that case pin the whole row to the visual screen over Stage chrome
+        // instead of translating the page into a gap that doesn't exist.
+        form.dataset.editorDocked = '';
+        dx = dy = 0;
+        page.style.removeProperty(pageShift);
+        const top = clamp(bounds.top, screenBounds.top, screenBounds.bottom - editorHeight);
+        form.style.top = `${top - bounds.top}px`;
+        form.style.left = `${clamp(x, left, right - form.offsetWidth) - bounds.left}px`;
+        return;
+      }
+      form.removeAttribute('data-editor-docked');
+      const above = labelTop - gap - editorHeight;
+      const below = labelBottom + gap;
+      const lastTop = available.bottom - editorHeight;
+      // Prefer the unshifted page. If the keyboard leaves no gap on either
+      // side, move the canvas and the SVG together, never just the ink.
+      const minAbove = Math.max(pane.top, available.top + editorHeight + gap);
+      const maxAbove = pane.bottom - height;
+      const maxBelow = Math.min(pane.bottom - height, lastTop - gap - height);
+      const aboveShift = clamp(labelTop, minAbove, maxAbove) - labelTop;
+      const belowShift = clamp(labelTop, pane.top, maxBelow) - labelTop;
+      const preferAbove =
+        minAbove <= maxAbove &&
+        (pane.top > maxBelow || Math.abs(aboveShift) < Math.abs(belowShift));
+      const nextY = preferAbove ? aboveShift : belowShift;
+      const nextX =
+        x < pane.left || x >= pane.right ? clamp(x, pane.left + gap, pane.right - gap) - x : 0;
+      if (nextX !== dx || nextY !== dy) {
+        dx = nextX;
+        dy = nextY;
+        if (dx || dy) page.style.setProperty(pageShift, `${dx}px ${dy}px`);
+        else page.style.removeProperty(pageShift);
+      }
+      form.style.left = `${clamp(x + dx, available.left, available.right - form.offsetWidth) - bounds.left}px`;
+      form.style.top = `${clamp((preferAbove ? above : below) + dy, available.top, lastTop) - bounds.top}px`;
     }
+    function schedule() {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          place();
+        });
+    }
+    schedulePlace.current = schedule;
 
-    // Done, Undo and the color controls can take focus without discarding the draft.
+    // Preserve the draft when its own actions or the tray's draft-aware
+    // controls take focus, but not when focus otherwise leaves the editor.
     function isEditControl(target: EventTarget | null) {
       return (
         target instanceof Element &&
@@ -60,23 +127,39 @@ export function StageAnnotationTextEditor({
     }
 
     place();
-    inputRef.current?.focus({ preventScroll: true });
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    const input = inputRef.current;
+    if (input) {
+      input.value = draft.data.text;
+      input.focus({ preventScroll: true });
+    }
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
     observer?.observe(viewport);
     observer?.observe(svg);
-    window.visualViewport?.addEventListener('resize', place);
-    window.visualViewport?.addEventListener('scroll', place);
-    window.addEventListener('scroll', place, true);
+    let transform = page.style.transform;
+    const zoomObserver = new MutationObserver(() => {
+      if (page.style.transform === transform) return;
+      transform = page.style.transform;
+      schedule();
+    });
+    zoomObserver.observe(page, { attributes: true, attributeFilter: ['style'] });
+    screen?.addEventListener('resize', schedule);
+    screen?.addEventListener('scroll', schedule);
+    window.addEventListener('scroll', schedule, true);
     window.addEventListener('focusout', onFocusOut, true);
     return () => {
+      schedulePlace.current = null;
+      cancelAnimationFrame(frame);
       observer?.disconnect();
-      window.visualViewport?.removeEventListener('resize', place);
-      window.visualViewport?.removeEventListener('scroll', place);
-      window.removeEventListener('scroll', place, true);
+      zoomObserver.disconnect();
+      page.style.removeProperty(pageShift);
+      screen?.removeEventListener('resize', schedule);
+      screen?.removeEventListener('scroll', schedule);
+      window.removeEventListener('scroll', schedule, true);
       window.removeEventListener('focusout', onFocusOut, true);
     };
   }, [draft, cancel]);
 
+  const retainFocus = (event: Event) => event.preventDefault();
   return (
     <form
       ref={formRef}
@@ -96,17 +179,29 @@ export function StageAnnotationTextEditor({
         ref={inputRef}
         type="text"
         aria-label="Annotation text"
-        style={{ color: draft.color, backgroundColor: annotationTextBackground(draft.color) }}
+        defaultValue={draft.data.text}
+        onInput={(event) => {
+          preview?.(draft, event.currentTarget.value);
+          schedulePlace.current?.();
+        }}
       />
       <button
         type="submit"
         className={styles.hudButton}
-        // Prevent focus loss before click even on browsers that don't report
-        // the button in relatedTarget. Native click still submits the form.
-        onPointerDown={(event) => event.preventDefault()}
-        onMouseDown={(event) => event.preventDefault()}
+        // Safari may not report a button in relatedTarget before the click.
+        onPointerDown={retainFocus}
+        onMouseDown={retainFocus}
       >
         Done
+      </button>
+      <button
+        type="button"
+        className={styles.hudButton}
+        onPointerDown={retainFocus}
+        onMouseDown={retainFocus}
+        onClick={() => cancel(draft)}
+      >
+        Cancel
       </button>
     </form>
   );

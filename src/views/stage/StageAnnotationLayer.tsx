@@ -1,17 +1,23 @@
 import type { JSX } from 'preact';
-import { isSupportedPageAnnotation } from '../../model/annotationPayloads';
+import {
+  isSupportedPageAnnotation,
+  type TextAnnotationPayload,
+} from '../../model/annotationPayloads';
 import type { PageAnnotation } from '../../model/types';
 import styles from '../StageReaderView.module.css';
 import {
   clientToPage,
+  clipSegmentToBounds,
   cropViewBox,
-  distanceToInkBounds,
-  distanceToStrokeInk,
   fullPage,
+  type InkBounds,
   intersectInkBounds,
   nearestInk,
   type PageGeometry,
   type Point,
+  type Segment,
+  segmentDistanceToInkBounds,
+  segmentDistanceToStrokeInk,
 } from './annotationGeometry';
 
 import { defaultAnnotationColor } from './stageAnnotationColors';
@@ -37,15 +43,23 @@ export type LineDraft = {
   points: Point[];
   color: string;
 };
+export type TextMark = Extract<SupportedMark, { kind: 'text' }>;
 export type TextDraft = {
   surface: NonNullable<ReturnType<typeof getDrawingSurface>>;
-  point: Point;
-  color: string;
+  data: TextAnnotationPayload;
+  original?: TextMark;
+};
+export type TextPreview = {
+  pageKey: string;
+  replaces?: string;
+  data: TextAnnotationPayload;
 };
 export type AnnotationOverlay = {
   marks: ReadonlyMap<string, readonly SupportedMark[]>;
   draft: LineDraft | null;
   drawingChartId: string | null;
+  textPreview?: TextPreview | null;
+  selectedTextId?: string;
 };
 
 function drawLine(
@@ -66,21 +80,23 @@ function drawLine(
   );
 }
 
+function drawText({ x, y, text, color, fontSize }: TextAnnotationPayload, geometry: PageGeometry) {
+  return (
+    <text
+      x={x * geometry.width}
+      y={y * geometry.height}
+      fill={paintColor(color)}
+      font-size={fontSize * geometry.height}
+    >
+      {text}
+    </text>
+  );
+}
+
 function drawMark(mark: SupportedMark, geometry: PageGeometry): JSX.Element {
   switch (mark.kind) {
-    case 'text': {
-      const { x, y, text, color, fontSize } = mark.data;
-      return (
-        <text
-          x={x * geometry.width}
-          y={y * geometry.height}
-          fill={paintColor(color)}
-          font-size={fontSize * geometry.height}
-        >
-          {text}
-        </text>
-      );
-    }
+    case 'text':
+      return drawText(mark.data, geometry);
     case 'stamp': {
       const { x, y, stamp, color } = mark.data;
       return (
@@ -115,6 +131,8 @@ export function StageAnnotationLayer({
   const marks = overlay.marks.get(pageKey);
   const draft = overlay.draft?.pageKey === pageKey ? overlay.draft : null;
   const isDrawing = overlay.drawingChartId === chartId;
+  const textPreview =
+    isDrawing && overlay.textPreview?.pageKey === pageKey ? overlay.textPreview : null;
   if (!isDrawing && !marks?.length) return null;
   const crop = geometry.crop ?? fullPage;
 
@@ -140,16 +158,30 @@ export function StageAnnotationLayer({
           fill="transparent"
         />
       )}
-      {marks?.map((mark) => (
-        <g
-          key={mark.id}
-          data-annotation-id={mark.id}
-          data-annotation-kind={mark.kind}
-          opacity={mark.kind === 'highlight' ? lineStyles.highlight.opacity : undefined}
-        >
-          {drawMark(mark, geometry)}
+      {marks?.map((mark) => {
+        const preview = textPreview?.replaces === mark.id ? textPreview : null;
+        return (
+          <g
+            key={mark.id}
+            data-annotation-id={preview ? undefined : mark.id}
+            data-annotation-kind={mark.kind}
+            data-annotation-selected={
+              !preview && isDrawing && mark.id === overlay.selectedTextId ? '' : undefined
+            }
+            data-annotation-replaces={preview?.replaces}
+            data-annotation-text-preview={preview ? '' : undefined}
+            data-testid={preview ? 'stage-annotation-text-preview' : undefined}
+            opacity={mark.kind === 'highlight' ? lineStyles.highlight.opacity : undefined}
+          >
+            {preview ? drawText(preview.data, geometry) : drawMark(mark, geometry)}
+          </g>
+        );
+      })}
+      {textPreview && !marks?.some(({ id }) => id === textPreview.replaces) && (
+        <g data-annotation-text-preview="" data-testid="stage-annotation-text-preview">
+          {drawText(textPreview.data, geometry)}
         </g>
-      ))}
+      )}
       {draft && (
         <g data-testid="stage-annotation-draft" opacity={lineStyles[draft.tool].opacity}>
           {drawLine(draft.points, draft.color, lineStyles[draft.tool].width, geometry)}
@@ -178,48 +210,191 @@ export function pointOnSurface(svg: SVGSVGElement, client: Point) {
   return clientToPage(client, svg.getBoundingClientRect(), crop);
 }
 
-/** Compare visible ink in CSS pixels, regardless of crop, zoom or PDF backing size. */
-export function hitAnnotation(svg: SVGSVGElement, client: Point, margin: number): string | null {
+const clipAncestors = [
+  styles.annotationPage,
+  styles.stageCanvasArea,
+  styles.reelPdfTile,
+  styles.reelSlide,
+  styles.verticalRowSlot,
+  styles.verticalSpreadRow,
+  styles.horizontalScrollContainer,
+  styles.verticalScrollContainer,
+  styles.stageAnnotationViewport,
+]
+  .map((name) => `.${name}`)
+  .join(',');
+
+export function visibleSurfaceBounds(
+  svg: SVGSVGElement,
+  bounds: InkBounds,
+  skipPage = false,
+): InkBounds | null {
+  let visible: InkBounds | null = bounds;
+  const origin = skipPage ? svg.closest(`.${styles.annotationPage}`)?.parentElement : svg;
+  for (let clip = origin?.closest(clipAncestors); clip && visible; ) {
+    visible = intersectInkBounds(visible, clip.getBoundingClientRect());
+    if (clip.classList.contains(styles.stageAnnotationViewport)) break;
+    clip = clip.parentElement?.closest(clipAncestors) ?? null;
+  }
+  return visible;
+}
+
+export function textFitsSurface(svg: SVGSVGElement, id: string, anchor: Point) {
+  const rect = svg.getBoundingClientRect();
+  const crop = surfaceCrop(svg);
+  const visible = visibleSurfaceBounds(svg, rect);
+  const box = svg.viewBox.baseVal;
+  if (!crop || !visible || !box.width || !box.height) return false;
+  const label = Array.from(svg.querySelectorAll<SVGGElement>('[data-annotation-kind="text"]'))
+    .find((group) => group.dataset.annotationId === id || group.dataset.annotationReplaces === id)
+    ?.querySelector('text');
+  if (!label) return false;
+  const ink = label.getBoundingClientRect();
+  if (!ink.width || !ink.height) return false;
+  // Use the currently drawn label (which may already be a move preview) and
+  // translate its rendered glyph bounds by the proposed change in anchor.
+  const dx =
+    ((anchor.x - crop.x) / crop.width - (Number(label.getAttribute('x')) - box.x) / box.width) *
+    rect.width;
+  const dy =
+    ((anchor.y - crop.y) / crop.height - (Number(label.getAttribute('y')) - box.y) / box.height) *
+    rect.height;
+  return Boolean(
+    intersectInkBounds(visible, {
+      left: ink.left + dx,
+      top: ink.top + dy,
+      right: ink.right + dx,
+      bottom: ink.bottom + dy,
+    }),
+  );
+}
+
+function uncoveredRegions(visible: InkBounds, covers: readonly InkBounds[]) {
+  let regions = [visible];
+  for (const cover of covers) {
+    regions = regions.flatMap((region) => {
+      const overlap = intersectInkBounds(region, cover);
+      if (!overlap) return [region];
+      // Partition rather than discarding a sampled segment when it crosses a
+      // control. Both visible pieces of a sparse sweep still count.
+      return [
+        { ...region, bottom: overlap.top },
+        { ...region, top: overlap.bottom },
+        { ...overlap, left: region.left, right: overlap.left },
+        { ...overlap, left: overlap.right, right: region.right },
+      ].filter(({ left, top, right, bottom }) => left < right && top < bottom);
+    });
+  }
+  return regions;
+}
+
+/** Compare rendered ink in CSS pixels, regardless of crop, zoom or PDF backing size. */
+function* inkGaps(
+  svg: SVGSVGElement,
+  path: readonly Segment[],
+  excluded?: ReadonlySet<string>,
+  kind?: SupportedMark['kind'],
+  covers: readonly InkBounds[] = [],
+  sweepMargin = 0,
+) {
+  if (!svg.isConnected) return;
   const rect = svg.getBoundingClientRect();
   const box = svg.viewBox.baseVal;
-  const viewport = svg.closest(`.${styles.stageAnnotationViewport}`)?.getBoundingClientRect();
-  const visible = viewport ? intersectInkBounds(rect, viewport) : rect;
-  if (
-    !svg.isConnected ||
-    !rect.width ||
-    !rect.height ||
-    !box.width ||
-    !box.height ||
-    !visible ||
-    distanceToInkBounds(client, visible) > 0
-  )
-    return null;
+  if (!rect.width || !rect.height || !box.width || !box.height) return;
+  const visible = visibleSurfaceBounds(svg, rect);
+  if (!visible) return;
+  const regions = uncoveredRegions(visible, covers);
+  const aims = regions.flatMap((region) =>
+    path.flatMap((segment) => {
+      const clipped = clipSegmentToBounds(segment, region);
+      return clipped ? [clipped] : [];
+    }),
+  );
+  if (!aims.length) return;
 
+  // When a control splits the page, don't let distant exposed portions of a
+  // stroke make the obscured portion beside an aim count. Ink must be exposed
+  // within the aim's reach as well as within the page's clip.
+  const strokeTargets = aims.map((aim) => {
+    const [a, b] = aim;
+    const reach = {
+      left: Math.min(a.x, b.x) - sweepMargin,
+      top: Math.min(a.y, b.y) - sweepMargin,
+      right: Math.max(a.x, b.x) + sweepMargin,
+      bottom: Math.max(a.y, b.y) + sweepMargin,
+    };
+    const clips =
+      regions.length === 1 && regions[0] === visible
+        ? regions
+        : regions.flatMap((region) => {
+            const clipped = intersectInkBounds(region, reach);
+            return clipped ? [clipped] : [];
+          });
+    return { aim, clips };
+  });
   const sx = rect.width / box.width;
   const sy = rect.height / box.height;
   const toClient = ({ x, y }: Point) => ({
     x: rect.left + (x - box.x) * sx,
     y: rect.top + (y - box.y) * sy,
   });
-  const groups = svg.querySelectorAll<SVGGElement>('[data-annotation-id]');
-  const hit = nearestInk(groups, margin, (group) => {
+  for (const group of svg.querySelectorAll<SVGGElement>('[data-annotation-id]')) {
+    const id = group.dataset.annotationId;
+    if (id === undefined || excluded?.has(id) || (kind && group.dataset.annotationKind !== kind))
+      continue;
     const line = group.querySelector('polyline');
-    if (!line) {
-      // The rendered text bounds include the actual font metrics and baseline.
-      const bounds = intersectInkBounds(group.getBoundingClientRect(), visible);
-      return bounds ? distanceToInkBounds(client, bounds) : Infinity;
+    let gap = Infinity;
+    if (line) {
+      const count = line.points.numberOfItems;
+      if (count < 2) continue;
+      const radius = (Number(line.getAttribute('stroke-width')) / 2) * Math.min(sx, sy);
+      let start = toClient(line.points.getItem(0));
+      for (let i = 1; i < count && gap > 0; i++) {
+        const end = toClient(line.points.getItem(i));
+        for (const { aim, clips } of strokeTargets) {
+          for (const clip of clips) {
+            gap = Math.min(gap, segmentDistanceToStrokeInk(aim, [start, end], radius, clip));
+            if (gap === 0) break;
+          }
+          if (gap === 0) break;
+        }
+        start = end;
+      }
+    } else {
+      // The rendered text/stamp bounds include the actual font metrics and baseline.
+      const ink = group.getBoundingClientRect();
+      for (const region of regions) {
+        const bounds = intersectInkBounds(ink, region);
+        if (!bounds) continue;
+        for (const aim of aims) gap = Math.min(gap, segmentDistanceToInkBounds(aim, bounds));
+      }
     }
-    const count = line.points.numberOfItems;
-    if (count < 2) return Infinity;
-    const radius = (Number(line.getAttribute('stroke-width')) / 2) * Math.min(sx, sy);
-    let start = toClient(line.points.getItem(0));
-    let distance = Infinity;
-    for (let i = 1; i < count && distance > 0; i++) {
-      const end = toClient(line.points.getItem(i));
-      distance = Math.min(distance, distanceToStrokeInk(client, start, end, radius, visible));
-      start = end;
-    }
-    return distance;
-  });
-  return hit?.dataset.annotationId ?? null;
+    yield { id, gap };
+  }
+}
+
+/** Forgiving nearest-mark tap; paint order breaks ties. */
+export function hitAnnotation(
+  svg: SVGSVGElement,
+  client: Point,
+  margin: number,
+  excluded?: ReadonlySet<string>,
+  kind?: SupportedMark['kind'],
+): string | null {
+  return (
+    nearestInk(inkGaps(svg, [[client, client]], excluded, kind), margin, ({ gap }) => gap)?.id ??
+    null
+  );
+}
+
+/** A sweep reaches every mark within its tighter radius, not just the nearest. */
+export function* sweptAnnotationIds(
+  svg: SVGSVGElement,
+  path: readonly Segment[],
+  margin: number,
+  excluded: ReadonlySet<string>,
+  covers: readonly InkBounds[],
+) {
+  for (const { id, gap } of inkGaps(svg, path, excluded, undefined, covers, margin))
+    if (gap <= margin) yield id;
 }

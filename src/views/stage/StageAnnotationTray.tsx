@@ -28,6 +28,8 @@ export interface StageAnnotationTrayProps {
   color: string;
   chooseColor: (color: string) => void;
   hasTextDraft: boolean;
+  hasTextSelection?: boolean;
+  editSelectedText?: () => void;
   canUndo: boolean;
   undo: () => void;
 }
@@ -38,6 +40,8 @@ export function StageAnnotationTray({
   color,
   chooseColor,
   hasTextDraft,
+  hasTextSelection,
+  editSelectedText,
   canUndo,
   undo,
 }: StageAnnotationTrayProps) {
@@ -68,6 +72,16 @@ export function StageAnnotationTray({
         <StageAnnotationColorControl {...{ color, chooseColor, hasTextDraft }} />
       </div>
       <div className={styles.annotationHistory} role="group" aria-label="Annotation edits">
+        <button
+          type="button"
+          className={`${styles.hudButton} ${styles.annotationToolButton}`}
+          data-unavailable={!hasTextSelection ? '' : undefined}
+          onClick={editSelectedText}
+          disabled={!editSelectedText}
+        >
+          <IconPencil size={20} />
+          Edit
+        </button>
         <button
           type="button"
           className={`${styles.hudButton} ${styles.annotationToolButton}`}

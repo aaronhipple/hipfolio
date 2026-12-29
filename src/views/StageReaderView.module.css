@@ -480,6 +480,11 @@
   cursor: crosshair;
 }
 
+.annotationLayer [data-annotation-selected] text {
+  text-decoration: underline dotted;
+  cursor: move;
+}
+
 .stageAnnotationViewport {
   display: contents;
 }
@@ -489,18 +494,28 @@
   z-index: calc(var(--z-stage-hud) + 1);
   display: flex;
   gap: var(--space-1);
-  width: 280px;
+  width: 320px;
   padding: var(--space-1);
   box-sizing: border-box;
   background: var(--bg-hud);
   border: 1px solid var(--border-medium);
   border-radius: var(--radius-md);
-  touch-action: none;
+  touch-action: manipulation;
+
+  &[data-editor-compact] {
+    padding-block: 0;
+    border-block-width: 0;
+  }
+
+  button {
+    flex: none;
+    padding-inline: var(--space-2);
+  }
 
   input {
     flex: 1;
     box-sizing: border-box;
-    min-width: var(--touch-min);
+    min-width: 0;
     min-height: var(--touch-min);
     padding-inline: var(--space-2);
     border: 1px solid var(--border-medium);
@@ -550,6 +565,13 @@
     min-height: 0;
     overflow: clip;
 
+    &:has(> .annotationTextEditor[data-editor-docked]) {
+      /* The Paged and Ribbon panes keep their own clip; only the editor
+         overhangs this viewport, above the HUD. */
+      overflow: visible;
+      z-index: calc(var(--z-stage-hud) + 2);
+    }
+
     /* Clip the canvas and ink together while a dock resize is awaiting PDF refit. */
     .annotationPage {
       max-height: none;
@@ -566,6 +588,11 @@
   .annotationPage,
   .annotationLayer {
     touch-action: none;
+  }
+
+  .zoomPanWrapper {
+    /* Temporary keyboard accommodation, independent of the Stage zoom transform. */
+    translate: var(--annotation-editor-shift, none);
   }
 
   .resetZoomPill {
@@ -1154,8 +1181,14 @@
 .annotationHistory {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
   border-inline-start: 1px solid var(--border-medium);
   padding-inline-start: var(--space-1);
+
+  /* Keep the PDF fit stable when a label is selected or deselected. */
+  [data-unavailable] {
+    visibility: hidden;
+  }
 }
 
 .annotationToolButton.hudButton {

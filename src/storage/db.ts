@@ -545,29 +545,7 @@ export async function putAnnotation(
   targetDb: HipFolioDb = db,
   expectedResetEpoch?: number,
 ): Promise<string> {
-  return writeAnnotation(annotation, targetDb, expectedResetEpoch, false);
-}
-
-// Both a new Stage mark and an Undo restore must fail rather than replace any
-// existing row (including opaque rows inserted by imports or other tabs).
-export async function addStageAnnotation(
-  annotation: z.input<typeof PageAnnotationSchema>,
-  expectedResetEpoch: number,
-  targetDb: HipFolioDb = db,
-): Promise<string> {
-  return writeAnnotation(annotation, targetDb, expectedResetEpoch, true);
-}
-
-async function writeAnnotation(
-  annotation: z.input<typeof PageAnnotationSchema>,
-  targetDb: HipFolioDb,
-  expectedResetEpoch: number | undefined,
-  insertOnly: boolean,
-): Promise<string> {
-  const validated = PageAnnotationSchema.parse(annotation);
-  if (!isSupportedPageAnnotation(validated)) {
-    throw new Error('Invalid page annotation: expected a supported v1 payload');
-  }
+  const validated = validateStageAnnotation(annotation);
   return await withLibrary(
     targetDb,
     'rw',
@@ -580,9 +558,51 @@ async function writeAnnotation(
       if (!chart) {
         throw new Error(`Chart not found for annotation: ${validated.chartId}`);
       }
-      return insertOnly ? annotations.add(validated) : annotations.put(validated);
+      return annotations.put(validated);
     },
     expectedResetEpoch === undefined ? [] : [targetDb.control],
+  );
+}
+
+function validateStageAnnotation(annotation: z.input<typeof PageAnnotationSchema>) {
+  const validated = PageAnnotationSchema.parse(annotation);
+  if (!isSupportedPageAnnotation(validated)) {
+    throw new Error('Invalid page annotation: expected a supported v1 payload');
+  }
+  return validated;
+}
+
+export async function addStageAnnotation(
+  annotation: z.input<typeof PageAnnotationSchema>,
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+): Promise<string> {
+  return (await restoreStageAnnotations([annotation], expectedResetEpoch, targetDb))[0];
+}
+
+// Both a new Stage mark and Undo must fail rather than replace any existing
+// row (including opaque rows inserted by imports or other tabs).
+export async function restoreStageAnnotations(
+  records: readonly z.input<typeof PageAnnotationSchema>[],
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+): Promise<string[]> {
+  if (!records.length) return [];
+  const validated = records.map(validateStageAnnotation);
+  return await withLibrary(
+    targetDb,
+    'rw',
+    ['annotations', 'charts'],
+    async ({ annotations, charts }) => {
+      await assertResetEpoch(expectedResetEpoch, targetDb);
+      const chartIds = [...new Set(validated.map(({ chartId }) => chartId))];
+      const existingCharts = await charts.bulkGet(chartIds);
+      const missing = existingCharts.indexOf(undefined);
+      if (missing >= 0) throw new Error(`Chart not found for annotation: ${chartIds[missing]}`);
+      // Let a bulkAdd constraint error abort the entire library transaction.
+      return annotations.bulkAdd(validated, { allKeys: true });
+    },
+    [targetDb.control],
   );
 }
 
@@ -591,19 +611,80 @@ export async function deleteStageAnnotation(
   expectedResetEpoch: number,
   targetDb: HipFolioDb = db,
 ): Promise<PageAnnotation> {
+  const { records } = await deleteStageAnnotations([expected], expectedResetEpoch, targetDb);
+  return records[0];
+}
+
+/** Compare the entire group before deleting any row; one stale mark rejects the sweep. */
+export async function deleteStageAnnotations(
+  expected: readonly PageAnnotation[],
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+): Promise<{ records: PageAnnotation[]; revision: number }> {
+  const ids = expected.map(({ id }) => id);
+  if (!ids.length || new Set(ids).size !== ids.length) {
+    throw new Error('Expected a non-empty group of distinct annotation IDs');
+  }
   return await withLibrary(
     targetDb,
     'rw',
     ['annotations'],
-    async ({ annotations }) => {
+    async ({ annotations }, control) => {
       await assertResetEpoch(expectedResetEpoch, targetDb);
-      const current = await annotations.get(expected.id);
-      if (!isSameSupportedAnnotation(expected, current)) {
+      const stored = await annotations.bulkGet(ids);
+      const records = expected.map((snapshot, i) => {
+        const current = stored[i];
+        if (!isSameSupportedAnnotation(snapshot, current)) {
+          throw new Error('The selected annotation has changed or is no longer editable');
+        }
+        // Save the stored record, not a projection of its known fields.
+        return current;
+      });
+      await annotations.bulkDelete(ids);
+      return { records, revision: control.revision + 1 };
+    },
+    [targetDb.control],
+  );
+}
+
+/** Replace editable text fields only, against the expected visible revision.
+ * Edits and Undo both advance the timestamp so stale bundles cannot win a merge.
+ */
+export async function replaceStageTextAnnotation(
+  { before, after }: { before: PageAnnotation; after: PageAnnotation },
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+) {
+  const next = validateStageAnnotation(after);
+  if (
+    before.kind !== 'text' ||
+    next.kind !== 'text' ||
+    before.id !== next.id ||
+    before.chartId !== next.chartId ||
+    before.pageIndex !== next.pageIndex
+  ) {
+    throw new Error('A text replacement must keep the same annotation identity');
+  }
+  return await withLibrary(
+    targetDb,
+    'rw',
+    ['annotations', 'charts'],
+    async ({ annotations, charts }) => {
+      await assertResetEpoch(expectedResetEpoch, targetDb);
+      const current = await annotations.get(before.id);
+      if (!isSameSupportedAnnotation(before, current) || current.kind !== 'text') {
         throw new Error('The selected annotation has changed or is no longer editable');
       }
-      await annotations.delete(current.id);
-      // Save the stored record, not a projection of its known fields.
-      return current;
+      if (!(await charts.get(current.chartId))) {
+        throw new Error(`Chart not found for annotation: ${current.chartId}`);
+      }
+      const replacement = {
+        ...current,
+        updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+        data: { ...current.data, x: next.data.x, y: next.data.y, text: next.data.text },
+      };
+      await annotations.put(replacement);
+      return { before: current, after: replacement };
     },
     [targetDb.control],
   );

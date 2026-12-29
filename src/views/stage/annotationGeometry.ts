@@ -78,7 +78,88 @@ export function distanceToInkBounds(point: Point, bounds: InkBounds): number {
   );
 }
 
-/** Screen-space distance to a round stroke, ignoring segments outside the visible page. */
+export type Segment = readonly [start: Point, end: Point];
+
+export function clipSegmentToBounds([start, end]: Segment, bounds: InkBounds): Segment | null {
+  let from = 0;
+  let to = 1;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  for (const [origin, delta, min, max] of [
+    [start.x, dx, bounds.left, bounds.right],
+    [start.y, dy, bounds.top, bounds.bottom],
+  ]) {
+    if (!delta) {
+      if (origin < min || origin > max) return null;
+      continue;
+    }
+    const a = (min - origin) / delta;
+    const b = (max - origin) / delta;
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+    if (from > to) return null;
+  }
+  return [
+    from === 0 ? start : { x: start.x + from * dx, y: start.y + from * dy },
+    to === 1 ? end : { x: start.x + to * dx, y: start.y + to * dy },
+  ];
+}
+
+function distanceBetweenSegments([a, b]: Segment, [c, d]: Segment): number {
+  const ux = b.x - a.x;
+  const uy = b.y - a.y;
+  const vx = d.x - c.x;
+  const vy = d.y - c.y;
+  const cross = ux * vy - uy * vx;
+  if (cross) {
+    const dx = c.x - a.x;
+    const dy = c.y - a.y;
+    const t = (dx * vy - dy * vx) / cross;
+    const s = (dx * uy - dy * ux) / cross;
+    if (t >= 0 && t <= 1 && s >= 0 && s <= 1) return 0;
+  }
+  return Math.min(
+    distanceToSegment(a, c, d),
+    distanceToSegment(b, c, d),
+    distanceToSegment(c, a, b),
+    distanceToSegment(d, a, b),
+  );
+}
+
+export function segmentDistanceToInkBounds(segment: Segment, bounds: InkBounds): number {
+  if (clipSegmentToBounds(segment, bounds)) return 0;
+  const [start, end] = segment;
+  const { left, top, right, bottom } = bounds;
+  return Math.min(
+    distanceToInkBounds(start, bounds),
+    distanceToInkBounds(end, bounds),
+    distanceToSegment({ x: left, y: top }, start, end),
+    distanceToSegment({ x: right, y: top }, start, end),
+    distanceToSegment({ x: left, y: bottom }, start, end),
+    distanceToSegment({ x: right, y: bottom }, start, end),
+  );
+}
+
+/** Distance from a visible eraser segment to a round stroke in CSS pixels. */
+export function segmentDistanceToStrokeInk(
+  aim: Segment,
+  stroke: Segment,
+  radius: number,
+  visible: InkBounds,
+): number {
+  // Include stroke edges/caps that straddle the clip, but not a centerline
+  // whose ink is entirely outside the page (including at clipped corners).
+  const line = clipSegmentToBounds(stroke, {
+    left: visible.left - radius,
+    top: visible.top - radius,
+    right: visible.right + radius,
+    bottom: visible.bottom + radius,
+  });
+  if (!line || segmentDistanceToInkBounds(line, visible) > radius) return Infinity;
+  return Math.max(0, distanceBetweenSegments(aim, line) - radius);
+}
+
+/** Screen-space tap distance to a round stroke, ignoring clipped-out ink. */
 export function distanceToStrokeInk(
   point: Point,
   start: Point,
@@ -86,34 +167,7 @@ export function distanceToStrokeInk(
   radius: number,
   visible: InkBounds,
 ): number {
-  // Clip the centerline to the visible rect plus the stroke radius, to count ink
-  // that straddles a clip edge without targeting strokes wholly outside it.
-  let from = 0;
-  let to = 1;
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  for (const [origin, delta, min, max] of [
-    [start.x, dx, visible.left - radius, visible.right + radius],
-    [start.y, dy, visible.top - radius, visible.bottom + radius],
-  ]) {
-    if (!delta) {
-      if (origin < min || origin > max) return Infinity;
-      continue;
-    }
-    const a = (min - origin) / delta;
-    const b = (max - origin) / delta;
-    from = Math.max(from, Math.min(a, b));
-    to = Math.min(to, Math.max(a, b));
-    if (from > to) return Infinity;
-  }
-  return Math.max(
-    0,
-    distanceToSegment(
-      point,
-      { x: start.x + from * dx, y: start.y + from * dy },
-      { x: start.x + to * dx, y: start.y + to * dy },
-    ) - radius,
-  );
+  return segmentDistanceToStrokeInk([point, point], [start, end], radius, visible);
 }
 
 /** Items are in paint order; only ties (including two direct hits) favor the later mark. */

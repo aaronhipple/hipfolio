@@ -2,6 +2,7 @@ import { batch } from '@preact/signals';
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { formatChordChartKeyLabels } from '../../components/ChordChartCanvas';
+import { IconChevronLeft, IconChevronRight } from '../../components/Icons';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../../engine/bookPageResolver';
 import { buildBookPdfsByBookId, sortChartsByPreference } from '../../engine/chartPriority';
 import { resolveChartWrittenFor } from '../../engine/chartWrittenFor';
@@ -39,6 +40,7 @@ import { db, putChart, putPdfFile, putSetlist } from '../../storage/db';
 import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
 import { StageAddToSetlistModal, type StageSetlistChart } from './StageAddToSetlistModal';
+import annotationPageStyles from './StageAnnotationPageControls.module.css';
 import { StageAnnotationTextEditor } from './StageAnnotationTextEditor';
 import { StageDrawer } from './StageDrawer';
 import { StageChordKeyPopover, StageEditionsModal } from './StageEditionsModal';
@@ -1879,11 +1881,17 @@ export function StageReaderV2(): JSX.Element {
     clampedActiveSlideIndex,
     isLandscape,
   ]);
-  const marks = useStageMarks(annotationChartIds);
+  const rawMarks = useStageMarks(annotationChartIds);
   const {
+    marks,
     drawingChartId,
     draft,
     textDraft,
+    textPreview,
+    previewText,
+    selectedTextId,
+    editSelectedText,
+    clearTextSelection,
     confirmText,
     cancelText,
     tool,
@@ -1902,7 +1910,7 @@ export function StageReaderV2(): JSX.Element {
     chartId: annotationChartId,
     tuneScope: JSON.stringify([reelSourceKey, effectiveItemIndex, currentItem?.id]),
     pageScope,
-    marks,
+    marks: rawMarks,
     blocked:
       isDrawerOpen ||
       isEditionPickerOpen ||
@@ -1914,9 +1922,82 @@ export function StageReaderV2(): JSX.Element {
   });
   const isAnnotating = drawingChartId !== null;
   const annotationOverlay = useMemo(
-    () => ({ marks, draft, drawingChartId }),
-    [marks, draft, drawingChartId],
+    () => ({ marks, draft, drawingChartId, textPreview, selectedTextId }),
+    [marks, draft, drawingChartId, textPreview, selectedTextId],
   );
+
+  // Annotation-mode page controls stay within the active chart so they never
+  // masquerade as tune turns. Disabled at the first/last chart page.
+  const resolveRibbonAnnotationPageTarget = (
+    liveIdx: number,
+    direction: 'prev' | 'next',
+  ): number | null => {
+    if (!isRibbonMode) return null;
+    const current = reelSlides[liveIdx];
+    if (current?.kind !== 'pdf-pages') return null;
+    const step = isHorizontalMode && isLandscape ? (settings.landscapeTurnStep ?? 1) : 1;
+    const pageDelta = direction === 'next' ? 1 : -1;
+    let targetIdx = liveIdx;
+    // Walk at most `step` pages, but stop at the chart/PDF boundary so a wide
+    // landscape turn clamps to the last same-tune page instead of rejecting.
+    for (let moved = 0; moved < step; moved++) {
+      const nextIdx = resolveRibbonStepTarget({
+        liveIdx: targetIdx,
+        slides: reelSlides,
+        step: 1,
+        direction,
+      });
+      if (nextIdx === null || nextIdx === targetIdx) break;
+      const previous = reelSlides[targetIdx];
+      const next = reelSlides[nextIdx];
+      if (
+        previous?.kind !== 'pdf-pages' ||
+        next?.kind !== 'pdf-pages' ||
+        next.chartId !== current.chartId ||
+        next.pdfId !== current.pdfId ||
+        next.setlistItemIndex !== current.setlistItemIndex ||
+        next.pageOffset !== previous.pageOffset + pageDelta
+      ) {
+        break;
+      }
+      targetIdx = nextIdx;
+    }
+    return targetIdx === liveIdx ? null : targetIdx;
+  };
+  const resolvePagedAnnotationPageStep = (direction: 'prev' | 'next') =>
+    resolvePagedStep({
+      direction,
+      isLandscape,
+      resolvedPageCount: resolvedPages.length,
+      chartPageIndex,
+      landscapeSpreadStep: settings.landscapeSpreadStep,
+      isCardOrChord: isSectionLanding || isPlaceholder || isChordChart,
+    });
+  const canGoPrevAnnotationPage =
+    isAnnotating &&
+    (isRibbonMode
+      ? resolveRibbonAnnotationPageTarget(clampedActiveSlideIndex, 'prev') !== null
+      : resolvePagedAnnotationPageStep('prev').kind === 'page');
+  const canGoNextAnnotationPage =
+    isAnnotating &&
+    (isRibbonMode
+      ? resolveRibbonAnnotationPageTarget(clampedActiveSlideIndex, 'next') !== null
+      : resolvePagedAnnotationPageStep('next').kind === 'page');
+  const goToAnnotationPage = (direction: 'prev' | 'next') => {
+    if (addToSetlistOpenerRef.current) return;
+    cancelDraft();
+    if (isRibbonMode) {
+      const currentIdx = Math.max(0, Math.min(reelSlides.length - 1, activeSlideIndexRef.current));
+      const targetIdx = resolveRibbonAnnotationPageTarget(currentIdx, direction);
+      if (targetIdx === null) return;
+      scrollToSlideAndSync(targetIdx, 'smooth');
+      return;
+    }
+    const stepResult = resolvePagedAnnotationPageStep(direction);
+    if (stepResult.kind !== 'page') return;
+    setChartPageIndex(stepResult.pageIndex);
+    resetZoom();
+  };
 
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
   useLayoutEffect(() => {
@@ -1933,7 +2014,11 @@ export function StageReaderV2(): JSX.Element {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (isAnnotating && cancelDraft()) return;
+        if (isAnnotating) {
+          const cancelled = cancelDraft();
+          const deselected = clearTextSelection();
+          if (cancelled || deselected) return;
+        }
         if (isEditableTarget && target) {
           target.blur();
         }
@@ -1994,6 +2079,7 @@ export function StageReaderV2(): JSX.Element {
     isFullscreen,
     isAnnotating,
     cancelDraft,
+    clearTextSelection,
     exitAnnotations,
     canLabel,
     settings.pedalNextKeys,
@@ -2644,9 +2730,47 @@ export function StageReaderV2(): JSX.Element {
           }}
         />
         {isAnnotating && textDraft && (
-          <StageAnnotationTextEditor draft={textDraft} confirm={confirmText} cancel={cancelText} />
+          <StageAnnotationTextEditor
+            draft={textDraft}
+            preview={previewText}
+            confirm={confirmText}
+            cancel={cancelText}
+          />
         )}
       </div>
+
+      {isAnnotating && (
+        <div
+          className={annotationPageStyles.controls}
+          role="group"
+          aria-label="Annotation page navigation"
+          data-testid="annotation-page-controls"
+          data-interactive="true"
+        >
+          <button
+            type="button"
+            className={annotationPageStyles.button}
+            data-testid="annotation-prev-page"
+            aria-label="Previous Page"
+            onClick={() => goToAnnotationPage('prev')}
+            disabled={!canGoPrevAnnotationPage}
+          >
+            <IconChevronLeft size={18} />
+            <span>Previous Page</span>
+          </button>
+          <button
+            type="button"
+            className={annotationPageStyles.button}
+            data-testid="annotation-next-page"
+            aria-label="Next Page"
+            onClick={() => goToAnnotationPage('next')}
+            disabled={!canGoNextAnnotationPage}
+          >
+            <span>Next Page</span>
+            <IconChevronRight size={18} />
+          </button>
+        </div>
+      )}
 
       {/* 2. Stage HUD + Persistent Alert Bar + Rotate Cue + Toast */}
       <StageHud
@@ -2663,6 +2787,8 @@ export function StageReaderV2(): JSX.Element {
                 color,
                 chooseColor,
                 hasTextDraft: Boolean(textDraft),
+                hasTextSelection: Boolean(selectedTextId),
+                editSelectedText,
                 canUndo,
                 undo,
               }

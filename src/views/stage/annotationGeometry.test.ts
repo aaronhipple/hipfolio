@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clientToPage,
+  clipSegmentToBounds,
   cropViewBox,
   distanceToInkBounds,
   distanceToStrokeInk,
@@ -8,6 +9,9 @@ import {
   nearestInk,
   pageToClient,
   paintedPageGeometry,
+  type Segment,
+  segmentDistanceToInkBounds,
+  segmentDistanceToStrokeInk,
 } from './annotationGeometry';
 
 const rect = { left: 603, top: -70, width: 800, height: 1000 };
@@ -85,5 +89,68 @@ describe('Eraser aim in screen space', () => {
     expect(clipped).toEqual({ ...glyphs, left: 0 });
     expect(clipped && distanceToInkBounds({ x: 12, y: 90 }, clipped)).toBe(10);
     expect(intersectInkBounds(glyphs, { ...visible, left: 40 })).toBeNull();
+  });
+
+  it('finds all ink along a fast sweep even when both sampled points miss', () => {
+    const sweep: Segment = [
+      { x: 20, y: 80 },
+      { x: 250, y: 80 },
+    ];
+    const crossed: Segment = [
+      { x: 90, y: 30 },
+      { x: 90, y: 120 },
+    ];
+    const alongside: Segment = [
+      { x: 160, y: 93 },
+      { x: 190, y: 93 },
+    ];
+    const glyphs = { left: 200, top: 64, right: 225, bottom: 84 };
+    expect(distanceToStrokeInk(sweep[0], ...crossed, 2, visible)).toBeGreaterThan(24);
+    expect(distanceToStrokeInk(sweep[1], ...crossed, 2, visible)).toBeGreaterThan(24);
+    expect(segmentDistanceToStrokeInk(sweep, crossed, 2, visible)).toBe(0);
+    expect(segmentDistanceToStrokeInk(sweep, alongside, 5, visible)).toBe(8);
+    expect(segmentDistanceToStrokeInk(sweep, alongside, 1, visible)).toBe(12);
+    expect(segmentDistanceToInkBounds(sweep, glyphs)).toBe(0);
+  });
+
+  it('clips the path separately on each pane and does not erase from the gap', () => {
+    const sweep: Segment = [
+      { x: -20, y: 45 },
+      { x: 210, y: 45 },
+    ];
+    const leftPane = { left: 0, top: 0, right: 90, bottom: 100 };
+    const rightPane = { left: 100, top: 0, right: 200, bottom: 100 };
+    expect(clipSegmentToBounds(sweep, leftPane)).toEqual([
+      { x: 0, y: 45 },
+      { x: 90, y: 45 },
+    ]);
+    expect(clipSegmentToBounds(sweep, rightPane)).toEqual([
+      { x: 100, y: 45 },
+      { x: 200, y: 45 },
+    ]);
+    const inGap: Segment = [
+      { x: 93, y: 45 },
+      { x: 97, y: 45 },
+    ];
+    expect(clipSegmentToBounds(inGap, leftPane)).toBeNull();
+    expect(clipSegmentToBounds(inGap, rightPane)).toBeNull();
+  });
+
+  it('keeps edge-straddling stroke ink but rejects ink entirely beyond a crop corner', () => {
+    const sweep: Segment = [
+      { x: 0, y: 0 },
+      { x: 0, y: 80 },
+    ];
+    const edge: Segment = [
+      { x: -3, y: 20 },
+      { x: -3, y: 60 },
+    ];
+    const hidden: Segment = [
+      { x: -4, y: -4 },
+      { x: -3, y: -3 },
+    ];
+    expect(segmentDistanceToStrokeInk(sweep, edge, 4, visible)).toBe(0);
+    expect(segmentDistanceToStrokeInk(sweep, edge, 2, visible)).toBe(Infinity);
+    expect(segmentDistanceToStrokeInk(sweep, hidden, 4, visible)).toBe(Infinity);
   });
 });
