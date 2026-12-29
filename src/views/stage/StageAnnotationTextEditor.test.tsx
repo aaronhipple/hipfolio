@@ -159,7 +159,7 @@ describe('WYSIWYG Stage text', () => {
     expect(document.activeElement).toBe(editor.querySelector('input'));
     editor.querySelector<HTMLButtonElement>('[type="submit"]')?.click();
     editor.querySelector<HTMLButtonElement>('[type="button"]')?.click();
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(draft, draft.data.text);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(draft, draft.data.text, draft.data.fontSize);
     expect(cancel).toHaveBeenCalledExactlyOnceWith(draft);
 
     paneBounds.mockReturnValue(new DOMRect(0, 0, 400, 600));
@@ -423,18 +423,24 @@ describe('WYSIWYG Stage text', () => {
     );
     const form = container.querySelector('form');
     const input = form?.querySelector('input');
-    if (!form || !input) throw new Error('Expected annotation editor');
+    const size = form?.querySelector('select');
+    if (!form || !input || !size) throw new Error('Expected annotation editor');
+    expect(size.selectedOptions[0]?.text).toBe('Original');
     expect(input.value).toBe('Old text');
     expect(document.activeElement).toBe(input);
     input.value = 'New text';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(preview).toHaveBeenCalledWith(draft, 'New text');
+    expect(preview).toHaveBeenCalledWith(draft, 'New text', mark.data.fontSize);
+    size.focus();
+    size.value = '0.04';
+    size.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(preview).toHaveBeenLastCalledWith(draft, 'New text', 0.04);
     expect(confirm).not.toHaveBeenCalled();
 
     form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
     expect(cancel).not.toHaveBeenCalled();
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    expect(confirm).toHaveBeenCalledWith(draft, 'New text');
+    expect(confirm).toHaveBeenCalledWith(draft, 'New text', 0.04);
     form.querySelector<HTMLButtonElement>('button[type="button"]')?.click();
     expect(cancel).toHaveBeenCalledExactlyOnceWith(draft);
     input.focus();

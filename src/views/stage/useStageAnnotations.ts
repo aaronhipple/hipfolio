@@ -430,7 +430,12 @@ export function useStageAnnotationGestures({
 
   const updateText = useCallback(
     (owner: AnnotationSession, before: TextMark, data: TextMark['data']) => {
-      if (data.x === before.data.x && data.y === before.data.y && data.text === before.data.text)
+      if (
+        data.x === before.data.x &&
+        data.y === before.data.y &&
+        data.text === before.data.text &&
+        data.fontSize === before.data.fontSize
+      )
         return;
       enqueueEdit(owner, 'Text annotation not updated', async (epoch) => {
         const snapshots = await replaceStageTextAnnotation(
@@ -442,14 +447,17 @@ export function useStageAnnotationGestures({
     },
     [enqueueEdit],
   );
-  const previewText = useCallback((draft: TextDraft, value: string) => {
-    if (editingText.current !== draft) return;
-    setTextPreview({
-      pageKey: pageMarkKey(draft.surface.chartId, draft.surface.pageIndex),
-      replaces: draft.original?.id,
-      data: { ...draft.data, text: value === draft.data.text ? value : value.trim() },
-    });
-  }, []);
+  const previewText = useCallback(
+    (draft: TextDraft, value: string, fontSize = draft.data.fontSize) => {
+      if (editingText.current !== draft) return;
+      setTextPreview({
+        pageKey: pageMarkKey(draft.surface.chartId, draft.surface.pageIndex),
+        replaces: draft.original?.id,
+        data: { ...draft.data, fontSize, text: value === draft.data.text ? value : value.trim() },
+      });
+    },
+    [],
+  );
   const beginText = useCallback(
     (owner: AnnotationSession, draft: TextDraft) => {
       const active = { ...draft, session: owner };
@@ -460,12 +468,12 @@ export function useStageAnnotationGestures({
     [previewText],
   );
   const confirmText = useCallback(
-    (draft: TextDraft, value: string) => {
+    (draft: TextDraft, value: string, fontSize = draft.data.fontSize) => {
       const active = editingText.current;
       if (!value.trim() || !active || active !== draft || !active.surface.svg.isConnected) return;
       const text = value === active.data.text ? value : value.trim();
       cancelText(draft);
-      const data = { ...active.data, text };
+      const data = { ...active.data, text, fontSize };
       if (active.original) updateText(active.session, active.original, data);
       else commit(active.session, makeMark(active.surface, 'text', data));
     },

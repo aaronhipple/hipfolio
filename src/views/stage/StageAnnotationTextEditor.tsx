@@ -2,7 +2,19 @@ import type { JSX } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import styles from '../StageReaderView.module.css';
 import { intersectInkBounds, pageToClient } from './annotationGeometry';
-import { surfaceCrop, type TextDraft, visibleSurfaceBounds } from './StageAnnotationLayer';
+import {
+  annotationFontSize,
+  surfaceCrop,
+  type TextDraft,
+  visibleSurfaceBounds,
+} from './StageAnnotationLayer';
+
+const textSizes = [
+  { label: 'Small', value: 0.02 },
+  { label: 'Medium', value: annotationFontSize },
+  { label: 'Large', value: 0.04 },
+  { label: 'Extra large', value: 0.056 },
+];
 
 const pageShift = '--annotation-editor-shift';
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
@@ -14,12 +26,18 @@ export function StageAnnotationTextEditor({
   cancel,
 }: {
   draft: TextDraft;
-  preview?: (draft: TextDraft, text: string) => void;
-  confirm: (draft: TextDraft, text: string) => void;
+  preview?: (draft: TextDraft, text: string, fontSize: number) => void;
+  confirm: (draft: TextDraft, text: string, fontSize: number) => void;
   cancel: (draft: TextDraft) => void;
 }): JSX.Element {
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const sizeRef = useRef<HTMLSelectElement>(null);
+  const getSize = () => Number(sizeRef.current?.value) || draft.data.fontSize;
+  const updatePreview = () => {
+    preview?.(draft, inputRef.current?.value ?? '', getSize());
+    schedulePlace.current?.();
+  };
   const schedulePlace = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
@@ -51,7 +69,8 @@ export function StageAnnotationTextEditor({
       const anchor = pageToClient(draft.data, rect, crop);
       const ink = svg.querySelector('[data-annotation-text-preview] text');
       const label = ink?.getBoundingClientRect();
-      const fontHeight = (draft.data.fontSize * rect.height) / crop.height;
+      const fontHeight =
+        ((Number(sizeRef.current?.value) || draft.data.fontSize) * rect.height) / crop.height;
       // Subtract our previous translation; never accumulate displacement or
       // use the shifted position as a new saved anchor.
       const labelTop = (label?.height ? label.top : anchor.y - fontHeight) - dy;
@@ -128,6 +147,7 @@ export function StageAnnotationTextEditor({
 
     place();
     const input = inputRef.current;
+    if (sizeRef.current) sizeRef.current.value = String(draft.data.fontSize);
     if (input) {
       input.value = draft.data.text;
       input.focus({ preventScroll: true });
@@ -169,7 +189,7 @@ export function StageAnnotationTextEditor({
       aria-label="Text annotation editor"
       onSubmit={(event) => {
         event.preventDefault();
-        confirm(draft, inputRef.current?.value ?? '');
+        confirm(draft, inputRef.current?.value ?? '', getSize());
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') event.stopPropagation();
@@ -180,11 +200,18 @@ export function StageAnnotationTextEditor({
         type="text"
         aria-label="Annotation text"
         defaultValue={draft.data.text}
-        onInput={(event) => {
-          preview?.(draft, event.currentTarget.value);
-          schedulePlace.current?.();
-        }}
+        onInput={updatePreview}
       />
+      <select ref={sizeRef} aria-label="Text size" onChange={updatePreview}>
+        {!textSizes.some(({ value }) => value === draft.data.fontSize) && (
+          <option value={draft.data.fontSize}>Original</option>
+        )}
+        {textSizes.map(({ label, value }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
       <button
         type="submit"
         className={styles.hudButton}

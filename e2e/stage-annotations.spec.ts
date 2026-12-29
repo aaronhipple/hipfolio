@@ -713,14 +713,18 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
     await input.fill(value);
   };
 
+  const size = editor.getByRole('combobox', { name: 'Text size' });
   await startText(point(0.87, 0.9), 'Tab confirmation');
-  for (const control of [input, done]) {
+  for (const control of [input, size, done]) {
     const bounds = await boxOf(control);
     expect(bounds.width).toBeGreaterThanOrEqual(52);
     expect(bounds.height).toBeGreaterThanOrEqual(52);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual((await boxOf(tools)).y);
     await expect(control).toBeInViewport({ ratio: 1 });
   }
+  await page.keyboard.press('Tab');
+  await expect(size).toBeFocused();
+  await size.selectOption({ label: 'Small' });
   await page.keyboard.press('Tab');
   await expect(done).toBeFocused();
   await page.keyboard.press('Space');
@@ -730,6 +734,7 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
   await expect(first.getByText('Enter confirmation')).toBeVisible();
   const confirmed = await storedMarks(page);
   expect(confirmed).toHaveLength(2);
+  expect(confirmed.find((mark) => mark.data.text === 'Tab confirmation')?.data.fontSize).toBe(0.02);
   const expectCancelled = async () => {
     await expect(editor).toHaveCount(0);
     expect(await storedMarks(page)).toEqual(confirmed);
@@ -742,6 +747,8 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
   await input.evaluate((element) => (element as HTMLInputElement).blur());
   await expectCancelled();
   await startText(anchor, 'Cancel on blur');
+  await page.keyboard.press('Tab');
+  await expect(size).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(done).toBeFocused();
   await page.keyboard.press('Tab');
@@ -1303,6 +1310,7 @@ test('Selected text supports explicit edit, move, Cancel/blur, and Undo across r
   await expect(editor).toBeVisible();
   await expect(input).toHaveValue('Draft wording');
   await input.fill('Cancelled wording');
+  await editor.getByRole('combobox', { name: 'Text size' }).selectOption({ label: 'Small' });
   await activate(cancel, hasTouch);
   await expect(editor).toHaveCount(0);
   await expect(textMark.locator('text')).toHaveText('Draft wording');
@@ -1353,6 +1361,22 @@ test('Selected text supports explicit edit, move, Cancel/blur, and Undo across r
   });
   expect(afterUndoEdit[0].data).toEqual(created.data);
   await expect(textMark.locator('text')).toHaveText('Draft wording');
+
+  // A size-only edit previews on the score, persists, and has its own Undo.
+  const normalFont = Number(await textMark.locator('text').getAttribute('font-size'));
+  await selectText();
+  await activate(editButton, hasTouch);
+  await editor.getByRole('combobox', { name: 'Text size' }).selectOption({ label: 'Large' });
+  const preview = first.locator('[data-annotation-text-preview] text');
+  await expect(preview).toHaveText('Draft wording');
+  const previewFont = Number(await preview.getAttribute('font-size'));
+  expect(previewFont).toBeGreaterThan(normalFont);
+  expect(await orderedMarks(page)).toEqual(afterUndoEdit);
+  await activate(done, hasTouch);
+  await expect.poll(async () => (await storedMarks(page))[0]?.data.fontSize).toBe(0.04);
+  await expect(textMark.locator('text')).toHaveAttribute('font-size', String(previewFont));
+  await activate(undo, hasTouch);
+  await expect.poll(async () => (await storedMarks(page))[0]?.data).toEqual(created.data);
 
   const beforeMove = (await storedMarks(page))[0];
   await selectText();
@@ -1406,6 +1430,7 @@ test('Selected text supports explicit edit, move, Cancel/blur, and Undo across r
   await activate(editButton, hasTouch);
   await expect(input).toHaveValue('Draft wording');
   await input.fill('Final wording');
+  await editor.getByRole('combobox', { name: 'Text size' }).selectOption({ label: 'Large' });
   await activate(done, hasTouch);
   await expect(editor).toHaveCount(0);
   await expect.poll(async () => (await storedMarks(page))[0]?.data.text).toBe('Final wording');

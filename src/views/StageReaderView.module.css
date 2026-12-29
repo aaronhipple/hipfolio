@@ -494,7 +494,7 @@
   z-index: calc(var(--z-stage-hud) + 1);
   display: flex;
   gap: var(--space-1);
-  width: 320px;
+  width: 410px;
   padding: var(--space-1);
   box-sizing: border-box;
   background: var(--bg-hud);
@@ -510,6 +510,19 @@
   button {
     flex: none;
     padding-inline: var(--space-2);
+  }
+
+  select {
+    flex: 0 0 auto;
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+    padding-inline: var(--space-1);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    background: var(--bg-surface-elevated);
+    font: inherit;
+    font-size: max(16px, var(--font-size-base));
   }
 
   input {

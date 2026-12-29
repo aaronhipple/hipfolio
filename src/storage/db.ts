@@ -681,7 +681,13 @@ export async function replaceStageTextAnnotation(
       const replacement = {
         ...current,
         updatedAt: Math.max(Date.now(), current.updatedAt + 1),
-        data: { ...current.data, x: next.data.x, y: next.data.y, text: next.data.text },
+        data: {
+          ...current.data,
+          x: next.data.x,
+          y: next.data.y,
+          text: next.data.text,
+          fontSize: next.data.fontSize,
+        },
       };
       await annotations.put(replacement);
       return { before: current, after: replacement };

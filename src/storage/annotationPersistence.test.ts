@@ -237,7 +237,7 @@ describe('Stage text updates', () => {
     expect(edit.after).toEqual({
       ...move.after,
       updatedAt: 102,
-      data: { ...move.after.data, text: 'Repeat' },
+      data: { ...move.after.data, text: 'Repeat', fontSize: 0.1 },
     });
     expect(await bankB.get(initial.id)).toEqual(edit.after);
     const undoEdit = await replaceStageTextAnnotation(
