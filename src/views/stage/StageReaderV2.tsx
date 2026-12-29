@@ -1888,14 +1888,12 @@ export function StageReaderV2(): JSX.Element {
     cancelText,
     tool,
     chooseTool,
-    selected,
+    color,
+    chooseColor,
     cancelDraft,
-    cancelEdit,
     exit: exitAnnotations,
     enter: enterAnnotations,
-    canDelete,
     canUndo,
-    deleteSelection,
     undo,
     ownsContacts: annotationOwnsContacts,
     suppressClick: suppressAnnotationClick,
@@ -1916,8 +1914,8 @@ export function StageReaderV2(): JSX.Element {
   });
   const isAnnotating = drawingChartId !== null;
   const annotationOverlay = useMemo(
-    () => ({ marks, draft, selected, drawingChartId }),
-    [marks, draft, selected, drawingChartId],
+    () => ({ marks, draft, drawingChartId }),
+    [marks, draft, drawingChartId],
   );
 
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
@@ -1935,7 +1933,7 @@ export function StageReaderV2(): JSX.Element {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (isAnnotating && cancelEdit()) return;
+        if (isAnnotating && cancelDraft()) return;
         if (isEditableTarget && target) {
           target.blur();
         }
@@ -1995,7 +1993,7 @@ export function StageReaderV2(): JSX.Element {
     isDrawerOpen,
     isFullscreen,
     isAnnotating,
-    cancelEdit,
+    cancelDraft,
     exitAnnotations,
     canLabel,
     settings.pedalNextKeys,
@@ -2662,10 +2660,10 @@ export function StageReaderV2(): JSX.Element {
             ? {
                 tool,
                 chooseTool,
+                color,
+                chooseColor,
                 hasTextDraft: Boolean(textDraft),
-                canDelete,
                 canUndo,
-                deleteSelection,
                 undo,
               }
             : undefined

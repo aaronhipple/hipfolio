@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { clientToPage, cropViewBox, pageToClient, paintedPageGeometry } from './annotationGeometry';
+import {
+  clientToPage,
+  cropViewBox,
+  distanceToInkBounds,
+  distanceToStrokeInk,
+  intersectInkBounds,
+  nearestInk,
+  pageToClient,
+  paintedPageGeometry,
+} from './annotationGeometry';
 
 const rect = { left: 603, top: -70, width: 800, height: 1000 };
 
@@ -42,5 +51,39 @@ describe('Stage annotation geometry', () => {
     const crop = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
     expect(clientToPage({ x: rect.left - 80, y: rect.top - 100 }, rect, crop)?.x).toBeCloseTo(0.14);
     expect(clientToPage({ x: -1000, y: 3000 }, rect, crop)).toEqual({ x: 0, y: 1 });
+  });
+});
+
+describe('Eraser aim in screen space', () => {
+  const visible = { left: 0, top: 0, right: 300, bottom: 300 };
+  const point = { x: 120, y: 120 };
+  const stroke = (y: number, radius: number) =>
+    distanceToStrokeInk(point, { x: 80, y }, { x: 180, y }, radius, visible);
+
+  it('chooses the nearest edge, not the topmost candidate or nearest centerline', () => {
+    const lower = { id: 'lower', gap: stroke(146, 6) };
+    const upper = { id: 'upper', gap: stroke(143, 1) };
+    expect(lower.gap).toBe(20);
+    expect(upper.gap).toBe(22);
+    expect(nearestInk([lower, upper], 24, ({ gap }) => gap)).toBe(lower);
+    expect(nearestInk([lower, upper], 10, ({ gap }) => gap)).toBeNull();
+  });
+
+  it('favors the topmost only for equal gaps, including overlapping ink', () => {
+    expect(nearestInk([117, 124], 24, (y) => stroke(y, 5))).toBe(124);
+    expect(nearestInk([140, 100], 24, (y) => stroke(y, 5))).toBe(100);
+    expect(nearestInk([146], 24, (y) => stroke(y, 1))).toBeNull();
+  });
+
+  it('ignores clipped-out ink and counts the visible part of a crossing stroke', () => {
+    expect(distanceToStrokeInk(point, { x: -40, y: 134 }, { x: -5, y: 134 }, 2, visible)).toBe(
+      Infinity,
+    );
+    expect(distanceToStrokeInk(point, { x: -40, y: 134 }, { x: 140, y: 134 }, 2, visible)).toBe(12);
+    const glyphs = { left: -15, top: 60, right: 15, bottom: 80 };
+    const clipped = intersectInkBounds(glyphs, visible);
+    expect(clipped).toEqual({ ...glyphs, left: 0 });
+    expect(clipped && distanceToInkBounds({ x: 12, y: 90 }, clipped)).toBe(10);
+    expect(intersectInkBounds(glyphs, { ...visible, left: 40 })).toBeNull();
   });
 });

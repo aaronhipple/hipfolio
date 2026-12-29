@@ -126,6 +126,39 @@ export function IconPencil({ size = 14, className }: IconProps) {
   );
 }
 
+export function IconHighlighter({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m8 13 9.5-9.5a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L11 16 8 13Z" />
+      <path d="m8 13-3 3v3h3l3-3M3 21h10" />
+    </svg>
+  );
+}
+
+export function IconType({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 7V4h16v3M12 4v16m-4 0h8" />
+    </svg>
+  );
+}
+
+export function IconEraser({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m7 20-4-4a2 2 0 0 1 0-3l9-9a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-8 8H7Zm0-11 9 9m-4 2h9" />
+    </svg>
+  );
+}
+
+export function IconUndo({ size = 16, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m9 5-5 5 5 5m-5-5h10a6 6 0 0 1 6 6v2" />
+    </svg>
+  );
+}
+
 export function IconCircleSlash({ size = 14, className }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>

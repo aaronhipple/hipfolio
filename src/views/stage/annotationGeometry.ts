@@ -59,6 +59,77 @@ export function distanceToSegment(point: Point, start: Point, end: Point): numbe
   return Math.hypot(point.x - start.x - t * dx, point.y - start.y - t * dy);
 }
 
+export type InkBounds = { left: number; top: number; right: number; bottom: number };
+
+export function intersectInkBounds(a: InkBounds, b: InkBounds): InkBounds | null {
+  const bounds = {
+    left: Math.max(a.left, b.left),
+    top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right),
+    bottom: Math.min(a.bottom, b.bottom),
+  };
+  return bounds.left < bounds.right && bounds.top < bounds.bottom ? bounds : null;
+}
+
+export function distanceToInkBounds(point: Point, bounds: InkBounds): number {
+  return Math.hypot(
+    Math.max(bounds.left - point.x, 0, point.x - bounds.right),
+    Math.max(bounds.top - point.y, 0, point.y - bounds.bottom),
+  );
+}
+
+/** Screen-space distance to a round stroke, ignoring segments outside the visible page. */
+export function distanceToStrokeInk(
+  point: Point,
+  start: Point,
+  end: Point,
+  radius: number,
+  visible: InkBounds,
+): number {
+  // Clip the centerline to the visible rect plus the stroke radius, to count ink
+  // that straddles a clip edge without targeting strokes wholly outside it.
+  let from = 0;
+  let to = 1;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  for (const [origin, delta, min, max] of [
+    [start.x, dx, visible.left - radius, visible.right + radius],
+    [start.y, dy, visible.top - radius, visible.bottom + radius],
+  ]) {
+    if (!delta) {
+      if (origin < min || origin > max) return Infinity;
+      continue;
+    }
+    const a = (min - origin) / delta;
+    const b = (max - origin) / delta;
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+    if (from > to) return Infinity;
+  }
+  return Math.max(
+    0,
+    distanceToSegment(
+      point,
+      { x: start.x + from * dx, y: start.y + from * dy },
+      { x: start.x + to * dx, y: start.y + to * dy },
+    ) - radius,
+  );
+}
+
+/** Items are in paint order; only ties (including two direct hits) favor the later mark. */
+export function nearestInk<T>(items: Iterable<T>, margin: number, distance: (item: T) => number) {
+  let closest: T | null = null;
+  let best = margin;
+  for (const item of items) {
+    const gap = distance(item);
+    if (gap <= best) {
+      closest = item;
+      best = gap;
+    }
+  }
+  return closest;
+}
+
 export function cropViewBox({ width, height, crop = null }: PageGeometry): string {
   const bounds = crop ?? fullPage;
   return [bounds.x * width, bounds.y * height, bounds.width * width, bounds.height * height]

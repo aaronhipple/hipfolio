@@ -100,7 +100,7 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 - **Deferred for now:** [Local reference audio](./specs/05-reference-audio.md) import, attachments, and playback. Existing legacy audio records and bundle fields remain; no new local audio workflow is planned.
 - **Quick-Label Dock (`Label` or `L`):** Available when reading from the Library or a Book; lets you assign keys, tags, credits, and horn transpositions while stepping through charts.
 - **Bluetooth Pedals:** Open **Settings → Page-Turn Pedals** and use **Learn** to bind any Bluetooth foot pedal or keyboard key.
-- **Stage Annotations (experimental):** Opt in under **Settings → Experimental Features → Stage Annotations**, then open a PDF chart and choose **Annotate** in the Stage HUD. Drag with **Stroke** or **Highlighter**, or tap to place **D.S.**, **Coda**, or **Text**. Text saves only with its own **Done** button or `Enter`; leaving the field or turning the page discards the draft. Tap an existing mark to select it, then **Delete** to remove just that mark. **Undo** cancels a draft first, or reverses the last saved edit in this session. Turning a page in the same chart keeps Undo history; the Stage HUD’s **Done** or switching tunes clears it. While editing, use two fingers to pinch or pan. Saved marks stay with their page in that chart across layouts and reloads. The setting is off by default and local to this installation; switching it off hides marks without deleting them.
+- **Stage Annotations (experimental):** Opt in under **Settings → Experimental Features → Stage Annotations**, then open a PDF chart and choose **Annotate** in the Stage HUD. Drag with **Pen** or **Highlighter**, or tap with **Text**. Use **Color** to pick a preset or enter a custom hex color. It sets one ink color for all three tools without changing existing marks. Text saves only with its own **Done** button or `Enter`; leaving the field or turning the page discards the draft. Choose **Eraser**, then tap on or near a mark to remove it in one step. Existing D.S. and Coda stamps still display and can be erased; use Text to add new cues. **Undo** cancels a draft first, or reverses the last saved edit in this session. Turning a page in the same chart keeps Undo history; the Stage HUD’s **Done** or switching tunes clears it. While editing, use two fingers to pinch or pan. Saved marks stay with their page in that chart across layouts and reloads. The setting is off by default and local to this installation; switching it off hides marks without deleting them.
 
 ### Keyboard Shortcuts
 | Key | Action |
@@ -108,7 +108,7 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 | `→` / `↓` / `PageDown` / `Space` | Next page or tune |
 | `←` / `↑` / `PageUp` | Previous page or tune |
 | `L` | Toggle Quick-Label Dock (Library / Book reading) |
-| `Esc` | Cancel an annotation draft or selection first; otherwise close the active popover, dock, drawer, annotation session, or reader |
+| `Esc` | Close the annotation palette or cancel a draft first; otherwise close the active popover, dock, drawer, annotation session, or reader |
 
 ---
 

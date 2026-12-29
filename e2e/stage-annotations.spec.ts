@@ -377,9 +377,26 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     const inkMid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
     await contact(page, 'down', 71, inkMid);
     await contact(page, 'up', 71, inkMid);
-    await expect(paintedMark).toHaveAttribute('data-annotation-selected');
-    await page.keyboard.press('Escape');
-    await expect(paintedMark).not.toHaveAttribute('data-annotation-selected');
+    await expect(paintedMark).toHaveCount(1);
+    expect(await storedMarks(page)).toEqual([mark]);
+    if (mode === 'paged') {
+      await activate(page.getByRole('button', { name: 'Eraser', exact: true }), hasTouch);
+      const nearZoomedInk = await paintedMark.locator('polyline').evaluate((el) => {
+        const line = el as SVGPolylineElement;
+        const matrix = line.getScreenCTM();
+        if (!matrix) throw new Error('Expected visible zoomed ink');
+        const a = line.points.getItem(0);
+        const b = line.points.getItem(line.points.numberOfItems - 1);
+        const mid = new DOMPoint((a.x + b.x) / 2, (a.y + b.y) / 2).matrixTransform(matrix);
+        return { x: mid.x, y: mid.y + 21 };
+      });
+      await contact(page, 'down', 71, nearZoomedInk);
+      await contact(page, 'up', 71, nearZoomedInk);
+      await expect(paintedMark).toHaveCount(0);
+      await activate(page.getByRole('button', { name: 'Undo', exact: true }), hasTouch);
+      await expect(paintedMark).toHaveCount(1);
+      expect(await storedMarks(page)).toEqual([mark]);
+    }
     await expect(toggle).toHaveText('Done');
     await toggle.click();
     await expect(toggle).toHaveText('Annotate');
@@ -512,7 +529,14 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
       await expect(page.getByTestId('stage-annotation-draft')).toHaveCount(draftExpected ? 1 : 0);
       await contact(page, 'up', 71, end);
     };
-    await expect(tools.getByRole('button', { name: 'Stroke' })).toHaveAttribute(
+    await expect(tools.getByRole('button')).toHaveText([
+      'Pen',
+      'Highlighter',
+      'Text',
+      'Eraser',
+      'Color',
+    ]);
+    await expect(tools.getByRole('button', { name: 'Pen' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -525,29 +549,14 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     await expect(highlight).toHaveAttribute('opacity', '0.35');
     await expect(highlight.locator('polyline')).toHaveAttribute('stroke-width', /[1-9]/);
 
-    await choose('Stroke');
+    await choose('Pen');
     await drag(at(0.25, 0.38), at(0.45, 0.38), true);
     await expect(first.locator('[data-annotation-kind="stroke"]')).toHaveCount(1);
 
-    await choose('D.S.');
-    await drag(at(0.25, 0.5), at(0.45, 0.5), false);
-    await choose('Coda');
-    await drag(at(0.25, 0.5), at(0.45, 0.5), false);
-    expect(await storedMarks(page)).toHaveLength(2);
+    await choose('Eraser');
+    await drag(at(0.25, 0.38), at(0.45, 0.25), false);
     await tapPage(page, at(0.32, 0.55), hasTouch);
-    await choose('D.S.');
-    await tapPage(page, at(0.35, 0.65), hasTouch);
-    await expect(first.locator('[data-annotation-kind="stamp"]')).toHaveCount(2);
-    // Selection wins over the current stamp tool; a tap doesn't duplicate a mark.
-    const stamp = first.getByText('D.S.', { exact: true });
-    const stampBox = await boxOf(stamp);
-    await tapPage(
-      page,
-      { x: stampBox.x + stampBox.width / 2, y: stampBox.y + stampBox.height / 2 },
-      hasTouch,
-    );
-    await expect(stamp.locator('..')).toHaveAttribute('data-annotation-selected');
-    expect(await storedMarks(page)).toHaveLength(4);
+    expect(await storedMarks(page)).toHaveLength(2);
 
     await choose('Text');
     await drag(at(0.25, 0.72), at(0.45, 0.72), false);
@@ -561,24 +570,19 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowRight');
     await expect(input).toBeFocused();
-    expect(await storedMarks(page)).toHaveLength(4);
+    expect(await storedMarks(page)).toHaveLength(2);
     await activate(editor.getByRole('button', { name: 'Done' }), hasTouch);
     await expect(editor).toHaveCount(0);
     await expect(first.getByText('Play twice')).toBeVisible();
 
     const records = await storedMarks(page);
-    expect(records).toHaveLength(5);
+    expect(records).toHaveLength(3);
     for (const mark of records)
       expect(mark).toMatchObject({ chartId, pageIndex: 0, payloadVersion: 1 });
-    expect(
-      records
-        .filter((mark) => mark.kind === 'stamp')
-        .map((mark) => mark.data.stamp)
-        .sort(),
-    ).toEqual(['CODA', 'DS']);
+    expect(records.map((mark) => mark.kind).sort()).toEqual(['highlight', 'stroke', 'text']);
     await page.reload();
     await openStage(page);
-    await expect(first.locator('[data-annotation-id]')).toHaveCount(5);
+    await expect(first.locator('[data-annotation-id]')).toHaveCount(3);
     await expect(first).toBeInViewport({ ratio: 0.5 });
     await expect(first.getByText('Play twice')).toBeVisible();
     expect(await storedMarks(page)).toEqual(records);
@@ -593,6 +597,11 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
   await page.setViewportSize({ width: 390, height: 760 });
   const chartId = await prepare(page, 'paged');
   const stage = await openStage(page);
+  // Emulate the Stage root's safe-area padding, since Playwright supplies zero env insets.
+  await stage.evaluate((el) => {
+    el.style.paddingInline = '20px';
+    el.style.paddingBottom = '24px';
+  });
   const toggle = page.getByTestId('annotation-mode-toggle');
   await activate(toggle, hasTouch);
   const tools = page.getByRole('group', { name: 'Annotation tools' });
@@ -607,12 +616,15 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
   const { x, y, width, height } = await boxOf(first);
   const point = (u: number, v: number) => ({ x: x + u * width, y: y + v * height });
   const dockButtons = tools.getByRole('button').or(edits.getByRole('button'));
-  await expect(dockButtons).toHaveCount(7);
+  await expect(dockButtons).toHaveCount(6);
   for (const button of await dockButtons.all()) {
     const bounds = await boxOf(button);
     expect(bounds.width).toBeGreaterThanOrEqual(52);
     expect(bounds.height).toBeGreaterThanOrEqual(52);
     expect(bounds.y).toBeGreaterThanOrEqual(y + height - 1);
+    expect(bounds.x).toBeGreaterThanOrEqual(20);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(370);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(736);
     await expect(button).toBeInViewport({ ratio: 1 });
   }
   await activate(text, hasTouch);
@@ -700,7 +712,125 @@ test('inline text confirmation, cancellation and Undo at a narrow Stage width', 
   await expectCancelled();
 });
 
-test('Delete and Undo are scoped to one annotation session across explicit page turns', async ({
+test('one Stage color follows the drawing tools, snapshots drafts and survives reload', async ({
+  page,
+  hasTouch,
+}) => {
+  test.setTimeout(60_000);
+  const chartId = await prepare(page, 'paged');
+  await openStage(page);
+  const toggle = page.getByTestId('annotation-mode-toggle');
+  await activate(toggle, hasTouch);
+  const tools = page.getByRole('group', { name: 'Annotation tools' });
+  const color = tools.getByRole('button', { name: 'Color', exact: true });
+  const palette = page.getByRole('group', { name: 'Annotation color palette' });
+  const hex = palette.getByRole('textbox', { name: 'Custom hex' });
+  const first = layer(page, chartId, 0);
+  const { x, y, width, height } = await boxOf(first);
+  const point = (u: number, v: number) => ({ x: x + u * width, y: y + v * height });
+  const marks = (kind: string) => first.locator(`[data-annotation-kind="${kind}"]`);
+  const beginLine = async (v: number, ink: string) => {
+    await contact(page, 'down', 71, point(0.22, v));
+    await contact(page, 'move', 71, point(0.4, v));
+    const preview = first.getByTestId('stage-annotation-draft');
+    await expect(preview.locator('polyline')).toHaveAttribute('stroke', ink);
+    return preview;
+  };
+  const endLine = (v: number) => contact(page, 'up', 71, point(0.45, v));
+  const chooseTool = (name: string) =>
+    activate(tools.getByRole('button', { name, exact: true }), hasTouch);
+  const expectInk = (kind: string, index: number, ink: string) =>
+    expect(
+      marks(kind)
+        .nth(index)
+        .locator(kind === 'text' ? 'text' : 'polyline'),
+    ).toHaveAttribute(kind === 'text' ? 'fill' : 'stroke', ink);
+
+  await expect(color).toHaveAccessibleDescription('Current color: Red');
+  await beginLine(0.23, '#c12637');
+  await endLine(0.23);
+  await expectInk('stroke', 0, '#c12637');
+  const before = await storedMarks(page);
+
+  await color.press('Enter');
+  await expect(color).toHaveAttribute('aria-expanded', 'true');
+  await expect(palette.getByRole('button', { name: 'Red' })).toBeFocused();
+  for (const control of [...(await palette.getByRole('button').all()), hex]) {
+    const bounds = await boxOf(control);
+    expect(bounds.width).toBeGreaterThanOrEqual(52);
+    expect(bounds.height).toBeGreaterThanOrEqual(52);
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.press('Tab');
+  const gold = palette.getByRole('button', { name: 'Gold' });
+  await expect(gold).toBeFocused();
+  await page.keyboard.press('ArrowRight'); // Foot-pedal mapping must not turn a page.
+  await expect(gold).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(color).toBeFocused();
+  await expect(palette).toHaveCount(0);
+  await expect(toggle).toHaveText('Done');
+  await chooseTool('Text');
+  const editor = page.getByRole('form', { name: 'Text annotation editor' });
+  await activate(color, hasTouch);
+  await tapPage(page, point(0.5, 0.35), hasTouch); // Dismiss; do not start a mark or turn.
+  await expect(palette).toHaveCount(0);
+  await expect(first).toBeInViewport();
+  await expect(editor).toHaveCount(0);
+  expect(await storedMarks(page)).toEqual(before);
+
+  await activate(color, hasTouch);
+  await activate(palette.getByRole('button', { name: 'Blue' }), hasTouch);
+  await expect(color).toHaveAccessibleDescription('Current color: Blue');
+  await chooseTool('Highlighter');
+  const highlight = await beginLine(0.32, '#245fca');
+  await expect(highlight).toHaveAttribute('opacity', '0.35');
+  // Change the preference mid-gesture. This mark must keep its initial blue.
+  await color.press('Enter');
+  await palette.getByRole('button', { name: 'Green' }).press('Enter');
+  await expect(highlight.locator('polyline')).toHaveAttribute('stroke', '#245fca');
+  await endLine(0.32);
+  await expectInk('highlight', 0, '#245fca');
+  await expect(marks('highlight')).toHaveAttribute('opacity', '0.35');
+
+  await chooseTool('Text');
+  const text = editor.getByRole('textbox', { name: 'Annotation text' });
+  await tapPage(page, point(0.24, 0.45), hasTouch);
+  await text.fill('Green draft');
+  await activate(color, hasTouch);
+  await hex.fill('not hex');
+  await hex.press('Enter');
+  await expect(palette).toBeVisible();
+  await expect(color).toHaveAccessibleDescription('Current color: Green');
+  await hex.fill('#9C24DE');
+  await hex.press('Enter');
+  await expect(palette).toHaveCount(0);
+  await expect(color).toHaveAccessibleDescription('Current color: #9c24de');
+  await expect(text).toHaveValue('Green draft');
+  await activate(editor.getByRole('button', { name: 'Done' }), hasTouch);
+  await expectInk('text', 0, '#198754');
+
+  await tapPage(page, point(0.24, 0.59), hasTouch);
+  await text.fill('Custom text');
+  await text.press('Enter');
+  await expect(first.getByText('Custom text')).toHaveAttribute('fill', '#9c24de');
+  await chooseTool('Pen');
+  await beginLine(0.68, '#9c24de');
+  await endLine(0.68);
+  await expect(marks('stroke')).toHaveCount(2);
+  const saved = await storedMarks(page);
+  expect(saved).toHaveLength(5);
+  expect(saved).toContainEqual(before[0]);
+
+  await page.reload();
+  await openStage(page);
+  await activate(toggle, hasTouch);
+  await expect(color).toHaveAccessibleDescription('Current color: #9c24de');
+  await expect(marks('stroke')).toHaveCount(2);
+  expect(await storedMarks(page)).toEqual(saved);
+});
+
+test('Eraser targets nearby ink on release; Undo restores a stamp across explicit turns', async ({
   page,
   hasTouch,
 }) => {
@@ -708,50 +838,48 @@ test('Delete and Undo are scoped to one annotation session across explicit page 
   await page.evaluate(
     async ({ dbModule, chartId }) => {
       const { db, putAnnotation } = (await import(dbModule)) as DbModule;
-      const text = {
-        id: 'selected-text',
+      const stamp = {
+        id: '0-old-stamp',
         chartId,
         pageIndex: 0,
-        kind: 'text',
+        kind: 'stamp',
         payloadVersion: 1,
-        data: { x: 0.37, y: 0.58, text: 'Play twice', color: '#111', fontSize: 0.03 },
+        data: { x: 0.37, y: 0.58, stamp: 'DS', color: '#111' },
         updatedAt: 1,
         layout: { key: 'Bb' },
       };
-      await putAnnotation(text);
-      await putAnnotation({ ...text, id: 'other-page', pageIndex: 1 });
-      await db.annotations.add({ ...text, id: 'opaque-text', payloadVersion: 9 });
+      await putAnnotation(stamp);
+      await putAnnotation({
+        ...stamp,
+        id: 'other-page',
+        pageIndex: 1,
+        data: { ...stamp.data, stamp: 'CODA' },
+      });
+      await db.annotations.add({ ...stamp, id: 'opaque-stamp', payloadVersion: 9 });
     },
     { dbModule, chartId },
   );
   const baseline = await storedMarks(page);
   await openStage(page);
   const toggle = page.getByTestId('annotation-mode-toggle');
-  await toggle.click();
+  await activate(toggle, hasTouch);
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
-  const remove = page.getByRole('button', { name: 'Delete', exact: true });
-  for (const button of [undo, remove]) {
-    const { width, height } = await boxOf(button);
-    expect(width).toBeGreaterThanOrEqual(52);
-    expect(height).toBeGreaterThanOrEqual(52);
-    await expect(button).toBeDisabled();
-  }
+  const eraser = page.getByRole('button', { name: 'Eraser', exact: true });
+  await expect(undo).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 
   const first = layer(page, chartId, 0);
-  const text = first.locator('[data-annotation-id="selected-text"]');
-  const selectText = async () => {
-    const rect = await boxOf(text.locator('text'));
-    const p = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    if (hasTouch) await page.touchscreen.tap(p.x, p.y);
-    else await page.mouse.click(p.x, p.y);
-    await expect(text).toHaveAttribute('data-annotation-selected');
-    await expect(remove).toBeEnabled();
-    return p;
+  const stamp = first.locator('[data-annotation-id="0-old-stamp"]');
+  await expect(stamp).toHaveText('D.S.');
+  const stampPoint = async () => {
+    const box = await boxOf(stamp.locator('text'));
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
-
-  const rect = await boxOf(first);
-  const start = { x: rect.x + rect.width * 0.4, y: rect.y + rect.height * 0.45 };
-  const end = { ...start, x: start.x + 30 };
+  const stampBox = await boxOf(stamp.locator('text'));
+  const middle = await stampPoint();
+  // The stroke is within the Eraser margin too, but farther from the near-miss tap.
+  const start = { x: middle.x - 16, y: stampBox.y - 41 };
+  const end = { ...start, x: start.x + 32 };
   await contact(page, 'down', 71, start);
   await contact(page, 'move', 71, end);
   await contact(page, 'up', 71, end);
@@ -768,42 +896,64 @@ test('Delete and Undo are scoped to one annotation session across explicit page 
   await contact(page, 'up', 71, end);
   expect(await storedMarks(page)).toHaveLength(4);
 
-  await selectText();
+  const beforeErase = await storedMarks(page);
+  // The ID order puts the competing stroke above the stamp in SVG paint order.
+  await expect(first.locator('[data-annotation-id]').last()).toHaveAttribute(
+    'data-annotation-kind',
+    'stroke',
+  );
+  await activate(eraser, hasTouch);
+  await expect(eraser).toHaveAttribute('aria-pressed', 'true');
+  const secondFinger = { x: middle.x + 40, y: middle.y + 30 };
+  for (const firstLift of [71, 72]) {
+    await contact(page, 'down', 71, middle);
+    await expect(stamp).toHaveCount(1);
+    await contact(page, 'down', 72, secondFinger);
+    await contact(page, 'up', firstLift, firstLift === 71 ? middle : secondFinger);
+    await contact(page, 'up', firstLift === 71 ? 72 : 71, middle);
+    await expect(stamp).toHaveCount(1);
+  }
+  expect(await storedMarks(page)).toEqual(beforeErase);
+
+  await toggle.focus();
+  await contact(page, 'down', 71, middle);
   await page.keyboard.press('ArrowRight');
-  await expect(remove).toBeDisabled();
+  await expect(layer(page, chartId, 1).getByText('𝄌 CODA')).toBeVisible();
+  await contact(page, 'up', 71, middle);
+  expect(await storedMarks(page)).toEqual(beforeErase);
   await expect(toggle).toHaveText('Done');
   await expect(undo).toBeEnabled();
   await page.keyboard.press('ArrowLeft');
-  const textPoint = await selectText();
-  if (hasTouch) await remove.tap();
-  else await remove.click();
-  await expect(text).toHaveCount(0);
-  const afterDelete = await storedMarks(page);
-  expect(afterDelete).toHaveLength(3);
-  const untouched = baseline.filter((row) => row.id !== 'selected-text');
-  expect(afterDelete).toEqual(expect.arrayContaining(untouched));
+  const bounds = await boxOf(stamp.locator('text'));
+  const nearMiss = { x: bounds.x + bounds.width / 2, y: bounds.y - 18 };
+  await contact(page, 'down', 71, nearMiss);
+  expect(await storedMarks(page)).toEqual(beforeErase);
+  await contact(page, 'up', 71, nearMiss);
+  await expect(stamp).toHaveCount(0);
+  await expect(undo).toBeEnabled();
+  const afterErase = beforeErase.filter((row) => row.id !== '0-old-stamp');
+  expect(await storedMarks(page)).toEqual(afterErase);
 
-  // A tap on the now-opaque-only spot does not select anything.
-  await contact(page, 'down', 71, textPoint);
-  await contact(page, 'up', 71, textPoint);
-  await expect(remove).toBeDisabled();
+  // The remaining coincident opaque record is not rendered or erasable.
+  await tapPage(page, { x: nearMiss.x, y: bounds.y + bounds.height / 2 }, hasTouch);
+  await expect(page.getByRole('form', { name: 'Text annotation editor' })).toHaveCount(0);
+  expect(await storedMarks(page)).toEqual(afterErase);
   await page.keyboard.press('ArrowRight');
-  await undo.click();
-  await expect
-    .poll(async () => (await storedMarks(page)).find((row) => row.id === 'selected-text'))
-    .toEqual(baseline.find((row) => row.id === 'selected-text'));
-  await undo.click();
+  await activate(undo, hasTouch);
+  await expect.poll(() => storedMarks(page)).toEqual(beforeErase);
+  await expect(undo).toBeEnabled();
+  await activate(undo, hasTouch);
   await expect.poll(() => storedMarks(page)).toEqual(baseline);
   await expect(undo).toBeDisabled();
 
+  await toggle.focus();
   await page.keyboard.press('ArrowLeft');
-  await selectText();
-  await remove.click();
-  await expect(text).toHaveCount(0);
+  await tapPage(page, await stampPoint(), hasTouch);
+  await expect(stamp).toHaveCount(0);
   await expect(undo).toBeEnabled();
-  await toggle.click();
+  await activate(toggle, hasTouch);
   await expect(undo).toHaveCount(0);
-  await toggle.click();
+  await activate(toggle, hasTouch);
   await expect(undo).toBeDisabled();
-  expect(await storedMarks(page)).toEqual(untouched);
+  expect(await storedMarks(page)).toEqual(baseline.filter((row) => row.id !== '0-old-stamp'));
 });

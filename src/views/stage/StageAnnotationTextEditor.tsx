@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from 'preact/hooks';
 import styles from '../StageReaderView.module.css';
 import { pageToClient } from './annotationGeometry';
 import { surfaceCrop, type TextDraft } from './StageAnnotationLayer';
+import { annotationTextBackground } from './stageAnnotationColors';
 
 export function StageAnnotationTextEditor({
   draft,
@@ -46,12 +47,12 @@ export function StageAnnotationTextEditor({
       form.style.top = `${Math.max(top, Math.min(point.y, bottom - form.offsetHeight)) - bounds.top}px`;
     }
 
-    // Focus may move to Done via Tab, or to Undo via keyboard/assistive tech.
-    // Those are still part of the edit until activated or focus leaves them.
+    // Done, Undo and the color controls can take focus without discarding the draft.
     function isEditControl(target: EventTarget | null) {
       return (
         target instanceof Element &&
-        (form?.contains(target) || target.closest('[data-annotation-undo]'))
+        (form?.contains(target) ||
+          target.closest('[data-annotation-undo], [data-annotation-color-control]'))
       );
     }
     function onFocusOut(event: FocusEvent) {
@@ -91,7 +92,12 @@ export function StageAnnotationTextEditor({
         if (event.key !== 'Escape') event.stopPropagation();
       }}
     >
-      <input ref={inputRef} type="text" aria-label="Annotation text" />
+      <input
+        ref={inputRef}
+        type="text"
+        aria-label="Annotation text"
+        style={{ color: draft.color, backgroundColor: annotationTextBackground(draft.color) }}
+      />
       <button
         type="submit"
         className={styles.hudButton}

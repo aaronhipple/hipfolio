@@ -11,22 +11,14 @@ import {
 } from '../../components/Icons';
 import type { InstrumentTransposition, MusicalKey } from '../../model/types';
 import styles from '../StageReaderView.module.css';
-import { type AnnotationTool, annotationTools } from './StageAnnotationLayer';
+import { StageAnnotationTray, type StageAnnotationTrayProps } from './StageAnnotationTray';
 import { INSTRUMENT_LONG_LABELS, INSTRUMENT_SHORT_LABELS, type ToastMessage } from './stageTypes';
 
 export interface StageHudProps {
   isHudVisible: boolean;
   isAnnotating: boolean;
   onToggleAnnotations?: () => void;
-  annotationActions?: {
-    tool: AnnotationTool;
-    chooseTool: (tool: AnnotationTool) => void;
-    hasTextDraft: boolean;
-    canDelete: boolean;
-    canUndo: boolean;
-    deleteSelection: () => void;
-    undo: () => void;
-  };
+  annotationActions?: StageAnnotationTrayProps;
 
   // Rotate cue (Portrait & 2+ pages)
   showRotateCue: boolean;
@@ -598,57 +590,7 @@ export function StageHud({
             </button>
 
             {annotationActions ? (
-              <>
-                <div
-                  className={styles.annotationActions}
-                  role="group"
-                  aria-label="Annotation tools"
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Escape') event.stopPropagation();
-                  }}
-                >
-                  {annotationTools.map(({ id, label }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`${styles.hudButton} ${annotationActions.tool === id ? styles.hudButtonActive : ''}`}
-                      aria-pressed={annotationActions.tool === id}
-                      onClick={() => annotationActions.chooseTool(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div
-                  className={styles.annotationActions}
-                  role="group"
-                  aria-label="Annotation edits"
-                >
-                  <button
-                    type="button"
-                    className={styles.hudButton}
-                    data-annotation-undo=""
-                    onPointerDown={(event) => {
-                      if (annotationActions.hasTextDraft) event.preventDefault();
-                    }}
-                    onMouseDown={(event) => {
-                      if (annotationActions.hasTextDraft) event.preventDefault();
-                    }}
-                    onClick={annotationActions.undo}
-                    disabled={!annotationActions.canUndo}
-                  >
-                    Undo
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.hudButton}
-                    onClick={annotationActions.deleteSelection}
-                    disabled={!annotationActions.canDelete}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </>
+              <StageAnnotationTray {...annotationActions} />
             ) : (
               <button
                 type="button"

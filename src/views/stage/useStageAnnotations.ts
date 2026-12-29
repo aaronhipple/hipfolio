@@ -7,7 +7,6 @@ import { withLibrary } from '../../storage/libraryRepository';
 import type { Point } from './annotationGeometry';
 import {
   type AnnotationTool,
-  annotationColor,
   annotationFontSize,
   getDrawingSurface,
   hitAnnotation,
@@ -19,6 +18,11 @@ import {
   supportedMarks,
   type TextDraft,
 } from './StageAnnotationLayer';
+import {
+  normalizeAnnotationColor,
+  readAnnotationColor,
+  saveAnnotationColor,
+} from './stageAnnotationColors';
 
 export function useStageMarks(chartIds: string[]) {
   const key = JSON.stringify(chartIds);
@@ -55,12 +59,14 @@ type AnnotationSession = {
   key: string;
   epoch: Promise<number | null>;
   history: HistoryEntry[];
+  erasing: Set<string>;
   pending: number;
   tail: Promise<void>;
 };
 
 const controlSelector = '[data-interactive="true"], button, a, input, select, textarea';
 const textEditorSelector = '[data-annotation-text-editor]';
+const colorControlSelector = '[data-annotation-color-control]';
 const textControlSelector = `${textEditorSelector}, [data-annotation-undo]`;
 const isLineTool = (tool: AnnotationTool): tool is LineDraft['tool'] =>
   tool === 'stroke' || tool === 'highlight';
@@ -111,14 +117,21 @@ export function useStageAnnotationGestures({
   const session = activeSession?.key === sessionKey ? activeSession : null;
   const drawingChartId = session ? chartId : null;
   const [, refreshHistory] = useState(0);
-  const [selected, setSelected] = useState<SupportedMark | null>(null);
   const [tool, setTool] = useState<AnnotationTool>('stroke');
+  const [color, setColor] = useState(readAnnotationColor);
+  const chooseColor = (value: string) => {
+    const next = normalizeAnnotationColor(value);
+    if (!next) return;
+    setColor(next);
+    saveAnnotationColor(next);
+  };
   const [draft, setDraft] = useState<LineDraft | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const editingText = useRef<(TextDraft & { session: AnnotationSession }) | null>(null);
   const gesture = useRef<{
     surface: TextDraft['surface'];
     tool: AnnotationTool;
+    color: string;
     first: Point;
     last: Point;
     moved: boolean;
@@ -137,8 +150,18 @@ export function useStageAnnotationGestures({
     startPinch,
     onEditError,
     tool,
+    color,
   });
-  options.current = { session, drawingChartId, marks, blocked, startPinch, onEditError, tool };
+  options.current = {
+    session,
+    drawingChartId,
+    marks,
+    blocked,
+    startPinch,
+    onEditError,
+    tool,
+    color,
+  };
 
   const cancelText = useCallback((draft: TextDraft) => {
     if (editingText.current !== draft) return;
@@ -161,6 +184,7 @@ export function useStageAnnotationGestures({
       key: sessionKey,
       epoch: readResetEpoch().catch(() => null),
       history: [],
+      erasing: new Set(),
       pending: 0,
       tail: Promise.resolve(),
     };
@@ -189,7 +213,6 @@ export function useStageAnnotationGestures({
     void pageScope;
     void session;
     cancelDraft();
-    setSelected(null);
     canStartPinch.current = false;
     pinch.current = null;
   }, [pageScope, session, cancelDraft]);
@@ -245,7 +268,7 @@ export function useStageAnnotationGestures({
         makeMark(active.surface, 'text', {
           ...active.point,
           text,
-          color: annotationColor,
+          color: active.color,
           fontSize: annotationFontSize,
         }),
       );
@@ -256,34 +279,31 @@ export function useStageAnnotationGestures({
     cancelDraft();
     setTool(next);
   };
-  const canDelete = Boolean(session && !session.pending && selected && !blocked);
   const canUndo = Boolean(
     session && !blocked && (textDraft || draft || (!session.pending && session.history.length)),
   );
-  const deleteSelection = () => {
-    if (!canDelete || !session || session.pending || !selected) return;
-    setSelected(null);
-    enqueueEdit(session, 'Annotation not deleted', async (epoch) => {
-      const record = await deleteStageAnnotation(selected, epoch);
-      session.history.push({ kind: 'delete', record });
-    });
-  };
+  const erase = useCallback(
+    (owner: AnnotationSession, mark: SupportedMark) => {
+      if (sessionRef.current !== owner || owner.erasing.has(mark.id)) return;
+      owner.erasing.add(mark.id);
+      enqueueEdit(owner, 'Annotation not erased', async (epoch) => {
+        const record = await deleteStageAnnotation(mark, epoch);
+        owner.history.push({ kind: 'delete', record });
+      });
+      // A repeat tap on the same still-painted mark must not queue a duplicate delete.
+      void owner.tail.then(() => owner.erasing.delete(mark.id));
+    },
+    [enqueueEdit],
+  );
   const undo = () => {
     if (!session || blocked || cancelDraft() || session.pending) return;
     const last = session.history.at(-1);
     if (!last) return;
-    if (selected?.id === last.record.id) setSelected(null);
     enqueueEdit(session, 'Annotation change not undone', async (epoch) => {
       if (last.kind === 'create') await deleteStageAnnotation(last.record, epoch);
       else await addStageAnnotation(last.record, epoch);
       session.history.pop();
     });
-  };
-  const cancelEdit = () => {
-    if (cancelDraft()) return true;
-    if (!selected) return false;
-    setSelected(null);
-    return true;
   };
 
   useLayoutEffect(() => {
@@ -304,8 +324,8 @@ export function useStageAnnotationGestures({
     function start(e: PointerEvent) {
       const el = e.target instanceof Element ? e.target : null;
       if (!contacts.size) suppressClick.current = false;
-      const { session, drawingChartId, blocked, startPinch, tool } = options.current;
-      if (!stage?.contains(el) || e.button !== 0) return;
+      const { session, drawingChartId, blocked, startPinch, tool, color } = options.current;
+      if (!stage?.contains(el) || e.button !== 0 || el?.closest(colorControlSelector)) return;
       if ((!drawingChartId || blocked) && !contacts.size) return;
 
       const point = clientPoint(e);
@@ -326,6 +346,7 @@ export function useStageAnnotationGestures({
           gesture.current = {
             surface,
             tool,
+            color,
             first: point,
             last: point,
             moved: false,
@@ -364,13 +385,12 @@ export function useStageAnnotationGestures({
       }
     }
 
-    function append(point: Point) {
+    function append(point: Point, pointerType: string) {
       const active = gesture.current;
       if (!active) return;
-      if (!active.moved && distance(active.first, point) >= 4) {
-        active.moved = true;
-        setSelected(null);
-      }
+      // Give a finger a little tap slop, but never erase on a drag/sweep.
+      const slop = active.tool === 'eraser' && pointerType !== 'mouse' ? 8 : 4;
+      if (distance(active.first, point) >= slop) active.moved = true;
       if (!isLineTool(active.tool) || distance(active.last, point) < 1) return;
       const normalized = pointOnSurface(active.surface.svg, point);
       if (!normalized) return;
@@ -380,6 +400,7 @@ export function useStageAnnotationGestures({
         setDraft({
           pageKey: pageMarkKey(active.surface.chartId, active.surface.pageIndex),
           tool: active.tool,
+          color: active.color,
           points: active.points.slice(),
         });
       }
@@ -393,7 +414,7 @@ export function useStageAnnotationGestures({
         const [a, b] = contacts.values();
         pinch.current(a, b);
       } else if (contacts.size === 1) {
-        append(point);
+        append(point, e.pointerType);
       }
     }
 
@@ -402,28 +423,29 @@ export function useStageAnnotationGestures({
       const active = gesture.current;
       if (active) {
         if (e.type === 'pointerup' && contacts.size === 1 && active.surface.svg.isConnected) {
-          append(clientPoint(e));
-          const { surface, tool, session, points, moved } = active;
+          const point = clientPoint(e);
+          append(point, e.pointerType);
+          const { surface, tool, color, session, points, moved } = active;
           const [first, ...rest] = points;
           if (moved && isLineTool(tool) && rest.some((p) => distance(first, p) > 0)) {
-            const { color, width } = lineStyles[tool];
+            const { width } = lineStyles[tool];
             commit(session, makeMark(surface, tool, { points, color, width }));
-          } else if (!moved) {
-            const id = hitAnnotation(surface.svg, clientPoint(e));
-            const pageMarks = options.current.marks.get(
-              pageMarkKey(surface.chartId, surface.pageIndex),
-            );
-            const mark = pageMarks?.find((mark) => mark.id === id) ?? null;
-            setSelected(mark);
-            if (!mark && tool === 'text') {
-              const draft = { surface, point: first, session };
+          } else if (
+            !moved &&
+            !isLineTool(tool) &&
+            getDrawingSurface(document.elementFromPoint(point.x, point.y))?.svg === surface.svg
+          ) {
+            if (tool === 'eraser') {
+              const id = hitAnnotation(surface.svg, point, e.pointerType === 'mouse' ? 10 : 24);
+              const pageMarks = options.current.marks.get(
+                pageMarkKey(surface.chartId, surface.pageIndex),
+              );
+              const mark = pageMarks?.find((mark) => mark.id === id);
+              if (mark) erase(session, mark);
+            } else {
+              const draft = { surface, point: first, color, session };
               editingText.current = draft;
               setTextDraft(draft);
-            } else if (!mark && (tool === 'DS' || tool === 'CODA')) {
-              commit(
-                session,
-                makeMark(surface, 'stamp', { ...first, stamp: tool, color: annotationColor }),
-              );
             }
           }
         }
@@ -459,7 +481,7 @@ export function useStageAnnotationGestures({
       window.removeEventListener('pointercancel', end, true);
       window.removeEventListener('blur', clear);
     };
-  }, [stageRef, cancelDraft, commit]);
+  }, [stageRef, cancelDraft, commit, erase]);
 
   return {
     drawingChartId,
@@ -469,16 +491,14 @@ export function useStageAnnotationGestures({
     cancelText,
     tool,
     chooseTool,
-    selected,
+    color,
+    chooseColor,
     cancelDraft,
-    cancelEdit,
     ownsContacts,
     suppressClick,
     exit,
     enter,
-    canDelete,
     canUndo,
-    deleteSelection,
     undo,
   };
 }

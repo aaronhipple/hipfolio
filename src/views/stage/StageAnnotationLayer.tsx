@@ -5,31 +5,29 @@ import styles from '../StageReaderView.module.css';
 import {
   clientToPage,
   cropViewBox,
-  distanceToSegment,
+  distanceToInkBounds,
+  distanceToStrokeInk,
   fullPage,
+  intersectInkBounds,
+  nearestInk,
   type PageGeometry,
   type Point,
 } from './annotationGeometry';
 
+import { defaultAnnotationColor } from './stageAnnotationColors';
+
 export const supportedMarks = (rows: PageAnnotation[]) => rows.filter(isSupportedPageAnnotation);
 export type SupportedMark = ReturnType<typeof supportedMarks>[number];
 
-export const annotationColor = '#c12637';
 export const annotationFontSize = 0.028;
 export const lineStyles = {
-  stroke: { color: annotationColor, width: 0.004, opacity: 1 },
-  highlight: { color: '#ffcb24', width: 0.025, opacity: 0.35 },
+  stroke: { width: 0.004, opacity: 1 },
+  highlight: { width: 0.025, opacity: 0.35 },
 };
-export const annotationTools = [
-  { id: 'stroke', label: 'Stroke' },
-  { id: 'highlight', label: 'Highlighter' },
-  { id: 'text', label: 'Text' },
-  { id: 'DS', label: 'D.S.' },
-  { id: 'CODA', label: 'Coda' },
-] as const;
-export type AnnotationTool = (typeof annotationTools)[number]['id'];
+export type AnnotationTool = keyof typeof lineStyles | 'text' | 'eraser';
 // Imported color strings are paint colors, not SVG paint-server URLs.
-const paintColor = (color: string) => (CSS.supports('color', color) ? color : annotationColor);
+const paintColor = (color: string) =>
+  CSS.supports('color', color) ? color : defaultAnnotationColor;
 export const pageMarkKey = (chartId: string, pageIndex: number) =>
   JSON.stringify([chartId, pageIndex]);
 
@@ -37,15 +35,16 @@ export type LineDraft = {
   pageKey: string;
   tool: keyof typeof lineStyles;
   points: Point[];
+  color: string;
 };
 export type TextDraft = {
   surface: NonNullable<ReturnType<typeof getDrawingSurface>>;
   point: Point;
+  color: string;
 };
 export type AnnotationOverlay = {
   marks: ReadonlyMap<string, readonly SupportedMark[]>;
   draft: LineDraft | null;
-  selected: SupportedMark | null;
   drawingChartId: string | null;
 };
 
@@ -146,7 +145,6 @@ export function StageAnnotationLayer({
           key={mark.id}
           data-annotation-id={mark.id}
           data-annotation-kind={mark.kind}
-          data-annotation-selected={isDrawing && overlay.selected?.id === mark.id ? '' : undefined}
           opacity={mark.kind === 'highlight' ? lineStyles.highlight.opacity : undefined}
         >
           {drawMark(mark, geometry)}
@@ -154,12 +152,7 @@ export function StageAnnotationLayer({
       ))}
       {draft && (
         <g data-testid="stage-annotation-draft" opacity={lineStyles[draft.tool].opacity}>
-          {drawLine(
-            draft.points,
-            lineStyles[draft.tool].color,
-            lineStyles[draft.tool].width,
-            geometry,
-          )}
+          {drawLine(draft.points, draft.color, lineStyles[draft.tool].width, geometry)}
         </g>
       )}
     </svg>
@@ -185,54 +178,48 @@ export function pointOnSurface(svg: SVGSVGElement, client: Point) {
   return clientToPage(client, svg.getBoundingClientRect(), crop);
 }
 
-/** Invert the displayed crop/zoom/pan into SVG page space, with a small CSS-pixel tap margin. */
-export function hitAnnotation(svg: SVGSVGElement, client: Point): string | null {
+/** Compare visible ink in CSS pixels, regardless of crop, zoom or PDF backing size. */
+export function hitAnnotation(svg: SVGSVGElement, client: Point, margin: number): string | null {
   const rect = svg.getBoundingClientRect();
   const box = svg.viewBox.baseVal;
+  const viewport = svg.closest(`.${styles.stageAnnotationViewport}`)?.getBoundingClientRect();
+  const visible = viewport ? intersectInkBounds(rect, viewport) : rect;
   if (
     !svg.isConnected ||
     !rect.width ||
     !rect.height ||
     !box.width ||
     !box.height ||
-    client.x < rect.left ||
-    client.x > rect.right ||
-    client.y < rect.top ||
-    client.y > rect.bottom
+    !visible ||
+    distanceToInkBounds(client, visible) > 0
   )
     return null;
-  const sx = box.width / rect.width;
-  const sy = box.height / rect.height;
-  const point = { x: box.x + (client.x - rect.left) * sx, y: box.y + (client.y - rect.top) * sy };
-  const tapMargin = 9;
-  // The DOM contains only supported marks. Resolve overlaps in reverse paint order.
+
+  const sx = rect.width / box.width;
+  const sy = rect.height / box.height;
+  const toClient = ({ x, y }: Point) => ({
+    x: rect.left + (x - box.x) * sx,
+    y: rect.top + (y - box.y) * sy,
+  });
   const groups = svg.querySelectorAll<SVGGElement>('[data-annotation-id]');
-  for (let i = groups.length - 1; i >= 0; i--) {
-    const group = groups[i];
+  const hit = nearestInk(groups, margin, (group) => {
     const line = group.querySelector('polyline');
-    if (line) {
-      const radius = Number(line.getAttribute('stroke-width')) / 2;
-      const tolerance = radius + tapMargin * Math.max(sx, sy);
-      for (let j = 1; j < line.points.numberOfItems; j++) {
-        if (
-          distanceToSegment(point, line.points.getItem(j - 1), line.points.getItem(j)) <= tolerance
-        ) {
-          return group.dataset.annotationId ?? null;
-        }
-      }
-    } else {
-      // Measure actual rendered glyph bounds (including font size and baseline).
-      const bounds = group.getBBox();
-      if (
-        bounds.width > 0 &&
-        bounds.height > 0 &&
-        point.x >= bounds.x - tapMargin * sx &&
-        point.x <= bounds.x + bounds.width + tapMargin * sx &&
-        point.y >= bounds.y - tapMargin * sy &&
-        point.y <= bounds.y + bounds.height + tapMargin * sy
-      )
-        return group.dataset.annotationId ?? null;
+    if (!line) {
+      // The rendered text bounds include the actual font metrics and baseline.
+      const bounds = intersectInkBounds(group.getBoundingClientRect(), visible);
+      return bounds ? distanceToInkBounds(client, bounds) : Infinity;
     }
-  }
-  return null;
+    const count = line.points.numberOfItems;
+    if (count < 2) return Infinity;
+    const radius = (Number(line.getAttribute('stroke-width')) / 2) * Math.min(sx, sy);
+    let start = toClient(line.points.getItem(0));
+    let distance = Infinity;
+    for (let i = 1; i < count && distance > 0; i++) {
+      const end = toClient(line.points.getItem(i));
+      distance = Math.min(distance, distanceToStrokeInk(client, start, end, radius, visible));
+      start = end;
+    }
+    return distance;
+  });
+  return hit?.dataset.annotationId ?? null;
 }
