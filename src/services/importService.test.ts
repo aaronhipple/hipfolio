@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutoBlobStore, IdbBlobStore } from '../storage/blobStore';
 import { createDb, type HipFolioDb } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
@@ -274,7 +274,34 @@ describe('importService', () => {
     },
   );
 
-  it('handles project book import lifecycle: unchanged, updated, replace, and stale', async () => {
+  it('rejects identical PDFs under different paths instead of sharing one decision between rows', async () => {
+    const bytes = new Uint8Array([10, 20, 30]);
+    const file = { name: 'Tune.pdf', bytes, relativePath: 'C/Tune.pdf' };
+    const params = { projectId: 'proj-duplicate', db: testDb };
+    await expect(
+      analyzeProjectBookImport({
+        ...params,
+        files: [file, { ...file, relativePath: 'Bb/Tune.pdf' }],
+      }),
+    ).rejects.toThrow('Duplicate PDF in this batch: "Bb/Tune.pdf"');
+    const plan = await analyzeProjectBookImport({
+      ...params,
+      files: [file],
+      defaultTransposition: 'C',
+    });
+    await expect(
+      applyProjectBookImport({
+        ...params,
+        plan: { ...plan, entries: [...plan.entries, ...plan.entries] },
+        blobStore,
+        getPageCount: async () => 1,
+      }),
+    ).rejects.toThrow('Duplicate PDF in this batch');
+    expect(await testDb.charts.count()).toBe(0);
+    expect(await blobStore.has(plan.entries[0].hash)).toBe(false);
+  });
+
+  it('handles project book import lifecycle: unchanged, unresolved, explicit replace, and stale', async () => {
     const projectId = 'proj-book-1';
     const v1Bytes = new Uint8Array([1, 1, 1]);
     const v2Bytes = new Uint8Array([2, 2, 2]);
@@ -318,6 +345,66 @@ describe('importService', () => {
     expect(v2Plan.summary.updated).toBe(1);
     expect(v2Plan.entries[0].existingChartId).toBe(chartId);
 
+    expect(v2Plan.entries[0].candidate?.existingPdfId).toBe(v1Hash);
+    const newBytes = new Uint8Array([90, 90, 90]);
+    const mixedPlan = await analyzeProjectBookImport({
+      files: [v2Plan.entries[0].file, { name: 'Cherokee.pdf', bytes: newBytes }],
+      projectId,
+      db: testDb,
+      defaultTransposition: 'C',
+    });
+    const inspected: Uint8Array[] = [];
+    expect(
+      await applyProjectBookImport({
+        plan: mixedPlan,
+        projectId,
+        db: testDb,
+        blobStore,
+        getPageCount: async (bytes) => {
+          inspected.push(bytes);
+          return 1;
+        },
+      }),
+    ).toEqual({ added: 1, replaced: 0, skipped: 1 });
+    expect(inspected).toEqual([newBytes]);
+    expect(await testDb.charts.get(chartId)).toEqual(chartsBefore[0]);
+    expect(await testDb.pdfFiles.get(v2Plan.entries[0].hash)).toBeUndefined();
+    expect(await blobStore.has(v2Plan.entries[0].hash)).toBe(false);
+
+    const conflictPlan = await analyzeProjectBookImport({
+      files: [
+        v2Plan.entries[0].file,
+        { name: 'Along Came Betty.pdf', bytes: new Uint8Array([3, 3, 3]) },
+      ],
+      projectId,
+      db: testDb,
+      defaultTransposition: 'C',
+    });
+    expect(conflictPlan.summary.updated).toBe(2);
+    await expect(
+      applyProjectBookImport({
+        plan: conflictPlan,
+        projectId,
+        db: testDb,
+        blobStore,
+        decisions: Object.fromEntries(conflictPlan.entries.map((entry) => [entry.hash, 'replace'])),
+        getPageCount: async () => 1,
+      }),
+    ).rejects.toThrow('Multiple PDFs are set to replace');
+    expect(await testDb.charts.get(chartId)).toEqual(chartsBefore[0]);
+    for (const entry of conflictPlan.entries) expect(await blobStore.has(entry.hash)).toBe(false);
+
+    const staleReplacePlan = await analyzeProjectBookImport({
+      files: [
+        { name: 'Stardust.pdf', bytes: new Uint8Array([4, 4, 4]) },
+        { name: 'Along Came Betty.pdf', bytes: new Uint8Array([5, 5, 5]) },
+      ],
+      projectId,
+      db: testDb,
+      defaultTransposition: 'C',
+    });
+    expect(staleReplacePlan.entries.map(({ status }) => status)).toEqual(['new', 'updated']);
+
     // Simulate chart having custom pdfPages before replacement
     await testDb.charts.update(chartId, { pdfPages: [1, 2] });
 
@@ -336,6 +423,23 @@ describe('importService', () => {
     expect(chartAfterReplace?.supersededPdfHashes).toContain(v1Hash);
     expect(chartAfterReplace?.pdfPages).toBeUndefined(); // Stale pdfPages cleared!
 
+    await expect(
+      applyProjectBookImport({
+        plan: staleReplacePlan,
+        decisions: { [staleReplacePlan.entries[1].hash]: 'replace' },
+        projectId,
+        db: testDb,
+        blobStore,
+        getPageCount: async () => 3,
+      }),
+    ).rejects.toThrow('replacement target for "Along Came Betty.pdf" changed');
+    expect(await testDb.charts.get(chartId)).toEqual(chartAfterReplace);
+    expect(await testDb.charts.count()).toBe(2);
+    for (const { hash } of staleReplacePlan.entries) {
+      expect(await testDb.pdfFiles.get(hash)).toBeUndefined();
+      expect(await blobStore.has(hash)).toBe(false);
+    }
+
     // Re-import old v1 -> stale!
     const stalePlan = await analyzeProjectBookImport({
       files: [{ name: 'Along Came Betty.pdf', bytes: v1Bytes }],
@@ -343,6 +447,68 @@ describe('importService', () => {
       db: testDb,
     });
     expect(stalePlan.summary.stale).toBe(1);
+  });
+
+  it('rejects Keep Both when the reviewed chart has been reassigned to a different song', async () => {
+    const projectId = 'proj-keep-both';
+    const context = { projectId, db: testDb, defaultTransposition: 'C' } as const;
+    const apply = { projectId, db: testDb, blobStore, getPageCount: async () => 1 };
+    const name = 'Along Came Betty.pdf';
+    const initial = await analyzeProjectBookImport({
+      ...context,
+      files: [{ name, bytes: new Uint8Array([1]) }],
+    });
+    await applyProjectBookImport({ ...apply, plan: initial });
+    const [chart] = await testDb.charts.toArray();
+    const plan = await analyzeProjectBookImport({
+      ...context,
+      files: [{ name, bytes: new Uint8Array([2]) }],
+    });
+    const [entry] = plan.entries;
+    expect(entry).toMatchObject({
+      status: 'updated',
+      matchedExistingSongId: chart.songId,
+      candidate: { existingChartId: chart.id },
+    });
+
+    const newSong = {
+      id: 'another-song',
+      title: 'Cherokee',
+      normalizedTitle: 'cherokee',
+      aliases: [],
+      tags: [],
+      updatedAt: Date.now(),
+    };
+    await testDb.songs.add(newSong);
+    await testDb.charts.update(chart.id, { songId: newSong.id });
+    const keepBoth = { ...apply, plan, decisions: { [entry.hash]: 'separate' as const } };
+    await expect(applyProjectBookImport(keepBoth)).rejects.toThrow(
+      `Keep Both target for "${name}" changed`,
+    );
+    expect(await testDb.charts.toArray()).toEqual([{ ...chart, songId: newSong.id }]);
+    expect(await testDb.pdfFiles.get(entry.hash)).toBeUndefined();
+    expect(await blobStore.has(entry.hash)).toBe(false);
+
+    // Reassign after the preflight passes, while the importer checks an already-stored blob.
+    await testDb.charts.update(chart.id, { songId: chart.songId });
+    await blobStore.put(entry.hash, entry.file.bytes);
+    const hasSpy = vi.spyOn(blobStore, 'has').mockImplementationOnce(async () => {
+      await testDb.charts.update(chart.id, { songId: newSong.id });
+      return true;
+    });
+    await expect(applyProjectBookImport(keepBoth)).rejects.toThrow(
+      `Keep Both target for "${name}" changed`,
+    );
+    expect(hasSpy).toHaveBeenCalledWith(entry.hash);
+    hasSpy.mockRestore();
+    expect(await testDb.pdfFiles.get(entry.hash)).toBeUndefined();
+    expect(await testDb.charts.toArray()).toEqual([{ ...chart, songId: newSong.id }]);
+
+    await testDb.charts.update(chart.id, { songId: chart.songId });
+    expect(await applyProjectBookImport(keepBoth)).toEqual({ added: 1, replaced: 0, skipped: 0 });
+    expect(await testDb.charts.where('pdfId').equals(entry.hash).first()).toMatchObject({
+      songId: chart.songId,
+    });
   });
 
   it('classifies a replaced Book scan hash as stale after Book relink records it on an affected chart', async () => {

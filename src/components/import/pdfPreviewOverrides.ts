@@ -2,6 +2,7 @@ import { normalizeTitle } from '../../engine/titleMatch';
 import type { Song } from '../../model/types';
 import type {
   LoosePdfTranspositionChoice,
+  ProjectBookDecision,
   ProjectBookDiffEntry,
 } from '../../services/importService';
 import { db } from '../../storage/db';
@@ -14,6 +15,31 @@ export interface PdfPreviewOverride {
 
 export function pdfPreviewEntryKey(entry: ProjectBookDiffEntry): string {
   return JSON.stringify([entry.hash, entry.file.relativePath || entry.filename]);
+}
+
+export function pdfDecisionKey(entry: ProjectBookDiffEntry, projectId: string): string {
+  return JSON.stringify([
+    projectId,
+    entry.hash,
+    entry.candidate?.existingChartId,
+    entry.candidate?.existingPdfId,
+    entry.matchedExistingSongId,
+    entry.transposition,
+  ]);
+}
+
+export function retainPdfDecisions(
+  decisions: Record<string, ProjectBookDecision>,
+  entries: ProjectBookDiffEntry[],
+  projectId: string,
+): Record<string, ProjectBookDecision> {
+  const kept: Record<string, ProjectBookDecision> = {};
+  for (const entry of entries) {
+    if (entry.status !== 'updated') continue;
+    const key = pdfDecisionKey(entry, projectId);
+    if (decisions[key]) kept[key] = decisions[key];
+  }
+  return kept;
 }
 
 export async function applyPdfPreviewOverrides(
@@ -78,9 +104,10 @@ export async function applyPdfPreviewOverrides(
           existingTitle,
           existingChartId: sameHornChart?.id,
           similarity,
-          candidate: sameHornChart
+          candidate: sameHornChart?.pdfId
             ? {
                 existingChartId: sameHornChart.id,
+                existingPdfId: sameHornChart.pdfId,
                 existingTitle: existingTitle ?? edited.cleanTitle ?? entry.filename,
                 similarity: similarity ?? 1,
               }

@@ -56,9 +56,13 @@ async function publishPdfImport(
   epoch: number,
   blobs: ReadonlyMap<string, Uint8Array>,
   publish: (tables: Pick<LibraryTables, (typeof pdfImportTables)[number]>) => Promise<void>,
+  validateBeforeWrites?: (tables: Pick<LibraryTables, 'charts' | 'songs'>) => Promise<unknown>,
 ): Promise<void> {
   await withBlobMutationLock(async () => {
     await assertResetEpoch(epoch, db);
+    if (validateBeforeWrites) {
+      await withLibrary(db, 'r', ['charts', 'songs'], validateBeforeWrites);
+    }
     for (const [hash, bytes] of blobs) {
       if (await blobStore.has(hash)) continue;
       if (blobStore instanceof AutoBlobStore) {
@@ -546,6 +550,7 @@ export type LoosePdfTranspositionChoice = InstrumentTransposition | 'edition';
 
 export interface ProjectBookDiffCandidate {
   existingChartId: string;
+  existingPdfId: string;
   existingTitle: string;
   similarity: number;
 }
@@ -585,6 +590,13 @@ export interface AnalyzeProjectBookImportParams {
   getFirstPageText?: (bytes: Uint8Array) => Promise<string>;
 }
 
+function recordProjectBookHash(seen: Set<string>, hash: string, filename: string): void {
+  if (seen.has(hash)) {
+    throw new Error(`Duplicate PDF in this batch: "${filename}". Select one copy and try again.`);
+  }
+  seen.add(hash);
+}
+
 /**
  * Analyzes incoming PDF files dropped into a Project, classifying each file into:
  * - `unchanged`: exact SHA-256 match in `db.pdfFiles`
@@ -602,7 +614,12 @@ export async function analyzeProjectBookImport({
   const entries: ProjectBookDiffEntry[] = [];
   const summary = { unchanged: 0, stale: 0, updated: 0, new: 0 };
   const hashes: string[] = [];
-  for (const file of files) hashes.push(await sha256Hex(file.bytes));
+  const seen = new Set<string>();
+  for (const file of files) {
+    const hash = await sha256Hex(file.bytes);
+    recordProjectBookHash(seen, hash, file.relativePath || file.name);
+    hashes.push(hash);
+  }
 
   const [allCharts, allSongs, existingPdfs] = await withLibrary(
     db,
@@ -713,7 +730,6 @@ export async function analyzeProjectBookImport({
       );
     }
     const targetExistingChart = sameTransChart ?? bestChart;
-    const hasDifferentPdfForSameTrans = Boolean(sameTransChart);
 
     const baseEntryFields = {
       filename: file.name,
@@ -766,12 +782,13 @@ export async function analyzeProjectBookImport({
 
     // 3. Updated: ONLY when an existing standalone chart on the matched song in the project
     // ALREADY has a different PDF for that SAME transposition
-    if (hasDifferentPdfForSameTrans && sameTransChart && effectiveMatchedSong) {
+    if (sameTransChart?.pdfId && effectiveMatchedSong) {
       entries.push({
         ...baseEntryFields,
         status: 'updated',
         candidate: {
           existingChartId: sameTransChart.id,
+          existingPdfId: sameTransChart.pdfId,
           existingTitle: effectiveMatchedSong.title,
           similarity: bestChartSim || 1.0,
         },
@@ -786,10 +803,11 @@ export async function analyzeProjectBookImport({
     entries.push({
       ...baseEntryFields,
       status: 'new',
-      ...(targetExistingChart && effectiveMatchedSong
+      ...(targetExistingChart?.pdfId && effectiveMatchedSong
         ? {
             candidate: {
               existingChartId: targetExistingChart.id,
+              existingPdfId: targetExistingChart.pdfId,
               existingTitle: effectiveMatchedSong.title,
               similarity: bestChartSim || 1.0,
             },
@@ -803,9 +821,39 @@ export async function analyzeProjectBookImport({
   return { entries, summary };
 }
 
+export type ProjectBookDecision = 'replace' | 'separate' | 'skip';
+
+function projectBookWrittenFor(entry: ProjectBookDiffEntry): InstrumentTransposition {
+  return entry.transposition && entry.transposition !== 'edition' ? entry.transposition : 'C';
+}
+
+async function getReviewedProjectBookTarget(
+  { charts, songs }: Pick<LibraryTables, 'charts' | 'songs'>,
+  entry: ProjectBookDiffEntry,
+  decision: Exclude<ProjectBookDecision, 'skip'>,
+  projectId: string,
+): Promise<Chart> {
+  const candidate = entry.candidate;
+  const chart = candidate && (await charts.get(candidate.existingChartId));
+  if (
+    !chart?.pdfId ||
+    chart.bookId ||
+    !chart.projectIds.includes(projectId) ||
+    chart.pdfId !== candidate?.existingPdfId ||
+    chart.songId !== entry.matchedExistingSongId ||
+    (chart.writtenFor ?? 'C') !== projectBookWrittenFor(entry) ||
+    !(await songs.get(chart.songId))
+  ) {
+    const action = decision === 'replace' ? 'replacement' : 'Keep Both';
+    throw new Error(`The ${action} target for "${entry.filename}" changed. Review the PDFs again.`);
+  }
+  return chart;
+}
+
 export interface ApplyProjectBookImportParams {
   plan: ProjectBookDiffPlan;
-  decisions?: Record<string, 'replace' | 'separate' | 'new' | 'skip'>;
+  /** Explicit decisions for updated rows, keyed by PDF hash. Omitted updates are skipped. */
+  decisions?: Record<string, ProjectBookDecision>;
   projectId: string;
   db?: HipFolioDb;
   blobStore?: BlobStore;
@@ -829,167 +877,126 @@ export async function applyProjectBookImport({
   const epoch = await readResetEpoch(db);
   let added = 0;
   let replaced = 0;
-  let skipped = 0;
+  const seen = new Set<string>();
+  const replacementTargets = new Set<string>();
+  const ready = plan.entries.flatMap<{
+    entry: ProjectBookDiffEntry;
+    decision: 'new' | Exclude<ProjectBookDecision, 'skip'>;
+  }>((entry) => {
+    recordProjectBookHash(seen, entry.hash, entry.file.relativePath || entry.filename);
+    const decision =
+      entry.status === 'new'
+        ? 'new'
+        : entry.status === 'updated'
+          ? (decisions[entry.hash] ?? 'skip')
+          : 'skip';
+    if (decision === 'skip') return [];
+    if (decision === 'replace') {
+      if (!entry.candidate) throw new Error(`No replacement target for "${entry.filename}".`);
+      const { existingChartId, existingTitle } = entry.candidate;
+      if (replacementTargets.has(existingChartId)) {
+        throw new Error(
+          `Multiple PDFs are set to replace "${existingTitle}". Choose only one replacement for that chart.`,
+        );
+      }
+      replacementTargets.add(existingChartId);
+    }
+    return [{ entry, decision }];
+  });
+  const skipped = plan.entries.length - ready.length;
+  if (!ready.length) return { added, replaced, skipped };
 
   // Inspect input outside the lock and metadata transaction.
   const pageCounts = new Map<string, number>();
   const blobs = new Map<string, Uint8Array>();
-  for (const entry of plan.entries) {
-    const decision =
-      decisions[entry.hash] ??
-      decisions[entry.filename] ??
-      (entry.status === 'unchanged' || entry.status === 'stale'
-        ? 'skip'
-        : entry.status === 'updated'
-          ? 'replace'
-          : 'new');
-
-    if (decision === 'skip') {
-      continue;
-    }
-
+  for (const { entry } of ready) {
     const pc = await extractPdfPageCount(entry.file.bytes, getPageCount);
     pageCounts.set(entry.hash, pc);
     blobs.set(entry.hash, entry.file.bytes);
   }
 
+  const validateTargets = (tables: Pick<LibraryTables, 'charts' | 'songs'>) =>
+    Promise.all(
+      ready.map(async ({ entry, decision }) =>
+        decision === 'new'
+          ? { entry, decision: 'new' as const }
+          : {
+              entry,
+              decision,
+              target: await getReviewedProjectBookTarget(tables, entry, decision, projectId),
+            },
+      ),
+    );
+
   const touchedPdfFiles = new Map<string, PdfFile>();
-  await publishPdfImport(db, blobStore, epoch, blobs, async (tables) => {
+  const publish = async (tables: Pick<LibraryTables, (typeof pdfImportTables)[number]>) => {
+    // Recheck the reviewed targets in the write transaction, before any rows in this batch change.
+    const validated = await validateTargets(tables);
     const batchSongsByNormTitle = new Map<string, Song>();
 
-    for (const entry of plan.entries) {
-      const decision =
-        decisions[entry.hash] ??
-        decisions[entry.filename] ??
-        (entry.status === 'unchanged' || entry.status === 'stale'
-          ? 'skip'
-          : entry.status === 'updated'
-            ? 'replace'
-            : 'new');
+    for (const item of validated) {
+      const { entry, decision } = item;
+      const pageCount = pageCounts.get(entry.hash) ?? 1;
+      const fileTransposition = projectBookWrittenFor(entry);
 
-      if (decision === 'skip') {
-        skipped++;
+      if (decision === 'replace') {
+        const existingChart = item.target;
+        let pdfFile = await tables.pdfFiles.get(entry.hash);
+        if (!pdfFile) {
+          pdfFile = {
+            id: entry.hash,
+            filename: entry.filename,
+            aliases: [],
+            pageCount,
+            byteSize: entry.file.bytes.byteLength,
+            kind: 'standalone',
+            writtenFor: fileTransposition,
+            projectIds: [projectId],
+            pageAnchors: [],
+            createdAt: Date.now(),
+          };
+          await putPdfFile(pdfFile, db);
+        } else {
+          let modified = false;
+          if (pdfFile.filename !== entry.filename && !pdfFile.aliases.includes(entry.filename)) {
+            pdfFile.aliases.push(entry.filename);
+            modified = true;
+          }
+          if (!pdfFile.projectIds.includes(projectId)) {
+            pdfFile.projectIds.push(projectId);
+            modified = true;
+          }
+          if (modified) {
+            await putPdfFile(pdfFile, db);
+          }
+        }
+        touchedPdfFiles.set(pdfFile.id, pdfFile);
+
+        const superseded = [...existingChart.supersededPdfHashes];
+        if (
+          existingChart.pdfId &&
+          existingChart.pdfId !== entry.hash &&
+          !superseded.includes(existingChart.pdfId)
+        ) {
+          superseded.push(existingChart.pdfId);
+        }
+
+        const updatedChart: Chart = {
+          ...existingChart,
+          pdfId: entry.hash,
+          writtenFor: existingChart.writtenFor ?? fileTransposition,
+          supersededPdfHashes: superseded,
+          pageCount,
+          pdfStartPage: 1,
+          pdfPages: undefined,
+          updatedAt: Date.now(),
+        };
+        await putChart(updatedChart, db);
+        replaced++;
         continue;
       }
 
-      const pageCount = pageCounts.get(entry.hash) ?? 1;
-      const candidateChartId = entry.candidate?.existingChartId ?? entry.existingChartId;
-
-      const fileTransposition =
-        entry.transposition && entry.transposition !== 'edition' ? entry.transposition : 'C';
-
-      if (decision === 'replace' && candidateChartId) {
-        const existingChart = await tables.charts.get(candidateChartId);
-        if (existingChart) {
-          let pdfFile = await tables.pdfFiles.get(entry.hash);
-          if (!pdfFile) {
-            pdfFile = {
-              id: entry.hash,
-              filename: entry.filename,
-              aliases: [],
-              pageCount,
-              byteSize: entry.file.bytes.byteLength,
-              kind: 'standalone',
-              writtenFor: fileTransposition,
-              projectIds: [projectId],
-              pageAnchors: [],
-              createdAt: Date.now(),
-            };
-            await putPdfFile(pdfFile, db);
-          } else {
-            let modified = false;
-            if (pdfFile.filename !== entry.filename && !pdfFile.aliases.includes(entry.filename)) {
-              pdfFile.aliases.push(entry.filename);
-              modified = true;
-            }
-            if (!pdfFile.projectIds.includes(projectId)) {
-              pdfFile.projectIds.push(projectId);
-              modified = true;
-            }
-            if (modified) {
-              await putPdfFile(pdfFile, db);
-            }
-          }
-          touchedPdfFiles.set(pdfFile.id, pdfFile);
-
-          const superseded = [...existingChart.supersededPdfHashes];
-          if (
-            existingChart.pdfId &&
-            existingChart.pdfId !== entry.hash &&
-            !superseded.includes(existingChart.pdfId)
-          ) {
-            superseded.push(existingChart.pdfId);
-          }
-
-          const updatedChart: Chart = {
-            ...existingChart,
-            pdfId: entry.hash,
-            writtenFor: existingChart.writtenFor ?? fileTransposition,
-            supersededPdfHashes: superseded,
-            pageCount,
-            pdfStartPage: 1,
-            pdfPages: undefined,
-            updatedAt: Date.now(),
-          };
-          await putChart(updatedChart, db);
-          replaced++;
-          continue;
-        }
-      }
-
-      if (decision === 'separate' && candidateChartId) {
-        const existingChart = await tables.charts.get(candidateChartId);
-        if (existingChart) {
-          let pdfFile = await tables.pdfFiles.get(entry.hash);
-          if (!pdfFile) {
-            pdfFile = {
-              id: entry.hash,
-              filename: entry.filename,
-              aliases: [],
-              pageCount,
-              byteSize: entry.file.bytes.byteLength,
-              kind: 'standalone',
-              writtenFor: fileTransposition,
-              projectIds: [projectId],
-              pageAnchors: [],
-              createdAt: Date.now(),
-            };
-            await putPdfFile(pdfFile, db);
-          } else {
-            let modified = false;
-            if (pdfFile.filename !== entry.filename && !pdfFile.aliases.includes(entry.filename)) {
-              pdfFile.aliases.push(entry.filename);
-              modified = true;
-            }
-            if (!pdfFile.projectIds.includes(projectId)) {
-              pdfFile.projectIds.push(projectId);
-              modified = true;
-            }
-            if (modified) {
-              await putPdfFile(pdfFile, db);
-            }
-          }
-          touchedPdfFiles.set(pdfFile.id, pdfFile);
-
-          const newChart: Chart = {
-            id: crypto.randomUUID(),
-            songId: existingChart.songId,
-            pdfId: entry.hash,
-            label: stripFilenameNoise(entry.filename),
-            pdfStartPage: 1,
-            pageCount,
-            supersededPdfHashes: [],
-            projectIds: [projectId],
-            tags: [],
-            updatedAt: Date.now(),
-          };
-          await putChart(newChart, db);
-          added++;
-          continue;
-        }
-      }
-
-      // Default 'new' handling
+      // New PDFs and Keep Both editions share the same physical PDF upsert.
       let pdfFile = await tables.pdfFiles.get(entry.hash);
       if (!pdfFile) {
         pdfFile = {
@@ -1020,6 +1027,24 @@ export async function applyProjectBookImport({
         }
       }
       touchedPdfFiles.set(pdfFile.id, pdfFile);
+
+      if (decision === 'separate') {
+        const newChart: Chart = {
+          id: crypto.randomUUID(),
+          songId: item.target.songId,
+          pdfId: entry.hash,
+          label: stripFilenameNoise(entry.filename),
+          pdfStartPage: 1,
+          pageCount,
+          supersededPdfHashes: [],
+          projectIds: [projectId],
+          tags: [],
+          updatedAt: Date.now(),
+        };
+        await putChart(newChart, db);
+        added++;
+        continue;
+      }
 
       const cleanTitle = entry.cleanTitle ?? stripFilenameNoise(entry.filename);
       const normTitle = normalizeTitle(cleanTitle);
@@ -1088,7 +1113,8 @@ export async function applyProjectBookImport({
     for (const pdfFile of touchedPdfFiles.values()) {
       await resolvePlaceholdersForPdf(pdfFile, { db, projectId });
     }
-  });
+  };
+  await publishPdfImport(db, blobStore, epoch, blobs, publish, validateTargets);
 
   return { added, replaced, skipped };
 }

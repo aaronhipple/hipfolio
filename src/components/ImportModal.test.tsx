@@ -211,7 +211,7 @@ describe('ImportModal', () => {
     }
 
     expectActions(null, true);
-    analysis.resolve({ entries: [], summary: { unchanged: 0, stale: 0, updated: 0, new: 0 } });
+    analysis.resolve(previewPlan({ name: 'single.pdf', bytes: new Uint8Array() }, 'Single'));
     await vi.waitFor(() => expectActions(null, false));
 
     bookmarkButton.click();
@@ -230,7 +230,7 @@ describe('ImportModal', () => {
 
     applyButton.click();
     await vi.waitFor(() => expectActions(applyButton, true));
-    apply.resolve({ added: 0, replaced: 0, skipped: 0 });
+    apply.resolve({ added: 1, replaced: 0, skipped: 0 });
     await vi.waitFor(() => expect(container.textContent).toContain('Batch Import Applied'));
   });
 
@@ -281,6 +281,48 @@ describe('ImportModal', () => {
       expect(container.textContent).toContain('Fakebook Created from PDF Bookmarks'),
     );
     expect(importFakebook.mock.calls[0][0]).not.toHaveProperty('projectId');
+  });
+
+  it('directs the user to the existing Book in Manage Books when bookmark import is a no-op', async () => {
+    projectsSignal.value = [];
+    vi.spyOn(pdfJsRenderer, 'openDocument').mockResolvedValue({
+      pageCount: 1,
+      renderPage: vi.fn(),
+      getPageDimensions: vi.fn(),
+      getOutline: vi.fn().mockResolvedValue([{ title: 'Song', pageNumber: 1 }]),
+      dispose: vi.fn(),
+    });
+    vi.spyOn(bookIndexService, 'importFakebookFromOutline').mockResolvedValue({
+      book: { id: 'book-1', title: 'Original Book Title', projectIds: [], updatedAt: 1 },
+      pdfFile: {
+        id: 'existing-pdf',
+        filename: 'original.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: 4,
+        kind: 'fakebook',
+        bookId: 'book-1',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+      createdSongs: 0,
+      reusedSongs: 0,
+      createdCharts: 0,
+      existingBook: true,
+    });
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId={null} />, container);
+    pickFile(new File(['%PDF'], 'renamed-scan.pdf'));
+
+    const selector = '[data-testid="import-fakebook-bookmarks-btn"]';
+    await vi.waitFor(() => expect(element<HTMLButtonElement>(selector).disabled).toBe(false));
+    element<HTMLButtonElement>(selector).click();
+    await vi.waitFor(() => expect(container.textContent).toContain('No Changes Made'));
+    expect(container.textContent).toContain('already linked to "Original Book Title"');
+    expect(container.textContent).toContain('Find the existing Book in Manage Books.');
+    expect(container.textContent).not.toContain('Fakebook Created from PDF Bookmarks');
+    expect(container.textContent).not.toContain('Charts Created');
   });
 
   it('only applies the latest destination and default analysis, ignoring stale successes and failures', async () => {
@@ -382,6 +424,7 @@ describe('ImportModal', () => {
           detectedBy: 'folder',
           candidate: {
             existingChartId: 'old-chart',
+            existingPdfId: 'old-pdf',
             existingTitle: 'Autumn Leaves',
             similarity: 1,
           },
@@ -464,8 +507,8 @@ describe('ImportModal', () => {
       expect(container.textContent).toContain('Merges into existing song');
     });
 
-    const oldAction = element<HTMLSelectElement>('[aria-label="Action for Autumn Leaves.pdf"]');
-    expect(oldAction.value).toBe('replace');
+    const oldAction = element<HTMLSelectElement>('[aria-label="Action for C/Autumn Leaves.pdf"]');
+    expect(oldAction.value).toBe('');
     act(() => changeSelect(oldAction, 'skip'));
     element<HTMLButtonElement>('[aria-label="Rename Autumn Leaves"]').click();
     await vi.waitFor(() => expect(submit().disabled).toBe(true));
@@ -481,7 +524,7 @@ describe('ImportModal', () => {
     element<HTMLButtonElement>('[aria-label="Save song title"]').click();
     await vi.waitFor(() => {
       expect(container.querySelector('[aria-label="Rename EARLY AUTUMN"]')).not.toBeNull();
-      expect(container.querySelector('[aria-label="Action for Autumn Leaves.pdf"]')).toBeNull();
+      expect(container.querySelector('[aria-label^="Action for "]')).toBeNull();
       expect(submit().disabled).toBe(false);
     });
 
@@ -556,6 +599,130 @@ describe('ImportModal', () => {
     expect(applied.plan.entries[0]).toMatchObject({ status: 'new', candidate: undefined });
     expect(applied.plan.entries[1].transposition).toBe('Eb');
   });
+
+  it('submits ready rows only and reports unresolved updates separately from skips', async () => {
+    vi.spyOn(importService, 'analyzeProjectBookImport').mockImplementation(async ({ files }) => {
+      const [updated, added] = files.map((file) => previewPlan(file, file.name).entries[0]);
+      return {
+        entries: [{ ...updated, status: 'updated' }, added],
+        summary: { updated: 1, new: 1, stale: 0, unchanged: 0 },
+      };
+    });
+    const apply = vi.spyOn(importService, 'applyProjectBookImport').mockResolvedValue({
+      added: 1,
+      replaced: 0,
+      skipped: 0,
+    });
+    render(<ImportModal open onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+    const zip = zipSync({ 'Update.pdf': new Uint8Array([1]), 'New.pdf': new Uint8Array([2]) });
+    pickFile(new File([new Uint8Array(zip)], 'Batch.zip'));
+
+    await vi.waitFor(() => expect(submit().textContent).toBe('Apply Ready'));
+    expect(submit().disabled).toBe(false);
+    expect(container.textContent).toContain('PDFs that need a decision will not be applied.');
+    submit().click();
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain('Left unapplied (no decision): 1'),
+    );
+    expect(apply).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        decisions: {},
+        plan: {
+          entries: [expect.objectContaining({ filename: 'New.pdf', status: 'new' })],
+          summary: { updated: 0, new: 1, stale: 0, unchanged: 0 },
+        },
+      }),
+    );
+  });
+
+  it.each(['separate', 'skip', 'replace'] as const)(
+    'keeps %s after a rename and reanalysis of the same target; clears it for a different PDF or destination',
+    async (choice) => {
+      const song = {
+        id: 'decision-song',
+        title: 'Decision Tune',
+        normalizedTitle: 'decision tune',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      };
+      songsSignal.value = [song];
+      let existingPdfId = 'candidate-v1';
+      const analyze = vi
+        .spyOn(importService, 'analyzeProjectBookImport')
+        .mockImplementation(async ({ files: [file] }) => ({
+          entries: [
+            {
+              ...previewPlan(file, song.title).entries[0],
+              status: 'updated',
+              transposition: 'C',
+              matchedExistingSongId: song.id,
+              candidate: {
+                existingChartId: 'candidate',
+                existingPdfId,
+                existingTitle: song.title,
+                similarity: 1,
+              },
+            },
+          ],
+          summary: { unchanged: 0, stale: 0, updated: 1, new: 0 },
+        }));
+      const apply = vi.spyOn(importService, 'applyProjectBookImport');
+      const action = () =>
+        element<HTMLSelectElement>('[aria-label="Action for Decision Tune.pdf"]');
+      const chooseDefault = (trans: string) =>
+        element<HTMLButtonElement>(`[data-testid="transposition-pill-${trans}"]`).click();
+      render(<ImportModal open onClose={vi.fn()} defaultProjectId="proj-1" />, container);
+      pickFile(new File(['%PDF'], 'Decision Tune.pdf'));
+
+      await vi.waitFor(() =>
+        expect(action().selectedOptions[0].textContent).toBe('Needs a decision'),
+      );
+      expect([...action().options].map((option) => option.textContent)).toEqual([
+        'Needs a decision',
+        'Replace',
+        'Keep Both',
+        'Skip',
+      ]);
+      expect(submit().disabled).toBe(true);
+      submit().click();
+      expect(apply).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('Batch Import Applied');
+
+      await act(() => changeSelect(action(), choice));
+      expect(submit().disabled).toBe(choice === 'skip');
+      await act(() => element<HTMLButtonElement>('[aria-label="Rename Decision Tune"]').click());
+      const draft = element<HTMLInputElement>('[aria-label="Rename song"]');
+      await act(() => {
+        draft.value = 'DECISION TUNE';
+        draft.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      element<HTMLButtonElement>('[aria-label="Save song title"]').click();
+      await vi.waitFor(() => {
+        expect(element('[aria-label="Rename DECISION TUNE"]')).toBeTruthy();
+        expect(action().value).toBe(choice);
+      });
+
+      await act(() => chooseDefault('C'));
+      expect(analyze).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(action().value).toBe(choice));
+
+      existingPdfId = 'candidate-v2';
+      await act(() => chooseDefault('auto'));
+      await vi.waitFor(() => expect(action().value).toBe(''));
+      expect(submit().disabled).toBe(true);
+      // Returning to a previous candidate does not resurrect an invalidated choice.
+      existingPdfId = 'candidate-v1';
+      await act(() => chooseDefault('C'));
+      await vi.waitFor(() => expect(action().value).toBe(''));
+      await act(() => changeSelect(action(), choice));
+      await act(() => changeSelect(destination(), 'proj-2'));
+      await vi.waitFor(() => expect(action().value).toBe(''));
+      await act(() => changeSelect(destination(), 'proj-1'));
+      await vi.waitFor(() => expect(action().value).toBe(''));
+      expect(apply).not.toHaveBeenCalled();
+    },
+  );
 
   it('updates staged transposition to Bb on pill switch, merges into existing song without UPDATED/Replace, and commits Bb preserving C PDF', async () => {
     vi.spyOn(pdfJsRenderer, 'openDocument').mockResolvedValue({

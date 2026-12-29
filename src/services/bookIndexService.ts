@@ -31,6 +31,7 @@ import {
   OpfsBlobStore,
 } from '../storage/blobStore';
 import {
+  assertResetEpoch,
   db as defaultDb,
   type HipFolioDb,
   type LibraryTables,
@@ -38,6 +39,7 @@ import {
   putChart,
   putPdfFile,
   putSong,
+  readResetEpoch,
 } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
 import { withLibrary } from '../storage/libraryRepository';
@@ -457,6 +459,62 @@ export interface ImportFakebookFromOutlineResult {
   createdSongs: number;
   reusedSongs: number;
   createdCharts: number;
+  /**
+   * True when this PDF was already linked to an existing Book and the import
+   * was a no-op. Callers can direct the user to the existing Book (for example
+   * through Manage Books) instead of reporting a fresh creation.
+   */
+  existingBook?: boolean;
+}
+
+// Abort rather than complete a write transaction if it finds a late no-op:
+// withLibrary advances the revision on every successful 'rw' callback.
+class OutlineBookAlreadyExists extends Error {
+  constructor(readonly result: ImportFakebookFromOutlineResult) {
+    super('PDF is already linked to a Book');
+  }
+}
+
+async function checkOutlineImportPdf(
+  tables: Pick<LibraryTables, 'books' | 'pdfFiles'>,
+  pdfHash: string,
+  pdfFilename: string,
+): Promise<ImportFakebookFromOutlineResult | undefined> {
+  const existingPdf = await tables.pdfFiles.get(pdfHash);
+  if (!existingPdf) return;
+
+  const prefix = `Cannot import "${pdfFilename}" from PDF bookmarks:`;
+  if (existingPdf.kind === 'standalone') {
+    throw new Error(
+      `${prefix} this PDF is already registered as a standalone PDF. Use Manage Books to link it to a Book scan or manage the existing PDF instead.`,
+    );
+  }
+  if (existingPdf.kind === 'flattened-setlist') {
+    throw new Error(
+      `${prefix} this PDF is already registered as a flattened setlist PDF. Use Manage Books to manage the existing PDF instead.`,
+    );
+  }
+  if (!existingPdf.bookId) {
+    throw new Error(
+      `${prefix} this PDF is already registered without a Book link. Use Manage Books to link or repair the Book scan instead.`,
+    );
+  }
+
+  const book = await tables.books.get(existingPdf.bookId);
+  if (!book) {
+    throw new Error(
+      `${prefix} its linked Book is missing. Use Manage Books to repair the Book scan instead.`,
+    );
+  }
+
+  return {
+    book,
+    pdfFile: existingPdf,
+    createdSongs: 0,
+    reusedSongs: 0,
+    createdCharts: 0,
+    existingBook: true,
+  };
 }
 
 function flattenOutline(items: PdfOutlineItem[]): Array<{ title: string; pageNumber: number }> {
@@ -492,6 +550,14 @@ export async function importFakebookFromOutline({
   blobStore = defaultBlobStore,
   getOutlineAndPageCount,
 }: ImportFakebookFromOutlineParams): Promise<ImportFakebookFromOutlineResult> {
+  const epoch = await readResetEpoch(db);
+  const pdfHash = await sha256Hex(pdfBytes);
+  const inspect = (tables: Pick<LibraryTables, 'books' | 'pdfFiles'>) =>
+    checkOutlineImportPdf(tables, pdfHash, pdfFilename);
+  const preflight = () => withLibrary(db, 'r', ['books', 'pdfFiles'], inspect);
+  const preliminary = await preflight();
+  if (preliminary) return preliminary;
+
   let outline: PdfOutlineItem[];
   let pageCount: number;
 
@@ -525,20 +591,12 @@ export async function importFakebookFromOutline({
     };
   });
 
-  const pdfHash = await sha256Hex(pdfBytes);
-  if (!(await blobStore.has(pdfHash))) {
-    await blobStore.put(pdfHash, pdfBytes);
-  }
-
-  let book!: Book;
-  let pdfFile!: PdfFile;
-  let createdSongs = 0;
-  let reusedSongs = 0;
-  let createdCharts = 0;
-
-  await withLibrary(db, 'rw', ['books', 'pdfFiles', 'songs', 'charts'], async (tables) => {
+  const publish = async (tables: Pick<LibraryTables, 'songs'>) => {
+    let createdSongs = 0;
+    let reusedSongs = 0;
+    let createdCharts = 0;
     const bookId = crypto.randomUUID();
-    book = {
+    const book: Book = {
       id: bookId,
       title: bookTitle,
       projectIds: projectId ? [projectId] : [],
@@ -546,41 +604,19 @@ export async function importFakebookFromOutline({
     };
     await putBook(book, db);
 
-    const existingPdf = await tables.pdfFiles.get(pdfHash);
-    if (existingPdf) {
-      const mergedAliases = [...existingPdf.aliases];
-      if (existingPdf.filename !== pdfFilename && !mergedAliases.includes(pdfFilename)) {
-        mergedAliases.push(pdfFilename);
-      }
-      const mergedProjectIds = Array.from(
-        new Set([...existingPdf.projectIds, ...(projectId ? [projectId] : [])]),
-      );
-      pdfFile = {
-        ...existingPdf,
-        aliases: mergedAliases,
-        pageCount,
-        byteSize: pdfBytes.byteLength,
-        bookId: book.id,
-        kind: 'fakebook',
-        writtenFor,
-        projectIds: mergedProjectIds,
-        pageAnchors: existingPdf.pageAnchors,
-      };
-    } else {
-      pdfFile = {
-        id: pdfHash,
-        filename: pdfFilename,
-        aliases: [],
-        pageCount,
-        byteSize: pdfBytes.byteLength,
-        bookId: book.id,
-        kind: 'fakebook',
-        writtenFor,
-        projectIds: projectId ? [projectId] : [],
-        pageAnchors: [],
-        createdAt: Date.now(),
-      };
-    }
+    const pdfFile: PdfFile = {
+      id: pdfHash,
+      filename: pdfFilename,
+      aliases: [],
+      pageCount,
+      byteSize: pdfBytes.byteLength,
+      bookId,
+      kind: 'fakebook',
+      writtenFor,
+      projectIds: projectId ? [projectId] : [],
+      pageAnchors: [],
+      createdAt: Date.now(),
+    };
     await putPdfFile(pdfFile, db);
 
     const existingSongs = await tables.songs.toArray();
@@ -612,7 +648,7 @@ export async function importFakebookFromOutline({
       const chart: Chart = {
         id: crypto.randomUUID(),
         songId: song.id,
-        bookId: book.id,
+        bookId,
         bookPage: entry.pageNumber,
         pageCount: entry.pageCount,
         projectIds: projectId ? [projectId] : [],
@@ -623,15 +659,65 @@ export async function importFakebookFromOutline({
       await putChart(chart, db);
       createdCharts++;
     }
-  });
-
-  return {
-    book,
-    pdfFile,
-    createdSongs,
-    reusedSongs,
-    createdCharts,
+    return { book, pdfFile, createdSongs, reusedSongs, createdCharts };
   };
+
+  return await withBlobMutationLock(async () => {
+    await assertResetEpoch(epoch, db);
+    // Parsing ran without the lock. Another import may now own this hash.
+    const current = await preflight();
+    if (current) return current;
+
+    let writeIdbBlob: (() => Promise<void>) | undefined;
+    let writeExternalBlob: (() => Promise<void>) | undefined;
+    if (blobStore instanceof IdbBlobStore) {
+      writeIdbBlob = async () => {
+        if (!(await blobStore.has(pdfHash))) await blobStore.putUnlocked(pdfHash, pdfBytes);
+      };
+    } else if (!(await blobStore.has(pdfHash))) {
+      if (blobStore instanceof AutoBlobStore) {
+        const { opfsAvailable, opfsHas } = await blobStore.prepareForRelink(pdfHash);
+        if (!opfsAvailable) {
+          writeIdbBlob = async () => {
+            if (!(await blobStore.hasInIdb(pdfHash))) await blobStore.putInIdb(pdfHash, pdfBytes);
+          };
+        } else if (!opfsHas && !(await blobStore.hasInIdb(pdfHash))) {
+          writeExternalBlob = () => blobStore.putInOpfs(pdfHash, pdfBytes);
+        }
+      } else if (blobStore instanceof OpfsBlobStore) {
+        writeExternalBlob = () => blobStore.putUnlocked(pdfHash, pdfBytes);
+      } else {
+        writeExternalBlob = () => blobStore.put(pdfHash, pdfBytes);
+      }
+    }
+
+    if (writeExternalBlob) {
+      // OPFS probing may have yielded to metadata-only edits.
+      const afterProbe = await preflight();
+      if (afterProbe) return afterProbe;
+      await writeExternalBlob();
+    }
+
+    try {
+      return await withLibrary(
+        db,
+        'rw',
+        ['books', 'pdfFiles', 'songs', 'charts'],
+        async (tables) => {
+          await assertResetEpoch(epoch, db);
+          const existing = await inspect(tables);
+          if (existing) throw new OutlineBookAlreadyExists(existing);
+          // Keep same-DB blob writes in the metadata transaction for rollback.
+          await writeIdbBlob?.();
+          return await publish(tables);
+        },
+        [db.control, ...(writeIdbBlob ? [db.blobs] : [])],
+      );
+    } catch (error) {
+      if (error instanceof OutlineBookAlreadyExists) return error.result;
+      throw error;
+    }
+  });
 }
 
 function normalizeBookMatchKey(value: string): string {

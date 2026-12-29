@@ -7,10 +7,13 @@ import type {
   CuratedBookIndexFile,
   CuratedIndexManifest,
   KnownPdfScan,
+  PdfFile,
 } from '../model/types';
 import { AutoBlobStore, IdbBlobStore } from '../storage/blobStore';
-import { createDb, type HipFolioDb, libraryBank } from '../storage/db';
+import { createDb, type HipFolioDb, libraryBank, readLibraryControl } from '../storage/db';
 import { sha256Hex } from '../storage/hash';
+import { withLibrary } from '../storage/libraryRepository';
+import { withBlobMutationLock } from '../storage/restoreObjectCatalog';
 import {
   findMatchingKnownScan,
   importFakebookFromCsv,
@@ -20,6 +23,7 @@ import {
   matchFilenameToCuratedBook,
   syncInstalledCuratedIndexes,
 } from './bookIndexService';
+import { resetLocalAppData } from './resetService';
 
 describe('bookIndexService', () => {
   let db: HipFolioDb;
@@ -96,6 +100,11 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
   });
 
   describe('importFakebookFromOutline', () => {
+    const parsedOutline = {
+      outline: [{ title: 'Blue Train', pageNumber: 1, items: [] }],
+      pageCount: 3,
+    };
+
     it('imports fakebook from outline items using injected outline getter', async () => {
       const pdfBytes = new Uint8Array([5, 6, 7, 8]);
       const getOutlineAndPageCount = async () => ({
@@ -119,6 +128,7 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       expect(result.pdfFile.pageCount).toBe(10);
       expect(result.createdSongs).toBe(2);
       expect(result.createdCharts).toBe(2);
+      expect(result.existingBook).toBeUndefined();
 
       const charts = (await db.charts.where('bookId').equals(result.book.id).toArray()).sort(
         (a, b) => (a.bookPage ?? 0) - (b.bookPage ?? 0),
@@ -133,6 +143,391 @@ Autumn Leaves,1,2,Joseph Kosma,1945`;
       expect(charts[1].pageCount).toBe(7); // 10 - 4 + 1 = 7
       expect(charts[1].pdfStartPage).toBeUndefined();
     });
+
+    it('treats re-import of the same PDF as an idempotent existing-book no-op', async () => {
+      const pdfBytes = new Uint8Array([11, 12, 13, 14]);
+      const first = await importFakebookFromOutline({
+        bookTitle: 'Original Outline Book',
+        pdfBytes,
+        pdfFilename: 'outline.pdf',
+        writtenFor: 'C',
+        projectId: 'proj-first',
+        db,
+        blobStore,
+        getOutlineAndPageCount: async () => ({
+          outline: [
+            { title: 'Blue Train', pageNumber: 1, items: [] },
+            { title: 'Giant Steps', pageNumber: 4, items: [] },
+          ],
+          pageCount: 10,
+        }),
+      });
+
+      // Simulate user edits that a re-import must not overwrite or reassign.
+      const editedBook: Book = {
+        ...first.book,
+        title: 'Renamed Outline Book',
+        projectIds: ['proj-user'],
+        updatedAt: 123456,
+      };
+      const editedPdf: PdfFile = {
+        ...first.pdfFile,
+        filename: 'renamed-scan.pdf',
+        aliases: ['alternate.pdf'],
+        kind: 'fakebook',
+        writtenFor: 'Bb',
+        projectIds: ['proj-user'],
+        pageAnchors: [{ bookPage: 1, pdfPage: 2, note: 'keep me' }],
+        missingBookPages: [9],
+      };
+      await db.books.put(editedBook);
+      await db.pdfFiles.put(editedPdf);
+      await db.charts.put({
+        id: 'user-chart',
+        songId: 'user-song',
+        bookId: first.book.id,
+        bookPage: 8,
+        pageCount: 2,
+        supersededPdfHashes: [],
+        projectIds: ['proj-user'],
+        tags: ['user-tag'],
+        updatedAt: 123456,
+      });
+
+      const bookCountBefore = await db.books.count();
+      const pdfCountBefore = await db.pdfFiles.count();
+      const songsBefore = await db.songs.toArray();
+      const chartsBefore = (await db.charts.where('bookId').equals(first.book.id).toArray()).sort(
+        (a, b) => a.id.localeCompare(b.id),
+      );
+
+      const second = await importFakebookFromOutline({
+        bookTitle: 'Replacement Title',
+        pdfBytes,
+        pdfFilename: 'replacement-name.pdf',
+        writtenFor: 'Eb',
+        projectId: 'proj-second',
+        db,
+        blobStore,
+        getOutlineAndPageCount: async () => ({
+          outline: [{ title: 'Different Song', pageNumber: 1, items: [] }],
+          pageCount: 99,
+        }),
+      });
+
+      expect(second.existingBook).toBe(true);
+      expect(second.book).toEqual(editedBook);
+      expect(second.pdfFile).toEqual(editedPdf);
+      expect(second.createdSongs).toBe(0);
+      expect(second.reusedSongs).toBe(0);
+      expect(second.createdCharts).toBe(0);
+
+      expect(await db.books.count()).toBe(bookCountBefore);
+      expect(await db.pdfFiles.count()).toBe(pdfCountBefore);
+      expect(await db.books.get(first.book.id)).toEqual(editedBook);
+      expect(await db.pdfFiles.get(first.pdfFile.id)).toEqual(editedPdf);
+      expect(await db.songs.toArray()).toEqual(songsBefore);
+      const chartsAfter = (await db.charts.where('bookId').equals(first.book.id).toArray()).sort(
+        (a, b) => a.id.localeCompare(b.id),
+      );
+      expect(chartsAfter).toEqual(chartsBefore);
+      expect(await blobStore.has(first.pdfFile.id)).toBe(true);
+    });
+
+    it('refuses to reassign an existing standalone PDF and leaves metadata and blobs untouched', async () => {
+      const pdfBytes = new Uint8Array([21, 22, 23, 24]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const standalonePdf: PdfFile = {
+        id: pdfHash,
+        filename: 'solo-horn.pdf',
+        aliases: ['solo-alias.pdf'],
+        pageCount: 3,
+        byteSize: pdfBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'Bb',
+        projectIds: ['proj-solo'],
+        pageAnchors: [{ bookPage: 1, pdfPage: 1 }],
+        createdAt: 1000,
+      };
+      await db.pdfFiles.put(standalonePdf);
+
+      await expect(
+        importFakebookFromOutline({
+          bookTitle: 'Should Not Be Created',
+          pdfBytes,
+          pdfFilename: 'solo-horn.pdf',
+          db,
+          blobStore,
+          getOutlineAndPageCount: async () => ({
+            outline: [{ title: 'Song', pageNumber: 1, items: [] }],
+            pageCount: 3,
+          }),
+        }),
+      ).rejects.toThrow(/standalone PDF.*Manage Books/);
+
+      expect(await db.books.count()).toBe(0);
+      expect(await db.pdfFiles.count()).toBe(1);
+      expect(await db.pdfFiles.get(pdfHash)).toEqual(standalonePdf);
+      expect(await db.charts.count()).toBe(0);
+      expect(await db.songs.count()).toBe(0);
+      expect(await blobStore.has(pdfHash)).toBe(false);
+    });
+
+    it('refuses to reassign an existing flattened-setlist PDF', async () => {
+      const pdfBytes = new Uint8Array([31, 32, 33, 34]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const flattenedPdf: PdfFile = {
+        id: pdfHash,
+        filename: 'flattened-set.pdf',
+        aliases: [],
+        pageCount: 4,
+        byteSize: pdfBytes.byteLength,
+        kind: 'flattened-setlist',
+        ownerSetlistId: 'setlist-1',
+        writtenFor: 'C',
+        projectIds: ['proj-set'],
+        pageAnchors: [],
+        createdAt: 1000,
+      };
+      await db.pdfFiles.put(flattenedPdf);
+
+      await expect(
+        importFakebookFromOutline({
+          bookTitle: 'Should Not Be Created',
+          pdfBytes,
+          pdfFilename: 'flattened-set.pdf',
+          db,
+          blobStore,
+          getOutlineAndPageCount: async () => ({
+            outline: [{ title: 'Song', pageNumber: 1, items: [] }],
+            pageCount: 4,
+          }),
+        }),
+      ).rejects.toThrow(/flattened setlist PDF.*Manage Books/);
+
+      expect(await db.books.count()).toBe(0);
+      expect(await db.pdfFiles.count()).toBe(1);
+      expect(await db.pdfFiles.get(pdfHash)).toEqual(flattenedPdf);
+      expect(await db.charts.count()).toBe(0);
+      expect(await db.songs.count()).toBe(0);
+    });
+
+    it('rejects a hash registered as standalone during parsing without touching blobs', async () => {
+      const pdfBytes = new Uint8Array([41]);
+      const pdfHash = await sha256Hex(pdfBytes);
+      const autoStore = new AutoBlobStore(db);
+      const has = vi.spyOn(autoStore, 'has');
+
+      await expect(
+        importFakebookFromOutline({
+          bookTitle: 'Blocked Outline',
+          pdfBytes,
+          pdfFilename: 'outline.pdf',
+          db,
+          blobStore: autoStore,
+          getOutlineAndPageCount: async () => {
+            await withBlobMutationLock(async () => {
+              await db.pdfFiles.put({
+                id: pdfHash,
+                filename: 'standalone.pdf',
+                aliases: [],
+                pageCount: 3,
+                byteSize: pdfBytes.byteLength,
+                kind: 'standalone',
+                writtenFor: 'C',
+                projectIds: [],
+                pageAnchors: [],
+                createdAt: 1000,
+              });
+            });
+            return parsedOutline;
+          },
+        }),
+      ).rejects.toThrow(/standalone PDF.*Manage Books/);
+
+      expect(has).not.toHaveBeenCalled();
+      expect(await db.blobs.get(pdfHash)).toBeUndefined();
+      expect(await db.books.count()).toBe(0);
+    });
+
+    it('returns the competing outline import without another revision or blob probe', async () => {
+      const pdfBytes = new Uint8Array([42]);
+      const params = { pdfBytes, pdfFilename: 'outline.pdf', db };
+      const autoStore = new AutoBlobStore(db);
+      const has = vi.spyOn(autoStore, 'has');
+      const parsed = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<typeof parsedOutline>();
+      const pending = importFakebookFromOutline({
+        ...params,
+        bookTitle: 'Second Book',
+        blobStore: autoStore,
+        getOutlineAndPageCount: () => {
+          parsed.resolve();
+          return resume.promise;
+        },
+      });
+
+      await parsed.promise;
+      try {
+        const winner = await importFakebookFromOutline({
+          ...params,
+          bookTitle: 'First Book',
+          blobStore,
+          getOutlineAndPageCount: async () => parsedOutline,
+        });
+        const revision = await readLibraryControl(db);
+        resume.resolve(parsedOutline);
+
+        expect(await pending).toEqual({
+          book: winner.book,
+          pdfFile: winner.pdfFile,
+          createdSongs: 0,
+          reusedSongs: 0,
+          createdCharts: 0,
+          existingBook: true,
+        });
+        expect(has).not.toHaveBeenCalled();
+        expect(await readLibraryControl(db)).toEqual(revision);
+        expect(await db.books.count()).toBe(1);
+      } finally {
+        resume.resolve(parsedOutline);
+        await pending;
+      }
+    });
+
+    it('does not bump revision when a metadata-only writer links the hash during an external write', async () => {
+      const pdfBytes = new Uint8Array([43]);
+      const book: Book = { id: 'other-book', title: 'Other Book', projectIds: [], updatedAt: 1000 };
+      const autoStore = new AutoBlobStore(db);
+      vi.spyOn(autoStore, 'has').mockResolvedValue(false);
+      vi.spyOn(autoStore, 'prepareForRelink').mockResolvedValue({
+        opfsAvailable: true,
+        opfsHas: false,
+      });
+      vi.spyOn(autoStore, 'putInOpfs').mockImplementation(async (hash) => {
+        await withLibrary(db, 'rw', ['books', 'pdfFiles'], async ({ books, pdfFiles }) => {
+          await books.put(book);
+          await pdfFiles.put({
+            id: hash,
+            filename: 'other.pdf',
+            aliases: [],
+            pageCount: 3,
+            byteSize: pdfBytes.byteLength,
+            bookId: book.id,
+            kind: 'fakebook',
+            writtenFor: 'C',
+            projectIds: [],
+            pageAnchors: [],
+            createdAt: 1000,
+          });
+        });
+      });
+      const { revision } = await readLibraryControl(db);
+
+      const result = await importFakebookFromOutline({
+        bookTitle: 'Blocked Outline',
+        pdfBytes,
+        pdfFilename: 'outline.pdf',
+        db,
+        blobStore: autoStore,
+        getOutlineAndPageCount: async () => parsedOutline,
+      });
+
+      expect(result).toMatchObject({ book, existingBook: true });
+      expect((await readLibraryControl(db)).revision).toBe(revision + 1);
+      expect(await db.books.count()).toBe(1);
+      expect(await db.charts.count()).toBe(0);
+    });
+
+    it('rejects without blob writes when reset completes during parsing', async () => {
+      const pdfBytes = new Uint8Array([44]);
+      const has = vi.spyOn(blobStore, 'has');
+      await expect(
+        importFakebookFromOutline({
+          bookTitle: 'Stale Outline',
+          pdfBytes,
+          pdfFilename: 'outline.pdf',
+          db,
+          blobStore,
+          getOutlineAndPageCount: async () => {
+            await resetLocalAppData({ db, blobStore });
+            return parsedOutline;
+          },
+        }),
+      ).rejects.toThrow(/reset during the operation/);
+
+      expect(has).not.toHaveBeenCalled();
+      expect(await db.blobs.count()).toBe(0);
+      expect(await db.books.count()).toBe(0);
+      expect(await db.pdfFiles.count()).toBe(0);
+    });
+
+    it('holds the mutation lock from external blob write through metadata commit', async () => {
+      const pdfBytes = new Uint8Array([45]);
+      const autoStore = new AutoBlobStore(db);
+      vi.spyOn(autoStore, 'has').mockResolvedValue(false);
+      vi.spyOn(autoStore, 'prepareForRelink').mockResolvedValue({
+        opfsAvailable: true,
+        opfsHas: false,
+      });
+      let nextMutation: Promise<PdfFile | undefined> | undefined;
+      vi.spyOn(autoStore, 'putInOpfs').mockImplementation(async (hash) => {
+        // Reset and blob cleanup also acquire this lock before touching storage.
+        nextMutation = withBlobMutationLock(async () => await db.pdfFiles.get(hash));
+      });
+
+      const result = await importFakebookFromOutline({
+        bookTitle: 'Locked Outline',
+        pdfBytes,
+        pdfFilename: 'outline.pdf',
+        db,
+        blobStore: autoStore,
+        getOutlineAndPageCount: async () => parsedOutline,
+      });
+
+      expect(await nextMutation).toEqual(result.pdfFile);
+    });
+
+    it.each(['idb', 'auto fallback'])(
+      'rolls back %s blob bytes on metadata failure',
+      async (backend) => {
+        const pdfBytes = new Uint8Array([46]);
+        const autoStore = new AutoBlobStore(db);
+        vi.spyOn(autoStore, 'has').mockResolvedValue(false);
+        vi.spyOn(autoStore, 'prepareForRelink').mockResolvedValue({
+          opfsAvailable: false,
+          opfsHas: false,
+        });
+        const store = backend === 'idb' ? blobStore : autoStore;
+        const put =
+          backend === 'idb' ? vi.spyOn(blobStore, 'putUnlocked') : vi.spyOn(autoStore, 'putInIdb');
+        const chartPut = vi
+          .spyOn(db.charts, 'put')
+          .mockRejectedValueOnce(new Error('chart write failed'));
+        const control = await readLibraryControl(db);
+        try {
+          await expect(
+            importFakebookFromOutline({
+              bookTitle: 'Failed Outline',
+              pdfBytes,
+              pdfFilename: 'outline.pdf',
+              db,
+              blobStore: store,
+              getOutlineAndPageCount: async () => parsedOutline,
+            }),
+          ).rejects.toThrow('chart write failed');
+
+          expect(put).toHaveBeenCalledOnce();
+          expect(await db.blobs.count()).toBe(0);
+          expect(await db.books.count()).toBe(0);
+          expect(await db.pdfFiles.count()).toBe(0);
+          expect(await db.songs.count()).toBe(0);
+          expect(await readLibraryControl(db)).toEqual(control);
+        } finally {
+          chartPut.mockRestore();
+        }
+      },
+    );
   });
 
   describe('linkPdfToBook', () => {

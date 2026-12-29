@@ -24,6 +24,7 @@ import type {
   ImportIgbsetResult,
   ImportIrealResult,
   LoosePdfTranspositionChoice,
+  ProjectBookDecision,
   ProjectBookDiffEntry,
   ProjectBookDiffPlan,
 } from '../services/importService';
@@ -58,7 +59,9 @@ import {
 import {
   applyPdfPreviewOverrides,
   type PdfPreviewOverride,
+  pdfDecisionKey,
   pdfPreviewEntryKey,
+  retainPdfDecisions,
 } from './import/pdfPreviewOverrides';
 import { ProductionRestorePanel } from './ProductionRestorePanel';
 
@@ -77,7 +80,6 @@ const RestoreLab =
 
 type ImportAction = 'igbset' | 'csv' | 'project-book' | 'bookmarks';
 type DefaultTransposition = 'auto' | InstrumentTransposition;
-type PdfDecision = 'replace' | 'separate' | 'new' | 'skip';
 
 interface PdfReview {
   projectId: string;
@@ -156,7 +158,7 @@ export function ImportModal({
   const reviewRequest = useRef(0);
   const previewOverrides = useRef(new Map<string, PdfPreviewOverride>());
   const [defaultTransposition, setDefaultTransposition] = useState<DefaultTransposition>('auto');
-  const [decisions, setDecisions] = useState<Record<string, PdfDecision>>({});
+  const [decisions, setDecisions] = useState<Record<string, ProjectBookDecision>>({});
   const currentReview =
     review?.projectId === selectedProjectId && review?.defaultTransposition === defaultTransposition
       ? review
@@ -166,6 +168,7 @@ export function ImportModal({
     added: number;
     replaced: number;
     skipped: number;
+    unresolved: number;
     projectName: string;
   } | null>(null);
   const [outlineResult, setOutlineResult] = useState<ImportFakebookFromOutlineResult | null>(null);
@@ -244,9 +247,12 @@ export function ImportModal({
   }, [open, resetPdfPreview]);
 
   useLayoutEffect(() => {
+    setDecisions({});
+  }, [selectedProjectId]);
+
+  useLayoutEffect(() => {
     const request = ++reviewRequest.current;
     setReview(null);
-    setDecisions({});
     if (!open || !selectedProjectId || projectBookPdfs.length === 0) {
       setReviewPending(false);
       setEditingGroupNorm(null);
@@ -271,6 +277,7 @@ export function ImportModal({
           songsSignal.value,
         );
         if (request === reviewRequest.current) {
+          setDecisions((previous) => retainPdfDecisions(previous, entries, projectId));
           setReview({ projectId, defaultTransposition, baseEntries: plan.entries, entries });
         }
       } catch (err) {
@@ -310,19 +317,9 @@ export function ImportModal({
       if (request !== reviewRequest.current) return;
       previewOverrides.current = overrides;
       setReview({ ...currentReview, entries: updatedEntries });
-      setDecisions((previous) => {
-        const next = { ...previous };
-        for (const [index, entry] of updatedEntries.entries()) {
-          const before = entries[index];
-          if (
-            before.status !== entry.status ||
-            before.candidate?.existingChartId !== entry.candidate?.existingChartId
-          ) {
-            delete next[entry.hash];
-          }
-        }
-        return next;
-      });
+      setDecisions((previous) =>
+        retainPdfDecisions(previous, updatedEntries, currentReview.projectId),
+      );
       if (override.title !== undefined) setEditingGroupNorm(null);
     } catch (err) {
       if (request === reviewRequest.current) {
@@ -723,8 +720,40 @@ export function ImportModal({
   const hasTitleDraft = editingGroupNorm !== null;
   const reviewSettingsLocked =
     isLoading || hasTitleDraft || Boolean(currentReview && reviewPending);
+  const applyDecisions: Record<string, ProjectBookDecision> = {};
+  let unresolved = 0;
+  let hasReadyRows = summaryCounts.new > 0;
+  if (currentReview) {
+    for (const entry of entries) {
+      if (entry.status !== 'updated') continue;
+      const decision = decisions[pdfDecisionKey(entry, currentReview.projectId)];
+      if (decision) {
+        applyDecisions[entry.hash] = decision;
+        if (decision !== 'skip') hasReadyRows = true;
+      } else {
+        unresolved++;
+      }
+    }
+  }
   const canApplyProjectBook =
-    Boolean(currentReview && targetProject) && !isLoading && !reviewPending && !hasTitleDraft;
+    Boolean(currentReview && targetProject) &&
+    hasReadyRows &&
+    !isLoading &&
+    !reviewPending &&
+    !hasTitleDraft;
+  let reviewHint = '';
+  if (hasTitleDraft) reviewHint = 'Save or cancel the title edit before applying.';
+  else if (reviewPending && !currentReview)
+    reviewHint = `Analyzing PDFs for ${targetProject?.name}…`;
+  else if (currentReview) {
+    reviewHint = `Destination: ${targetProject?.name}`;
+    if (unresolved && hasReadyRows)
+      reviewHint += ' · PDFs that need a decision will not be applied.';
+    else if (unresolved) reviewHint += ' · Choose Replace or Keep Both to apply an update.';
+    else if (!hasReadyRows) reviewHint += ' · No changes to apply.';
+  } else if (!selectedProjectId && projects.length > 0) {
+    reviewHint = 'Choose a destination project to review these PDFs.';
+  }
 
   const handleImportIgbset = async () => {
     if (!igbsetFile) return;
@@ -757,14 +786,19 @@ export function ImportModal({
     setBusyAction('project-book');
     setError(null);
     try {
-      const planToApply: ProjectBookDiffPlan = { entries, summary: summaryCounts };
+      const planToApply: ProjectBookDiffPlan = {
+        entries: entries.filter(
+          (entry) => entry.status !== 'updated' || applyDecisions[entry.hash],
+        ),
+        summary: { ...summaryCounts, updated: summaryCounts.updated - unresolved },
+      };
       const res = await applyProjectBookImport({
         plan: planToApply,
-        decisions,
+        decisions: applyDecisions,
         projectId: currentReview.projectId,
       });
       if (request === fileRequest.current)
-        setApplyResult({ ...res, projectName: targetProject.name });
+        setApplyResult({ ...res, unresolved, projectName: targetProject.name });
     } catch (err) {
       if (request !== fileRequest.current) return;
       console.error('Apply project book error:', err);
@@ -869,9 +903,11 @@ export function ImportModal({
               : mode === 'csv-fakebook'
                 ? 'Import CSV Fakebook Index'
                 : mode === 'project-book'
-                  ? outlineResult
-                    ? 'Fakebook Bookmarks Imported'
-                    : 'Import Project Book PDFs'
+                  ? outlineResult?.existingBook
+                    ? 'Fakebook Already Imported'
+                    : outlineResult
+                      ? 'Fakebook Bookmarks Imported'
+                      : 'Import Project Book PDFs'
                   : 'Import Music'}
           </h2>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="Close">
@@ -1375,7 +1411,15 @@ export function ImportModal({
             ))}
 
           {mode === 'project-book' &&
-            (outlineResult ? (
+            (outlineResult?.existingBook ? (
+              <div className={styles.summaryCard}>
+                <h3 className={styles.summaryTitle}>No Changes Made</h3>
+                <p className={styles.diffItemDetail}>
+                  This PDF is already linked to "{outlineResult.book.title}". Find the existing Book
+                  in Manage Books.
+                </p>
+              </div>
+            ) : outlineResult ? (
               <div className={styles.summaryCard}>
                 <h3 className={styles.summaryTitle}>
                   <IconCheck size={16} />
@@ -1425,6 +1469,12 @@ export function ImportModal({
                     <div className={styles.statLabel}>Skipped</div>
                   </div>
                 </div>
+                {applyResult.unresolved > 0 && (
+                  <p className={styles.previewHint}>
+                    Left unapplied (no decision): {applyResult.unresolved}. Select those PDFs again
+                    to review them.
+                  </p>
+                )}
               </div>
             ) : (
               <>
@@ -1610,15 +1660,8 @@ export function ImportModal({
                                   ? 'Edition'
                                   : (entry.transposition ?? 'C');
 
-                              const currentDecision =
-                                decisions[entry.hash] ??
-                                (entry.status === 'unchanged' || entry.status === 'stale'
-                                  ? 'skip'
-                                  : entry.status === 'updated'
-                                    ? 'replace'
-                                    : 'new');
-
                               const rowKey = pdfPreviewEntryKey(entry);
+                              const decisionKey = pdfDecisionKey(entry, currentReview.projectId);
 
                               return (
                                 <div key={rowKey} className={styles.stagingRow}>
@@ -1687,20 +1730,22 @@ export function ImportModal({
                                         </span>
                                         <select
                                           className={styles.actionSelect}
-                                          value={currentDecision}
-                                          aria-label={`Action for ${entry.filename}`}
+                                          value={decisions[decisionKey] ?? ''}
+                                          aria-label={`Action for ${entry.file.relativePath || entry.filename}`}
                                           disabled={reviewSettingsLocked}
                                           onChange={(e) => {
-                                            const val = e.currentTarget.value as
-                                              | 'replace'
-                                              | 'separate'
-                                              | 'skip';
-                                            setDecisions((prev) => ({
-                                              ...prev,
-                                              [entry.hash]: val,
-                                            }));
+                                            const value = e.currentTarget.value as
+                                              | ProjectBookDecision
+                                              | '';
+                                            setDecisions((prev) => {
+                                              const next = { ...prev };
+                                              if (value) next[decisionKey] = value;
+                                              else delete next[decisionKey];
+                                              return next;
+                                            });
                                           }}
                                         >
+                                          <option value="">Needs a decision</option>
                                           <option value="replace">Replace</option>
                                           <option value="separate">Keep Both</option>
                                           <option value="skip">Skip</option>
@@ -1846,15 +1891,7 @@ export function ImportModal({
             ) : (
               <>
                 <p id="projbook-apply-hint" role="status" className={styles.applyHint}>
-                  {hasTitleDraft
-                    ? 'Save or cancel the title edit before applying.'
-                    : reviewPending && !currentReview
-                      ? `Analyzing PDFs for ${targetProject?.name}…`
-                      : currentReview
-                        ? `Destination: ${targetProject?.name}`
-                        : !selectedProjectId && projects.length > 0
-                          ? 'Choose a destination project to review these PDFs.'
-                          : ''}
+                  {reviewHint}
                 </p>
                 <button
                   type="button"
@@ -1877,7 +1914,7 @@ export function ImportModal({
                   aria-describedby="projbook-apply-hint"
                   aria-busy={busyAction === 'project-book'}
                 >
-                  Apply All
+                  {unresolved ? 'Apply Ready' : 'Apply All'}
                 </button>
               </>
             ))}

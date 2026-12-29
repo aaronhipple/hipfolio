@@ -318,8 +318,9 @@ export function BookManagerModal({ open, onClose }: BookManagerModalProps) {
         writtenFor: item.writtenFor,
       });
 
-      const msg =
-        res.createdCharts > 0
+      const msg = res.existingBook
+        ? `This scan is already linked to "${res.book.title}". No changes made.`
+        : res.createdCharts > 0
           ? `Indexed "${res.book.title}" from PDF bookmarks: ${res.createdCharts} charts created`
           : `Created book "${res.book.title}" from PDF bookmarks (no document bookmarks found)`;
 
