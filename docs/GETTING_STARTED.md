@@ -72,6 +72,8 @@ Click **`+ Import`** in the top-right corner of the Library, or drag and drop fi
    - **iGigBook (`.zip`):** Flattened PDF + `.igbset` index.
    - **Copy Plain Text:** Formatted text list for messaging or email.
 
+Compact Gig Packets and the four PDF export formats leave out Stage annotations and warn when an included chart has marks. Use Full, Project, or Setlist transfer to keep annotations with the charts in scope.
+
 **Audition a chart before adding:** In the editor’s **Library Charts** picker (**Add Charts** on a phone), search or prioritize a Project. Tap the **Preview** eye icon to the left of `+` to see the edition that row would add. For a song with several charts, expand the song to preview a different edition. Turn pages with the arrow buttons, swipe left or right, or press the arrow keys. Choose **Add to Setlist** to append that edition and return to the same picker, or close the preview (or press `Esc`) to go back without adding. Tap `+` to add directly without previewing.
 
 **Add while browsing:** Open a chart from the Library, a Project, or a Book. Show the reader controls and choose **More reader controls → Add to Setlist**, select a saved setlist, then confirm. This appends the chart currently on screen and keeps you on the same page. The action isn’t available during setlist playback or while viewing an Audible.
@@ -94,11 +96,11 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 - **Audible Search (`🔍`):** Jump to another slot in the active setlist or pull up any tune from your library. While viewing an audible, a floating **`Return to Setlist`** pill stays on screen so you can jump back in one tap.
 - **Session Key / Edition Switch:** For **chord charts**, tap the key control in the HUD to transpose live across all 12 keys and pick a horn transposition; you can optionally save a preferred chart key or write the called key to the setlist slot. For **static PDFs**, use **Editions** to switch to any available sibling edition and watch the called-key **PLAY IN X** banner when the setlist key differs from the PDF's written key. Stage changes apply only to the current session unless you explicitly save a default chord-chart key or setlist target key.
 - **Static 12-key PDFs:** A PDF-level `twelveKeyLayout` can already affect resolved pages using the slot/chart key and PDF instrument. Stage has no general static-PDF key picker and does not use Book-level layouts. Merged/individual/iGigBook PDF exports honor the Book-level fallback; **Compact Gig Packet does not**, so its page selection can differ for Book-only layouts. Further [static 12-key PDF work](./specs/06-static-twelve-key-pdf-stage.md) is deferred due to encrypted-source, circumvention, and other IP concerns; the MusicXML spike is also larger than desired. Existing layout metadata and resolver/export behavior stay intact.
-- **Planned, not shipped:** [Stage annotations](./specs/04-stage-annotations.md) and [Chart arrangement notes and external reference links](./specs/07-chart-arrangement-notes-links.md). Links to music services such as YouTube Music and Spotify are the lightweight alternative to local reference audio.
+- **Planned, not shipped:** [Chart arrangement notes and external reference links](./specs/07-chart-arrangement-notes-links.md). Links to music services such as YouTube Music and Spotify are the lightweight alternative to local reference audio.
 - **Deferred for now:** [Local reference audio](./specs/05-reference-audio.md) import, attachments, and playback. Existing legacy audio records and bundle fields remain; no new local audio workflow is planned.
 - **Quick-Label Dock (`Label` or `L`):** Available when reading from the Library or a Book; lets you assign keys, tags, credits, and horn transpositions while stepping through charts.
 - **Bluetooth Pedals:** Open **Settings → Page-Turn Pedals** and use **Learn** to bind any Bluetooth foot pedal or keyboard key.
-- **Stage Annotations preview:** Opt in under **Settings → Experimental Features → Stage Annotations**, then open a PDF chart and choose **Annotate** in the Stage HUD. The preview supports freehand ink only. It is off by default; enable it separately in Safari and the installed PWA if they don’t share site storage. Turning it off hides existing marks without erasing them.
+- **Stage Annotations (experimental):** Opt in under **Settings → Experimental Features → Stage Annotations**, then open a PDF chart and choose **Annotate** in the Stage HUD. Drag with **Stroke** or **Highlighter**, or tap to place **D.S.**, **Coda**, or **Text**. Text saves only with its own **Done** button or `Enter`; leaving the field or turning the page discards the draft. Tap an existing mark to select it, then **Delete** to remove just that mark. **Undo** cancels a draft first, or reverses the last saved edit in this session. Turning a page in the same chart keeps Undo history; the Stage HUD’s **Done** or switching tunes clears it. While editing, use two fingers to pinch or pan. Saved marks stay with their page in that chart across layouts and reloads. The setting is off by default and local to this installation; switching it off hides marks without deleting them.
 
 ### Keyboard Shortcuts
 | Key | Action |
@@ -106,7 +108,7 @@ Click **`Play Gig`** on a setlist (or click any song in the Library) to open Sta
 | `→` / `↓` / `PageDown` / `Space` | Next page or tune |
 | `←` / `↑` / `PageUp` | Previous page or tune |
 | `L` | Toggle Quick-Label Dock (Library / Book reading) |
-| `Esc` | Close active popover, dock, drawer, or exit Stage Reader |
+| `Esc` | Cancel an annotation draft or selection first; otherwise close the active popover, dock, drawer, annotation session, or reader |
 
 ---
 

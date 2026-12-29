@@ -42,6 +42,23 @@ export function clientToPage(point: Point, rect: PageRect, crop = fullPage): Poi
   };
 }
 
+export function pageToClient(point: Point, rect: PageRect, crop = fullPage): Point {
+  return {
+    x: rect.left + ((point.x - crop.x) / crop.width) * rect.width,
+    y: rect.top + ((point.y - crop.y) / crop.height) * rect.height,
+  };
+}
+
+export function distanceToSegment(point: Point, start: Point, end: Point): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared
+    ? clampPoint(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared)
+    : 0;
+  return Math.hypot(point.x - start.x - t * dx, point.y - start.y - t * dy);
+}
+
 export function cropViewBox({ width, height, crop = null }: PageGeometry): string {
   const bounds = crop ?? fullPage;
   return [bounds.x * width, bounds.y * height, bounds.width * width, bounds.height * height]

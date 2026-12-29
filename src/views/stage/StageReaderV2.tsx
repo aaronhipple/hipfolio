@@ -39,10 +39,11 @@ import { db, putChart, putPdfFile, putSetlist } from '../../storage/db';
 import { withLibrary } from '../../storage/libraryRepository';
 import styles from '../StageReaderView.module.css';
 import { StageAddToSetlistModal, type StageSetlistChart } from './StageAddToSetlistModal';
+import { StageAnnotationTextEditor } from './StageAnnotationTextEditor';
 import { StageDrawer } from './StageDrawer';
 import { StageChordKeyPopover, StageEditionsModal } from './StageEditionsModal';
 import { StageFixPageDock } from './StageFixPageDock';
-import { StageHud } from './StageHud';
+import { StageHud, StageResetZoom } from './StageHud';
 import { StageLabelDock } from './StageLabelDock';
 import { StagePagedViewport } from './StagePagedViewport';
 import { type RibbonViewportHandle, StageRibbonViewport } from './StageRibbonViewport';
@@ -1856,30 +1857,6 @@ export function StageReaderV2(): JSX.Element {
       }
     };
   }, [isRibbonMode, resetZoom]);
-  const onAnnotationSaveError = useCallback(() => showToast('Annotation not saved'), [showToast]);
-  const {
-    drawingChartId,
-    draft,
-    cancelDraft,
-    exit: exitAnnotations,
-    enter: enterAnnotations,
-    ownsContacts: annotationOwnsContacts,
-    suppressClick: suppressAnnotationClick,
-  } = useStageAnnotationGestures({
-    stageRef: stageContainerRef,
-    chartId: annotationChartId,
-    tuneScope: String(activePdf?.setlistItemIndex ?? effectiveItemIndex),
-    pageScope,
-    blocked:
-      isDrawerOpen ||
-      isEditionPickerOpen ||
-      isFixPageOpen ||
-      isLabelDockOpen ||
-      Boolean(addToSetlistChart),
-    startPinch: startAnnotationPinch,
-    onSaveError: onAnnotationSaveError,
-  });
-  const isAnnotating = drawingChartId !== null;
   const annotationChartIds = useMemo(() => {
     if (!annotationsEnabled) return [];
     if (!isRibbonMode) return pdfChartId ? [pdfChartId] : [];
@@ -1903,9 +1880,44 @@ export function StageReaderV2(): JSX.Element {
     isLandscape,
   ]);
   const marks = useStageMarks(annotationChartIds);
+  const {
+    drawingChartId,
+    draft,
+    textDraft,
+    confirmText,
+    cancelText,
+    tool,
+    chooseTool,
+    selected,
+    cancelDraft,
+    cancelEdit,
+    exit: exitAnnotations,
+    enter: enterAnnotations,
+    canDelete,
+    canUndo,
+    deleteSelection,
+    undo,
+    ownsContacts: annotationOwnsContacts,
+    suppressClick: suppressAnnotationClick,
+  } = useStageAnnotationGestures({
+    stageRef: stageContainerRef,
+    chartId: annotationChartId,
+    tuneScope: JSON.stringify([reelSourceKey, effectiveItemIndex, currentItem?.id]),
+    pageScope,
+    marks,
+    blocked:
+      isDrawerOpen ||
+      isEditionPickerOpen ||
+      isFixPageOpen ||
+      isLabelDockOpen ||
+      Boolean(addToSetlistChart),
+    startPinch: startAnnotationPinch,
+    onEditError: showToast,
+  });
+  const isAnnotating = drawingChartId !== null;
   const annotationOverlay = useMemo(
-    () => ({ marks, draft, drawingChartId }),
-    [marks, draft, drawingChartId],
+    () => ({ marks, draft, selected, drawingChartId }),
+    [marks, draft, selected, drawingChartId],
   );
 
   // Keyboard & Bluetooth foot-pedal support (useLayoutEffect so rapid pedal presses never hit stale closures)
@@ -1923,6 +1935,7 @@ export function StageReaderV2(): JSX.Element {
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (isAnnotating && cancelEdit()) return;
         if (isEditableTarget && target) {
           target.blur();
         }
@@ -1937,7 +1950,7 @@ export function StageReaderV2(): JSX.Element {
         } else if (isDrawerOpen) {
           setIsDrawerOpen(false);
         } else if (isAnnotating) {
-          if (!cancelDraft()) exitAnnotations();
+          exitAnnotations();
         } else if (isFullscreen && typeof document !== 'undefined' && document.fullscreenElement) {
           void document.exitFullscreen();
         } else {
@@ -1982,7 +1995,7 @@ export function StageReaderV2(): JSX.Element {
     isDrawerOpen,
     isFullscreen,
     isAnnotating,
-    cancelDraft,
+    cancelEdit,
     exitAnnotations,
     canLabel,
     settings.pedalNextKeys,
@@ -2592,50 +2605,71 @@ export function StageReaderV2(): JSX.Element {
       }}
     >
       {/* 1. Primary Viewport: Ribbon (Horizontal/Vertical) OR Classic Paged */}
-      {isRibbonMode ? (
-        memoizedRibbonViewport
-      ) : (
-        <StagePagedViewport
-          currentItem={currentItem}
-          isSectionLanding={isSectionLanding}
-          currentChart={currentChart}
-          currentSong={currentSong}
-          currentPdfFile={currentPdfFile}
-          missingPdfFilename={currentPdfFile?.filename}
-          resolvedPages={resolvedPages}
-          chartPageIndex={chartPageIndex}
-          isLandscape={isLandscape}
-          landscapeSpreadStep={settings.landscapeSpreadStep}
-          autoCropMargins={settings.autoCropMargins}
-          chordConcertKey={effectiveChordConcertKey}
-          chordInstrument={activeChordInstrument}
-          chordNote={currentItem?.kind === 'chart' ? currentItem.note : undefined}
-          chordTempo={currentItem?.kind === 'chart' ? currentItem.tempo : undefined}
-          nextTunePreview={nextTunePreview}
-          canGoPrev={canGoPrevPaged}
-          canGoNext={canGoNextPaged}
-          onGoToPrev={goToPrevPage}
-          onGoToNext={goToNextPage}
+      <div className={styles.stageAnnotationViewport}>
+        {isRibbonMode ? (
+          memoizedRibbonViewport
+        ) : (
+          <StagePagedViewport
+            currentItem={currentItem}
+            isSectionLanding={isSectionLanding}
+            currentChart={currentChart}
+            currentSong={currentSong}
+            currentPdfFile={currentPdfFile}
+            missingPdfFilename={currentPdfFile?.filename}
+            resolvedPages={resolvedPages}
+            chartPageIndex={chartPageIndex}
+            isLandscape={isLandscape}
+            landscapeSpreadStep={settings.landscapeSpreadStep}
+            autoCropMargins={settings.autoCropMargins}
+            chordConcertKey={effectiveChordConcertKey}
+            chordInstrument={activeChordInstrument}
+            chordNote={currentItem?.kind === 'chart' ? currentItem.note : undefined}
+            chordTempo={currentItem?.kind === 'chart' ? currentItem.tempo : undefined}
+            nextTunePreview={nextTunePreview}
+            canGoPrev={canGoPrevPaged}
+            canGoNext={canGoNextPaged}
+            onGoToPrev={goToPrevPage}
+            onGoToNext={goToNextPage}
+            zoom={zoom}
+            pan={pan}
+            nextChartPrefetch={nextChartPrefetch}
+            annotationOverlay={annotationOverlay}
+            onActivePdfError={onActivePdfError}
+          />
+        )}
+        <StageResetZoom
           zoom={zoom}
-          pan={pan}
-          nextChartPrefetch={nextChartPrefetch}
-          annotationOverlay={annotationOverlay}
-          onActivePdfError={onActivePdfError}
+          isHudVisible={isHudVisible && !isAnnotating}
+          onResetZoom={() => {
+            cancelDraft();
+            resetZoom();
+          }}
         />
-      )}
+        {isAnnotating && textDraft && (
+          <StageAnnotationTextEditor draft={textDraft} confirm={confirmText} cancel={cancelText} />
+        )}
+      </div>
 
-      {/* 2. Stage HUD + Persistent Alert Bar + Reset Zoom Pill + Rotate Cue + Toast */}
+      {/* 2. Stage HUD + Persistent Alert Bar + Rotate Cue + Toast */}
       <StageHud
         isHudVisible={isHudVisible || isAnnotating}
         isAnnotating={isAnnotating}
         onToggleAnnotations={
           annotationChartId ? (isAnnotating ? exitAnnotations : enterAnnotations) : undefined
         }
-        zoom={zoom}
-        onResetZoom={() => {
-          cancelDraft();
-          resetZoom();
-        }}
+        annotationActions={
+          isAnnotating
+            ? {
+                tool,
+                chooseTool,
+                hasTextDraft: Boolean(textDraft),
+                canDelete,
+                canUndo,
+                deleteSelection,
+                undo,
+              }
+            : undefined
+        }
         showRotateCue={showRotateCue}
         resolvedPageCount={resolvedPages.length}
         onDismissRotateCue={() => setRotateCueDismissed(true)}

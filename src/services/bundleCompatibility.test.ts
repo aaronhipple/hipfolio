@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AppSettingsSchema,
@@ -1096,6 +1096,110 @@ describe('bundleService compatibility & completeness guardrails', () => {
     expect(importedSetlist?.items).toHaveLength(4);
     expect(importedSetlist?.items[0].kind).toBe('section');
     expect(importedSetlist?.items[3].kind).toBe('placeholder');
+  });
+
+  it('warns for Compact Gig Packets only when exported charts have annotations (including opaque) and emits no annotation payloads', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const sourceDb = makeDb();
+    const sourceStore = new IdbBlobStore(sourceDb);
+
+    const pdf = await PDFDocument.create();
+    pdf.addPage([612, 792]);
+    const pdfBytes = await pdf.save();
+    const pdfHash = await sha256Hex(pdfBytes);
+    await sourceStore.put(pdfHash, pdfBytes);
+
+    await sourceDb.songs.put(
+      SongSchema.parse({
+        id: 'song-1',
+        title: 'Annotated Tune',
+        normalizedTitle: 'annotated tune',
+        updatedAt: 1,
+      }),
+    );
+    await sourceDb.pdfFiles.put(
+      PdfFileSchema.parse({
+        id: pdfHash,
+        filename: 'annotated-tune.pdf',
+        pageCount: 1,
+        byteSize: pdfBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        createdAt: 1,
+      }),
+    );
+    await sourceDb.charts.bulkPut([
+      ChartSchema.parse({
+        id: 'chart-exported',
+        songId: 'song-1',
+        pdfId: pdfHash,
+        pdfStartPage: 1,
+        pageCount: 1,
+        updatedAt: 1,
+      }),
+      ChartSchema.parse({
+        id: 'chart-irrelevant',
+        songId: 'song-1',
+        pdfId: pdfHash,
+        pdfStartPage: 1,
+        pageCount: 1,
+        updatedAt: 1,
+      }),
+    ]);
+    await sourceDb.setlists.put(
+      SetlistSchema.parse({
+        id: 'set-annotations',
+        name: 'Annotation Warnings',
+        items: [{ id: 'it-1', kind: 'chart', chartId: 'chart-exported' }],
+        updatedAt: 1,
+      }),
+    );
+
+    const exportPacket = () =>
+      exportCompactSetlistPacket({
+        setlistId: 'set-annotations',
+        instrument: 'C',
+        db: sourceDb,
+        blobStore: sourceStore,
+      });
+    const manifestOf = (bytes: Uint8Array) => {
+      const unzipped = unzipSync(bytes);
+      return JSON.parse(strFromU8(unzipped['manifest.json'])) as Record<string, unknown>;
+    };
+
+    const baseline = await exportPacket();
+    expect(baseline.warnings).toEqual([]);
+    expect(manifestOf(baseline.data as Uint8Array).annotations).toEqual([]);
+
+    await sourceDb.annotations.put(
+      PageAnnotationSchema.parse({
+        id: 'ann-irrelevant',
+        chartId: 'chart-irrelevant',
+        pageIndex: 0,
+        kind: 'legacy-ink',
+        data: { secret: 'IRRELEVANT_ANNOTATION_PAYLOAD' },
+        updatedAt: 1,
+      }),
+    );
+    const irrelevantOnly = await exportPacket();
+    expect(irrelevantOnly.warnings).toEqual([]);
+
+    await sourceDb.annotations.put(
+      PageAnnotationSchema.parse({
+        id: 'ann-opaque',
+        chartId: 'chart-exported',
+        pageIndex: 0,
+        kind: 'legacy-opaque',
+        data: { points: [{ x: 0.2, y: 0.3 }], secret: 'SECRET_ANNOTATION_PAYLOAD' },
+        updatedAt: 2,
+      }),
+    );
+    const annotated = await exportPacket();
+    expect(annotated.warnings).toEqual(['Annotations are not included in Compact Gig Packets.']);
+    const manifest = manifestOf(annotated.data as Uint8Array);
+    expect(manifest.annotations).toEqual([]);
+    expect(JSON.stringify(manifest)).not.toContain('SECRET_ANNOTATION_PAYLOAD');
+    expect(JSON.stringify(manifest)).not.toContain('IRRELEVANT_ANNOTATION_PAYLOAD');
   });
 
   it('infers legacy v1 bundle kinds deterministically and rejects non-HipFolio ZIP archives', async () => {

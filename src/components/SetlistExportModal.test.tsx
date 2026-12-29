@@ -417,4 +417,84 @@ describe('SetlistExportModal', () => {
       );
     });
   });
+  it('states annotations are excluded in the Compact format note and renders the Compact annotation warning', async () => {
+    const trace: TransferTrace = { event: vi.fn() };
+    vi.spyOn(transferTrace, 'startTransferTrace').mockReturnValue(trace);
+    const dlSpy = vi
+      .spyOn(setlistExportService, 'triggerBlobDownload')
+      .mockImplementation(() => {});
+    const warning = 'Annotations are not included in Compact Gig Packets.';
+    vi.spyOn(bundleService, 'exportCompactSetlistPacket').mockResolvedValue({
+      filename: 'friday-gig-c-packet.gigbundle',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1, 2, 3]),
+      blob: new Blob([new Uint8Array([1, 2, 3])]),
+      warnings: [warning],
+    });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+    const packetBtn = container.querySelector(
+      '[data-testid="export-format-hipfolio-packet"]',
+    ) as HTMLButtonElement;
+    packetBtn.click();
+
+    await vi.waitFor(() => {
+      const summary = container.querySelector('[data-testid="export-summary"]');
+      expect(summary?.textContent).toContain('Stage annotations are excluded');
+      expect(container.querySelector('[data-testid="export-warnings"]')).toBeNull();
+    });
+
+    (container.querySelector('[data-testid="export-confirm-btn"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="export-warnings"]')?.textContent).toContain(
+        warning,
+      );
+      expect(dlSpy).toHaveBeenCalled();
+    });
+  });
+
+  it('renders the flattened PDF annotation warning and omits the warning box when none are returned', async () => {
+    const trace: TransferTrace = { event: vi.fn() };
+    vi.spyOn(transferTrace, 'startTransferTrace').mockReturnValue(trace);
+    vi.spyOn(setlistExportService, 'triggerBlobDownload').mockImplementation(() => {});
+    const warning = 'Annotations are not included in exported PDFs.';
+    const exportSpy = vi
+      .spyOn(setlistExportService, 'exportSetlistPacket')
+      .mockResolvedValueOnce({
+        blob: new Blob([new Uint8Array([4, 5, 6])], { type: 'application/pdf' }),
+        filename: 'friday-gig-c.pdf',
+        pdfFilename: 'friday-gig-c.pdf',
+        totalPages: 1,
+        exportedItemCount: 1,
+        warnings: [warning],
+      })
+      .mockResolvedValueOnce({
+        blob: new Blob([new Uint8Array([7, 8, 9])], { type: 'application/pdf' }),
+        filename: 'friday-gig-c.pdf',
+        pdfFilename: 'friday-gig-c.pdf',
+        totalPages: 1,
+        exportedItemCount: 1,
+        warnings: [],
+      });
+
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+    (container.querySelector('[data-testid="export-confirm-btn"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="export-warnings"]')?.textContent).toContain(
+        warning,
+      );
+    });
+
+    render(null, container);
+    render(<SetlistExportModal setlist={sampleSetlist} onClose={vi.fn()} />, container);
+    (container.querySelector('[data-testid="export-confirm-btn"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => {
+      expect(exportSpy).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="export-success"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="export-warnings"]')).toBeNull();
+    });
+  });
 });

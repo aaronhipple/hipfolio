@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseIgbset } from '../engine/igbsetParser';
-import type { Book, Chart, PdfFile, Setlist, Song } from '../model/types';
+import type { Book, Chart, PageAnnotation, PdfFile, Setlist, Song } from '../model/types';
 import type { BlobStore } from '../storage/blobStore';
 import {
   exportSetlistPacket,
@@ -1159,5 +1159,110 @@ describe('setlistExportService', () => {
     expect((await PDFDocument.load(unzipped['02 - Blue Bossa.pdf'])).getPageCount()).toBe(1);
     expect(unzipped['02 - Blue Bossa.pdf'].byteLength).toBeGreaterThan(20_000);
     expect((await PDFDocument.load(unzipped['03 - Encore Blues.pdf'])).getPageCount()).toBe(1);
+  });
+  it('warns on all four flattened formats for annotations on included charts, including opaque records, and stays quiet otherwise', async () => {
+    const pdfBytes = await createSyntheticPdf(1, 'Annotated');
+    const store = createMemoryBlobStore({ 'pdf-1': pdfBytes });
+    const pdfFiles: PdfFile[] = [
+      {
+        id: 'pdf-1',
+        filename: 'annotated.pdf',
+        aliases: [],
+        pageCount: 1,
+        byteSize: pdfBytes.byteLength,
+        kind: 'standalone',
+        writtenFor: 'C',
+        projectIds: [],
+        pageAnchors: [],
+        createdAt: 1,
+      },
+    ];
+    const songs: Song[] = [
+      {
+        id: 'song-1',
+        title: 'Annotated Tune',
+        normalizedTitle: 'annotated tune',
+        aliases: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const charts: Chart[] = [
+      {
+        id: 'chart-1',
+        songId: 'song-1',
+        pdfId: 'pdf-1',
+        pdfStartPage: 1,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+      {
+        id: 'chart-irrelevant',
+        songId: 'song-1',
+        pdfId: 'pdf-1',
+        pdfStartPage: 1,
+        pageCount: 1,
+        supersededPdfHashes: [],
+        projectIds: [],
+        tags: [],
+        updatedAt: 1,
+      },
+    ];
+    const setlist: Setlist = {
+      id: 'set-annotation-warnings',
+      name: 'Annotation Warnings',
+      items: [{ id: 'it-1', kind: 'chart', chartId: 'chart-1' }],
+      updatedAt: 1,
+    };
+    const opaqueAnnotation: PageAnnotation = {
+      id: 'ann-opaque',
+      chartId: 'chart-1',
+      pageIndex: 0,
+      kind: 'legacy-ink',
+      data: { points: [{ x: 0.2, y: 0.3 }], secret: 'SECRET_ANNOTATION_INK' },
+      updatedAt: 1,
+    };
+    const irrelevantAnnotation: PageAnnotation = {
+      id: 'ann-irrelevant',
+      chartId: 'chart-irrelevant',
+      pageIndex: 0,
+      kind: 'legacy-ink',
+      data: { secret: 'IRRELEVANT_ANNOTATION_INK' },
+      updatedAt: 1,
+    };
+
+    for (const format of ['pdf', 'individual-zip', 'igigbook-zip', 'floor-pdf'] as const) {
+      const base = {
+        setlist,
+        format,
+        instrument: 'C' as const,
+        charts,
+        songs,
+        books: [],
+        pdfFiles,
+        blobStore: store,
+      };
+      const withoutAnnotations = await exportSetlistPacket({ ...base, annotations: [] });
+      expect(withoutAnnotations.warnings, format).toEqual([]);
+
+      const irrelevant = await exportSetlistPacket({
+        ...base,
+        annotations: [irrelevantAnnotation],
+      });
+      expect(irrelevant.warnings, format).toEqual([]);
+
+      const annotated = await exportSetlistPacket({ ...base, annotations: [opaqueAnnotation] });
+      expect(annotated.warnings, format).toEqual([
+        'Annotations are not included in exported PDFs.',
+      ]);
+      const raw = new TextDecoder('latin1').decode(
+        new Uint8Array(await annotated.blob.arrayBuffer()),
+      );
+      expect(raw, format).not.toContain('SECRET_ANNOTATION_INK');
+      expect(raw, format).not.toContain('IRRELEVANT_ANNOTATION_INK');
+    }
   });
 });

@@ -44,6 +44,8 @@ async function loadOswaldTtfBytes(): Promise<{ reg: ArrayBuffer; med: ArrayBuffe
 
 export type SetlistExportFormat = 'pdf' | 'individual-zip' | 'floor-pdf' | 'igigbook-zip';
 
+const PDF_ANNOTATION_EXCLUSION_WARNING = 'Annotations are not included in exported PDFs.';
+
 export interface SetlistExportProgress {
   current: number;
   total: number;
@@ -74,6 +76,8 @@ export interface BuildSetlistPacketCoreInput {
   pdfFiles: PdfFile[];
   sourceBlobs?: Array<{ pdfId: string; blob: Blob }>;
   getPdfBytes?: (pdfId: string) => Promise<Uint8Array | null>;
+  /** Chart IDs with any stored annotation; used only to surface the exclusion warning. */
+  annotatedChartIds?: readonly string[];
 }
 
 const PAGE_WIDTH = 612; // US Letter 8.5 in * 72 pt
@@ -637,6 +641,7 @@ export async function buildSetlistPacketCore(
   const booksMap = new Map<string, Book>(books.map((b) => [b.id, b]));
   const pdfFilesMap = new Map<string, PdfFile>(pdfFiles.map((p) => [p.id, p]));
   const blobMap = new Map<string, Blob>((input.sourceBlobs ?? []).map((e) => [e.pdfId, e.blob]));
+  const annotatedChartIds = new Set(input.annotatedChartIds ?? []);
 
   async function resolvePdfBytes(pdfId: string): Promise<Uint8Array | null> {
     if (input.getPdfBytes) {
@@ -715,6 +720,7 @@ export async function buildSetlistPacketCore(
     const warnings: string[] = [];
     let exportedItemCount = 0;
     let totalPages = 0;
+    let includesAnnotatedChart = false;
     const tuneTotal = setlist.items.filter((it) => it.kind !== 'section').length;
     const padWidth = tuneTotal >= 100 ? 3 : 2;
     const usedNames = new Set<string>();
@@ -831,6 +837,7 @@ export async function buildSetlistPacketCore(
         addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
         totalPages += itemDoc.getPageCount();
         exportedItemCount += 1;
+        if (annotatedChartIds.has(chart.id)) includesAnnotatedChart = true;
         continue;
       }
 
@@ -906,7 +913,10 @@ export async function buildSetlistPacketCore(
       addFileToZip(makeUniqueZipName(orderNum, displayTitle), await itemDoc.save());
       totalPages += copiedPages.length;
       exportedItemCount += 1;
+      if (annotatedChartIds.has(effectiveChart.id)) includesAnnotatedChart = true;
     }
+
+    if (includesAnnotatedChart) warnings.push(PDF_ANNOTATION_EXCLUSION_WARNING);
 
     if (exportedItemCount === 0 && !includeCoverToc) {
       throw new Error(
@@ -939,6 +949,7 @@ export async function buildSetlistPacketCore(
 
   // Fast path: 1-page bold high-contrast Floor Setlist PDF (wedge-monitor sheet, no charts)
   if (format === 'floor-pdf') {
+    const warnings: string[] = [];
     const black = rgb(0, 0, 0);
     const darkGray = rgb(0.25, 0.25, 0.25);
     const ruleGray = rgb(0.78, 0.78, 0.78);
@@ -993,6 +1004,7 @@ export async function buildSetlistPacketCore(
     let page = outDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
     let cursorY = drawPageHeader(page, pageNum);
     let tuneIdx = 0;
+    let includesAnnotatedChart = false;
 
     for (let i = 0; i < setlist.items.length; i++) {
       const item = setlist.items[i];
@@ -1036,6 +1048,7 @@ export async function buildSetlistPacketCore(
         rawCue = [item.tempo, item.note].filter(Boolean).join(' · ');
       } else {
         const chart = chartsMap.get(item.chartId);
+        if (chart && annotatedChartIds.has(chart.id)) includesAnnotatedChart = true;
         const song = chart ? songsMap.get(chart.songId) : undefined;
         rawTitle = song?.title ?? chart?.label ?? 'Untitled';
         rawKey =
@@ -1120,6 +1133,7 @@ export async function buildSetlistPacketCore(
       cursorY -= rowHeight;
     }
 
+    if (includesAnnotatedChart) warnings.push(PDF_ANNOTATION_EXCLUSION_WARNING);
     const pdfBytes = await outDoc.save();
     return {
       blob: new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }),
@@ -1127,7 +1141,7 @@ export async function buildSetlistPacketCore(
       pdfFilename,
       totalPages: outDoc.getPageCount(),
       exportedItemCount: tuneIdx,
-      warnings: [],
+      warnings,
     };
   }
 
@@ -1189,6 +1203,7 @@ export async function buildSetlistPacketCore(
   const warnings: string[] = [];
   let exportedItemCount = 0;
   let tocOrderNumber = 0;
+  let includesAnnotatedChart = false;
 
   const totalItems = setlist.items.length;
 
@@ -1312,6 +1327,7 @@ export async function buildSetlistPacketCore(
       });
 
       exportedItemCount++;
+      if (annotatedChartIds.has(chart.id)) includesAnnotatedChart = true;
       continue;
     }
 
@@ -1414,7 +1430,10 @@ export async function buildSetlistPacketCore(
     });
 
     exportedItemCount++;
+    if (annotatedChartIds.has(effectiveChart.id)) includesAnnotatedChart = true;
   }
+
+  if (includesAnnotatedChart) warnings.push(PDF_ANNOTATION_EXCLUSION_WARNING);
 
   if (outDoc.getPageCount() === 0) {
     throw new Error('No exportable pages found in this setlist.');

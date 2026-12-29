@@ -120,3 +120,28 @@ export function isSupportedPageAnnotation(
   }
   return SUPPORTED_PAGE_ANNOTATION_PAYLOAD_SCHEMAS[record.kind].safeParse(data).success;
 }
+
+/** Match the visible revision without interpreting opaque top-level metadata. */
+export function isSameSupportedAnnotation(
+  expected: PageAnnotation,
+  current: unknown,
+): current is SupportedPageAnnotation {
+  if (
+    !isSupportedPageAnnotation(current) ||
+    current.id !== expected.id ||
+    current.chartId !== expected.chartId ||
+    current.pageIndex !== expected.pageIndex ||
+    current.updatedAt !== expected.updatedAt ||
+    current.kind !== expected.kind ||
+    current.payloadVersion !== expected.payloadVersion
+  ) {
+    return false;
+  }
+  // An import can replace a payload even at an equal timestamp. Parse into
+  // schema order before comparing so property insertion order doesn't matter.
+  const schema = SUPPORTED_PAGE_ANNOTATION_PAYLOAD_SCHEMAS[current.kind];
+  const previous = schema.safeParse(expected.data);
+  return (
+    previous.success && JSON.stringify(previous.data) === JSON.stringify(schema.parse(current.data))
+  );
+}

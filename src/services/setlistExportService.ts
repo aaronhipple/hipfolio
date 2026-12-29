@@ -5,9 +5,19 @@ import {
   transferErrorCode,
 } from '../diagnostics/transferTrace';
 import { isBookPageMissingInPdf, resolveActiveBookPdf } from '../engine/bookPageResolver';
-import type { Book, Chart, InstrumentTransposition, PdfFile, Setlist, Song } from '../model/types';
+import type {
+  Book,
+  Chart,
+  InstrumentTransposition,
+  PageAnnotation,
+  PdfFile,
+  Setlist,
+  Song,
+} from '../model/types';
 import { booksSignal, chartsSignal, pdfFilesSignal, songsSignal } from '../state/appState';
 import { type BlobStore, blobStore as defaultBlobStore } from '../storage/blobStore';
+import { db as defaultDb } from '../storage/db';
+import { withLibrary } from '../storage/libraryRepository';
 import { triggerBlobDownload as downloadBlobWithAnchor } from '../utils/exportDelivery';
 import { buildSetlistPacketOffThread } from '../workers/exportWorkerClient';
 import {
@@ -35,6 +45,7 @@ export interface SetlistExportOptions {
   songs?: Song[];
   books?: Book[];
   pdfFiles?: PdfFile[];
+  annotations?: PageAnnotation[];
   blobStore?: BlobStore;
   onProgress?: (progress: SetlistExportProgress) => void;
   trace?: TransferTrace;
@@ -202,6 +213,21 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
+async function resolveAnnotatedChartIds(
+  annotations: PageAnnotation[] | undefined,
+  charts: Chart[],
+): Promise<string[]> {
+  const annotatedIds = annotations
+    ? annotations.map((row) => row.chartId)
+    : await withLibrary(defaultDb, 'r', ['annotations'], ({ annotations: table }) =>
+        table.orderBy('chartId').uniqueKeys(),
+      );
+  const chartIds = new Set(charts.map((chart) => chart.id));
+  return [...new Set(annotatedIds)].filter(
+    (id): id is string => typeof id === 'string' && chartIds.has(id),
+  );
+}
+
 function tracePhaseFailure(
   trace: TransferTrace,
   phase: 'blob-read' | 'package',
@@ -244,6 +270,7 @@ export async function exportSetlistPacket(
   const store = options.blobStore ?? defaultBlobStore;
   const trace = options.trace ?? startTransferTrace('export', 'service');
   trace.event('prepare', 'started', { count: options.setlist.items.length });
+  const annotatedChartIds = await resolveAnnotatedChartIds(options.annotations, charts);
 
   const coreOptions = {
     setlist: options.setlist,
@@ -257,6 +284,7 @@ export async function exportSetlistPacket(
     songs,
     books,
     pdfFiles,
+    annotatedChartIds,
   };
   trace.event('prepare', 'ok');
 

@@ -1,6 +1,6 @@
 import Dexie, { type DBCore, type Middleware, type Table } from 'dexie';
 import * as z from 'zod/mini';
-import { isSupportedPageAnnotation } from '../model/annotationPayloads';
+import { isSameSupportedAnnotation, isSupportedPageAnnotation } from '../model/annotationPayloads';
 import {
   AppSettingsSchema,
   AudioTrackSchema,
@@ -545,6 +545,25 @@ export async function putAnnotation(
   targetDb: HipFolioDb = db,
   expectedResetEpoch?: number,
 ): Promise<string> {
+  return writeAnnotation(annotation, targetDb, expectedResetEpoch, false);
+}
+
+// Both a new Stage mark and an Undo restore must fail rather than replace any
+// existing row (including opaque rows inserted by imports or other tabs).
+export async function addStageAnnotation(
+  annotation: z.input<typeof PageAnnotationSchema>,
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+): Promise<string> {
+  return writeAnnotation(annotation, targetDb, expectedResetEpoch, true);
+}
+
+async function writeAnnotation(
+  annotation: z.input<typeof PageAnnotationSchema>,
+  targetDb: HipFolioDb,
+  expectedResetEpoch: number | undefined,
+  insertOnly: boolean,
+): Promise<string> {
   const validated = PageAnnotationSchema.parse(annotation);
   if (!isSupportedPageAnnotation(validated)) {
     throw new Error('Invalid page annotation: expected a supported v1 payload');
@@ -561,9 +580,32 @@ export async function putAnnotation(
       if (!chart) {
         throw new Error(`Chart not found for annotation: ${validated.chartId}`);
       }
-      return annotations.put(validated);
+      return insertOnly ? annotations.add(validated) : annotations.put(validated);
     },
     expectedResetEpoch === undefined ? [] : [targetDb.control],
+  );
+}
+
+export async function deleteStageAnnotation(
+  expected: PageAnnotation,
+  expectedResetEpoch: number,
+  targetDb: HipFolioDb = db,
+): Promise<PageAnnotation> {
+  return await withLibrary(
+    targetDb,
+    'rw',
+    ['annotations'],
+    async ({ annotations }) => {
+      await assertResetEpoch(expectedResetEpoch, targetDb);
+      const current = await annotations.get(expected.id);
+      if (!isSameSupportedAnnotation(expected, current)) {
+        throw new Error('The selected annotation has changed or is no longer editable');
+      }
+      await annotations.delete(current.id);
+      // Save the stored record, not a projection of its known fields.
+      return current;
+    },
+    [targetDb.control],
   );
 }
 

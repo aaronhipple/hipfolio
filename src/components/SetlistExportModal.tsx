@@ -260,6 +260,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           onProgress: (label) => setProgress({ current: 1, total: 2, label }),
           trace,
         });
+        setWarnings(res.warnings ?? []);
         const dlBlob = res.blob ?? new Blob([res.data as BlobPart], { type: res.mimeType });
         finishPreparedExport(trace, {
           blob: dlBlob,
@@ -650,7 +651,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
             <div className={styles.summaryBar} data-testid="export-summary">
               <span>
                 {format === 'hipfolio-packet'
-                  ? `Compact .gigbundle extracting only this gig's ${formatHornShort(instrument)} PDF pages + live transposable Chord Charts, sections & notes`
+                  ? `Compact .gigbundle extracting only this gig's ${formatHornShort(instrument)} PDF pages + live transposable Chord Charts, sections & notes · Stage annotations are excluded`
                   : format === 'floor-pdf'
                     ? `Bold 1-page wedge-monitor print sheet (${stats.chartCount + stats.placeholderCount} tunes, no sheet music)`
                     : format === 'igigbook-zip'
@@ -695,9 +696,7 @@ export function SetlistExportModal({ setlist, onClose }: SetlistExportModalProps
           {/* Non-blocking Warnings */}
           {warnings.length > 0 && (
             <div className={styles.warningBox} data-testid="export-warnings">
-              <span className={styles.warningTitle}>
-                Skipped or partial items ({warnings.length})
-              </span>
+              <span className={styles.warningTitle}>Export warnings ({warnings.length})</span>
               <ul className={styles.warningList}>
                 {warnings.map((warning) => (
                   <li key={warning}>{warning}</li>

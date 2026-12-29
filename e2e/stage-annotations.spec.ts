@@ -158,19 +158,34 @@ async function boxOf(locator: Locator) {
   return box;
 }
 
+async function activate(button: Locator, hasTouch: boolean) {
+  if (hasTouch) await button.tap();
+  else await button.click();
+}
+
+async function tapPage(page: Page, point: Point, hasTouch: boolean) {
+  if (hasTouch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+}
+
 async function expectZoom(layer: Locator, original: Awaited<ReturnType<typeof boxOf>>) {
   await expect.poll(async () => (await boxOf(layer)).width / original.width).toBeGreaterThan(1.2);
 }
 
 async function expectLayerAligned(layer: Locator) {
-  const differences = await layer.evaluate((svg) => {
-    const canvas = svg.parentElement?.querySelector('canvas');
-    if (!canvas) throw new Error('Expected sibling PDF canvas');
-    const a = svg.getBoundingClientRect();
-    const b = canvas.getBoundingClientRect();
-    return [a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height];
-  });
-  for (const difference of differences) expect(Math.abs(difference)).toBeLessThan(1);
+  await expect
+    .poll(() =>
+      layer.evaluate((svg) => {
+        const canvas = svg.parentElement?.querySelector('canvas');
+        if (!canvas) return Infinity; // A paint can replace the element during the poll.
+        const a = svg.getBoundingClientRect();
+        const b = canvas.getBoundingClientRect();
+        return Math.max(
+          ...[a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height].map(Math.abs),
+        );
+      }),
+    )
+    .toBeLessThan(1);
 }
 
 for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
@@ -198,8 +213,8 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
       [71, 'cancel'],
       [72, 'cancel'],
     ] as const) {
-      const original = await boxOf(first);
       await expectLayerAligned(first);
+      const original = await boxOf(first);
       const crossPane = center.x > center.y && firstLift === 72 && firstEnd === 'cancel';
       const anchor = {
         x: original.x + original.width * (crossPane ? 0.8 : 0.45),
@@ -357,7 +372,15 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     expect(cropW * cropH).toBeLessThan(0.95);
     expect(point.x).toBeCloseTo(cropX + (cropW * (clientX - left)) / width, 5);
     expect(point.y).toBeCloseTo(cropY + (cropH * (clientY - top)) / height, 5);
-    await expect(secondPage.locator('[data-annotation-id]')).toHaveCount(1);
+    const paintedMark = secondPage.locator('[data-annotation-id]');
+    await expect(paintedMark).toHaveCount(1);
+    const inkMid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+    await contact(page, 'down', 71, inkMid);
+    await contact(page, 'up', 71, inkMid);
+    await expect(paintedMark).toHaveAttribute('data-annotation-selected');
+    await page.keyboard.press('Escape');
+    await expect(paintedMark).not.toHaveAttribute('data-annotation-selected');
+    await expect(toggle).toHaveText('Done');
     await toggle.click();
     await expect(toggle).toHaveText('Annotate');
 
@@ -366,10 +389,21 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     await setMode(page, reopenMode, false);
     await openStage(page);
     const persisted = layer(page, chartId, 1);
-    if (center.x < center.y) await page.keyboard.press('ArrowRight');
+    if (center.x < center.y) {
+      if (reopenMode === 'paged') {
+        // A cold reload can still be painting the first PDF page when the HUD appears.
+        await expect(page.getByTestId('pdf-page-canvas').first()).toHaveCSS(
+          'background-color',
+          'rgb(255, 255, 255)',
+          { timeout: 15_000 },
+        );
+      }
+      await page.keyboard.press('ArrowRight');
+    }
     await expect(persisted.locator('[data-annotation-id]')).toHaveAttribute(
       'data-annotation-id',
       mark.id,
+      { timeout: 15_000 },
     );
     await expect(persisted).toHaveAttribute('data-crop', '0 0 1 1');
     await expect(persisted).toBeInViewport({ ratio: 0.5 });
@@ -447,3 +481,329 @@ for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
     }
   });
 }
+
+for (const mode of ['paged', 'horizontal', 'vertical'] as const) {
+  test(`${mode}: annotation tools create and reload their own marks`, async ({
+    page,
+    hasTouch,
+  }) => {
+    test.setTimeout(60_000);
+    const chartId = await prepare(page, mode);
+    await openStage(page);
+    const modeToggle = page.getByTestId('annotation-mode-toggle');
+    await activate(modeToggle, hasTouch);
+    const first = layer(page, chartId, 0);
+    const { x, y, width, height } = await boxOf(first);
+    const at = (u: number, v: number) => ({ x: x + u * width, y: y + v * height });
+    const tools = page.getByRole('group', { name: 'Annotation tools' });
+    for (const button of await tools.getByRole('button').all()) {
+      const bounds = await boxOf(button);
+      expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(52);
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    const choose = async (name: string) => {
+      const tool = tools.getByRole('button', { name, exact: true });
+      await activate(tool, hasTouch);
+      await expect(tool).toHaveAttribute('aria-pressed', 'true');
+    };
+    const drag = async (start: Point, end: Point, draftExpected: boolean) => {
+      await contact(page, 'down', 71, start);
+      await contact(page, 'move', 71, end);
+      await expect(page.getByTestId('stage-annotation-draft')).toHaveCount(draftExpected ? 1 : 0);
+      await contact(page, 'up', 71, end);
+    };
+    await expect(tools.getByRole('button', { name: 'Stroke' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await tapPage(page, at(0.25, 0.25), hasTouch);
+    await choose('Highlighter');
+    await tapPage(page, at(0.25, 0.25), hasTouch);
+    expect(await storedMarks(page)).toHaveLength(0);
+    await drag(at(0.25, 0.25), at(0.45, 0.25), true);
+    const highlight = first.locator('[data-annotation-kind="highlight"]');
+    await expect(highlight).toHaveAttribute('opacity', '0.35');
+    await expect(highlight.locator('polyline')).toHaveAttribute('stroke-width', /[1-9]/);
+
+    await choose('Stroke');
+    await drag(at(0.25, 0.38), at(0.45, 0.38), true);
+    await expect(first.locator('[data-annotation-kind="stroke"]')).toHaveCount(1);
+
+    await choose('D.S.');
+    await drag(at(0.25, 0.5), at(0.45, 0.5), false);
+    await choose('Coda');
+    await drag(at(0.25, 0.5), at(0.45, 0.5), false);
+    expect(await storedMarks(page)).toHaveLength(2);
+    await tapPage(page, at(0.32, 0.55), hasTouch);
+    await choose('D.S.');
+    await tapPage(page, at(0.35, 0.65), hasTouch);
+    await expect(first.locator('[data-annotation-kind="stamp"]')).toHaveCount(2);
+    // Selection wins over the current stamp tool; a tap doesn't duplicate a mark.
+    const stamp = first.getByText('D.S.', { exact: true });
+    const stampBox = await boxOf(stamp);
+    await tapPage(
+      page,
+      { x: stampBox.x + stampBox.width / 2, y: stampBox.y + stampBox.height / 2 },
+      hasTouch,
+    );
+    await expect(stamp.locator('..')).toHaveAttribute('data-annotation-selected');
+    expect(await storedMarks(page)).toHaveLength(4);
+
+    await choose('Text');
+    await drag(at(0.25, 0.72), at(0.45, 0.72), false);
+    const editor = page.getByRole('form', { name: 'Text annotation editor' });
+    await expect(editor).toHaveCount(0);
+    await tapPage(page, at(0.25, 0.76), hasTouch);
+    const input = editor.getByRole('textbox', { name: 'Annotation text' });
+    await expect(input).toBeFocused();
+    await input.fill('Play once');
+    await input.fill('Play twice');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await expect(input).toBeFocused();
+    expect(await storedMarks(page)).toHaveLength(4);
+    await activate(editor.getByRole('button', { name: 'Done' }), hasTouch);
+    await expect(editor).toHaveCount(0);
+    await expect(first.getByText('Play twice')).toBeVisible();
+
+    const records = await storedMarks(page);
+    expect(records).toHaveLength(5);
+    for (const mark of records)
+      expect(mark).toMatchObject({ chartId, pageIndex: 0, payloadVersion: 1 });
+    expect(
+      records
+        .filter((mark) => mark.kind === 'stamp')
+        .map((mark) => mark.data.stamp)
+        .sort(),
+    ).toEqual(['CODA', 'DS']);
+    await page.reload();
+    await openStage(page);
+    await expect(first.locator('[data-annotation-id]')).toHaveCount(5);
+    await expect(first).toBeInViewport({ ratio: 0.5 });
+    await expect(first.getByText('Play twice')).toBeVisible();
+    expect(await storedMarks(page)).toEqual(records);
+  });
+}
+
+test('inline text confirmation, cancellation and Undo at a narrow Stage width', async ({
+  page,
+  hasTouch,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 760 });
+  const chartId = await prepare(page, 'paged');
+  const stage = await openStage(page);
+  const toggle = page.getByTestId('annotation-mode-toggle');
+  await activate(toggle, hasTouch);
+  const tools = page.getByRole('group', { name: 'Annotation tools' });
+  const edits = page.getByRole('group', { name: 'Annotation edits' });
+  const undo = edits.getByRole('button', { name: 'Undo' });
+  const text = tools.getByRole('button', { name: 'Text', exact: true });
+  const editor = page.getByRole('form', { name: 'Text annotation editor' });
+  const input = editor.getByRole('textbox', { name: 'Annotation text' });
+  const done = editor.getByRole('button', { name: 'Done' });
+  const first = layer(page, chartId, 0);
+  const second = layer(page, chartId, 1);
+  const { x, y, width, height } = await boxOf(first);
+  const point = (u: number, v: number) => ({ x: x + u * width, y: y + v * height });
+  const dockButtons = tools.getByRole('button').or(edits.getByRole('button'));
+  await expect(dockButtons).toHaveCount(7);
+  for (const button of await dockButtons.all()) {
+    const bounds = await boxOf(button);
+    expect(bounds.width).toBeGreaterThanOrEqual(52);
+    expect(bounds.height).toBeGreaterThanOrEqual(52);
+    expect(bounds.y).toBeGreaterThanOrEqual(y + height - 1);
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  await activate(text, hasTouch);
+  const startText = async (anchor: Point, value: string) => {
+    await tapPage(page, anchor, hasTouch);
+    await expect(input).toBeFocused();
+    await input.fill(value);
+  };
+
+  await startText(point(0.87, 0.9), 'Tab confirmation');
+  for (const control of [input, done]) {
+    const bounds = await boxOf(control);
+    expect(bounds.width).toBeGreaterThanOrEqual(52);
+    expect(bounds.height).toBeGreaterThanOrEqual(52);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual((await boxOf(tools)).y);
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.press('Tab');
+  await expect(done).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(first.getByText('Tab confirmation')).toBeVisible();
+  await startText(point(0.2, 0.25), 'Enter confirmation');
+  await page.keyboard.press('Enter');
+  await expect(first.getByText('Enter confirmation')).toBeVisible();
+  const confirmed = await storedMarks(page);
+  expect(confirmed).toHaveLength(2);
+  const expectCancelled = async () => {
+    await expect(editor).toHaveCount(0);
+    expect(await storedMarks(page)).toEqual(confirmed);
+  };
+
+  const anchor = point(0.33, 0.56);
+  await startText(anchor, '   ');
+  await page.keyboard.press('Enter');
+  expect(await storedMarks(page)).toEqual(confirmed);
+  await input.evaluate((element) => (element as HTMLInputElement).blur());
+  await expectCancelled();
+  await startText(anchor, 'Cancel on blur');
+  await page.keyboard.press('Tab');
+  await expect(done).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expectCancelled();
+  await startText(anchor, 'Cancel on Escape');
+  await page.keyboard.press('Escape');
+  await expectCancelled();
+  await expect(toggle).toHaveText('Done');
+  await expect(stage).toBeVisible();
+
+  await startText(anchor, 'Cancel on second contact');
+  const inputBox = await boxOf(input);
+  const onInput = { x: inputBox.x + 15, y: inputBox.y + 15 };
+  await contact(page, 'down', 71, onInput);
+  await expect(editor).toBeVisible();
+  await contact(page, 'down', 72, point(0.38, 0.3));
+  await expectCancelled();
+  await contact(page, 'move', 72, point(0.17, 0.12));
+  const reset = page.getByTestId('reset-zoom-btn');
+  await expect(reset).toBeVisible();
+  await contact(page, 'up', 72, point(0.17, 0.12));
+  await contact(page, 'up', 71, onInput);
+  await expectCancelled();
+  await activate(reset, hasTouch);
+  await expect(reset).toHaveCount(0);
+
+  await startText(anchor, 'Cancel on Undo');
+  await activate(undo, hasTouch);
+  await expectCancelled();
+  await expect(undo).toBeEnabled();
+  await startText(anchor, 'Cancel on Undo after focus transfer');
+  await undo.press('Enter');
+  await expectCancelled();
+  await expect(undo).toBeEnabled();
+
+  await startText(anchor, 'Cancel on page navigation');
+  // Move focus to the Stage and use a pedal key; input arrows themselves are guarded.
+  await toggle.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(second).toBeVisible();
+  await expectCancelled();
+  await page.keyboard.press('ArrowLeft');
+  await expect(first).toBeVisible();
+  await startText(anchor, 'Cancel on exit');
+  await activate(toggle, hasTouch);
+  await expect(toggle).toHaveText('Annotate');
+  await expectCancelled();
+});
+
+test('Delete and Undo are scoped to one annotation session across explicit page turns', async ({
+  page,
+  hasTouch,
+}) => {
+  const chartId = await prepare(page, 'paged');
+  await page.evaluate(
+    async ({ dbModule, chartId }) => {
+      const { db, putAnnotation } = (await import(dbModule)) as DbModule;
+      const text = {
+        id: 'selected-text',
+        chartId,
+        pageIndex: 0,
+        kind: 'text',
+        payloadVersion: 1,
+        data: { x: 0.37, y: 0.58, text: 'Play twice', color: '#111', fontSize: 0.03 },
+        updatedAt: 1,
+        layout: { key: 'Bb' },
+      };
+      await putAnnotation(text);
+      await putAnnotation({ ...text, id: 'other-page', pageIndex: 1 });
+      await db.annotations.add({ ...text, id: 'opaque-text', payloadVersion: 9 });
+    },
+    { dbModule, chartId },
+  );
+  const baseline = await storedMarks(page);
+  await openStage(page);
+  const toggle = page.getByTestId('annotation-mode-toggle');
+  await toggle.click();
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const remove = page.getByRole('button', { name: 'Delete', exact: true });
+  for (const button of [undo, remove]) {
+    const { width, height } = await boxOf(button);
+    expect(width).toBeGreaterThanOrEqual(52);
+    expect(height).toBeGreaterThanOrEqual(52);
+    await expect(button).toBeDisabled();
+  }
+
+  const first = layer(page, chartId, 0);
+  const text = first.locator('[data-annotation-id="selected-text"]');
+  const selectText = async () => {
+    const rect = await boxOf(text.locator('text'));
+    const p = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    if (hasTouch) await page.touchscreen.tap(p.x, p.y);
+    else await page.mouse.click(p.x, p.y);
+    await expect(text).toHaveAttribute('data-annotation-selected');
+    await expect(remove).toBeEnabled();
+    return p;
+  };
+
+  const rect = await boxOf(first);
+  const start = { x: rect.x + rect.width * 0.4, y: rect.y + rect.height * 0.45 };
+  const end = { ...start, x: start.x + 30 };
+  await contact(page, 'down', 71, start);
+  await contact(page, 'move', 71, end);
+  await contact(page, 'up', 71, end);
+  await expect.poll(async () => (await storedMarks(page)).length).toBe(4);
+  await expect(undo).toBeEnabled();
+
+  // Undo cancels an active draft but leaves the earlier successful create on history.
+  await contact(page, 'down', 71, { ...start, y: start.y - 24 });
+  await contact(page, 'move', 71, { ...end, y: end.y - 24 });
+  const draft = page.getByTestId('stage-annotation-draft');
+  await expect(draft).toHaveCount(1);
+  await undo.press('Enter');
+  await expect(draft).toHaveCount(0);
+  await contact(page, 'up', 71, end);
+  expect(await storedMarks(page)).toHaveLength(4);
+
+  await selectText();
+  await page.keyboard.press('ArrowRight');
+  await expect(remove).toBeDisabled();
+  await expect(toggle).toHaveText('Done');
+  await expect(undo).toBeEnabled();
+  await page.keyboard.press('ArrowLeft');
+  const textPoint = await selectText();
+  if (hasTouch) await remove.tap();
+  else await remove.click();
+  await expect(text).toHaveCount(0);
+  const afterDelete = await storedMarks(page);
+  expect(afterDelete).toHaveLength(3);
+  const untouched = baseline.filter((row) => row.id !== 'selected-text');
+  expect(afterDelete).toEqual(expect.arrayContaining(untouched));
+
+  // A tap on the now-opaque-only spot does not select anything.
+  await contact(page, 'down', 71, textPoint);
+  await contact(page, 'up', 71, textPoint);
+  await expect(remove).toBeDisabled();
+  await page.keyboard.press('ArrowRight');
+  await undo.click();
+  await expect
+    .poll(async () => (await storedMarks(page)).find((row) => row.id === 'selected-text'))
+    .toEqual(baseline.find((row) => row.id === 'selected-text'));
+  await undo.click();
+  await expect.poll(() => storedMarks(page)).toEqual(baseline);
+  await expect(undo).toBeDisabled();
+
+  await page.keyboard.press('ArrowLeft');
+  await selectText();
+  await remove.click();
+  await expect(text).toHaveCount(0);
+  await expect(undo).toBeEnabled();
+  await toggle.click();
+  await expect(undo).toHaveCount(0);
+  await toggle.click();
+  await expect(undo).toBeDisabled();
+  expect(await storedMarks(page)).toEqual(untouched);
+});

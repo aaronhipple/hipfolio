@@ -22,8 +22,9 @@ export function ExperimentalFeaturesSection() {
             Stage Annotations
           </span>
           <span id="experimental-stage-annotations-help" className={styles.settingHelp}>
-            Preview freehand ink on PDF charts. Off by default and set per browser or installed app.
-            Turning it off hides annotations without deleting them.
+            Preview strokes, highlighter, text, and D.S. and Coda stamps on PDF charts. Off by
+            default and set per browser or installed app. Turning it off hides annotations without
+            deleting them.
           </span>
           {saveFailed && <span role="alert">Could not save this setting.</span>}
         </div>

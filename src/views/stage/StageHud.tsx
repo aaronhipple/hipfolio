@@ -11,14 +11,22 @@ import {
 } from '../../components/Icons';
 import type { InstrumentTransposition, MusicalKey } from '../../model/types';
 import styles from '../StageReaderView.module.css';
+import { type AnnotationTool, annotationTools } from './StageAnnotationLayer';
 import { INSTRUMENT_LONG_LABELS, INSTRUMENT_SHORT_LABELS, type ToastMessage } from './stageTypes';
 
 export interface StageHudProps {
   isHudVisible: boolean;
   isAnnotating: boolean;
   onToggleAnnotations?: () => void;
-  zoom: number;
-  onResetZoom: () => void;
+  annotationActions?: {
+    tool: AnnotationTool;
+    chooseTool: (tool: AnnotationTool) => void;
+    hasTextDraft: boolean;
+    canDelete: boolean;
+    canUndo: boolean;
+    deleteSelection: () => void;
+    undo: () => void;
+  };
 
   // Rotate cue (Portrait & 2+ pages)
   showRotateCue: boolean;
@@ -73,12 +81,38 @@ export interface StageHudProps {
   setlistButtonLabel: string;
 }
 
+export function StageResetZoom({
+  zoom,
+  onResetZoom,
+  isHudVisible = false,
+}: {
+  zoom: number;
+  onResetZoom: () => void;
+  isHudVisible?: boolean;
+}): JSX.Element | null {
+  if (zoom <= 1.05) return null;
+  return (
+    <button
+      type="button"
+      className={`${styles.resetZoomPill} ${isHudVisible ? styles.resetZoomPillWithHud : ''}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onResetZoom();
+      }}
+      data-testid="reset-zoom-btn"
+      aria-label={`Reset zoom (${zoom.toFixed(1)}x) to 1x`}
+    >
+      <span className={styles.resetZoomText}>{zoom.toFixed(1)}×</span>
+      <span className={styles.resetZoomLabel}>Reset</span>
+    </button>
+  );
+}
+
 export function StageHud({
   isHudVisible,
   isAnnotating,
   onToggleAnnotations,
-  zoom,
-  onResetZoom,
+  annotationActions,
   showRotateCue,
   resolvedPageCount,
   onDismissRotateCue,
@@ -140,23 +174,6 @@ export function StageHud({
 
   return (
     <>
-      {/* Zoom Reset Pill (when zoomed > 1.05) */}
-      {zoom > 1.05 && (
-        <button
-          type="button"
-          className={`${styles.resetZoomPill} ${isHudVisible ? styles.resetZoomPillWithHud : ''}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onResetZoom();
-          }}
-          data-testid="reset-zoom-btn"
-          aria-label={`Reset zoom (${zoom.toFixed(1)}x) to 1x`}
-        >
-          <span className={styles.resetZoomText}>{zoom.toFixed(1)}×</span>
-          <span className={styles.resetZoomLabel}>Reset</span>
-        </button>
-      )}
-
       {/* Subtle Corner Rotate Cue Icon (Portrait & 2+ pages) */}
       {showRotateCue && (
         <button
@@ -565,35 +582,93 @@ export function StageHud({
           </div>
 
           {/* Bottom Bar */}
-          <div className={styles.hudBottom}>
+          <div
+            className={`${styles.hudBottom} ${annotationActions ? styles.hudBottomEditing : ''}`}
+          >
             <button
               type="button"
               className={styles.hudButton}
               onClick={onGoToPrevTune}
               data-testid="prev-tune-button"
+              aria-label="Prev Tune"
               disabled={!canGoPrevTune}
             >
               <IconChevronLeft size={18} />
-              Prev Tune
+              <span className={styles.hudTuneStepLabel}>Prev Tune</span>
             </button>
 
-            <button
-              type="button"
-              className={styles.hudButton}
-              onClick={onOpenDrawer}
-              data-testid="setlist-button"
-            >
-              {setlistButtonLabel}
-            </button>
+            {annotationActions ? (
+              <>
+                <div
+                  className={styles.annotationActions}
+                  role="group"
+                  aria-label="Annotation tools"
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape') event.stopPropagation();
+                  }}
+                >
+                  {annotationTools.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`${styles.hudButton} ${annotationActions.tool === id ? styles.hudButtonActive : ''}`}
+                      aria-pressed={annotationActions.tool === id}
+                      onClick={() => annotationActions.chooseTool(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  className={styles.annotationActions}
+                  role="group"
+                  aria-label="Annotation edits"
+                >
+                  <button
+                    type="button"
+                    className={styles.hudButton}
+                    data-annotation-undo=""
+                    onPointerDown={(event) => {
+                      if (annotationActions.hasTextDraft) event.preventDefault();
+                    }}
+                    onMouseDown={(event) => {
+                      if (annotationActions.hasTextDraft) event.preventDefault();
+                    }}
+                    onClick={annotationActions.undo}
+                    disabled={!annotationActions.canUndo}
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.hudButton}
+                    onClick={annotationActions.deleteSelection}
+                    disabled={!annotationActions.canDelete}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={styles.hudButton}
+                onClick={onOpenDrawer}
+                data-testid="setlist-button"
+              >
+                {setlistButtonLabel}
+              </button>
+            )}
 
             <button
               type="button"
               className={styles.hudButton}
               onClick={onGoToNextTune}
               data-testid="next-tune-button"
+              aria-label="Next Tune"
               disabled={!canGoNextTune}
             >
-              Next Tune
+              <span className={styles.hudTuneStepLabel}>Next Tune</span>
               <IconChevronRight size={18} />
             </button>
           </div>

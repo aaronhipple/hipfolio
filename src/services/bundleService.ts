@@ -1156,6 +1156,7 @@ export interface ExportBundleResult {
   mimeType: string;
   data: Uint8Array | string;
   blob?: Blob;
+  warnings?: string[];
 }
 
 /**
@@ -1561,19 +1562,24 @@ export async function exportCompactSetlistPacket({
   const releaseWakeLock = await acquireTransferWakeLock();
   try {
     onProgress?.('Analyzing setlist charts…');
-    const [setlist, allCharts, allSongs, allBooks, allPdfFiles] = await withLibrary(
-      db,
-      'r',
-      ['setlists', 'charts', 'songs', 'books', 'pdfFiles'],
-      ({ setlists, charts, songs, books, pdfFiles }) =>
-        Promise.all([
-          setlists.get(setlistId),
-          charts.toArray(),
-          songs.toArray(),
-          books.toArray(),
-          pdfFiles.toArray(),
-        ]),
-    );
+    const [setlist, allCharts, allSongs, allBooks, allPdfFiles, annotatedChartIds] =
+      await withLibrary(
+        db,
+        'r',
+        ['setlists', 'charts', 'songs', 'books', 'pdfFiles', 'annotations'],
+        ({ setlists, charts, songs, books, pdfFiles, annotations }) =>
+          Promise.all([
+            setlists.get(setlistId),
+            charts.toArray(),
+            songs.toArray(),
+            books.toArray(),
+            pdfFiles.toArray(),
+            annotations
+              .orderBy('chartId')
+              .uniqueKeys()
+              .then((ids) => new Set(ids)),
+          ]),
+      );
     if (!setlist) {
       throw new Error(`Setlist not found: ${setlistId}`);
     }
@@ -1608,6 +1614,7 @@ export async function exportCompactSetlistPacket({
     const exportedSongsMap = new Map<string, Song>();
     const exportedCharts: Chart[] = [];
     const exportedItems: Setlist['items'] = [];
+    let includesAnnotatedChart = false;
 
     for (const item of setlist.items) {
       if (item.kind === 'section') {
@@ -1654,6 +1661,9 @@ export async function exportCompactSetlistPacket({
           ...item,
           chartId: clonedChordChart.id,
         });
+        if (annotatedChartIds.has(resolvedChart.id)) {
+          includesAnnotatedChart = true;
+        }
         continue;
       }
 
@@ -1825,6 +1835,9 @@ export async function exportCompactSetlistPacket({
               updatedAt: Date.now(),
             }),
           );
+          if (annotatedChartIds.has(entry.sourceChart.id)) {
+            includesAnnotatedChart = true;
+          }
         }
       }
     }
@@ -1876,6 +1889,9 @@ export async function exportCompactSetlistPacket({
       mimeType: 'application/octet-stream',
       blob,
       data: dataBytes,
+      warnings: includesAnnotatedChart
+        ? ['Annotations are not included in Compact Gig Packets.']
+        : [],
     };
   } catch (error) {
     if (phase !== 'result') trace.event(phase, 'error', { code: transferErrorCode(error) });

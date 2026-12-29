@@ -3,8 +3,10 @@ import { deleteChartsAtomically, repairDatabaseIntegrity } from '../services/int
 import { resetLocalAppData } from '../services/resetService';
 import { IdbBlobStore } from './blobStore';
 import {
+  addStageAnnotation,
   advanceResetEpoch,
   createDb,
+  deleteStageAnnotation,
   type HipFolioDb,
   libraryBank,
   putAnnotation,
@@ -129,6 +131,61 @@ describe('putAnnotation validated write boundary', () => {
 
     await expect(putAnnotation(validAnnotation(), testDb, epoch + 1)).resolves.toBe('ann-1');
     expect(await libraryBank(testDb, 'A').annotations.count()).toBe(1);
+  });
+});
+
+describe('Stage annotation edits', () => {
+  it('deletes exactly the selected active-bank record and restores its complete snapshot', async () => {
+    await testDb.libraryControl.put({ id: 'library', bank: 'B', revision: 5 });
+    await seedChartAndSong(testDb);
+    const selected = validAnnotation({ layout: { key: 'Bb' }, future: [true, 'note'] });
+    const retired = validAnnotation({ updatedAt: 1 });
+    const neighbor = validAnnotation({ id: 'neighbor', pageIndex: 1 });
+    const bankA = libraryBank(testDb, 'A');
+    const bankB = libraryBank(testDb, 'B');
+    await bankA.annotations.add(retired);
+    await bankB.annotations.bulkAdd([selected, neighbor]);
+    const epoch = await readResetEpoch(testDb);
+
+    const deleted = await deleteStageAnnotation(selected, epoch, testDb);
+    expect(deleted).toEqual(selected);
+    expect(await bankB.annotations.toArray()).toEqual([neighbor]);
+    expect(await bankA.annotations.toArray()).toEqual([retired]);
+    await addStageAnnotation(deleted, epoch, testDb);
+    expect(await bankB.annotations.get(selected.id)).toEqual(selected);
+  });
+
+  it('does not delete an opaque or changed replacement, or overwrite it during Undo', async () => {
+    await seedChartAndSong(testDb);
+    const epoch = await readResetEpoch(testDb);
+    const selected = validAnnotation();
+    const { annotations } = libraryBank(testDb, 'A');
+    for (const replacement of [
+      validAnnotation({ payloadVersion: 2, future: 'opaque' }),
+      validAnnotation({ data: { ...selected.data, text: 'Equal timestamp import' } }),
+      validAnnotation({ pageIndex: 1 }),
+    ]) {
+      await annotations.put(replacement);
+      await expect(deleteStageAnnotation(selected, epoch, testDb)).rejects.toThrow(/changed/);
+      await expect(addStageAnnotation(selected, epoch, testDb)).rejects.toThrow();
+      expect(await annotations.toArray()).toEqual([replacement]);
+    }
+  });
+
+  it('fences both Delete and Undo restore against reset, even if the chart and id exist again', async () => {
+    await seedChartAndSong(testDb);
+    const epoch = await readResetEpoch(testDb);
+    const selected = validAnnotation();
+    await addStageAnnotation(selected, epoch, testDb);
+    const deleted = await deleteStageAnnotation(selected, epoch, testDb);
+
+    await resetLocalAppData({ db: testDb, blobStore: new IdbBlobStore(testDb) });
+    await seedChartAndSong(testDb);
+    const afterReset = await readResetEpoch(testDb);
+    await expect(addStageAnnotation(deleted, epoch, testDb)).rejects.toThrow(/reset/);
+    await addStageAnnotation(selected, afterReset, testDb);
+    await expect(deleteStageAnnotation(selected, epoch, testDb)).rejects.toThrow(/reset/);
+    expect(await libraryBank(testDb, 'A').annotations.get(selected.id)).toEqual(selected);
   });
 });
 

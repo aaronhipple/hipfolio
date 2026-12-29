@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clientToPage, cropViewBox, paintedPageGeometry } from './annotationGeometry';
+import { clientToPage, cropViewBox, pageToClient, paintedPageGeometry } from './annotationGeometry';
 
 const rect = { left: 603, top: -70, width: 800, height: 1000 };
 
@@ -32,11 +32,7 @@ describe('Stage annotation geometry', () => {
     const normalized = { x: 0.52, y: 0.61 };
     const otherPane = { left: -50, top: 120, width: 404, height: 508 };
     for (const pane of [rect, otherPane]) {
-      const client = {
-        x: pane.left + ((normalized.x - crop.x) / crop.width) * pane.width,
-        y: pane.top + ((normalized.y - crop.y) / crop.height) * pane.height,
-      };
-      const point = clientToPage(client, pane, crop);
+      const point = clientToPage(pageToClient(normalized, pane, crop), pane, crop);
       expect(point?.x).toBeCloseTo(normalized.x, 12);
       expect(point?.y).toBeCloseTo(normalized.y, 12);
     }
