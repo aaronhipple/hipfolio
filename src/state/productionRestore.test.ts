@@ -5,10 +5,12 @@ import {
   canDiscardRestore,
   canResumeRestore,
   checkRestoreStatus,
+  confirmRestore,
   discardRestore,
   discoverProductionRestore,
   hasRestoreToReopen,
   productionRestoreView,
+  reopenRestoreInLibrary,
   resumeRestore,
   selectRestoreBundle,
   startProductionRestoreDiscovery,
@@ -65,6 +67,64 @@ afterEach(() => {
   stopDiscovery?.();
   stopDiscovery = undefined;
   vi.restoreAllMocks();
+});
+
+describe('production restore preflight ownership', () => {
+  it.each(['success', 'error'])(
+    'reselects immediately after close and ignores late inspection %s',
+    async (outcome) => {
+      const abandoned = Promise.withResolvers<{ filename: string; inspection: object }>();
+      const replacement = Promise.withResolvers<{ filename: string; inspection: object }>();
+      engine.inspect
+        .mockReturnValueOnce(abandoned.promise)
+        .mockReturnValueOnce(replacement.promise);
+      const first = new File([], 'first.gigbundle');
+      const second = new File([], 'second.gigbundle');
+      const oldSelection = selectRestoreBundle(first, 'library-import');
+      await vi.waitFor(() => expect(engine.inspect).toHaveBeenCalledWith(first, 'library-import'));
+
+      cancelRestoreSelection('library-import');
+      expect(productionRestoreView.value.work).toBeUndefined();
+      const newSelection = selectRestoreBundle(second, 'library-import');
+      await vi.waitFor(() => expect(engine.inspect).toHaveBeenCalledWith(second, 'library-import'));
+      const pending = productionRestoreView.value;
+
+      if (outcome === 'success') abandoned.resolve({ filename: first.name, inspection: {} });
+      else abandoned.reject(new Error('Abandoned inspection failed'));
+      await oldSelection;
+      expect(productionRestoreView.value).toBe(pending);
+      expect(engine.status).toHaveBeenCalledTimes(2);
+
+      replacement.resolve({ filename: second.name, inspection: {} });
+      await newSelection;
+      expect(productionRestoreView.value.preview?.file).toBe(second);
+      cancelRestoreSelection('library-import');
+    },
+  );
+
+  it('ignores a saved status from a closed selection and permits intentional reopen', async () => {
+    const status = Promise.withResolvers<typeof pausedStatus>();
+    engine.status.mockReturnValueOnce(status.promise);
+    const first = new File([], 'first.gigbundle');
+    const second = new File([], 'second.gigbundle');
+    const oldSelection = selectRestoreBundle(first, 'library-import');
+    await vi.waitFor(() => expect(engine.status).toHaveBeenCalledOnce());
+    cancelRestoreSelection('library-import');
+
+    engine.status.mockResolvedValue(pausedStatus);
+    await selectRestoreBundle(second, 'transfer');
+    const queued = productionRestoreView.value.blocked;
+    expect(queued).toMatchObject({ file: second, entry: 'transfer' });
+    reopenRestoreInLibrary();
+    expect(productionRestoreView.value.entry).toBe('library-import');
+    expect(productionRestoreView.value.blocked).toBe(queued);
+    const reopened = productionRestoreView.value;
+
+    status.resolve({ ...pausedStatus, sessionToken: 'abandoned-session' });
+    await oldSelection;
+    expect(productionRestoreView.value).toBe(reopened);
+    cancelRestoreSelection('transfer');
+  });
 });
 
 describe('production restore lightweight discovery', () => {
@@ -128,7 +188,7 @@ describe('production restore lightweight discovery', () => {
     expect(engine.status).toHaveBeenCalledTimes(2);
   });
 
-  it('does not overwrite active local work with a discovery refresh', async () => {
+  it('defers discovery during inspection and queues the new file behind a saved restore', async () => {
     stopDiscovery = startProductionRestoreDiscovery();
     let finishInspection: ((preview: { filename: string; inspection: object }) => void) | undefined;
     engine.inspect.mockReturnValue(
@@ -141,19 +201,30 @@ describe('production restore lightweight discovery', () => {
     await vi.waitFor(() => expect(engine.inspect).toHaveBeenCalledOnce());
     expect(productionRestoreView.value.work?.label).toBe('Inspecting bundle…');
 
+    const savedStatus = Promise.withResolvers<typeof pausedStatus>();
+    engine.status.mockReturnValueOnce(savedStatus.promise);
     await putJournalState('paused');
-    engine.status.mockResolvedValue(pausedStatus);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(productionRestoreView.value.status).toBeUndefined();
     expect(engine.status).toHaveBeenCalledOnce();
 
     finishInspection?.({ filename: file.name, inspection: {} });
+    await vi.waitFor(() => expect(engine.status).toHaveBeenCalledTimes(2));
+    expect(productionRestoreView.value.preview).toBeUndefined();
+    savedStatus.resolve(pausedStatus);
     await selection;
     expect(productionRestoreView.value.work).toBeUndefined();
-    expect(productionRestoreView.value.preview?.file).toBe(file);
-    // The queued discovery update is re-evaluated once local inspection finishes.
+    expect(productionRestoreView.value.preview).toBeUndefined();
+    expect(productionRestoreView.value.blocked).toEqual({
+      file,
+      entry: 'transfer',
+      external: false,
+    });
     expect(productionRestoreView.value.status).toMatchObject({ phase: 'paused' });
     expect(engine.status).toHaveBeenCalledTimes(2);
+    await confirmRestore('transfer');
+    expect(engine.start).not.toHaveBeenCalled();
+    cancelRestoreSelection('transfer');
   });
 
   it('re-evaluates queued discovery after a cancelled selection without retrying while active', async () => {
@@ -180,7 +251,9 @@ describe('production restore lightweight discovery', () => {
     finishInspection?.({ filename: file.name, inspection: {} });
     await selection;
     expect(productionRestoreView.value.preview).toBeUndefined();
-    expect(productionRestoreView.value.status).toMatchObject({ phase: 'paused' });
+    await vi.waitFor(() =>
+      expect(productionRestoreView.value.status).toMatchObject({ phase: 'paused' }),
+    );
     expect(engine.status).toHaveBeenCalledTimes(2);
   });
 

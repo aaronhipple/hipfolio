@@ -21,12 +21,18 @@ type Status = ExperimentalRestoreStatus & {
   sessionToken?: string;
 };
 type Selection = { file: File; entry: RestoreEntry; external: boolean };
-type Work = { label: string; controller?: AbortController; pausing?: boolean };
+type Work = {
+  label: string;
+  controller?: AbortController;
+  pausing?: boolean;
+  preflight?: Selection;
+};
 
 interface RestoreView {
+  // Owns the preview or restore controls. A queued file has its own entry in `blocked`.
   entry?: RestoreEntry;
   status?: Status;
-  preview?: { bundle: ProductionBundlePreview; file: File };
+  preview?: Selection & { bundle: ProductionBundlePreview };
   inspection?: Pick<ProductionBundlePreview['inspection'], 'bundleLabel' | 'primarySetlistId'>;
   blocked?: Selection;
   work?: Work;
@@ -77,7 +83,14 @@ function loadEngine(): Promise<Engine> {
 }
 
 function patch(next: Partial<RestoreView>) {
-  view.value = { ...view.peek(), ...next };
+  const updated = { ...view.peek(), ...next };
+  if (updated.preview && hasRestoreToReopen(updated)) {
+    // Discovery can invalidate an open preview. Keep the file, not its confirmation.
+    const { file, entry, external } = updated.preview;
+    updated.blocked ??= { file, entry, external };
+    updated.preview = undefined;
+  }
+  view.value = updated;
 }
 
 function stateKey(snapshot: DiscoverySnapshot): string | null {
@@ -261,14 +274,15 @@ export function hasRestoreToReopen(current: RestoreView): boolean {
 }
 
 export function reopenRestoreInLibrary() {
-  if (hasRestoreToReopen(view.peek())) patch({ entry: 'library-import' });
+  if (hasRestoreToReopen(view.peek())) patch({ entry: 'library-import', preview: undefined });
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The restore action did not finish.';
 }
 
-async function reconcile(service: Engine, error?: unknown) {
+async function reconcile(service: Engine, error?: unknown, isCurrent = () => true) {
+  if (!isCurrent()) return;
   if (error instanceof Error && 'code' in error && error.code === 'needs-reopen') {
     patch({
       status: {
@@ -285,9 +299,10 @@ async function reconcile(service: Engine, error?: unknown) {
     return;
   }
   try {
-    patch({ status: (await service.status()) ?? undefined, uncertain: false });
+    const status = await service.status();
+    if (isCurrent()) patch({ status: status ?? undefined, uncertain: false });
   } catch {
-    patch({ uncertain: true });
+    if (isCurrent()) patch({ uncertain: true });
   }
 }
 
@@ -345,24 +360,33 @@ export async function selectRestoreBundle(
 ): Promise<void> {
   // Entry points have already checked the ZIP signature. Accept either backup extension.
   if (!USE_PRODUCTION_RESTORE || !isBundleCandidate(file)) return;
-  activityEpoch += 1;
   const selection = { file, entry, external };
-  if (view.peek().work) {
-    if (external || hasRestoreToReopen(view.peek())) patch({ entry, blocked: selection });
+  const current = view.peek();
+  const reopenable = hasRestoreToReopen(current);
+  if (current.work || (current.entry && reopenable)) {
+    if (external || reopenable) patch({ blocked: selection, preview: undefined });
     return;
   }
+  activityEpoch += 1;
+  // Status and inspection are read-only and cannot be aborted. Only this preflight may
+  // publish their results or release its work slot; closing can release it immediately.
+  const isCurrent = () => view.peek().work?.preflight === selection;
   patch({
     entry,
     preview: undefined,
     blocked: selection,
     error: undefined,
-    work: { label: 'Checking for a saved restore…' },
+    work: { label: 'Checking for a saved restore…', preflight: selection },
   });
   let service: Engine | undefined;
+  let inspected: ProductionBundlePreview | undefined;
   try {
     await startup;
+    if (!isCurrent()) return;
     service = await loadEngine();
+    if (!isCurrent()) return;
     const status = await service.status();
+    if (!isCurrent()) return;
     patch({ status: status ?? undefined, uncertain: false });
     if (view.peek().blocked !== selection || (status && status.phase !== 'published')) return;
 
@@ -372,44 +396,53 @@ export async function selectRestoreBundle(
       source = file;
       await run('Restoring backup…', (svc, abort) => svc.startDirect(file, entry, abort));
     } else {
-      patch({ work: { label: 'Inspecting bundle…' } });
-      const preview = await service.inspect(file, entry);
-      if (view.peek().blocked === selection)
-        patch({ preview: { bundle: preview, file }, blocked: undefined });
+      patch({ work: { label: 'Inspecting bundle…', preflight: selection } });
+      inspected = await service.inspect(file, entry);
     }
   } catch (error) {
-    if (view.peek().blocked === selection) {
+    if (isCurrent() && view.peek().blocked === selection) {
       patch({ blocked: undefined, error: message(error) });
-      if (service) await reconcile(service, error);
+      if (service) await reconcile(service, error, isCurrent);
       else patch({ uncertain: true });
     }
   } finally {
-    await finishWork();
-    const current = view.peek();
-    if (
-      current.blocked?.external &&
-      current.blocked !== selection &&
-      !hasRestoreToReopen(current)
-    ) {
-      void selectRestoreBundle(current.blocked.file, current.blocked.entry, true);
+    if (isCurrent()) {
+      const epoch = activityEpoch;
+      await finishWork();
+      const current = view.peek();
+      // Deferred journal discovery gets priority over a newly inspected backup.
+      if (epoch === activityEpoch && !current.work && !hasRestoreToReopen(current)) {
+        if (inspected && current.blocked === selection) {
+          patch({ preview: { ...selection, bundle: inspected }, blocked: undefined });
+        } else if (current.blocked?.external && current.blocked !== selection) {
+          void selectRestoreBundle(current.blocked.file, current.blocked.entry, true);
+        }
+      }
     }
   }
 }
 
 export function cancelRestoreSelection(entry: RestoreEntry) {
   const current = view.peek();
-  if (current.entry !== entry) return;
+  const ownsEntry = current.entry === entry;
+  const ownsBlocked = current.blocked?.entry === entry;
+  const abandonPreflight = current.work?.preflight?.entry === entry;
+  if (!ownsEntry && !ownsBlocked && !abandonPreflight) return;
+  const keepEntry = hasRestoreToReopen(current) || (current.work && !abandonPreflight);
+  if (abandonPreflight) activityEpoch += 1;
   patch({
-    preview: undefined,
-    blocked: undefined,
-    ...(current.work?.controller ? {} : { entry: undefined, error: undefined }),
+    ...(ownsEntry ? { preview: undefined } : {}),
+    ...(ownsBlocked ? { blocked: undefined } : {}),
+    ...(abandonPreflight ? { work: undefined } : {}),
+    ...(ownsEntry && !keepEntry ? { entry: undefined, error: undefined } : {}),
   });
   void queueDeferredDiscovery();
 }
 
 export function confirmRestore(entry: RestoreEntry) {
   const current = view.peek();
-  if (current.entry !== entry || current.work || !current.preview) return;
+  if (current.entry !== entry || current.work || hasRestoreToReopen(current) || !current.preview)
+    return;
   const { bundle, file } = current.preview;
   source = file;
   const { bundleLabel, primarySetlistId } = bundle.inspection;

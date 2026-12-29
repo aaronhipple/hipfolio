@@ -99,6 +99,7 @@ export function TransferView({ onBack }: TransferViewProps) {
 
   // Import form state
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importRequest = useRef(0);
   const pendingImportTrace = useRef<{ file: File; trace: TransferTrace } | null>(null);
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [pendingInspection, setPendingInspection] = useState<BundleInspection | null>(null);
@@ -115,7 +116,13 @@ export function TransferView({ onBack }: TransferViewProps) {
     isInspecting && !(productionRestore.entry === 'transfer' && productionBusy);
   const productionPublished =
     productionRestore.entry === 'transfer' && productionRestore.status?.phase === 'published';
-  useLayoutEffect(() => () => cancelRestoreSelection('transfer'), []);
+  useLayoutEffect(
+    () => () => {
+      importRequest.current += 1;
+      cancelRestoreSelection('transfer');
+    },
+    [],
+  );
 
   // Storage estimate state
   const [storageEstimate, setStorageEstimate] = useState<{ usage: number; quota: number } | null>(
@@ -276,7 +283,9 @@ export function TransferView({ onBack }: TransferViewProps) {
   };
 
   const stageImportFile = async (file: File) => {
-    if (productionRestoreView.peek().work || isInspecting || isImporting) return;
+    if (productionRestoreView.peek().work || isImporting) return;
+    const request = ++importRequest.current;
+    const isCurrent = () => importRequest.current === request;
     setImportError(null);
     setImportSummary(null);
     setPendingImportFile(null);
@@ -284,6 +293,7 @@ export function TransferView({ onBack }: TransferViewProps) {
     pendingImportTrace.current?.trace.event('preview', 'cancelled');
     pendingImportTrace.current = null;
     if (!isBundleCandidate(file)) {
+      setIsInspecting(false);
       setImportError(
         `Unsupported backup file "${file.name}". Only .gigbundle or .json backup files are supported here.`,
       );
@@ -296,6 +306,7 @@ export function TransferView({ onBack }: TransferViewProps) {
       try {
         isZip = await isZipBackup(file);
       } catch (err) {
+        if (!isCurrent()) return;
         setIsInspecting(false);
         setImportError(
           err instanceof Error
@@ -305,6 +316,7 @@ export function TransferView({ onBack }: TransferViewProps) {
         if (fileInputRef.current) fileInputRef.current.value = '';
         return;
       }
+      if (!isCurrent()) return;
       if (isZip) {
         setIsInspecting(false);
         await selectRestoreBundle(file, 'transfer');
@@ -315,14 +327,19 @@ export function TransferView({ onBack }: TransferViewProps) {
     const trace = startTransferTrace('import', 'transfer');
     try {
       const inspection = await inspectBundle(file, { trace });
+      if (!isCurrent()) {
+        trace.event('preview', 'cancelled');
+        return;
+      }
       pendingImportTrace.current = { file, trace };
       setPendingImportFile(file);
       setPendingInspection(inspection);
     } catch (err) {
+      if (!isCurrent()) return;
       setImportError(err instanceof Error ? err.message : String(err));
       if (fileInputRef.current) fileInputRef.current.value = '';
     } finally {
-      setIsInspecting(false);
+      if (isCurrent()) setIsInspecting(false);
     }
   };
 

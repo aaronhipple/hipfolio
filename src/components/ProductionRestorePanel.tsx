@@ -66,15 +66,36 @@ export function ProductionRestorePanel({
       setDiscardToken(null);
     }
   }, [discardToken, discardable, currentSessionToken]);
-  if (current.entry !== entry) return null;
-  const { work, error, uncertain, preview, blocked, inspection } = current;
+  const { work, error, uncertain, preview, inspection } = current;
+  const ownsRestore = current.entry === entry;
+  const blocked = current.blocked?.entry === entry ? current.blocked : undefined;
+  if (!ownsRestore && !blocked) return null;
   const status = productionRestoreProgress.value ?? current.status;
   const phase = status?.phase;
+  const pending = phase !== undefined && phase !== 'published';
+  const blockedText = blocked
+    ? work || pending || uncertain
+      ? `Resolve the saved restore before using ${blocked.file.name}.`
+      : `Ready to use ${blocked.file.name}.`
+    : undefined;
+  const useSelectedBackup = !work && !uncertain && !pending && blocked && (
+    <button type="button" onClick={() => void selectRestoreBundle(blocked.file, blocked.entry)}>
+      Use Selected Backup
+    </button>
+  );
+  if (!ownsRestore) {
+    return (
+      <section aria-label="Selected backup" className={styles.panel}>
+        <p role="status">{blockedText}</p>
+        {useSelectedBackup && <div className={styles.actions}>{useSelectedBackup}</div>}
+      </section>
+    );
+  }
   const failure = status?.failure;
   const invalidBackup = failure === 'invalid-backup';
   const testIds = TEST_IDS[entry];
 
-  if (preview) {
+  if (preview && !work && !pending && !uncertain) {
     const card = (
       <BundleImportPreview
         filename={preview.bundle.filename}
@@ -91,7 +112,6 @@ export function ProductionRestorePanel({
   }
 
   const done = !work && !error && !uncertain && !failure && phase === 'published';
-  const pending = phase !== undefined && phase !== 'published';
   const progress = status?.progress;
   const primarySetlistId = inspection?.primarySetlistId;
   const hasSetlist =
@@ -223,13 +243,7 @@ export function ProductionRestorePanel({
           }
         />
       )}
-      {!work && blocked && (
-        <p>
-          {pending || uncertain
-            ? `Resolve the saved restore before using ${blocked.file.name}.`
-            : `Ready to use ${blocked.file.name}.`}
-        </p>
-      )}
+      {!work && blockedText && <p>{blockedText}</p>}
       <div className={styles.actions}>
         {!work && (
           <>
@@ -293,14 +307,7 @@ export function ProductionRestorePanel({
                 Discard Saved Restore…
               </button>
             )}
-            {!uncertain && !pending && blocked && (
-              <button
-                type="button"
-                onClick={() => void selectRestoreBundle(blocked.file, blocked.entry)}
-              >
-                Use Selected Backup
-              </button>
-            )}
+            {useSelectedBackup}
             {done && entry === 'onboarding' && openSetlistId && (
               <button
                 type="button"

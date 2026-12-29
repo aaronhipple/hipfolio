@@ -7,6 +7,8 @@ import { activeView, selectedSetlistId, setlistsSignal } from '../state/appState
 import {
   cancelRestoreSelection,
   checkRestoreStatus,
+  confirmRestore,
+  productionRestoreView,
   selectRestoreBundle,
 } from '../state/productionRestore';
 import { TransferView } from '../views/TransferView';
@@ -173,6 +175,39 @@ describe('production backup restore entry points', () => {
     expect(engine.refresh).not.toHaveBeenCalled();
   });
 
+  it.each(['paused', 'uncertain'] as const)(
+    'replaces an open preview with restore controls when status becomes %s',
+    async (status) => {
+      render(<TransferView />, container);
+      pick('transfer-import-input', backup);
+      await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+
+      if (status === 'paused') engine.status.mockResolvedValue(paused);
+      else engine.status.mockRejectedValue(new Error('Status unavailable'));
+      await checkRestoreStatus();
+      await confirmRestore('transfer');
+      await vi.waitFor(() =>
+        expect(
+          actionButton(status === 'paused' ? 'Resume Restore' : 'Check Status Again'),
+        ).toBeDefined(),
+      );
+      expect(button('confirm-import-bundle-btn')).toBeNull();
+      expect(container.textContent).toContain(`before using ${backup.name}`);
+      expect(actionButton('Use Selected Backup')).toBeUndefined();
+      expect(engine.start).not.toHaveBeenCalled();
+
+      engine.status.mockResolvedValue(null);
+      await checkRestoreStatus();
+      await vi.waitFor(() => expect(actionButton('Use Selected Backup')).toBeDefined());
+      expect(button('confirm-import-bundle-btn')).toBeNull();
+      actionButton('Use Selected Backup')?.click();
+      await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+      expect(engine.inspect).toHaveBeenNthCalledWith(2, backup, 'transfer');
+      expect(engine.start).not.toHaveBeenCalled();
+      cancelRestoreSelection('transfer');
+    },
+  );
+
   it('uses the Library picker and ordinary confirmation for a .gigbundle', async () => {
     render(<ImportModal open defaultProjectId={null} onClose={() => {}} />, container);
     pick('import-file-input', backup);
@@ -257,6 +292,82 @@ describe('production backup restore entry points', () => {
     expect(engine.inspect).toHaveBeenCalledWith(backup, 'library-import');
     button('bundle-preview-confirm-btn')?.click();
     await vi.waitFor(() => expect(byId('bundle-import-summary')).not.toBeNull());
+  });
+
+  it('keeps Transfer restore controls when Library selects and cancels another backup', async () => {
+    engine.start.mockImplementation(
+      (_preview: unknown, abort: AbortSignal) =>
+        new Promise((resolve) => {
+          abort.addEventListener(
+            'abort',
+            () => {
+              engine.status.mockResolvedValue(paused);
+              resolve(paused);
+            },
+            { once: true },
+          );
+        }),
+    );
+    engine.resume.mockResolvedValue(complete);
+    render(<TransferView />, container);
+    pick('transfer-import-input', backup);
+    await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(engine.start).toHaveBeenCalledOnce());
+
+    const other = new File([Uint8Array.of(0x50, 0x4b, 3, 4)], 'other.gigbundle');
+    const onClose = vi.fn();
+    const modal = (open: boolean) => (
+      <ImportModal open={open} defaultProjectId={null} onClose={onClose} />
+    );
+    // Leaving Transfer does not leave the running restore behind or reassign its controls.
+    render(modal(true), container);
+    pick('import-file-input', other);
+    await vi.waitFor(() => expect(container.textContent).toContain(`before using ${other.name}`));
+    expect(productionRestoreView.value.entry).toBe('transfer');
+    expect(productionRestoreView.value.blocked?.entry).toBe('library-import');
+    expect(button('restore-pause-btn')).toBeNull();
+    container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    expect(onClose).toHaveBeenCalledOnce();
+    render(modal(false), container);
+    expect(productionRestoreView.value.blocked).toBeUndefined();
+
+    render(<TransferView />, container);
+    await vi.waitFor(() => expect(button('restore-pause-btn')).not.toBeNull());
+    button('restore-pause-btn')?.click();
+    await vi.waitFor(() => expect(button('restore-resume-btn')).not.toBeNull());
+    button('restore-resume-btn')?.click();
+    await vi.waitFor(() => expect(byId('import-summary')).not.toBeNull());
+    expect(engine.inspect).toHaveBeenCalledExactlyOnceWith(backup, 'transfer');
+    expect(engine.resume).toHaveBeenCalledWith(backup, expect.any(AbortSignal));
+  });
+
+  it('requires explicit use of a Library selection queued during a Transfer restore', async () => {
+    const restoring = Promise.withResolvers<SessionStatus>();
+    engine.start.mockReturnValueOnce(restoring.promise);
+    await selectRestoreBundle(backup, 'transfer');
+    render(<TransferView />, container);
+    await vi.waitFor(() => expect(button('confirm-import-bundle-btn')).not.toBeNull());
+    button('confirm-import-bundle-btn')?.click();
+    await vi.waitFor(() => expect(engine.start).toHaveBeenCalledOnce());
+
+    render(<ImportModal open defaultProjectId={null} onClose={() => {}} />, container);
+    const other = new File([Uint8Array.of(0x50, 0x4b, 3, 4)], 'other.gigbundle');
+    pick('import-file-input', other);
+    await vi.waitFor(() => expect(container.textContent).toContain(`before using ${other.name}`));
+    expect(actionButton('Use Selected Backup')).toBeUndefined();
+    restoring.resolve(complete);
+    await vi.waitFor(() => expect(actionButton('Use Selected Backup')).toBeDefined());
+    expect(productionRestoreView.value.entry).toBe('transfer');
+    expect(engine.inspect).toHaveBeenCalledExactlyOnceWith(backup, 'transfer');
+
+    actionButton('Use Selected Backup')?.click();
+    await vi.waitFor(() =>
+      expect(byId('bundle-import-preview')?.textContent).toContain(other.name),
+    );
+    expect(productionRestoreView.value.entry).toBe('library-import');
+    expect(engine.inspect).toHaveBeenLastCalledWith(other, 'library-import');
+    expect(engine.start).toHaveBeenCalledOnce();
   });
 
   it('pauses and continues with the in-memory source without another file selection', async () => {

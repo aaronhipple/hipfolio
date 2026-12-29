@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BundleInspection, ImportBundleResult } from '../services/bundleService';
 import * as bundleService from '../services/bundleService';
 import { activeView, selectedSetlistId } from '../state/appState';
+import * as productionRestore from '../state/productionRestore';
+import * as zipBackup from '../utils/isZipBackup';
 import { TransferView } from './TransferView';
 
 function inspectionFor(result: ImportBundleResult): BundleInspection {
@@ -33,12 +35,15 @@ function inspectionFor(result: ImportBundleResult): BundleInspection {
   };
 }
 
-function pickBackup(container: HTMLElement) {
+function pickBackup(
+  container: HTMLElement,
+  file = new File(['{}'], 'receipt-test.json', { type: 'application/json' }),
+) {
   const input = container.querySelector(
     '[data-testid="transfer-import-input"]',
   ) as HTMLInputElement;
   Object.defineProperty(input, 'files', {
-    value: [new File(['{}'], 'receipt-test.json', { type: 'application/json' })],
+    value: [file],
     configurable: true,
   });
   input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -81,6 +86,56 @@ describe('TransferView bundle import receipt', () => {
     activeView.value = 'library';
     selectedSetlistId.value = null;
   });
+
+  it.each([true, false])('ignores a delayed signature (ZIP: %s) after unmount', async (isZip) => {
+    const signature = Promise.withResolvers<boolean>();
+    const readSignature = vi.spyOn(zipBackup, 'isZipBackup').mockReturnValue(signature.promise);
+    const select = vi.spyOn(productionRestore, 'selectRestoreBundle').mockResolvedValue(undefined);
+    const inspect = vi.spyOn(bundleService, 'inspectBundle');
+    const file = new File([], 'late.gigbundle');
+    render(<TransferView />, container);
+    pickBackup(container, file);
+    expect(readSignature).toHaveBeenCalledWith(file);
+
+    render(null, container);
+    signature.resolve(isZip);
+    await signature.promise;
+    expect(select).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'error'])(
+    'ignores superseded signature %s without clearing the newer pending check',
+    async (outcome) => {
+      const first = Promise.withResolvers<boolean>();
+      const second = Promise.withResolvers<boolean>();
+      const readSignature = vi
+        .spyOn(zipBackup, 'isZipBackup')
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+      const select = vi
+        .spyOn(productionRestore, 'selectRestoreBundle')
+        .mockResolvedValue(undefined);
+      render(<TransferView />, container);
+      const picker = container.querySelector('[data-testid="transfer-import-dropzone"]');
+      pickBackup(container, new File([], 'first.gigbundle'));
+      await vi.waitFor(() => expect(picker?.getAttribute('aria-disabled')).toBe('true'));
+      const latest = new File([], 'latest.gigbundle');
+      pickBackup(container, latest);
+      expect(readSignature).toHaveBeenLastCalledWith(latest);
+
+      if (outcome === 'success') first.resolve(true);
+      else first.reject(new Error('Stale signature failed'));
+      await first.promise.catch(() => undefined);
+      expect(select).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('Stale signature failed');
+      expect(picker?.getAttribute('aria-disabled')).toBe('true');
+
+      second.resolve(true);
+      await vi.waitFor(() => expect(picker?.getAttribute('aria-disabled')).toBe('false'));
+      expect(select).toHaveBeenCalledExactlyOnceWith(latest, 'transfer');
+    },
+  );
 
   it('keeps the picker and legacy confirm labels stable through deferred progress', async () => {
     const result: ImportBundleResult = {
